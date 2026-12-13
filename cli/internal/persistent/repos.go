@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -17,7 +17,7 @@ func (e *Ext) AgentRepos(org, machine string) ([]string, error) {
 	return ch.Repos, err
 }
 
-// AgentRepoScope implements extension.RepoScoper: checks current policy even for a direct request
+// AgentRepoScope implements extensionapi.RepoScoper: checks current policy even for a direct request
 // to a repository extension.
 func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, error) {
 	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
@@ -57,7 +57,7 @@ func (e *Ext) defaultDeniedTools(ctx context.Context, org string) map[string]boo
 	if e == nil || e.host == nil {
 		return out
 	}
-	for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+	for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudiencePersistent) {
 		if rt.Tool.DefaultDenied {
 			out[rt.Tool.Name] = true
 		}

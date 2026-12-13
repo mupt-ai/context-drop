@@ -12,7 +12,7 @@ import (
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -820,7 +820,7 @@ func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c w
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
 	b, found := s.registry().Get(org, name)
-	if !found || !b.Manifest().HasFeature(extension.FeatureDisconnect) {
+	if !found || !b.Manifest().HasFeature(extensionapi.FeatureDisconnect) {
 		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
 		return
 	}
@@ -869,10 +869,10 @@ type webState struct {
 	InstallCommand string `json:"install_command"`
 	JoinCommand    string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
-	Invites      []PendingInvite     `json:"invites,omitempty"`
-	Machines     []pool.MachineInfo  `json:"machines"`
-	Agents       []pool.Agent        `json:"agents"`
-	Integrations []extension.Summary `json:"integrations"`
+	Invites      []PendingInvite        `json:"invites,omitempty"`
+	Machines     []pool.MachineInfo     `json:"machines"`
+	Agents       []pool.Agent           `json:"agents"`
+	Integrations []extensionapi.Summary `json:"integrations"`
 	// ExtensionsOff is whether the server has extensions built in that it left off for want of a token key.
 	ExtensionsOff bool `json:"extensions_off,omitempty"`
 	ModsOn        bool `json:"mods_on"`
@@ -916,7 +916,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extension.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {

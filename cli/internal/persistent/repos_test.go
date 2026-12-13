@@ -7,18 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
 )
 
 type fakeRepoHost struct {
 	corehost.CoreHost
 	connected bool
-	tools     []extension.RegisteredTool
+	tools     []extensionapi.RegisteredTool
 }
 
-func (h *fakeRepoHost) ExtensionTools(_ context.Context, _ string, _ extension.ToolAudience) []extension.RegisteredTool {
-	out := make([]extension.RegisteredTool, len(h.tools))
+func (h *fakeRepoHost) ExtensionTools(_ context.Context, _ string, _ extensionapi.ToolAudience) []extensionapi.RegisteredTool {
+	out := make([]extensionapi.RegisteredTool, len(h.tools))
 	for i, rt := range h.tools {
 		rt.Connected = h.connected
 		out[i] = rt
@@ -26,35 +26,37 @@ func (h *fakeRepoHost) ExtensionTools(_ context.Context, _ string, _ extension.T
 	return out
 }
 
-func (h *fakeRepoHost) Sources(context.Context, string, string) []extension.AgentSource { return nil }
+func (h *fakeRepoHost) Sources(context.Context, string, string) []extensionapi.AgentSource {
+	return nil
+}
 func (h *fakeRepoHost) NormalizeRepo(raw string) (string, error) {
 	return (&Ext{}).normalizeRepo(raw)
 }
 
-func fakeRepoTools() []extension.RegisteredTool {
+func fakeRepoTools() []extensionapi.RegisteredTool {
 	schema := json.RawMessage(`{"type":"object","properties":{"repo":{"type":"string"}}}`)
-	return []extension.RegisteredTool{
+	return []extensionapi.RegisteredTool{
 		{
 			Extension: "git",
-			Tool: extension.ToolSpec{
+			Tool: extensionapi.ToolSpec{
 				Name: "git_list", Description: "List items", InputSchema: schema,
-				Audience: []extension.ToolAudience{extension.AudiencePersistent},
+				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 				Safe:     true, RequiresRepos: true,
 			},
 		},
 		{
 			Extension: "git",
-			Tool: extension.ToolSpec{
+			Tool: extensionapi.ToolSpec{
 				Name: "git_read_pr", Description: "Read PR", InputSchema: schema,
-				Audience: []extension.ToolAudience{extension.AudiencePersistent},
+				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 				Safe:     true, RequiresRepos: true,
 			},
 		},
 		{
 			Extension: "git",
-			Tool: extension.ToolSpec{
+			Tool: extensionapi.ToolSpec{
 				Name: "git_comment", Description: "Comment", InputSchema: schema,
-				Audience:      []extension.ToolAudience{extension.AudiencePersistent},
+				Audience:      []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 				DefaultDenied: true, RequiresRepos: true,
 			},
 		},

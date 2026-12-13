@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
@@ -107,7 +107,7 @@ func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSpec {
 	extSpecs := map[string]toolSpec{}
 	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudiencePersistent) {
 			schema := map[string]any{}
 			if len(rt.Tool.InputSchema) > 0 {
 				_ = json.Unmarshal(rt.Tool.InputSchema, &schema)

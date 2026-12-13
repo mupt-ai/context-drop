@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -71,10 +71,10 @@ type turnRequest struct {
 // computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	Repos    []extension.RepoClone `json:"github,omitempty"`
-	Key      string                `json:"key,omitempty"`
-	Template string                `json:"template,omitempty"`
-	Error    string                `json:"error,omitempty"`
+	Repos    []extensionapi.RepoClone `json:"github,omitempty"`
+	Key      string                   `json:"key,omitempty"`
+	Template string                   `json:"template,omitempty"`
+	Error    string                   `json:"error,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -89,7 +89,7 @@ func (e *workerError) Error() string {
 	return fmt.Sprintf("the persistent agents' worker answered %d: %s", e.Status, e.Message)
 }
 
-func (e *workerError) Is(target error) bool { return e.Written && target == extension.ErrWritten }
+func (e *workerError) Is(target error) bool { return e.Written && target == extensionapi.ErrWritten }
 
 // off reports whether this server has no worker, and so runs no persistent agents.
 func (e *Ext) off() bool { return e.Worker == "" }

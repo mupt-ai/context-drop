@@ -23,11 +23,11 @@ import (
 	"net/http"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 func init() {
-	extension.Register("example", func(_ context.Context, _ extension.BuildContext) (extension.Extension, error) {
+	extensionapi.Register("example", func(_ context.Context, _ extensionapi.BuildContext) (extensionapi.Extension, error) {
 		return &Ext{}, nil
 	})
 }
@@ -41,44 +41,44 @@ type state struct {
 // exposes one MCP tool ("example_last"), one mod method ("last"), and one declarative
 // CLI command ("cdrop example ping").
 type Ext struct {
-	host extension.Host
+	host extensionapi.Host
 }
 
 func (e *Ext) Name() string { return "example" }
 
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
 
-func (e *Ext) Register(_ *http.ServeMux, h extension.Host) error {
+func (e *Ext) Register(_ *http.ServeMux, h extensionapi.Host) error {
 	e.host = h
 	return nil
 }
 
-func (e *Ext) Manifest() extension.Manifest {
-	return extension.Manifest{
+func (e *Ext) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
 		Name:        "example",
 		Version:     "1.0.0",
 		Title:       "Example",
 		Description: "Minimal compiled-in extension demonstrating target routing, tools, mods, and CLI commands.",
-		Targets: []extension.TargetSpec{
+		Targets: []extensionapi.TargetSpec{
 			{Prefix: "example:", Example: "example:alerts", Description: "Example target"},
 		},
-		Tools: []extension.ToolSpec{{
+		Tools: []extensionapi.ToolSpec{{
 			Name:        "example_last",
 			Description: "Return the last message sent to an example: target in this org.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 			Method:      "last",
 			Capability:  "example",
-			Audience:    []extension.ToolAudience{extension.AudienceAgents, extension.AudiencePersistent},
+			Audience:    []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudiencePersistent},
 		}},
-		Capabilities: []extension.CapabilitySpec{{
+		Capabilities: []extensionapi.CapabilitySpec{{
 			Name:        "example",
 			Description: "Send to example: targets and read the last example message.",
 		}},
-		Commands: []extension.CommandSpec{{
+		Commands: []extensionapi.CommandSpec{{
 			Name:  "ping",
 			Short: "Echo text through the example extension",
 			Long:  "Send a ping to the example extension and print the response.",
-			Flags: []extension.FlagSpec{{
+			Flags: []extensionapi.FlagSpec{{
 				Name:        "text",
 				Type:        "string",
 				Default:     "hello",
@@ -88,17 +88,17 @@ func (e *Ext) Manifest() extension.Manifest {
 	}
 }
 
-func (e *Ext) Summary(_ context.Context, _ string) extension.Summary {
-	return extension.Summary{
+func (e *Ext) Summary(_ context.Context, _ string) extensionapi.Summary {
+	return extensionapi.Summary{
 		Title:     "Example",
 		Connected: true,
 		Detail:    "Ready",
 	}
 }
 
-func (e *Ext) Send(ctx context.Context, c extension.Caller, target, text, _, _ string) (extension.SendResult, *extension.Error) {
+func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
 	if !c.May("example") {
-		return extension.SendResult{}, extension.Errorf("forbidden", "mod lacks capability example")
+		return extensionapi.SendResult{}, extensionapi.Errorf("forbidden", "mod lacks capability example")
 	}
 	var st state
 	if err := e.host.Update(ctx, "example", c.Org, &st, func() error {
@@ -106,14 +106,14 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, target, text, _, _ s
 		st.LastText = text
 		return nil
 	}); err != nil {
-		return extension.SendResult{}, extension.Errorf("failed", "%v", err)
+		return extensionapi.SendResult{}, extensionapi.Errorf("failed", "%v", err)
 	}
-	return extension.SendResult{ID: target}, nil
+	return extensionapi.SendResult{ID: target}, nil
 }
 
-func (e *Ext) CallTool(_ context.Context, c extension.Caller, tool string, _ json.RawMessage) (string, error) {
+func (e *Ext) CallTool(_ context.Context, c extensionapi.Caller, tool string, _ json.RawMessage) (string, error) {
 	if tool != "example_last" {
-		return "", extension.Errorf("not_found", "unknown tool %s", tool)
+		return "", extensionapi.Errorf("not_found", "unknown tool %s", tool)
 	}
 	var st state
 	if _, err := e.host.Get("example", c.Org, &st); err != nil {
@@ -125,33 +125,33 @@ func (e *Ext) CallTool(_ context.Context, c extension.Caller, tool string, _ jso
 	return fmt.Sprintf("%s: %s", st.LastTarget, st.LastText), nil
 }
 
-func (e *Ext) HandleMethod(w http.ResponseWriter, _ *http.Request, c extension.Caller, method string) bool {
+func (e *Ext) HandleMethod(w http.ResponseWriter, _ *http.Request, c extensionapi.Caller, method string) bool {
 	if method != "last" {
 		return false
 	}
 	if !c.May("example") {
-		extension.WriteError(w, http.StatusForbidden, "forbidden", "mod lacks capability example")
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "mod lacks capability example")
 		return true
 	}
 	var st state
 	if _, err := e.host.Get("example", c.Org, &st); err != nil {
-		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return true
 	}
-	extension.WriteJSON(w, http.StatusOK, st)
+	extensionapi.WriteJSON(w, http.StatusOK, st)
 	return true
 }
 
-func (e *Ext) HandleCommand(_ context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (e *Ext) HandleCommand(_ context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if len(req.Command) != 1 || req.Command[0] != "ping" {
-		return extension.CommandResponse{}, extension.Errorf("not_found", "unknown command %v", req.Command)
+		return extensionapi.CommandResponse{}, extensionapi.Errorf("not_found", "unknown command %v", req.Command)
 	}
 	text, _ := req.Flags["text"].(string)
 	if text == "" {
 		text = "hello"
 	}
-	return extension.CommandResponse{
-		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "pong: " + text}},
+	return extensionapi.CommandResponse{
+		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "pong: " + text}},
 		Done:  true,
 	}, nil
 }

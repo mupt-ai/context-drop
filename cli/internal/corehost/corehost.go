@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -49,13 +49,13 @@ type Movable interface {
 	Idle() bool
 }
 
-// CoreHost extends extension.Host with internal-only server hosting hooks used by built-in core
+// CoreHost extends extensionapi.Host with internal-only server hosting hooks used by built-in core
 // components such as persistent agents.
 type CoreHost interface {
-	extension.Host
+	extensionapi.Host
 	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
-	AgentMachines(ctx context.Context, org string, c extension.ToolCaller) []AgentMachine
+	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine
 	// HostMachine makes this server the one running a machine of the org's that lives on the server
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.

@@ -65,7 +65,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w cmd extension extensions internal server
+	gofmt -s -w cmd extensionapi extensions internal server
 
 tidy:
 	go mod tidy

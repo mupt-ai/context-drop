@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -44,46 +44,46 @@ export interface LinearClient {
 }
 `
 
-// Manifest implements extension.Manifested. It declares Linear's send targets, tools,
+// Manifest implements extensionapi.Manifested. It declares Linear's send targets, tools,
 // mod capabilities, declarative CLI commands, webhooks, console descriptors, and host needs.
-func (e *Ext) Manifest() extension.Manifest {
+func (e *Ext) Manifest() extensionapi.Manifest {
 	connectKind := "command"
 	if e != nil && e.oauth() {
 		connectKind = "oauth"
 	}
-	return extension.Manifest{
+	return extensionapi.Manifest{
 		Name:        Name,
-		APIVersion:  extension.ManifestAPIVersion,
+		APIVersion:  extensionapi.ManifestAPIVersion,
 		Version:     Version,
 		Title:       "Linear",
 		Description: "Agents comment on issues, hear the replies, and work the rest of the workspace.",
-		Targets: []extension.TargetSpec{
+		Targets: []extensionapi.TargetSpec{
 			{
 				Prefix:      Prefix,
 				Example:     "linear:ENG-123",
 				Description: "Comment on a Linear issue; later comments on that issue come back to the agent.",
 			},
 		},
-		SendWording: &extension.SendWording{
+		SendWording: &extensionapi.SendWording{
 			Place:      "Linear",
 			Usage:      "on Linear, linear:ENG-123 comments on that issue",
 			TargetHint: "a Linear issue: linear:ENG-123",
 			ReplyHint:  "later comments on that issue",
 			Format:     "Linear Markdown",
 		},
-		Features: []extension.Feature{
-			extension.FeatureSend,
-			extension.FeatureTools,
-			extension.FeatureCapabilities,
-			extension.FeatureConnect,
-			extension.FeatureSummary,
-			extension.FeatureDisconnect,
-			extension.FeatureWebhooks,
-			extension.FeatureBackground,
-			extension.FeatureCommands,
+		Features: []extensionapi.Feature{
+			extensionapi.FeatureSend,
+			extensionapi.FeatureTools,
+			extensionapi.FeatureCapabilities,
+			extensionapi.FeatureConnect,
+			extensionapi.FeatureSummary,
+			extensionapi.FeatureDisconnect,
+			extensionapi.FeatureWebhooks,
+			extensionapi.FeatureBackground,
+			extensionapi.FeatureCommands,
 		},
 		Tools: linearToolSpecs(),
-		Capabilities: []extension.CapabilitySpec{
+		Capabilities: []extensionapi.CapabilitySpec{
 			{
 				Name:        Name,
 				Description: "Comment on Linear issues, read issue comments, and run GraphQL queries or mutations.",
@@ -91,7 +91,7 @@ func (e *Ext) Manifest() extension.Manifest {
 			},
 		},
 		Commands: linearCommandSpecs(),
-		Webhooks: []extension.WebhookSpec{
+		Webhooks: []extensionapi.WebhookSpec{
 			{
 				Path:        "/events",
 				Methods:     []string{http.MethodPost},
@@ -105,19 +105,19 @@ func (e *Ext) Manifest() extension.Manifest {
 				Description: "Linear OAuth authorization callback",
 			},
 		},
-		Summary: &extension.SummaryDescriptor{
+		Summary: &extensionapi.SummaryDescriptor{
 			Title: "Linear",
 			Icon:  "list-check",
 			Setup: "cdrop linear install",
 		},
-		Connect: &extension.ConnectDescriptor{
+		Connect: &extensionapi.ConnectDescriptor{
 			Kind:         connectKind,
 			CallbackPath: "/v1/linear/oauth",
 			Command:      "cdrop linear install",
 		},
-		Needs: []extension.Need{
-			extension.NeedDeliver,
-			extension.NeedApprovals,
+		Needs: []extensionapi.Need{
+			extensionapi.NeedDeliver,
+			extensionapi.NeedApprovals,
 		},
 		ModTypes: ModTypes,
 	}
@@ -131,8 +131,8 @@ func mustSchema(v any) json.RawMessage {
 	return b
 }
 
-func linearToolSpecs() []extension.ToolSpec {
-	return []extension.ToolSpec{
+func linearToolSpecs() []extensionapi.ToolSpec {
+	return []extensionapi.ToolSpec{
 		{
 			Name:        "linear_read",
 			Description: "Read a Linear issue's latest comments, oldest first.",
@@ -144,7 +144,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"limit":  map[string]any{"type": "integer", "description": "at most this many comments (up to 100)"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "read",
 			Safe:     true,
 		},
@@ -163,7 +163,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"limit":    map[string]any{"type": "integer", "description": "at most this many (default 25, up to 100)"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "issues",
 			Safe:     true,
 		},
@@ -177,7 +177,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"id": map[string]any{"type": "string", "description": "ENG-123"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "issue",
 			Safe:     true,
 		},
@@ -199,7 +199,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "create_issue",
 		},
 		{
@@ -220,7 +220,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "update_issue",
 		},
 		{
@@ -230,7 +230,7 @@ func linearToolSpecs() []extension.ToolSpec {
 				"type":       "object",
 				"properties": map[string]any{},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "teams",
 			Safe:     true,
 		},
@@ -247,7 +247,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"variables": map[string]any{"type": "object", "description": "its variables"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
 			Method:   "api",
 		},
 		{
@@ -262,7 +262,7 @@ func linearToolSpecs() []extension.ToolSpec {
 					"text":  map[string]any{"type": "string", "description": "The comment"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudiencePersistent},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 			Method:   "message_linear",
 		},
 		{
@@ -277,15 +277,15 @@ func linearToolSpecs() []extension.ToolSpec {
 					"limit": map[string]any{"type": "number", "description": "How many comments (default 20)"},
 				},
 			}),
-			Audience: []extension.ToolAudience{extension.AudiencePersistent},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 			Method:   "read_linear",
 			Safe:     true,
 		},
 	}
 }
 
-func linearCommandSpecs() []extension.CommandSpec {
-	return []extension.CommandSpec{
+func linearCommandSpecs() []extensionapi.CommandSpec {
+	return []extensionapi.CommandSpec{
 		{
 			Name:  "install",
 			Use:   "install",
@@ -293,7 +293,7 @@ func linearCommandSpecs() []extension.CommandSpec {
 			Long: "Opens Linear so a workspace admin can approve Context Drop; agents' comments then appear as the app.\n" +
 				"On a server without a Linear app, paste a workspace admin's personal API key instead (Settings →\n" +
 				"Security & access → Personal API keys), or pass it with --key.",
-			Flags: []extension.FlagSpec{
+			Flags: []extensionapi.FlagSpec{
 				{
 					Name:        "key",
 					Type:        "string",
@@ -317,14 +317,14 @@ func linearCommandSpecs() []extension.CommandSpec {
 			Use:   "read ISSUE",
 			Short: "Read an issue's latest comments, oldest first",
 			Long:  "ISSUE is an identifier like ENG-123, with or without linear:.",
-			Args: []extension.ArgSpec{
+			Args: []extensionapi.ArgSpec{
 				{
 					Name:        "issue",
 					Description: "issue identifier like ENG-123, with or without linear:",
 					Required:    true,
 				},
 			},
-			Flags: []extension.FlagSpec{
+			Flags: []extensionapi.FlagSpec{
 				{
 					Name:        "limit",
 					Short:       "n",
@@ -345,14 +345,14 @@ func linearCommandSpecs() []extension.CommandSpec {
 			Short: "Run a GraphQL query or mutation on the org's Linear workspace",
 			Long: "QUERY is any query or mutation for Linear's GraphQL API (https://api.linear.app/graphql).\n" +
 				"It runs as the org's Linear connection, and prints the data it returns as JSON.",
-			Args: []extension.ArgSpec{
+			Args: []extensionapi.ArgSpec{
 				{
 					Name:        "query",
 					Description: "a GraphQL query or mutation",
 					Required:    true,
 				},
 			},
-			Flags: []extension.FlagSpec{
+			Flags: []extensionapi.FlagSpec{
 				{
 					Name:        "vars",
 					Type:        "string",
@@ -363,8 +363,8 @@ func linearCommandSpecs() []extension.CommandSpec {
 	}
 }
 
-// CallTool implements extension.ToolHandler for both agent and persistent-agent Linear tools.
-func (e *Ext) CallTool(ctx context.Context, c extension.Caller, toolName string, args json.RawMessage) (string, error) {
+// CallTool implements extensionapi.ToolHandler for both agent and persistent-agent Linear tools.
+func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, toolName string, args json.RawMessage) (string, error) {
 	if !c.May(Name) {
 		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 	}
@@ -507,11 +507,11 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, toolName string,
 	}
 }
 
-// HandleCommand implements extension.CommandHandler for declarative CLI commands
+// HandleCommand implements extensionapi.CommandHandler for declarative CLI commands
 // (install, uninstall, status, read, api).
-func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if len(req.Command) == 0 {
-		return extension.CommandResponse{}, pool.Errorf("bad_request", "missing command name")
+		return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "missing command name")
 	}
 	c := req.Caller
 	if c.Org == "" {
@@ -530,33 +530,33 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 	case "api":
 		return e.commandAPI(ctx, c, req)
 	default:
-		return extension.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
+		return extensionapi.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
 	}
 }
 
-func (e *Ext) commandInstall(ctx context.Context, c extension.Caller, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if c.Mod != "" {
-		return extension.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	// Continuation polling after an open_and_wait OAuth step.
 	if req.Continuation != "" || req.Poll {
 		beforeSince := strings.TrimPrefix(req.Continuation, "oauth:")
 		if in, ok := e.install(c.Org); ok && in.InstalledAt.UTC().Format(time.RFC3339Nano) != beforeSince {
-			return extension.CommandResponse{
+			return extensionapi.CommandResponse{
 				Done: true,
-				Steps: []extension.CommandStep{
+				Steps: []extensionapi.CommandStep{
 					{
-						Kind: extension.StepText,
+						Kind: extensionapi.StepText,
 						Text: fmt.Sprintf("Org %s is connected to Linear workspace %s.", c.Org, in.Name),
 					},
 				},
 			}, nil
 		}
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done: false,
-			Steps: []extension.CommandStep{
+			Steps: []extensionapi.CommandStep{
 				{
-					Kind:         extension.StepOpenAndWait,
+					Kind:         extensionapi.StepOpenAndWait,
 					Continuation: req.Continuation,
 					PollSeconds:  2,
 					TimeoutSec:   int(oauthStateTTL.Seconds()),
@@ -573,14 +573,14 @@ func (e *Ext) commandInstall(ctx context.Context, c extension.Caller, req extens
 
 	// Without a Linear OAuth app and without a key, ask the CLI to prompt via a declarative form step.
 	if key == "" && !e.oauth() {
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done: false,
-			Steps: []extension.CommandStep{
+			Steps: []extensionapi.CommandStep{
 				{
-					Kind:  extension.StepForm,
+					Kind:  extensionapi.StepForm,
 					Title: "Connect Linear with a personal API key",
 					Note:  "This server has no Linear app. Paste a workspace admin's personal API key (Settings → Security & access → Personal API keys).",
-					Fields: []extension.Field{
+					Fields: []extensionapi.Field{
 						{
 							Name:   "key",
 							Label:  "Linear API key",
@@ -594,7 +594,7 @@ func (e *Ext) commandInstall(ctx context.Context, c extension.Caller, req extens
 	}
 
 	if err := e.checkApproval(ctx, c, Name+".connect", key); err != nil {
-		return extension.CommandResponse{}, err
+		return extensionapi.CommandResponse{}, err
 	}
 
 	if key == "" {
@@ -604,11 +604,11 @@ func (e *Ext) commandInstall(ctx context.Context, c extension.Caller, req extens
 		}
 		st := e.state(c.Org, c.Machine, time.Now().Add(oauthStateTTL))
 		link := AuthorizeURL(e.ClientID, e.redirect(ctx), st)
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done: false,
-			Steps: []extension.CommandStep{
+			Steps: []extensionapi.CommandStep{
 				{
-					Kind:         extension.StepOpenAndWait,
+					Kind:         extensionapi.StepOpenAndWait,
 					URL:          link,
 					Label:        fmt.Sprintf("Approve Context Drop in Linear to connect org %s", c.Org),
 					Open:         true,
@@ -622,62 +622,62 @@ func (e *Ext) commandInstall(ctx context.Context, c extension.Caller, req extens
 
 	who, err := e.installWithKey(ctx, nil, c, key)
 	if err != nil {
-		return extension.CommandResponse{}, err
+		return extensionapi.CommandResponse{}, err
 	}
-	return extension.CommandResponse{
+	return extensionapi.CommandResponse{
 		Done: true,
-		Steps: []extension.CommandStep{
+		Steps: []extensionapi.CommandStep{
 			{
-				Kind: extension.StepText,
+				Kind: extensionapi.StepText,
 				Text: fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, who.OrgName, who.UserName),
 			},
 		},
 	}, nil
 }
 
-func (e *Ext) commandUninstall(ctx context.Context, c extension.Caller) (extension.CommandResponse, error) {
+func (e *Ext) commandUninstall(ctx context.Context, c extensionapi.Caller) (extensionapi.CommandResponse, error) {
 	if c.Mod != "" {
-		return extension.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	if err := e.checkApproval(ctx, c, Name+".disconnect", ""); err != nil {
-		return extension.CommandResponse{}, err
+		return extensionapi.CommandResponse{}, err
 	}
 	if _, err := e.Disconnect(ctx, c.Org); err != nil {
-		return extension.CommandResponse{}, pool.Errorf("failed", "%v", err)
+		return extensionapi.CommandResponse{}, pool.Errorf("failed", "%v", err)
 	}
 	e.recordConnection(ctx, nil, c.Org, c.Machine, "Linear", "", false)
-	return extension.CommandResponse{
+	return extensionapi.CommandResponse{
 		Done: true,
-		Steps: []extension.CommandStep{
+		Steps: []extensionapi.CommandStep{
 			{
-				Kind: extension.StepText,
+				Kind: extensionapi.StepText,
 				Text: fmt.Sprintf("Org %s is disconnected from Linear. Revoke the API key in Linear too.", c.Org),
 			},
 		},
 	}, nil
 }
 
-func (e *Ext) commandStatus(c extension.Caller) (extension.CommandResponse, error) {
+func (e *Ext) commandStatus(c extensionapi.Caller) (extensionapi.CommandResponse, error) {
 	if c.Mod != "" {
-		return extension.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	in, ok := e.install(c.Org)
 	text := fmt.Sprintf("Org %s is not connected to Linear. Run `cdrop linear install`.", c.Org)
 	if ok {
 		text = fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, in.Name, in.UserName)
 	}
-	return extension.CommandResponse{
+	return extensionapi.CommandResponse{
 		Done:  true,
-		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: text}},
+		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: text}},
 	}, nil
 }
 
-func (e *Ext) commandRead(ctx context.Context, c extension.Caller, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (e *Ext) commandRead(ctx context.Context, c extensionapi.Caller, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if !c.May(Name) {
-		return extension.CommandResponse{}, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
+		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 	}
 	if len(req.Args) < 1 || strings.TrimSpace(req.Args[0]) == "" {
-		return extension.CommandResponse{}, pool.Errorf("bad_request", "give an issue identifier like ENG-123")
+		return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "give an issue identifier like ENG-123")
 	}
 	target := strings.TrimSpace(req.Args[0])
 	if !strings.HasPrefix(target, Prefix) {
@@ -686,13 +686,13 @@ func (e *Ext) commandRead(ctx context.Context, c extension.Caller, req extension
 	limit := flagInt(req.Flags, "limit", 20)
 	res, perr := e.doRead(ctx, c.Org, target, limit)
 	if perr != nil {
-		return extension.CommandResponse{}, perr
+		return extensionapi.CommandResponse{}, perr
 	}
 	if flagBool(req.Flags, "json") {
 		raw, _ := json.Marshal(res)
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done:  true,
-			Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
+			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepJSON, JSON: raw}},
 		}, nil
 	}
 	var b strings.Builder
@@ -704,32 +704,32 @@ func (e *Ext) commandRead(ctx context.Context, c extension.Caller, req extension
 		}
 		fmt.Fprintf(&b, "── %s · %s\n%s\n", who, cm.CreatedAt.Local().Format("Jan 2 15:04"), cm.Body)
 	}
-	return extension.CommandResponse{
+	return extensionapi.CommandResponse{
 		Done:  true,
-		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: strings.TrimRight(b.String(), "\n")}},
+		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: strings.TrimRight(b.String(), "\n")}},
 	}, nil
 }
 
-func (e *Ext) commandAPI(ctx context.Context, c extension.Caller, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (e *Ext) commandAPI(ctx context.Context, c extensionapi.Caller, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if !c.May(Name) {
-		return extension.CommandResponse{}, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
+		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 	}
 	if len(req.Args) < 1 || strings.TrimSpace(req.Args[0]) == "" {
-		return extension.CommandResponse{}, pool.Errorf("bad_request", "give a GraphQL query or mutation")
+		return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "give a GraphQL query or mutation")
 	}
 	in := APIRequest{Query: req.Args[0]}
 	if vars := strings.TrimSpace(flagString(req.Flags, "vars")); vars != "" {
 		if err := json.Unmarshal([]byte(vars), &in.Variables); err != nil {
-			return extension.CommandResponse{}, pool.Errorf("bad_request", "--vars is not a JSON object: %v", err)
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "--vars is not a JSON object: %v", err)
 		}
 	}
 	raw, perr := e.doAPI(ctx, c.Org, in)
 	if perr != nil {
-		return extension.CommandResponse{}, perr
+		return extensionapi.CommandResponse{}, perr
 	}
-	return extension.CommandResponse{
+	return extensionapi.CommandResponse{
 		Done:  true,
-		Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
+		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepJSON, JSON: raw}},
 	}, nil
 }
 
@@ -812,20 +812,20 @@ func firstNonEmpty(vs ...string) string {
 
 // Compile-time checks that Ext satisfies the manifest, tool, command, and background contracts.
 var (
-	_ extension.Extension      = (*Ext)(nil)
-	_ extension.Manifested     = (*Ext)(nil)
-	_ extension.Capable        = (*Ext)(nil)
-	_ extension.MethodHandler  = (*Ext)(nil)
-	_ extension.ToolHandler    = (*Ext)(nil)
-	_ extension.CommandHandler = (*Ext)(nil)
-	_ extension.Publisher      = (*Ext)(nil)
-	_ extension.Summarizer     = (*Ext)(nil)
-	_ extension.Disconnecter   = (*Ext)(nil)
-	_ extension.Connecter      = (*Ext)(nil)
-	_ extension.Background     = (*Ext)(nil)
+	_ extensionapi.Extension      = (*Ext)(nil)
+	_ extensionapi.Manifested     = (*Ext)(nil)
+	_ extensionapi.Capable        = (*Ext)(nil)
+	_ extensionapi.MethodHandler  = (*Ext)(nil)
+	_ extensionapi.ToolHandler    = (*Ext)(nil)
+	_ extensionapi.CommandHandler = (*Ext)(nil)
+	_ extensionapi.Publisher      = (*Ext)(nil)
+	_ extensionapi.Summarizer     = (*Ext)(nil)
+	_ extensionapi.Disconnecter   = (*Ext)(nil)
+	_ extensionapi.Connecter      = (*Ext)(nil)
+	_ extensionapi.Background     = (*Ext)(nil)
 )
 
-// isTakenError reports whether err is errTaken or extension.ErrTaken.
+// isTakenError reports whether err is errTaken or extensionapi.ErrTaken.
 func isTakenError(err error) bool {
-	return errors.Is(err, errTaken) || errors.Is(err, extension.ErrTaken)
+	return errors.Is(err, errTaken) || errors.Is(err, extensionapi.ErrTaken)
 }

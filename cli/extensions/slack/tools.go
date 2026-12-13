@@ -8,19 +8,19 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 var (
-	_ extension.Manifested  = (*Ext)(nil)
-	_ extension.ToolHandler = (*Ext)(nil)
+	_ extensionapi.Manifested  = (*Ext)(nil)
+	_ extensionapi.ToolHandler = (*Ext)(nil)
 )
 
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
 // readForCaller executes a Slack read on behalf of c, including persistent-agent bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *Client
 	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
@@ -39,9 +39,9 @@ func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in ReadRequ
 	return out, nil
 }
 
-// CallTool implements extension.ToolHandler for both agent MCP tools (slack_read) and
+// CallTool implements extensionapi.ToolHandler for both agent MCP tools (slack_read) and
 // persistent-agent tools (message_slack, read_slack).
-func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
@@ -142,17 +142,17 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 
 // handlePersistentToolMethod handles message_slack and read_slack when called via HandleMethod /
 // RemoteBinding.CallTool (POST /call/{method}).
-func (e *Ext) handlePersistentToolMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, tool string) {
+func (e *Ext) handlePersistentToolMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, tool string) {
 	var raw json.RawMessage
-	if !extension.Decode(w, r, &raw) {
+	if !extensionapi.Decode(w, r, &raw) {
 		return
 	}
 	text, err := e.CallTool(r.Context(), c, tool, raw)
 	if err != nil {
-		extension.Fail(w, asPoolError(err))
+		extensionapi.Fail(w, asPoolError(err))
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, text)
+	extensionapi.WriteJSON(w, http.StatusOK, text)
 }
 
 // parsePersistentSlackTarget mirrors persistent.slackTarget for message_slack and read_slack.

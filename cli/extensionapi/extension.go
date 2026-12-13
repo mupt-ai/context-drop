@@ -1,10 +1,10 @@
-// Package extension defines the public contract for Context Drop extensions, both compiled-in
+// Package extensionapi defines the public contract for Context Drop extensions, both compiled-in
 // in-process extensions and remote HTTP extensions.
 //
 // An extension owns a kind of send target, tools, mod capabilities, webhooks, and declarative CLI
 // commands. The org server hosts every extension through Host (in-process) or the signed HTTP
 // protocol (remote).
-package extension
+package extensionapi
 
 import (
 	"context"
