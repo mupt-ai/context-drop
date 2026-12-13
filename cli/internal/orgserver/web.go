@@ -13,6 +13,7 @@ import (
 
 	contextdrop "contextdrop.dev/context-drop"
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -804,13 +805,17 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 		storeError(w, err)
 		return false
 	}
-	machines, err := s.store.DeleteOrg(org)
+	var also []func(tx *db.Tx, org string) error
+	if s.OrgDeleting != nil && !created.IsZero() {
+		also = append(also, func(tx *db.Tx, org string) error { return s.OrgDeleting(tx, org, created) })
+	}
+	machines, err := s.store.DeleteOrg(org, also...)
 	if err != nil {
 		storeError(w, err)
 		return false
 	}
-	if s.OrgDeleted != nil && !created.IsZero() {
-		go s.OrgDeleted(org, created)
+	if s.OrgDeleted != nil {
+		s.OrgDeleted(org)
 	}
 	for _, name := range machines {
 		s.disconnect(org, name, actor+" deleted the org")

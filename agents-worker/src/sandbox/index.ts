@@ -31,10 +31,12 @@ const READ_MAX = 32 << 20;
 function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 	// Without the key its tools fail, and tell the model why.
 	if (who.error) return Promise.reject(new Error(`your computer is not available: ${who.error}`));
-	return exclusive(keyOf(who), () => {
-		// It runs from when it is started or resumed.
-		if (use) use.since ??= Date.now();
-		return provider.open(who, aliveMs);
+	return exclusive(keyOf(who), async () => {
+		// It runs from when it is asked to start or resume, once it has: an open that fails ran nothing.
+		const asked = Date.now();
+		const box = await provider.open(who, aliveMs);
+		if (use) use.since ??= asked;
+		return box;
 	});
 }
 

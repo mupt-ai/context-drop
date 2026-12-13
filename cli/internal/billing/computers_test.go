@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +32,7 @@ type fakeBilling struct {
 	deleted  []string
 	down     bool
 	conflict bool
+	broken   map[string]bool // hold IDs billing fails with a 500
 	asked    []string
 }
 
@@ -53,6 +56,10 @@ func (f *fakeBilling) serve(w http.ResponseWriter, r *http.Request) {
 		seconds, ok := f.paid[key]
 		_ = json.NewEncoder(w).Encode(map[string]any{"active": ok, "sandbox_seconds": seconds})
 	case r.URL.Path == "/v1/usage":
+		if f.broken[fmt.Sprint(in["id"])] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if f.conflict {
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":{"message":"sent before with other figures"}}`))
@@ -74,6 +81,15 @@ type rig struct {
 	bill   *fakeBilling
 	orgs   map[string]time.Time
 	logs   *bytes.Buffer
+	d      *db.DB
+}
+
+// remove deletes org as the server does: the ledger's step runs in the deletion's transaction.
+func (r *rig) remove(t *testing.T, org string) {
+	t.Helper()
+	created := r.orgs[org]
+	must(t, r.d.InTx(ctx, func(tx *db.Tx) error { return r.c.OrgDeleting(tx, org, created) }))
+	delete(r.orgs, org)
 }
 
 func newRig(t *testing.T) *rig {
@@ -82,20 +98,16 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	ledger, err := managed.Open(d)
+	f := &fakeBilling{paid: map[string]int64{}, broken: map[string]bool{}}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	r := &rig{bill: f, orgs: map[string]time.Time{"acme": made}, logs: &bytes.Buffer{}, d: d}
+	created := func(org string) (time.Time, bool, error) { at, ok := r.orgs[org]; return at, ok, nil }
+	c, err := New(d, &Client{URL: srv.URL, Token: "shared"}, created, slog.New(slog.NewTextHandler(r.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeBilling{paid: map[string]int64{}}
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(srv.Close)
-	r := &rig{ledger: ledger, bill: f, orgs: map[string]time.Time{"acme": made}, logs: &bytes.Buffer{}}
-	r.c = &Computers{
-		Billing: &Client{URL: srv.URL, Token: "shared"},
-		Ledger:  ledger,
-		Created: func(org string) (time.Time, bool, error) { at, ok := r.orgs[org]; return at, ok, nil },
-		Log:     slog.New(slog.NewTextHandler(r.logs, nil)),
-	}
+	r.c, r.ledger = c, c.Ledger
 	return r
 }
 
@@ -163,12 +175,12 @@ func TestSettledComputerTimeIsSentToBillingOnce(t *testing.T) {
 	must(t, r.c.Charge(ctx, "acme", "m3"))
 	// Billing down keeps it to send again.
 	r.bill.down = true
-	if err := r.c.Send(ctx, ""); err == nil {
+	if err := r.c.Send(ctx); err == nil {
 		t.Fatal("sent with billing down")
 	}
 	r.bill.down = false
-	must(t, r.c.Send(ctx, ""))
-	must(t, r.c.Send(ctx, ""))
+	must(t, r.c.Send(ctx))
+	must(t, r.c.Send(ctx))
 	if len(r.bill.usage) != 1 {
 		t.Fatalf("sent %v", r.bill.usage)
 	}
@@ -183,7 +195,7 @@ func TestSettledComputerTimeIsSentToBillingOnce(t *testing.T) {
 	must(t, r.c.Hold(ctx, "acme", "m4"))
 	must(t, r.c.Settle(ctx, "acme", "m4", 5))
 	r.bill.conflict = true
-	must(t, r.c.Send(ctx, ""))
+	must(t, r.c.Send(ctx))
 	if left, _ := r.ledger.Unsent(ctx, managed.Sandbox, "", 10); len(left) != 0 || !strings.Contains(r.logs.String(), "billing refused computer time") {
 		t.Fatalf("left %v; logs %s", left, r.logs)
 	}
@@ -196,22 +208,86 @@ func TestADeletedOrgsTimeIsSentBeforeBillingIsToldItIsGone(t *testing.T) {
 	r.pay("globex", 100000)
 	must(t, r.c.Hold(ctx, "acme", "a1"))
 	must(t, r.c.Settle(ctx, "acme", "a1", 30))
+	must(t, r.c.Hold(ctx, "acme", "a2")) // still running as the org goes
 	must(t, r.c.Hold(ctx, "globex", "g1"))
 	must(t, r.c.Settle(ctx, "globex", "g1", 20))
-	// The org is gone from the server by the time billing is told.
-	delete(r.orgs, "acme")
-	must(t, r.c.OrgDeleted(ctx, "acme", made))
-	if len(r.bill.usage) != 1 || r.bill.usage[0]["id"] != "a1" || r.bill.usage[0]["created"] != stamp(made) {
-		t.Fatalf("sent %v", r.bill.usage)
+	r.remove(t, "acme")
+	// With billing down, the time and the deletion are kept for the next try.
+	r.bill.down = true
+	if err := r.c.Send(ctx); err == nil {
+		t.Fatal("sent with billing down")
+	}
+	r.bill.down = false
+	must(t, r.c.Send(ctx))
+	var ids []string
+	for _, u := range r.bill.usage {
+		ids = append(ids, fmt.Sprint(u["id"], "@", u["created"]))
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"a1@" + stamp(made), "g1@" + stamp(made.Add(time.Hour))}) {
+		t.Fatalf("sent %v", ids)
 	}
 	if len(r.bill.deleted) != 1 || r.bill.deleted[0] != "acme@"+stamp(made) {
 		t.Fatalf("deleted %v", r.bill.deleted)
 	}
-	// Time of an org gone before it was sent can't be billed, and is set aside, loudly.
-	delete(r.orgs, "globex")
-	must(t, r.c.Send(ctx, ""))
-	if len(r.bill.usage) != 1 || !strings.Contains(r.logs.String(), "an org that is gone") {
-		t.Fatalf("sent %v; logs %s", r.bill.usage, r.logs)
+	must(t, r.c.Send(ctx))
+	if len(r.bill.usage) != 2 || len(r.bill.deleted) != 1 {
+		t.Fatalf("sent again: %v %v", r.bill.usage, r.bill.deleted)
+	}
+	// An org made later under the name starts with nothing: no policy, no spend, no holds.
+	r.orgs["acme"] = made.AddDate(0, 0, 1)
+	if _, found, _ := r.ledger.Policy(ctx, "acme"); found {
+		t.Fatal("the new acme has the old one's policy")
+	}
+	r.pay("acme", MessageSeconds)
+	if err := r.c.Hold(ctx, "acme", "b1"); err != nil {
+		t.Fatalf("the new acme is held to the old one's month: %v", err)
+	}
+	// The message running as the old org went is settled at nothing it can find.
+	if err := r.c.Settle(ctx, "acme", "a2", 10); err == nil {
+		t.Fatal("the old org's hold was settled on the new one")
+	}
+}
+
+func TestAnOrgGoneBeforeItsDeletionIsRecordedKeepsItsTime(t *testing.T) {
+	r := newRig(t)
+	r.pay("acme", 100000)
+	must(t, r.c.Hold(ctx, "acme", "a1"))
+	must(t, r.c.Settle(ctx, "acme", "a1", 30))
+	// Its row is gone, and its deletion's transaction has not reached the ledger yet.
+	created := r.orgs["acme"]
+	delete(r.orgs, "acme")
+	must(t, r.c.Send(ctx))
+	if len(r.bill.usage) != 0 {
+		t.Fatalf("sent %v", r.bill.usage)
+	}
+	r.orgs["acme"] = created
+	r.remove(t, "acme")
+	must(t, r.c.Send(ctx))
+	if len(r.bill.usage) != 1 || r.bill.usage[0]["id"] != "a1" {
+		t.Fatalf("sent %v", r.bill.usage)
+	}
+}
+
+func TestOneRecordBillingFailsDoesNotHoldUpTheRest(t *testing.T) {
+	r := newRig(t)
+	r.pay("acme", 100000)
+	for _, id := range []string{"m1", "m2", "m3"} {
+		must(t, r.c.Hold(ctx, "acme", id))
+		must(t, r.c.Settle(ctx, "acme", id, 10))
+	}
+	r.bill.broken["m1"] = true
+	if err := r.c.Send(ctx); err == nil {
+		t.Fatal("no error for the one that failed")
+	}
+	if len(r.bill.usage) != 2 {
+		t.Fatalf("sent %v", r.bill.usage)
+	}
+	// It is tried again, and goes once billing takes it.
+	delete(r.bill.broken, "m1")
+	must(t, r.c.Send(ctx))
+	if len(r.bill.usage) != 3 || r.bill.usage[2]["id"] != "m1" {
+		t.Fatalf("sent %v", r.bill.usage)
 	}
 }
 

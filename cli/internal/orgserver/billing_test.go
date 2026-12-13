@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -181,20 +182,37 @@ func TestOnlyBillingAsksWhetherAnOrgIsThere(t *testing.T) {
 	}
 }
 
-func TestBillingIsToldOfAnOrgDeleted(t *testing.T) {
+func TestBillingsStepRunsInTheOrgsDeletion(t *testing.T) {
 	l := newLab(t)
 	created, _, _ := l.server.store.OrgCreated("lab")
-	told := make(chan string, 1)
-	l.server.OrgDeleted = func(org string, at time.Time) { told <- org + "@" + at.Format(time.RFC3339Nano) }
+	var inTx string
+	l.server.OrgDeleting = func(tx *db.Tx, org string, at time.Time) error {
+		// The org's row is still there: the step runs before the deletion commits.
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM orgs WHERE id = ?`, org).Scan(&n); err != nil || n != 1 {
+			return errors.New("not in the deletion's transaction")
+		}
+		inTx = org + "@" + at.Format(time.RFC3339Nano)
+		return nil
+	}
+	told := ""
+	l.server.OrgDeleted = func(org string) { told = org }
 	if code := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); code != http.StatusNoContent {
 		t.Fatalf("delete: %d", code)
 	}
-	select {
-	case got := <-told:
-		if got != "lab@"+created.Format(time.RFC3339Nano) {
-			t.Fatalf("told %s", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("billing was not told")
+	if inTx != "lab@"+created.Format(time.RFC3339Nano) || told != "lab" {
+		t.Fatalf("in the transaction %q, told after %q", inTx, told)
+	}
+}
+
+func TestAnOrgIsNotDeletedWhenBillingsStepFails(t *testing.T) {
+	l := newLab(t)
+	l.server.OrgDeleting = func(*db.Tx, string, time.Time) error { return errors.New("database down") }
+	l.server.OrgDeleted = func(string) { t.Error("told of a deletion that failed") }
+	if code := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); code == http.StatusNoContent {
+		t.Fatal("deleted")
+	}
+	if _, found, _ := l.server.store.OrgCreated("lab"); !found {
+		t.Fatal("the org is gone")
 	}
 }

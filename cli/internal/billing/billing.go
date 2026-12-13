@@ -37,7 +37,8 @@ type Entitlement struct {
 	Until          time.Time `json:"until"`
 }
 
-// Refused is billing turning a request down for good: sending it again changes nothing.
+// Refused is billing turning a request down for good (400, 409 or 422): sending it again changes nothing.
+// Any other failure, such as a wrong address or secret, or billing being down, is tried again.
 type Refused struct {
 	Status  int
 	Message string
@@ -107,7 +108,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusConflict {
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusUnprocessableEntity {
 			return &Refused{Status: resp.StatusCode, Message: msg}
 		}
 		return fmt.Errorf("billing answered %d: %s", resp.StatusCode, msg)

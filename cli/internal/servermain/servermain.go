@@ -22,7 +22,6 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/llm"
-	"contextdrop.dev/context-drop/internal/managed"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -431,22 +430,15 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 	if cfg.BillingURL == "" {
 		return nil
 	}
-	ledger, err := managed.Open(st.DB())
+	computers, err := billing.New(st.DB(), &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, st.OrgCreated, slog.Default())
 	if err != nil {
-		return fmt.Errorf("open the managed ledger: %w", err)
+		return fmt.Errorf("billing: %w", err)
 	}
-	computers := &billing.Computers{Billing: &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, Ledger: ledger,
-		Created: st.OrgCreated, Log: slog.Default()}
 	agents.Computers = computers
 	s.BillingToken = cfg.BillingToken
-	s.OrgDeleted = func(org string, created time.Time) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		if err := computers.OrgDeleted(ctx, org, created); err != nil {
-			// Billing finds it gone by itself within a couple of hours, and ends it then.
-			slog.Warn("billing was not told of a deleted org", "org", org, "err", err)
-		}
-	}
+	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
+	s.OrgDeleting = computers.OrgDeleting
+	s.OrgDeleted = func(string) { computers.Kick() }
 	go computers.Run(ctx)
 	slog.Info("persistent agents' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
 	return nil

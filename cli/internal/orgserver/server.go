@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -92,10 +93,11 @@ type Server struct {
 	// Loopback is the address this server answers itself at, for the processes extensions run.
 	Loopback string
 	// BillingToken is the secret this server and the billing service share, for a server that bills orgs
-	// for what it pays for; empty, billing has no way in. OrgDeleted, set, is told of each org deleted,
-	// with when it was made, once it is gone.
+	// for what it pays for; empty, billing has no way in. OrgDeleting, set, runs in the transaction that
+	// deletes an org, with when the org was made, and OrgDeleted after it.
 	BillingToken string
-	OrgDeleted   func(org string, created time.Time)
+	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
+	OrgDeleted   func(org string)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default

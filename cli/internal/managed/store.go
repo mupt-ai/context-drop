@@ -481,3 +481,37 @@ func (s *Store) Sent(ctx context.Context, org, id string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO managed_sent VALUES (?, ?) ON CONFLICT (org, id) DO NOTHING`, org, id)
 	return err
 }
+
+// ForgetOrg takes away everything the ledger keeps for org, in tx, the transaction that deletes it: an
+// org made later under its name starts with nothing. It returns the holds on m settled at more than
+// nothing and not yet sent, which whoever bills for them must still send.
+func ForgetOrg(tx *db.Tx, org string, m Meter) ([]Spent, error) {
+	rows, err := tx.Query(`SELECT h.org, h.id, h.cost, h.at FROM managed_holds h
+		WHERE h.org = ? AND h.meter = ? AND h.state = ? AND h.cost > 0
+		AND NOT EXISTS (SELECT 1 FROM managed_sent x WHERE x.org = h.org AND x.id = h.id)
+		ORDER BY h.at`, org, string(m), settled)
+	if err != nil {
+		return nil, err
+	}
+	var out []Spent
+	for rows.Next() {
+		var sp Spent
+		var at int64
+		if err := rows.Scan(&sp.Org, &sp.ID, &sp.Cost, &at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sp.At = time.UnixMilli(at).UTC()
+		out = append(out, sp)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, table := range []string{"managed_policies", "managed_usage", "managed_holds", "managed_sent"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

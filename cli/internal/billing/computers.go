@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/managed"
 )
 
@@ -33,7 +34,7 @@ var (
 )
 
 // Computers holds, settles and bills the time persistent agents' computers on the server's E2B account
-// run. It is what persistent.Ext's Computers is, on a server that bills orgs for them.
+// run. It is what persistent.Ext's Computers is, on a server that bills orgs for them. Make one with New.
 type Computers struct {
 	Billing *Client
 	Ledger  *managed.Store
@@ -41,6 +42,38 @@ type Computers struct {
 	// an org the server does not have.
 	Created func(org string) (created time.Time, found bool, err error)
 	Log     *slog.Logger
+
+	db   *db.DB
+	kick chan struct{}
+}
+
+// A deleted org's computer time not yet sent, and the deleted orgs billing has yet to be told of, are kept
+// under the org's ID and when it was made, which billing names it by once the server has forgotten it.
+const schema = `
+CREATE TABLE IF NOT EXISTS computer_time_gone (
+	org TEXT NOT NULL,
+	created TEXT NOT NULL,
+	id TEXT NOT NULL,
+	seconds BIGINT NOT NULL,
+	at BIGINT NOT NULL,
+	PRIMARY KEY (org, created, id)
+);
+CREATE TABLE IF NOT EXISTS computer_orgs_gone (
+	org TEXT NOT NULL,
+	created TEXT NOT NULL,
+	PRIMARY KEY (org, created)
+)`
+
+// New is Computers on the server's database d, which keeps the managed ledger.
+func New(d *db.DB, billing *Client, created func(org string) (time.Time, bool, error), log *slog.Logger) (*Computers, error) {
+	ledger, err := managed.Open(d)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Migrate(schema); err != nil {
+		return nil, err
+	}
+	return &Computers{Billing: billing, Ledger: ledger, Created: created, Log: log, db: d, kick: make(chan struct{}, 1)}, nil
 }
 
 // Hold holds a message's computer time, under id, against what org has paid for this month, or says
@@ -92,8 +125,35 @@ func (c *Computers) Charge(ctx context.Context, org, id string) error {
 	return c.Ledger.Charge(ctx, org, id, "")
 }
 
-// Run sends settled time to billing every minute, and charges holds whose server went away, until ctx
-// ends.
+// OrgDeleting runs in tx, the transaction that deletes org, made at created. The ledger forgets the org,
+// so one made later under its name starts with nothing, and its time not yet sent is kept, with the org's
+// deletion, for Run to send billing: billing then ends its subscription with a last invoice.
+func (c *Computers) OrgDeleting(tx *db.Tx, org string, created time.Time) error {
+	unsent, err := managed.ForgetOrg(tx, org, managed.Sandbox)
+	if err != nil {
+		return err
+	}
+	at := stamp(created)
+	for _, sp := range unsent {
+		if _, err := tx.Exec(`INSERT INTO computer_time_gone VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, created, id) DO NOTHING`,
+			org, at, sp.ID, sp.Cost, sp.At.UnixMilli()); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO computer_orgs_gone VALUES (?, ?) ON CONFLICT (org, created) DO NOTHING`, org, at)
+	return err
+}
+
+// Kick has Run send what it has now, rather than at its next minute.
+func (c *Computers) Kick() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Run sends settled time to billing every minute, and when kicked, tells it of deleted orgs, and charges
+// holds whose server went away, until ctx ends.
 func (c *Computers) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -103,63 +163,167 @@ func (c *Computers) Run(ctx context.Context) {
 		} else if n > 0 {
 			c.Log.Warn("billing: charged computer holds whose server went away", "holds", n)
 		}
-		if err := c.Send(ctx, ""); err != nil && ctx.Err() == nil {
+		if err := c.Send(ctx); err != nil && ctx.Err() == nil {
 			c.Log.Warn("billing: computer time not sent", "err", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-c.kick:
 		}
 	}
 }
 
-// Send sends billing the computer time settled and not yet sent: only org's, when org is given. Time
-// billing refuses for good, or of an org that is gone, is set aside and logged.
-func (c *Computers) Send(ctx context.Context, org string) error {
-	for {
-		spent, err := c.Ledger.Unsent(ctx, managed.Sandbox, org, batch)
-		if err != nil {
-			return err
-		}
-		for _, sp := range spent {
-			if err := c.send(ctx, sp); err != nil {
-				return err
-			}
-		}
-		if len(spent) < batch {
-			return nil
-		}
+// tries is how many sends in a row may fail before a pass stops: billing is down, not one record bad.
+const tries = 3
+
+// Send sends billing the computer time settled and not yet sent, live orgs' and deleted orgs', then tells
+// it of the deleted orgs it has had all the time of. Time billing refuses for good is set aside and
+// logged. It returns the first error.
+func (c *Computers) Send(ctx context.Context) error {
+	first := c.sendLive(ctx)
+	if err := c.sendGone(ctx); first == nil {
+		first = err
 	}
+	if err := c.tellGone(ctx); first == nil {
+		first = err
+	}
+	return first
 }
 
-func (c *Computers) send(ctx context.Context, sp managed.Spent) error {
-	created, found, err := c.Created(sp.Org)
+// failures counts sends that failed in a row, and keeps the first error.
+type failures struct {
+	n     int
+	first error
+}
+
+func (f *failures) add(err error) (stop bool) {
+	if err == nil {
+		f.n = 0
+		return false
+	}
+	if f.first == nil {
+		f.first = err
+	}
+	f.n++
+	return f.n >= tries
+}
+
+func (c *Computers) sendLive(ctx context.Context) error {
+	spent, err := c.Ledger.Unsent(ctx, managed.Sandbox, "", batch)
 	if err != nil {
 		return err
 	}
-	if !found {
-		c.Log.Error("billing: computer time of an org that is gone was not billed", "org", sp.Org, "hold", sp.ID, "seconds", sp.Cost)
-		return c.Ledger.Sent(ctx, sp.Org, sp.ID)
+	var f failures
+	for _, sp := range spent {
+		created, found, err := c.Created(sp.Org)
+		if err == nil && !found {
+			continue // deleted since: its time went with its deletion
+		}
+		if err == nil {
+			err = c.deliver(ctx, sp.Org, created, sp)
+		}
+		if err == nil {
+			err = c.Ledger.Sent(ctx, sp.Org, sp.ID)
+		}
+		if f.add(err) {
+			break
+		}
 	}
-	err = c.Billing.Usage(ctx, sp.Org, created, sp.ID, sp.Cost, sp.At)
-	var refused *Refused
-	if errors.As(err, &refused) {
-		c.Log.Error("billing: billing refused computer time", "org", sp.Org, "hold", sp.ID, "seconds", sp.Cost, "err", err)
-	} else if err != nil {
-		return err
-	}
-	return c.Ledger.Sent(ctx, sp.Org, sp.ID)
+	return f.first
 }
 
-// OrgDeleted sends billing what a deleted org's computers ran that it has not had, then tells it the org
-// is gone, so its last invoice has it all. It is called once the org is deleted, with when it was made.
-func (c *Computers) OrgDeleted(ctx context.Context, org string, created time.Time) error {
-	gone := func(string) (time.Time, bool, error) { return created, true, nil }
-	cc := *c
-	cc.Created = gone
-	if err := cc.Send(ctx, org); err != nil {
+func (c *Computers) sendGone(ctx context.Context) error {
+	rows, err := c.db.QueryContext(ctx, `SELECT org, created, id, seconds, at FROM computer_time_gone ORDER BY at LIMIT ?`, batch)
+	if err != nil {
 		return err
 	}
-	return c.Billing.OrgDeleted(ctx, org, created)
+	type gone struct {
+		org, created string
+		sp           managed.Spent
+	}
+	var all []gone
+	for rows.Next() {
+		var g gone
+		var at int64
+		if err := rows.Scan(&g.org, &g.created, &g.sp.ID, &g.sp.Cost, &at); err != nil {
+			rows.Close()
+			return err
+		}
+		g.sp.Org, g.sp.At = g.org, time.UnixMilli(at).UTC()
+		all = append(all, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var f failures
+	for _, g := range all {
+		created, err := time.Parse(time.RFC3339Nano, g.created)
+		if err == nil {
+			err = c.deliver(ctx, g.org, created, g.sp)
+		}
+		if err == nil {
+			_, err = c.db.ExecContext(ctx, `DELETE FROM computer_time_gone WHERE org = ? AND created = ? AND id = ?`, g.org, g.created, g.sp.ID)
+		}
+		if f.add(err) {
+			break
+		}
+	}
+	return f.first
+}
+
+// tellGone tells billing of each deleted org whose time it has all had.
+func (c *Computers) tellGone(ctx context.Context) error {
+	rows, err := c.db.QueryContext(ctx, `SELECT g.org, g.created FROM computer_orgs_gone g
+		WHERE NOT EXISTS (SELECT 1 FROM computer_time_gone t WHERE t.org = g.org AND t.created = g.created)`)
+	if err != nil {
+		return err
+	}
+	type gone struct{ org, created string }
+	var all []gone
+	for rows.Next() {
+		var g gone
+		if err := rows.Scan(&g.org, &g.created); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var f failures
+	for _, g := range all {
+		created, err := time.Parse(time.RFC3339Nano, g.created)
+		if err == nil {
+			err = c.Billing.OrgDeleted(ctx, g.org, created)
+			var refused *Refused
+			if errors.As(err, &refused) {
+				c.Log.Error("billing: billing refused an org's deletion", "org", g.org, "err", err)
+				err = nil
+			}
+		}
+		if err == nil {
+			c.Log.Info("billing: told of a deleted org", "org", g.org)
+			_, err = c.db.ExecContext(ctx, `DELETE FROM computer_orgs_gone WHERE org = ? AND created = ?`, g.org, g.created)
+		}
+		if f.add(err) {
+			break
+		}
+	}
+	return f.first
+}
+
+// deliver sends one message's time. Time billing refuses for good is logged, and counts as sent.
+func (c *Computers) deliver(ctx context.Context, org string, created time.Time, sp managed.Spent) error {
+	err := c.Billing.Usage(ctx, org, created, sp.ID, sp.Cost, sp.At)
+	var refused *Refused
+	if errors.As(err, &refused) {
+		c.Log.Error("billing: billing refused computer time", "org", org, "hold", sp.ID, "seconds", sp.Cost, "err", err)
+		return nil
+	}
+	return err
 }

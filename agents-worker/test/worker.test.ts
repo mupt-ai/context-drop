@@ -287,6 +287,7 @@ test("a computer the org is billed for is paused after each message, which says 
 		pause: async (who) => void events.push(`pause ${who.org}`),
 		open: async (who) => {
 			events.push(`open ${who.org}`);
+			if (who.org === "acme-down") throw new Error("E2B is down");
 			return {
 				read: async () => new Uint8Array(),
 				write: async () => {},
@@ -302,7 +303,7 @@ test("a computer the org is billed for is paused after each message, which says 
 	});
 	t.after(() => useProvider(e2b));
 	const org = await orgServer({});
-	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }, { say: "nothing to run" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
+	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }, { say: "nothing to run" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const tools = [{ name: "bash" }];
 	const metered = { key: "e2b_server", metered: true };
@@ -317,12 +318,20 @@ test("a computer the org is billed for is paused after each message, which says 
 	assert.equal(idle.body.computer_seconds, 0);
 	assert.equal(events.length, 2);
 
+	// One whose computer never started ran it for none, and has nothing to pause.
+	const down = await post("/v1/turn", request(org, model, { org: "acme-down", id: "job-4", tools, computer: metered }));
+	assert.equal(down.body.failed, "", JSON.stringify(down.body));
+	assert.equal(down.body.computer_seconds, 0);
+	assert.deepEqual(events.slice(2), ["open acme-down"]);
+	events.splice(2);
+
 	// An org's own E2B account is neither paused nor timed.
 	const own = await post("/v1/turn", request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "e2b_theirs" } }));
 	assert.equal(own.body.failed, "", JSON.stringify(own.body));
 	assert.equal(own.body.computer_seconds, undefined);
 	assert.deepEqual(events.slice(2), ["open acme-own"]);
 	forget("acme-bill", "ops");
+	forget("acme-down", "ops");
 	forget("acme-own", "ops");
 });
 

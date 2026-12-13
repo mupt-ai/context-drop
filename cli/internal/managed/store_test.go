@@ -458,3 +458,35 @@ func TestSettledTimeIsListedUntilItIsSent(t *testing.T) {
 		}
 	})
 }
+
+func TestAnOrgDeletedTakesItsLedgerWithIt(t *testing.T) {
+	stores(t, func(t *testing.T, s *Store, _ *clock) {
+		set(t, s, "acme", pilot)
+		set(t, s, "globex", pilot)
+		must(t, s.Hold(ctx, "acme", Sandbox, "m1", 10))
+		must(t, s.Settle(ctx, "acme", Sandbox, "m1", 7, ""))
+		must(t, s.Hold(ctx, "acme", Sandbox, "m2", 10))
+		must(t, s.Settle(ctx, "acme", Sandbox, "m2", 4, ""))
+		must(t, s.Sent(ctx, "acme", "m2"))
+		must(t, s.Hold(ctx, "acme", Sandbox, "m3", 10)) // still open
+		must(t, s.Hold(ctx, "globex", Sandbox, "g1", 10))
+		var unsent []Spent
+		must(t, s.db.InTx(ctx, func(tx *db.Tx) error {
+			var err error
+			unsent, err = ForgetOrg(tx, "acme", Sandbox)
+			return err
+		}))
+		if len(unsent) != 1 || unsent[0].ID != "m1" || unsent[0].Cost != 7 {
+			t.Fatalf("unsent: %+v", unsent)
+		}
+		if _, found, _ := s.Policy(ctx, "acme"); found {
+			t.Fatal("its policy stayed")
+		}
+		if u := use(t, s, "acme", Sandbox); u.Spent != 0 || u.Held != 0 || u.Open != 0 {
+			t.Fatalf("its usage stayed: %+v", u)
+		}
+		if u := use(t, s, "globex", Sandbox); u.Held != 10 {
+			t.Fatalf("another org's went: %+v", u)
+		}
+	})
+}
