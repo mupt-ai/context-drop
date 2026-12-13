@@ -26,6 +26,7 @@ type fakeDari struct {
 	// plans are what the grant shares, as Dari lists them, and models what it serves any app, with what Dari
 	// says of some of them (deprecated, context_window) in about. state and reason are the grant's, "ready" when
 	// empty; routes is whether Dari routes for it, true when nil, and window the largest prompt routing takes.
+	routers       []map[string]any
 	plans         []map[string]any
 	models        []string
 	about         map[string]map[string]any
@@ -150,7 +151,7 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("dlk_at_%d", d.minted), "token_type": "Bearer", "expires_in": 3600,
 		"refresh_token": d.refresh, "grant_id": "g1", "scope": "route", "state": state, "reason": nilIfEmpty(d.reason), "available_at": nil,
-		"plans": d.plans, "models": models, "routes": routes, "routing_context_window": d.window})
+		"routers": d.routers, "plans": d.plans, "models": models, "routes": routes, "routing_context_window": d.window})
 }
 
 func nilIfEmpty(s string) any {
@@ -639,5 +640,47 @@ func TestAServerWithoutADariLinkAppOffersNone(t *testing.T) {
 	}
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link"}}, nil); code != http.StatusBadRequest {
 		t.Fatalf("choosing Dari Link on a server without an app: %d", code)
+	}
+}
+
+func TestDariLinkNamedRouter(t *testing.T) {
+	l, d, w := linkLab(t)
+	router := func(id string, serves bool) map[string]any {
+		return map[string]any{"id": id, "name": "Review", "serves": serves, "endpoint": d.URL + "/" + id + "/v1", "model": "dari/routing", "context_window": 96000}
+	}
+	other := router("other", true)
+	other["endpoint"] = "https://elsewhere.invalid/other/v1"
+	d.set(func(d *fakeDari) {
+		d.routers = []map[string]any{router("review", true), router("paused", false), other, router("..", true)}
+	})
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatal(end)
+	}
+	if got := consoleAgents(t, l.ada)["ops"].Model.Model; got != "dari/model/openai/gpt-5.5" {
+		t.Fatalf("new connection started on %s", got)
+	}
+	var out struct{ Models []persistent.LinkChoice }
+	if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &out); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if len(out.Models) != 3 || out.Models[1] != (persistent.LinkChoice{ID: "dari/router/review", Name: "Review", Plan: "Router"}) {
+		t.Fatalf("offered %+v", out.Models)
+	}
+	pick := func(id string) int {
+		return l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Model: "dari/router/" + id}}, nil)
+	}
+	if pick("other") != http.StatusBadRequest || pick("review") != http.StatusOK {
+		t.Fatal("expected only review to be selectable")
+	}
+	say(t, l, "review this")
+	waitFor(t, "the worker to get the selected router", func() bool { return len(w.given()) == 1 })
+	if got := w.given()[0].Model; got != (workerModel{Provider: "dari-link", Model: "dari/routing", BaseURL: d.URL + "/review/v1", ContextWindow: 96000}) {
+		t.Fatalf("worker got %+v", got)
+	}
+	d.set(func(d *fakeDari) { d.routers = nil })
+	say(t, l, "review again")
+	failedWith(t, l, "no longer serve review")
+	if len(w.given()) != 1 {
+		t.Fatal("fell back to another router")
 	}
 }
