@@ -75,11 +75,15 @@ func TestCheckoutSellsOnlyConfiguredPricesToTheOrgsOwnCustomer(t *testing.T) {
 	}
 	first := sessions[0].Form
 	for k, want := range map[string]string{"mode": "subscription", "customer": "cus_1", "client_reference_id": "acme",
-		"line_items[0][price]": "price_pro", "line_items[0][quantity]": "1", "metadata[context_drop_org]": "acme",
+		"line_items[0][price]": "price_pro", "metadata[context_drop_org]": "acme",
+		"subscription_data[billing_cycle_anchor]":       "1798761600", // 2027-01-01, the month after the session's end
 		"subscription_data[metadata][context_drop_org]": "acme", "success_url": "https://console.test/#billing"} {
 		if first[k] != want {
 			t.Fatalf("checkout %s = %q, want %q (all: %v)", k, first[k], want, first)
 		}
+	}
+	if _, ok := first["line_items[0][quantity]"]; ok {
+		t.Fatal("a quantity for a price billed by usage")
 	}
 	if sessions[1].Form["customer"] != "cus_1" || sessions[2].Form["customer"] != "cus_2" || sessions[2].Form["client_reference_id"] != "globex" {
 		t.Fatalf("an org's checkout used another's customer: %v / %v", sessions[1].Form, sessions[2].Form)
@@ -163,7 +167,7 @@ func TestEntitlementFollowsTheSubscriptionsLife(t *testing.T) {
 			t.Fatalf("status %s: active = %v, want %v", status, got, want)
 		}
 	}
-	step("past_due", false)
+	step("past_due", true) // while Stripe tries the payment again: see TestAFailedPaymentEndsAfterItsGrace
 	step("active", true)
 	step("unpaid", false)
 	step("active", true)
@@ -196,8 +200,16 @@ func TestAnInvoiceFailingEndsWhatWasPaid(t *testing.T) {
 		"parent": map[string]any{"subscription_details": map[string]any{"subscription": "sub_1"}}})); code != http.StatusOK {
 		t.Fatalf("invoice.payment_failed: %d", code)
 	}
+	// Stripe tries again for a while: the org keeps its sandboxes for PaymentGrace, from when the
+	// failure was first seen, however often it is seen again.
+	r.clock.add(PaymentGrace - time.Hour)
+	r.deliver(subEvent("evt_still_past_due", "customer.subscription.updated", "sub_1", "cus_1"))
+	if !r.entitled("acme").Active {
+		t.Fatal("inactive while Stripe tries the payment again")
+	}
+	r.clock.add(2 * time.Hour)
 	if r.entitled("acme").Active {
-		t.Fatal("still active after its invoice failed")
+		t.Fatal("still active a grace period after its invoice failed")
 	}
 	r.stripe.Edit("sub_1", func(m map[string]any) { m["status"] = "active" })
 	// Before, it named it at the top.
@@ -209,7 +221,7 @@ func TestAnInvoiceFailingEndsWhatWasPaid(t *testing.T) {
 	}
 }
 
-func TestOnlyAConfiguredFixedPriceCounts(t *testing.T) {
+func TestOnlyAConfiguredPriceBilledBySecondsCounts(t *testing.T) {
 	r := newRig(t)
 	r.paid("acme", "sub_1", "price_team")
 	cases := []struct {
@@ -217,10 +229,19 @@ func TestOnlyAConfiguredFixedPriceCounts(t *testing.T) {
 		edit func(map[string]any)
 	}{
 		{"a price nobody configured", func(m map[string]any) { item(m)["price"].(map[string]any)["id"] = "price_other" }},
-		{"a price billed by usage", func(m map[string]any) {
-			item(m)["price"].(map[string]any)["recurring"] = map[string]any{"usage_type": "metered"}
+		{"a fixed price", func(m map[string]any) {
+			item(m)["price"].(map[string]any)["recurring"] = map[string]any{"usage_type": "licensed"}
 		}},
-		{"two of it", func(m map[string]any) { item(m)["quantity"] = 2 }},
+		{"usage counted in another unit", func(m map[string]any) {
+			item(m)["price"].(map[string]any)["transform_quantity"] = map[string]any{"divide_by": 3600, "round": "up"}
+		}},
+		{"a flat fee", func(m map[string]any) {
+			item(m)["price"].(map[string]any)["tiers"].([]any)[1].(map[string]any)["flat_amount"] = 500
+		}},
+		{"steps priced by volume", func(m map[string]any) { item(m)["price"].(map[string]any)["tiers_mode"] = "volume" }},
+		{"steps that end", func(m map[string]any) {
+			item(m)["price"].(map[string]any)["tiers"].([]any)[1].(map[string]any)["up_to"] = 99999
+		}},
 		{"a second item", func(m map[string]any) {
 			items := m["items"].(map[string]any)
 			items["data"] = append(items["data"].([]any), items["data"].([]any)[0])

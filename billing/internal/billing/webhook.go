@@ -239,7 +239,7 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 		return false, err
 	}
 	var x subscription
-	if err := s.stripe.get(ctx, "/v1/subscriptions/"+url.PathEscape(id), &x); err != nil {
+	if err := s.stripe.get(ctx, "/v1/subscriptions/"+url.PathEscape(id)+"?expand[]=items.data.price.tiers", &x); err != nil {
 		if notFound(err) {
 			s.log.Warn("billing: no such subscription at Stripe", "subscription", id)
 			return false, nil
@@ -266,7 +266,7 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 		s.log.Warn("billing: subscription ignored: it names another customer or org", "subscription", id, "org", owner)
 		return false, nil
 	}
-	price := x.price()
+	price, steps := x.price()
 	if price != "" {
 		if _, ok := s.plans[price]; !ok {
 			s.log.Warn("billing: subscription is on a price this server does not offer", "subscription", id, "org", owner)
@@ -278,14 +278,27 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 	if x.CancelAtPeriodEnd {
 		cancel = 1
 	}
+	tiers := ""
+	if steps != nil {
+		tiers = tiersJSON(steps)
+	}
+	now := s.now().Unix()
 	err = s.db.InTx(ctx, func(tx *db.Tx) error {
 		var was string
-		var at int64
-		err := tx.QueryRow(`SELECT org, seq FROM billing_subscriptions WHERE subscription = ?`+tx.ForUpdate(), id).Scan(&was, &at)
+		var at, pastDue int64
+		err := tx.QueryRow(`SELECT org, seq, past_due_since FROM billing_subscriptions WHERE subscription = ?`+tx.ForUpdate(), id).Scan(&was, &at, &pastDue)
+		// A failed payment's grace runs from when this server first saw it failed.
+		switch {
+		case x.Status != "past_due":
+			pastDue = 0
+		case pastDue == 0:
+			pastDue = now
+		}
 		switch {
 		case db.NoRows(err):
-			_, err = tx.Exec(`INSERT INTO billing_subscriptions (subscription, org, customer, status, price, period_end, cancel_at_period_end, seq)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price, x.periodEnd(), cancel, seq)
+			_, err = tx.Exec(`INSERT INTO billing_subscriptions (subscription, org, customer, status, price, period_start, period_end, cancel_at_period_end,
+				past_due_since, tiers, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price, x.periodStart(), x.periodEnd(),
+				cancel, pastDue, tiers, seq)
 			if db.Duplicate(err) {
 				return errors.New("billing: subscription saved at the same moment; try again")
 			}
@@ -297,8 +310,9 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 			kept = true
 			return nil // a read that started later is kept already
 		default:
-			_, err = tx.Exec(`UPDATE billing_subscriptions SET customer = ?, status = ?, price = ?, period_end = ?, cancel_at_period_end = ?, seq = ?
-				WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodEnd(), cancel, seq, id)
+			_, err = tx.Exec(`UPDATE billing_subscriptions SET customer = ?, status = ?, price = ?, period_start = ?, period_end = ?, cancel_at_period_end = ?,
+				past_due_since = ?, tiers = ?, seq = ? WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodStart(), x.periodEnd(), cancel,
+				pastDue, tiers, seq, id)
 		}
 		if err == nil {
 			kept = true

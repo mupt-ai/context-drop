@@ -43,6 +43,14 @@ type Fake struct {
 	hold      chan chan struct{}
 	page      int  // sessions to a list page; 0 is 100
 	endless   bool // every list page says there are more
+	meter     []MeterEvent
+	meterIDs  map[string]bool
+}
+
+// MeterEvent is usage Stripe's meter took.
+type MeterEvent struct {
+	Name, Identifier, Customer string
+	Value, Timestamp           int64
 }
 
 // keyed is what Stripe keeps for an idempotency key: the request it was first used for and its answer.
@@ -62,7 +70,7 @@ type Call struct {
 
 // New starts a fake Stripe for the length of the test.
 func New(t testing.TB) *Fake {
-	f := &Fake{subs: map[string]map[string]any{}, sessions: map[string]map[string]any{}, keys: map[string]*keyed{}}
+	f := &Fake{subs: map[string]map[string]any{}, sessions: map[string]map[string]any{}, keys: map[string]*keyed{}, meterIDs: map[string]bool{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	f.URL = srv.URL
@@ -72,8 +80,12 @@ func New(t testing.TB) *Fake {
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	c := Call{Method: r.Method, Path: r.URL.Path, Form: map[string]string{}, Header: r.Header.Clone()}
-	for k := range r.PostForm {
-		c.Form[k] = r.PostForm.Get(k)
+	params := r.PostForm
+	if r.Method == "DELETE" {
+		params = r.URL.Query()
+	}
+	for k := range params {
+		c.Form[k] = params.Get(k)
 	}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
@@ -167,6 +179,10 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 				return 400, []byte(`{"error":{"type":"invalid_request_error","param":"expires_at"}}`)
 			}
 		}
+		// The fake's prices are metered, which a checkout gives no quantity.
+		if _, ok := c.Form["line_items[0][quantity]"]; ok {
+			return 400, []byte(`{"error":{"type":"invalid_request_error","param":"line_items[0][quantity]"}}`)
+		}
 		id := "cs_test_" + strconv.Itoa(len(f.sessions)+1)
 		meta := map[string]string{}
 		for k, v := range c.Form {
@@ -221,6 +237,31 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 			return 404, notFound
 		}
 		return 200, jsonOf(cs)
+	case r.Method == "POST" && path == "/v1/billing/meter_events":
+		value, err1 := strconv.ParseInt(c.Form["payload[value]"], 10, 64)
+		ts, err2 := strconv.ParseInt(c.Form["timestamp"], 10, 64)
+		if c.Form["event_name"] == "" || c.Form["payload[stripe_customer_id]"] == "" || err1 != nil || err2 != nil {
+			return 400, []byte(`{"error":{"type":"invalid_request_error"}}`)
+		}
+		if f.Now != nil && (time.Unix(ts, 0).Before(f.Now().Add(-35*24*time.Hour)) || time.Unix(ts, 0).After(f.Now().Add(5*time.Minute))) {
+			return 400, []byte(`{"error":{"type":"invalid_request_error","param":"timestamp"}}`)
+		}
+		// The meter counts an identifier once, and refuses it again as Stripe does.
+		id := c.Form["identifier"]
+		if f.meterIDs[id] {
+			return 400, jsonOf(map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": "An event already exists with identifier " + id + "."}})
+		}
+		f.meterIDs[id] = true
+		f.meter = append(f.meter, MeterEvent{Name: c.Form["event_name"], Identifier: id, Customer: c.Form["payload[stripe_customer_id]"], Value: value, Timestamp: ts})
+		return 200, jsonOf(map[string]any{"object": "billing.meter_event", "identifier": c.Form["identifier"]})
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/v1/subscriptions/"):
+		sub, ok := f.subs[strings.TrimPrefix(path, "/v1/subscriptions/")]
+		if !ok {
+			return 404, notFound
+		}
+		sub["status"] = "canceled"
+		sub["invoiced_now"] = c.Form["invoice_now"] == "true"
+		return 200, jsonOf(sub)
 	case r.Method == "POST" && path == "/v1/billing_portal/sessions":
 		return 200, jsonOf(map[string]any{"id": "bps_1", "url": "https://billing.stripe.test/p/session/bps_1"})
 	case r.Method == "GET" && strings.HasPrefix(path, "/v1/subscriptions/"):
@@ -350,10 +391,35 @@ func (f *Fake) Set(id, customer, status, price string, end time.Time, meta map[s
 		"id": id, "object": "subscription", "customer": customer, "status": status, "livemode": false,
 		"cancel_at_period_end": false, "metadata": meta,
 		"items": map[string]any{"has_more": false, "data": []any{map[string]any{
-			"current_period_end": end.Unix(), "quantity": 1,
-			"price": map[string]any{"id": price, "recurring": map[string]any{"usage_type": "licensed"}},
+			"current_period_start": end.AddDate(0, -1, 0).Unix(), "current_period_end": end.Unix(),
+			"price": map[string]any{"id": price, "billing_scheme": "tiered", "tiers_mode": "graduated", "transform_quantity": nil,
+				"recurring": map[string]any{"usage_type": "metered", "meter": "mtr_test_sandbox"},
+				"tiers": []any{
+					map[string]any{"up_to": FreeSeconds, "unit_amount_decimal": "0", "flat_amount": nil},
+					map[string]any{"up_to": nil, "unit_amount_decimal": CentsPerSecond, "flat_amount": nil},
+				}},
 		}}},
 	}
+}
+
+// FreeSeconds and CentsPerSecond are the fake's prices' steps: ten hours free, then $0.25 an hour.
+const (
+	FreeSeconds    = 36000
+	CentsPerSecond = "0.006944444444"
+)
+
+// ForgetKeys forgets every idempotency key, as Stripe does after a day.
+func (f *Fake) ForgetKeys() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = map[string]*keyed{}
+}
+
+// MeterEvents are the usage the meter took, in order.
+func (f *Fake) MeterEvents() []MeterEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]MeterEvent(nil), f.meter...)
 }
 
 // Edit changes a subscription the fake has, as Stripe would answer with it.
@@ -385,7 +451,7 @@ func (f *Fake) Calls() []Call {
 	return append([]Call(nil), f.calls...)
 }
 
-// Reads is how many subscriptions were read.
+// Reads is how many things were read.
 func (f *Fake) Reads() int {
 	n := 0
 	for _, c := range f.Calls() {

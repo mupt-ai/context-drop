@@ -41,9 +41,10 @@ type form map[string]string
 
 // stripeError is Stripe refusing a call: its HTTP status and error type, never the key.
 type stripeError struct {
-	Status int
-	Type   string
-	Code   string
+	Status  int
+	Type    string
+	Code    string
+	Message string // Stripe's words, kept out of Error: they can quote what was sent
 }
 
 func (e *stripeError) Error() string {
@@ -88,6 +89,23 @@ func (s *stripe) get(ctx context.Context, path string, out any) error {
 	return s.do(req, out)
 }
 
+// del deletes or ends something, with its parameters in the query, as Stripe takes them on a DELETE.
+func (s *stripe) del(ctx context.Context, path string, f form, out any) error {
+	v := url.Values{}
+	for k, x := range f {
+		v.Set(k, x)
+	}
+	u := s.api + path
+	if len(v) > 0 {
+		u += "?" + v.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if err != nil {
+		return err
+	}
+	return s.do(req, out)
+}
+
 func (s *stripe) do(req *http.Request, out any) error {
 	req.Header.Set("Authorization", "Bearer "+s.key)
 	req.Header.Set("Stripe-Version", apiVersion)
@@ -104,12 +122,13 @@ func (s *stripe) do(req *http.Request, out any) error {
 	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Error struct {
-				Type string `json:"type"`
-				Code string `json:"code"`
+				Type    string `json:"type"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(body, &e)
-		return &stripeError{Status: resp.StatusCode, Type: e.Error.Type, Code: e.Error.Code}
+		return &stripeError{Status: resp.StatusCode, Type: e.Error.Type, Code: e.Error.Code, Message: e.Error.Message}
 	}
 	return json.Unmarshal(body, out)
 }
@@ -139,41 +158,66 @@ func (r *ref) UnmarshalJSON(b []byte) error {
 // subscription is what this server reads of a Stripe subscription. Since API version 2025-03-31 the
 // period is on each item; before, it was on the subscription.
 type subscription struct {
-	ID                string            `json:"id"`
-	Object            string            `json:"object"`
-	Customer          ref               `json:"customer"`
-	Status            string            `json:"status"`
-	CancelAtPeriodEnd bool              `json:"cancel_at_period_end"`
-	CurrentPeriodEnd  int64             `json:"current_period_end"`
-	Metadata          map[string]string `json:"metadata"`
-	Livemode          bool              `json:"livemode"`
-	Items             struct {
+	ID                 string            `json:"id"`
+	Object             string            `json:"object"`
+	Customer           ref               `json:"customer"`
+	Status             string            `json:"status"`
+	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
+	CurrentPeriodEnd   int64             `json:"current_period_end"`
+	Metadata           map[string]string `json:"metadata"`
+	Livemode           bool              `json:"livemode"`
+	CurrentPeriodStart int64             `json:"current_period_start"`
+	Items              struct {
 		Data []struct {
-			CurrentPeriodEnd int64 `json:"current_period_end"`
-			Quantity         int64 `json:"quantity"`
-			Price            struct {
+			CurrentPeriodStart int64 `json:"current_period_start"`
+			CurrentPeriodEnd   int64 `json:"current_period_end"`
+			Price              struct {
 				ID        string `json:"id"`
 				Recurring *struct {
 					UsageType string `json:"usage_type"`
+					Meter     string `json:"meter"`
 				} `json:"recurring"`
+				BillingScheme     string    `json:"billing_scheme"`
+				TiersMode         string    `json:"tiers_mode"`
+				UnitAmountDecimal string    `json:"unit_amount_decimal"`
+				Tiers             []tier    `json:"tiers"`
+				TransformQuantity *struct{} `json:"transform_quantity"`
 			} `json:"price"`
 		} `json:"data"`
 		HasMore bool `json:"has_more"`
 	} `json:"items"`
 }
 
-// price is the one configured price the subscription pays, at a fixed amount a period, or empty: a
-// subscription with more items, more than one of it, or a price billed by usage is not one this server
-// sold, and would charge what nobody here agreed to.
-func (x subscription) price() string {
+// tier is one step of a graduated price: the seconds up to UpTo (nil for no end) cost UnitAmountDecimal
+// cents each.
+type tier struct {
+	UpTo              *int64 `json:"up_to"`
+	UnitAmountDecimal string `json:"unit_amount_decimal"`
+	FlatAmount        *int64 `json:"flat_amount"`
+}
+
+// price is the one configured price the subscription pays, by the second it is used, and the steps it is
+// charged at; or empty: a subscription with more items, or a price that is not billed by usage in steps
+// this server can read, is not one this server sold, and would charge what nobody here agreed to.
+func (x subscription) price() (string, []tier) {
 	if len(x.Items.Data) != 1 || x.Items.HasMore {
-		return ""
+		return "", nil
 	}
-	it := x.Items.Data[0]
-	if it.Quantity != 1 || it.Price.Recurring == nil || it.Price.Recurring.UsageType != "licensed" {
-		return ""
+	p := x.Items.Data[0].Price
+	if p.Recurring == nil || p.Recurring.UsageType != "metered" || p.Recurring.Meter == "" || p.TransformQuantity != nil {
+		return "", nil
 	}
-	return it.Price.ID
+	var steps []tier
+	switch {
+	case p.BillingScheme == "tiered" && p.TiersMode == "graduated":
+		steps = p.Tiers
+	case p.BillingScheme == "per_unit" && p.UnitAmountDecimal != "":
+		steps = []tier{{UnitAmountDecimal: p.UnitAmountDecimal}}
+	}
+	if validTiers(steps) != nil {
+		return "", nil
+	}
+	return p.ID, steps
 }
 
 func (x subscription) periodEnd() int64 {
@@ -181,4 +225,11 @@ func (x subscription) periodEnd() int64 {
 		return x.Items.Data[0].CurrentPeriodEnd
 	}
 	return x.CurrentPeriodEnd
+}
+
+func (x subscription) periodStart() int64 {
+	if len(x.Items.Data) > 0 && x.Items.Data[0].CurrentPeriodStart > 0 {
+		return x.Items.Data[0].CurrentPeriodStart
+	}
+	return x.CurrentPeriodStart
 }

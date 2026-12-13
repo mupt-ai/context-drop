@@ -92,9 +92,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/owner/status", s.owner(s.handleStatus))
 	mux.HandleFunc("POST /v1/owner/checkout", s.owner(s.handleCheckout))
 	mux.HandleFunc("POST /v1/owner/portal", s.owner(s.handlePortal))
+	mux.HandleFunc("POST /v1/owner/limit", s.owner(s.handleLimit))
 	mux.HandleFunc("OPTIONS /v1/owner/{route}", s.preflight)
 	mux.HandleFunc("POST "+billing.WebhookPath, s.billing.Webhook)
 	mux.HandleFunc("GET /v1/entitlements/{org}", s.handleEntitlement)
+	mux.HandleFunc("POST /v1/usage", s.handleUsage)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 }
 
@@ -112,9 +114,10 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 // request is what an owner's browser posts: as a form when it is sent on to Stripe, or as JSON from
 // the console's own page.
 type request struct {
-	Assertion string `json:"assertion"`
-	Plan      string `json:"plan"`
-	form      bool
+	Assertion  string `json:"assertion"`
+	Plan       string `json:"plan"`
+	LimitCents *int64 `json:"limit_cents"`
+	form       bool
 }
 
 func readRequest(r *http.Request) (request, error) {
@@ -236,6 +239,20 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request, in reque
 	s.send(w, r, in, link)
 }
 
+// handleLimit sets the most the owner's org spends in a billing period, and answers with its billing.
+func (s *Server) handleLimit(w http.ResponseWriter, r *http.Request, in request, o identity.Owner) {
+	if in.LimitCents == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "send limit_cents")
+		return
+	}
+	if err := s.billing.SetLimit(r.Context(), o.Org.Key(), *in.LimitCents); err != nil {
+		billingError(w, err)
+		return
+	}
+	s.log.Info("billing: limit set", "org", o.Org.ID, "cents", *in.LimitCents, "user", o.User)
+	s.handleStatus(w, r, in, o)
+}
+
 func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request, in request, o identity.Owner) {
 	link, err := s.billing.Portal(r.Context(), o.Org.Key(), s.back(o.Org))
 	if err != nil {
@@ -257,13 +274,8 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, in request, link s
 // handleEntitlement answers a first-party service with what an org has paid for, from billing's own
 // records. The org is named by its ID and when it was made (?created=, RFC 3339).
 func (s *Server) handleEntitlement(w http.ResponseWriter, r *http.Request) {
-	caller, err := s.callers.Caller(r)
-	if errors.Is(err, identity.ErrNotWired) {
-		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "only Context Drop's own services read entitlements")
+	caller, ok := s.caller(w, r)
+	if !ok {
 		return
 	}
 	created, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("created"))
@@ -278,12 +290,66 @@ func (s *Server) handleEntitlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Debug("billing: entitlement read", "org", o.ID, "caller", caller)
-	writeJSON(w, http.StatusOK, map[string]any{"org": o.ID, "created": o.Created.UTC(), "active": e.Active, "plan": e.Plan, "until": e.Until})
+	writeJSON(w, http.StatusOK, map[string]any{"org": o.ID, "created": o.Created.UTC(), "active": e.Active, "plan": e.Plan,
+		"from": e.From, "until": e.Until, "sandbox_seconds": e.SandboxSeconds})
+}
+
+// caller admits a request from one of Context Drop's own services, or answers it.
+func (s *Server) caller(w http.ResponseWriter, r *http.Request) (string, bool) {
+	caller, err := s.callers.Caller(r)
+	switch {
+	case errors.Is(err, identity.ErrNotWired):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+		return "", false
+	case err != nil:
+		writeError(w, http.StatusUnauthorized, "unauthorized", "only Context Drop's own services call this")
+		return "", false
+	}
+	return caller, true
+}
+
+// usage is sandbox time an org used, as Context Drop's server sends it once a hold is settled: ID is the
+// hold's, so sending it again is counted once.
+type usage struct {
+	Org     string    `json:"org"`
+	Created time.Time `json:"created"`
+	ID      string    `json:"id"`
+	Seconds int64     `json:"seconds"`
+	At      time.Time `json:"at"`
+}
+
+// handleUsage takes sandbox time an org used, from Context Drop's own server, to bill it.
+func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	var in usage
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "send {org, created, id, seconds, at}")
+		return
+	}
+	o := identity.Org{ID: in.Org, Created: in.Created}
+	if !o.Valid() {
+		writeError(w, http.StatusBadRequest, "bad_request", "name the org by its ID and when it was made")
+		return
+	}
+	switch err := s.billing.RecordUsage(r.Context(), o.Key(), in.ID, in.Seconds, in.At); {
+	case errors.Is(err, billing.ErrBadUsage):
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+	case errors.Is(err, billing.ErrUsageConflict):
+		writeError(w, http.StatusConflict, "refused", err.Error())
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "usage could not be kept just now; send it again")
+	default:
+		s.log.Debug("billing: usage", "org", o.ID, "id", in.ID, "seconds", in.Seconds, "caller", caller)
+		writeJSON(w, http.StatusOK, map[string]string{"id": in.ID})
+	}
 }
 
 func billingError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, billing.ErrUnknownPlan):
+	case errors.Is(err, billing.ErrUnknownPlan), errors.Is(err, billing.ErrBadLimit):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, billing.ErrSubscribed), errors.Is(err, billing.ErrCheckoutOpen):
 		writeError(w, http.StatusConflict, "refused", err.Error())

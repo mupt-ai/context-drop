@@ -232,11 +232,12 @@ func (s *Service) requestSession(ctx context.Context, a attempt) (session, error
 		"customer":                       a.customer,
 		"client_reference_id":            a.org,
 		"line_items[0][price]":           s.prices[a.plan],
-		"line_items[0][quantity]":        "1",
 		"expires_at":                     strconv.FormatInt(a.expires, 10),
 		"metadata[context_drop_org]":     a.org,
 		"metadata[context_drop_attempt]": a.id,
 		"subscription_data[metadata][context_drop_org]": a.org,
+		// Billing periods are calendar months (UTC), as Context Drop counts usage against limits.
+		"subscription_data[billing_cycle_anchor]": strconv.FormatInt(nextMonth(time.Unix(a.expires, 0)).Unix(), 10),
 		"success_url": a.back,
 		"cancel_url":  a.back,
 	}, &cs)
@@ -412,4 +413,10 @@ func (s *Service) ensureCustomer(ctx context.Context, org string) (string, error
 		return "", err
 	}
 	return s.customer(ctx, org)
+}
+
+// nextMonth is the start of the calendar month (UTC) after t's.
+func nextMonth(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 }

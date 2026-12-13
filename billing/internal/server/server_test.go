@@ -232,7 +232,7 @@ func TestAnOrgThatIsGoneOrRemadeHasNoBilling(t *testing.T) {
 		t.Fatalf("an unknown caller: %d", code)
 	}
 	code, e := l.entitlement(acme, "Bearer context-drop-server")
-	if code != http.StatusOK || e["active"] != true || e["plan"] != "team" {
+	if code != http.StatusOK || e["active"] != true || e["plan"] != "team" || e["sandbox_seconds"] != float64(756000) {
 		t.Fatalf("acme's entitlement: %d %v", code, e)
 	}
 	// An org made later under the same ID is another org.
@@ -306,5 +306,65 @@ func TestAnAssertionUsedAgainIsRefusedNotAnError(t *testing.T) {
 	}
 	if resp, _ := l.post("/v1/owner/status", map[string]string{"assertion": a}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("again: %d", resp.StatusCode)
+	}
+}
+
+func (l *lab) usage(body any, auth string) int {
+	l.t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", l.url+"/v1/usage", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestUsageComesOnlyFromContextDropAndIsTakenOnce(t *testing.T) {
+	l := newLab(t, true)
+	now := time.Now().UTC()
+	u := map[string]any{"org": "acme", "created": acme.Created, "id": "hold_1", "seconds": 120, "at": now}
+	if code := l.usage(u, ""); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", code)
+	}
+	if code := l.usage(u, "Bearer context-drop-server"); code != http.StatusOK {
+		t.Fatalf("usage: %d", code)
+	}
+	if code := l.usage(u, "Bearer context-drop-server"); code != http.StatusOK {
+		t.Fatalf("the same again: %d", code)
+	}
+	u["seconds"] = 121
+	if code := l.usage(u, "Bearer context-drop-server"); code != http.StatusConflict {
+		t.Fatalf("other figures: %d", code)
+	}
+	for name, bad := range map[string]map[string]any{
+		"no org's creation": {"org": "acme", "id": "hold_2", "seconds": 5, "at": now},
+		"no seconds":        {"org": "acme", "created": acme.Created, "id": "hold_3", "seconds": 0, "at": now},
+	} {
+		if code := l.usage(bad, "Bearer context-drop-server"); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", name, code)
+		}
+	}
+	if code := newLab(t, false).usage(u, "Bearer context-drop-server"); code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired: %d", code)
+	}
+}
+
+func TestAnOwnerSetsTheOrgsLimit(t *testing.T) {
+	l := newLab(t, true)
+	resp, st := l.post("/v1/owner/limit", map[string]any{"assertion": l.who.vouch("l1", "u_ada", acme, time.Minute), "limit_cents": 20000})
+	if resp.StatusCode != http.StatusOK || st["limit_cents"] != float64(20000) {
+		t.Fatalf("set: %d %v", resp.StatusCode, st)
+	}
+	if resp, _ := l.post("/v1/owner/limit", map[string]any{"assertion": l.who.vouch("l2", "u_ada", acme, time.Minute), "limit_cents": billing.MaxLimitCents + 1}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("over the most: %d", resp.StatusCode)
+	}
+	if resp, _ := l.post("/v1/owner/limit", map[string]any{"assertion": l.who.vouch("l3", "u_ada", acme, time.Minute)}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("no limit: %d", resp.StatusCode)
 	}
 }

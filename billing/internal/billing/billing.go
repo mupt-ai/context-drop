@@ -1,8 +1,11 @@
 // Package billing lets an org's owners pay through Stripe, and says whether an org has paid.
 //
 // The billing service is configured with a Stripe secret key, the signing secret of the webhook Stripe
-// delivers to, and the prices orgs may buy, each under a plan name. Nothing here spends or lets anyone
-// spend: Entitlement says only whether an org is paid up, for whatever enforces limits to read.
+// delivers to, the prices orgs may buy, each under a plan name, and the Stripe meter they are billed on.
+// Every price is billed by the second of sandbox time an org uses, in graduated steps (some free, then a
+// cost a second), at the end of each billing period. Nothing here spends or lets anyone spend:
+// Entitlement says whether an org is paid up and how many seconds its spending limit buys, for whatever
+// enforces limits to read; RecordUsage takes what was used, and ReportUsage sends it to Stripe's meter.
 //
 // What an org has paid for is learned only from Stripe itself, never from the browser: a webhook
 // event, checked against its signature, names a subscription, and the subscription is then read from
@@ -33,8 +36,12 @@ type Entitlement struct {
 	Active bool `json:"active"`
 	// Plan is the configured name of the price it pays, never a Stripe ID; empty when not Active.
 	Plan string `json:"plan,omitempty"`
-	// Until is the end of the period it has paid for; zero when not Active.
+	// Until is the end of the current billing period; zero when not Active.
 	Until time.Time `json:"until,omitzero"`
+	// From is the start of the current billing period, and SandboxSeconds the most sandbox time the org
+	// may use in it: what its price gives free, and what its spending limit buys. Zero when not Active.
+	From           time.Time `json:"from,omitzero"`
+	SandboxSeconds int64     `json:"sandbox_seconds"`
 }
 
 // Entitlements says what orgs have paid for. An error means the answer is unknown: fail closed.
@@ -58,9 +65,12 @@ type Config struct {
 	SecretKey string
 	// WebhookSecret verifies the events Stripe delivers (whsec_…).
 	WebhookSecret string
-	// Prices are the prices orgs may buy, by plan name (team: price_…). A subscription on any other
-	// price does not count.
+	// Prices are the prices orgs may buy, by plan name (sandbox: price_…), each billed by usage on the
+	// meter MeterEvent names. A subscription on any other price does not count.
 	Prices map[string]string
+	// MeterEvent is the event name of the Stripe meter usage is sent to (sandbox_seconds). Empty sends
+	// nothing, as in tests of what does not report.
+	MeterEvent string
 	// API is Stripe's API origin; empty is https://api.stripe.com. Tests point it at a fake.
 	API string
 	// HTTP makes the calls to Stripe; nil is a client with a 20 second timeout.
@@ -75,7 +85,10 @@ type Config struct {
 	OrgExists func(ctx context.Context, org string) (bool, error)
 }
 
-var planName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+var (
+	planName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	meterEvent = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+)
 
 // check reports what is wrong with a configuration, never saying what its secrets are.
 func (c Config) check() error {
@@ -86,6 +99,8 @@ func (c Config) check() error {
 		return errors.New("the Stripe webhook secret is not a signing secret (whsec_)")
 	case len(c.Prices) == 0:
 		return errors.New("no Stripe prices are configured for orgs to buy")
+	case c.MeterEvent != "" && !meterEvent.MatchString(c.MeterEvent):
+		return fmt.Errorf("%q is not a Stripe meter's event name", c.MeterEvent)
 	}
 	seen := map[string]string{}
 	for plan, price := range c.Prices {
@@ -136,15 +151,16 @@ func ParsePrices(s string) (map[string]string, error) {
 // Service is billing on a server: the orgs' Stripe customers and subscriptions, kept in the server's
 // database.
 type Service struct {
-	db     *db.DB
-	stripe *stripe
-	prices map[string]string // plan → price
-	plans  map[string]string // price → plan
-	live   bool              // the key is a live one; events must be too
-	exists func(ctx context.Context, org string) (bool, error)
-	secret []byte
-	now    func() time.Time
-	log    *slog.Logger
+	db         *db.DB
+	stripe     *stripe
+	prices     map[string]string // plan → price
+	plans      map[string]string // price → plan
+	live       bool              // the key is a live one; events must be too
+	meterEvent string
+	exists     func(ctx context.Context, org string) (bool, error)
+	secret     []byte
+	now        func() time.Time
+	log        *slog.Logger
 }
 
 const schema = `
@@ -159,8 +175,11 @@ CREATE TABLE IF NOT EXISTS billing_subscriptions (
 	customer TEXT NOT NULL,
 	status TEXT NOT NULL,
 	price TEXT NOT NULL,
+	period_start BIGINT NOT NULL,
 	period_end BIGINT NOT NULL,
 	cancel_at_period_end INTEGER NOT NULL,
+	past_due_since BIGINT NOT NULL,
+	tiers TEXT NOT NULL,
 	seq BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS billing_reads (
@@ -178,11 +197,11 @@ func New(d *db.DB, c Config) (*Service, error) {
 	if err := c.check(); err != nil {
 		return nil, err
 	}
-	if err := d.Migrate(schema + ";" + checkoutSchema); err != nil {
+	if err := d.Migrate(schema + ";" + checkoutSchema + ";" + usageSchema); err != nil {
 		return nil, err
 	}
 	s := &Service{db: d, prices: map[string]string{}, plans: map[string]string{}, secret: []byte(c.WebhookSecret),
-		live: hasPrefix(c.SecretKey, "sk_live_", "rk_live_"), now: c.Now, log: c.Log, exists: c.OrgExists}
+		live: hasPrefix(c.SecretKey, "sk_live_", "rk_live_"), now: c.Now, log: c.Log, exists: c.OrgExists, meterEvent: c.MeterEvent}
 	for plan, price := range c.Prices {
 		s.prices[plan], s.plans[price] = price, plan
 	}
@@ -209,15 +228,24 @@ func (s *Service) Plans() []string {
 // sub is a subscription as this server keeps it.
 type sub struct {
 	id, org, customer, status, price string
-	periodEnd                        int64
+	periodStart, periodEnd           int64
 	cancelAtEnd                      bool
+	pastDueSince                     int64
+	tiers                            []tier
 	seq                              int64
 }
 
-// paid reports whether a subscription counts for its org at now, and the plan it pays.
+// paid reports whether a subscription counts for its org at now, and the plan it pays: while it is
+// active, or a payment of it has failed for less than PaymentGrace while Stripe tries again.
 func (s *Service) paid(x sub, now time.Time) (string, bool) {
 	plan, ok := s.plans[x.price]
-	if !ok || x.status != "active" {
+	if !ok || x.tiers == nil {
+		return "", false
+	}
+	switch {
+	case x.status == "active":
+	case x.status == "past_due" && x.pastDueSince > 0 && now.Before(time.Unix(x.pastDueSince, 0).Add(PaymentGrace)):
+	default:
 		return "", false
 	}
 	return plan, now.Before(time.Unix(x.periodEnd, 0).Add(Grace))
@@ -230,18 +258,27 @@ func (s *Service) Entitlement(ctx context.Context, org string) (Entitlement, err
 		return Entitlement{}, err
 	}
 	var e Entitlement
+	var steps []tier
 	now := s.now()
 	for _, x := range subs {
 		if plan, ok := s.paid(x, now); ok && (!e.Active || time.Unix(x.periodEnd, 0).After(e.Until)) {
-			e = Entitlement{Active: true, Plan: plan, Until: time.Unix(x.periodEnd, 0).UTC()}
+			e = Entitlement{Active: true, Plan: plan, Until: time.Unix(x.periodEnd, 0).UTC(), From: time.Unix(x.periodStart, 0).UTC()}
+			steps = x.tiers
 		}
+	}
+	if e.Active {
+		limit, err := s.Limit(ctx, org)
+		if err != nil {
+			return Entitlement{}, err
+		}
+		e.SandboxSeconds = capSeconds(steps, limit)
 	}
 	return e, nil
 }
 
 func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT subscription, org, customer, status, price, period_end, cancel_at_period_end, seq
-		FROM billing_subscriptions WHERE org = ? ORDER BY subscription`, org)
+	rows, err := s.db.QueryContext(ctx, `SELECT subscription, org, customer, status, price, period_start, period_end, cancel_at_period_end,
+		past_due_since, tiers, seq FROM billing_subscriptions WHERE org = ? ORDER BY subscription`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -250,10 +287,12 @@ func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
 	for rows.Next() {
 		var x sub
 		var cancel int
-		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodEnd, &cancel, &x.seq); err != nil {
+		var tiers string
+		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodStart, &x.periodEnd, &cancel, &x.pastDueSince, &tiers, &x.seq); err != nil {
 			return nil, err
 		}
 		x.cancelAtEnd = cancel != 0
+		x.tiers = parseTiers(tiers)
 		out = append(out, x)
 	}
 	return out, rows.Err()
@@ -277,6 +316,15 @@ type Status struct {
 	// Customer is set once the org has a billing account, which the portal opens.
 	Customer bool     `json:"customer"`
 	Plans    []string `json:"plans"`
+	// LimitCents is the most the org spends in a billing period, and MaxLimitCents the most an owner
+	// may set it to.
+	LimitCents    int64 `json:"limit_cents"`
+	MaxLimitCents int64 `json:"max_limit_cents"`
+	// UsedSeconds is the sandbox time used this billing period, as this service has it; FreeSeconds what
+	// the price gives free; CostCents what the used time costs so far, an estimate until Stripe's invoice.
+	UsedSeconds int64 `json:"used_seconds"`
+	FreeSeconds int64 `json:"free_seconds"`
+	CostCents   int64 `json:"cost_cents"`
 }
 
 // Status is org's billing, from this server's records.
@@ -291,10 +339,21 @@ func (s *Service) Status(ctx context.Context, org string) (Status, error) {
 		return Status{}, err
 	}
 	var latest int64 = -1
+	var cur sub
 	for _, x := range subs {
 		if !ended[x.status] && x.periodEnd > latest {
-			st.Subscribed, st.State, st.CancelAtEnd, latest = true, x.status, x.cancelAtEnd, x.periodEnd
+			st.Subscribed, st.State, st.CancelAtEnd, latest, cur = true, x.status, x.cancelAtEnd, x.periodEnd, x
 		}
+	}
+	if st.LimitCents, err = s.Limit(ctx, org); err != nil {
+		return Status{}, err
+	}
+	st.MaxLimitCents = MaxLimitCents
+	if st.Subscribed && cur.tiers != nil {
+		if st.UsedSeconds, err = s.used(ctx, org, cur.periodStart); err != nil {
+			return Status{}, err
+		}
+		st.FreeSeconds, st.CostCents = freeSeconds(cur.tiers), costCents(cur.tiers, st.UsedSeconds)
 	}
 	a, found, err := s.attemptOf(ctx, org)
 	if err != nil {
@@ -320,6 +379,8 @@ var (
 	ErrStripe = errors.New("Stripe could not do that just now; try again")
 	// ErrNotWired is a server that has not been told how to know orgs and their owners: it refuses.
 	ErrNotWired = errors.New("billing is not connected to Context Drop's orgs")
+	// ErrUsageUnsent is an org whose usage Stripe has not taken yet: forgetting it would not bill it.
+	ErrUsageUnsent = errors.New("the org has usage not yet sent to Stripe")
 	// ErrLiveSubscription is an org that can't be deleted while it pays for a subscription.
 	ErrLiveSubscription = errors.New("the org has a subscription that has not ended; cancel it in the billing portal first")
 )
@@ -401,7 +462,14 @@ func (s *Service) Forget(ctx context.Context, org string) error {
 		if open > 0 {
 			return ErrCheckoutOpen // one was started since MayDelete
 		}
-		for _, table := range []string{"billing_checkouts", "billing_subscriptions", "billing_customers"} {
+		var unsent int
+		if err := tx.QueryRow(`SELECT count(*) FROM billing_usage WHERE org = ? AND state = ?`, org, usagePending).Scan(&unsent); err != nil {
+			return err
+		}
+		if unsent > 0 {
+			return ErrUsageUnsent
+		}
+		for _, table := range []string{"billing_checkouts", "billing_subscriptions", "billing_customers", "billing_limits", "billing_usage", "billing_gone"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 				return err
 			}
@@ -410,8 +478,8 @@ func (s *Service) Forget(ctx context.Context, org string) error {
 	})
 }
 
-// Orphans are the orgs with a subscription that has not ended whose org Context Drop no longer has:
-// they go on being charged until someone decides what to do. Nothing here decides it.
+// Orphans are the orgs with a subscription that has not ended whose org Context Drop no longer has.
+// Reconcile ends their subscriptions, with a last invoice, once they have been gone a while.
 func (s *Service) Orphans(ctx context.Context) ([]string, error) {
 	if s.exists == nil {
 		return nil, ErrNotWired
@@ -447,19 +515,27 @@ func (s *Service) Orphans(ctx context.Context) ([]string, error) {
 // every hour it reads again, from Stripe, each subscription that has not ended whose period has, and
 // reports subscriptions whose org is gone.
 func (s *Service) Run(ctx context.Context) {
-	t := time.NewTicker(time.Hour)
-	defer t.Stop()
+	hourly := time.NewTicker(time.Hour)
+	defer hourly.Stop()
+	often := time.NewTicker(time.Minute)
+	defer often.Stop()
+	s.Reconcile(ctx)
 	for {
-		s.Reconcile(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-hourly.C:
+			s.Reconcile(ctx)
+		case <-often.C:
+			if _, err := s.ReportUsage(ctx); err != nil {
+				s.log.Warn("billing: usage not sent", "err", err)
+			}
 		}
 	}
 }
 
-// Reconcile reads again, from Stripe, each subscription that has not ended whose period has.
+// Reconcile reads again, from Stripe, each subscription that has not ended whose period has, and ends,
+// with a last invoice, the subscriptions of orgs that have been gone a while.
 func (s *Service) Reconcile(ctx context.Context) {
 	rows, err := s.db.QueryContext(ctx, `SELECT subscription, customer FROM billing_subscriptions
 		WHERE status NOT IN ('canceled', 'incomplete_expired') AND period_end < ?`, s.now().Unix())
@@ -483,7 +559,10 @@ func (s *Service) Reconcile(ctx context.Context) {
 	}
 	if orphans, err := s.Orphans(ctx); err != nil {
 		s.log.Warn("billing: orgs could not be checked", "err", err)
-	} else if len(orphans) > 0 {
-		s.log.Error("billing: subscriptions are still charging orgs that are gone", "orgs", orphans)
+	} else {
+		if len(orphans) > 0 {
+			s.log.Error("billing: subscriptions are still charging orgs that are gone", "orgs", orphans)
+		}
+		s.endOrphans(ctx, orphans)
 	}
 }

@@ -84,7 +84,7 @@ func newRig(t *testing.T) *rig {
 	logs := &lockedWriter{}
 	orgs := &orgList{gone: map[string]bool{}}
 	s, err := New(d, Config{SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"team": "price_team", "pro": "price_pro"},
-		API: f.URL, Now: c.now, Log: slog.New(slog.NewTextHandler(logs, nil)), OrgExists: orgs.exists})
+		MeterEvent: "sandbox_seconds", API: f.URL, Now: c.now, Log: slog.New(slog.NewTextHandler(logs, nil)), OrgExists: orgs.exists})
 	if err != nil {
 		t.Fatal(err)
 	}
