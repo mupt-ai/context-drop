@@ -122,6 +122,52 @@ let me = null; // who is looking: a person or a machine's session, their orgs, a
 let org = ""; // the org on screen
 let state = null;
 
+// ———— Telemetry: on a server that turned it on, the screen in view and the page's own script errors
+// go to this server alone, which keeps only what it allows. No other site is reached. ————
+
+const telemetry = (kind) => !!(me && me.telemetry && me.telemetry[kind]);
+const sendTelemetry = (body) => fetch("/api/telemetry", {
+  method: "POST",
+  headers: { "X-Context-Drop": "web", "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+  credentials: "same-origin",
+  keepalive: true,
+}).catch(() => {});
+
+let viewSent = "";
+function trackView(view) {
+  if (!telemetry("views") || !(me.user || me.machine) || view === viewSent) return;
+  if (navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
+  viewSent = view;
+  sendTelemetry({ view });
+}
+
+// errorFrames are the calls of a stack in this page's own scripts: a function, a file, and a line.
+function errorFrames(stack) {
+  const out = [];
+  for (const line of String(stack || "").split("\n")) {
+    const m = /^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/.exec(line) || /^(.*?)@(.+?):(\d+):(\d+)$/.exec(line);
+    if (!m) continue;
+    let url;
+    try { url = new URL(m[2]); } catch { continue; }
+    if (url.origin !== location.origin) continue;
+    out.push({ function: (m[1] || "").replace(/^async /, ""), file: url.pathname.slice(1), line: +m[3], col: +m[4] });
+    if (out.length === 30) break;
+  }
+  return out;
+}
+
+let errorsSent = 0;
+function reportError(err) {
+  // An error the server answered with, or a dropped connection, is not a fault in the page.
+  if (!(err instanceof Error) || err.status || /fetch|network|load failed/i.test(err.message)) return;
+  if (!telemetry("errors") || errorsSent >= 5) return;
+  errorsSent++;
+  sendTelemetry({ error: { type: err.name, message: String(err.message).slice(0, 300), frames: errorFrames(err.stack) } });
+}
+addEventListener("error", (e) => reportError(e.error));
+addEventListener("unhandledrejection", (e) => reportError(e.reason));
+
 // On a tailnet the connection is the sign-in: there is no session, and machines join by their device.
 // With grants_only, the tailnet's policy alone says who is in which org.
 const onTailnet = () => !!(me && me.tailnet);
@@ -140,6 +186,7 @@ function solo(id) {
   show("solo", true);
   for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
   show("solo-error", false);
+  trackView(id);
   show("solo-who", !!(me && me.user) && id !== "signin");
   if (me && me.user) $("solo-name").textContent = me.user.email + (onTailnet() ? " through Tailscale" : "");
   show("solo-signout", !onTailnet());
@@ -158,6 +205,7 @@ function page() {
 
 function showPage() {
   const p = page();
+  trackView(p);
   for (const id of Object.keys(PAGES)) show("v-" + id, id === p);
   for (const a of document.querySelectorAll(".nav-item[data-view]")) {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");

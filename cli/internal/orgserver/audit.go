@@ -128,6 +128,7 @@ func (s *Server) record(r *http.Request, org string, e Event) {
 	if err := s.store.Record(org, e); err != nil {
 		s.log.Warn("activity log", "org", org, "event", e.Event, "err", err)
 	}
+	s.track(r, org, e)
 }
 
 // nameOf is what the log calls whoever an ID names: a person by their name, a machine by its own.
