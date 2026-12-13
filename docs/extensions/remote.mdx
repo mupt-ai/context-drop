@@ -21,7 +21,7 @@ When you run `cdrop extension add <url>`:
 
 Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and persistent agents **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
 
-The service serves a [manifest](/extensions/manifest) and answers the signed calls in the [HTTP protocol](/extensions/protocol). Two SDKs do both for you.
+Your service exposes a [manifest](/extensions/manifest) and answers the signed calls in the [HTTP protocol](/extensions/protocol). The Go SDK handles both for you.
 
 ## Go SDK (`contextdrop.dev/context-drop/extensionapi/remote`)
 
@@ -68,35 +68,4 @@ func main() {
 
 	log.Fatal(http.ListenAndServe(":9090", ext))
 }
-```
-
-## TypeScript SDK (`sdk/extensions-ts`)
-
-Zero external dependencies — works on Deno, Bun, Node 20+, and Cloudflare Workers:
-
-```ts
-import { defineExtension } from "./sdk/extensions-ts/mod.ts"
-
-const ext = defineExtension({
-  name: "pagerduty",
-  api_version: "v1",
-  version: "1.0.0",
-  title: "PagerDuty",
-  targets: [{ prefix: "pd:", example: "pd:INC-1" }],
-  features: ["send", "tools", "capabilities", "summary", "webhooks"],
-  capabilities: [{ name: "pagerduty", methods: ["incidents"] }],
-  tools: [{ name: "pd_incidents", description: "List open incidents", method: "incidents", safe: true }],
-  webhooks: [{ path: "/events", public: true }],
-  needs: ["deliver"],
-  mod_types: `export type Incident = { id: string; title: string }`,
-})
-  .onSummary((_ctx, _org) => ({ title: "PagerDuty", connected: true }))
-  .onSend((_ctx, req) => ({ id: req.target, via: "pagerduty" }))
-  .onCall("incidents", () => [{ id: "INC-1", title: "Elevated latency" }])
-  .onWebhook("/events", async (ctx) => {
-    await ctx.host!.deliver(ctx.org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
-    return { status: 200 }
-  })
-
-Deno.serve({ port: 9090 }, ext.handler({ secret: Deno.env.get("EXT_SECRET") }))
 ```
