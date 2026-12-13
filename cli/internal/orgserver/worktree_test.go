@@ -2,12 +2,42 @@ package orgserver
 
 import (
 	"context"
-	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/pool"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/pool"
 )
+
+// A legacy starter would accept the old RPC and ignore the new JSON field.
+func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
+	p := &persistent.Ext{}
+	o := newOrg(t, p)
+	o.joinAs("desk", treeMachine{&fakeMachine{name: "desk"}})
+	caller := Caller{Org: "acme", Access: AccessSend, Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}
+	args := json.RawMessage(`{"machine":"desk","name":"Review","harness":"claude","prompt":"Review","worktree":{"detach":"origin/main"}}`)
+	for _, test := range []struct {
+		scope    []string
+		accepted bool
+	}{{[]string{"octo/docs"}, false}, {nil, true}, {[]string{"*"}, true}} {
+		if err := o.server.store.SaveExtension(persistent.Name, "acme", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "repos": test.scope}}}); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		waitFor(t, "desk", func() bool {
+			_, _, err = o.server.CallTool(t.Context(), caller, "start_agent", args)
+			return code(err) != "offline"
+		})
+		if test.accepted != (err == nil) {
+			t.Fatalf("scope %v: %v", test.scope, err)
+		}
+		if !test.accepted && !strings.Contains(err.Error(), "update cdrop") {
+			t.Fatal(err)
+		}
+	}
+}
 
 // Exercise both persistent tools through the server and daemon, not just their JSON schemas.
 type treeMachine struct{ *fakeMachine }

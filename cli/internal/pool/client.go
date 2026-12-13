@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/extension"
 )
 
 // DefaultServer is hosted Context Drop.
@@ -179,18 +181,12 @@ func (c Client) call(ctx context.Context, name string, in, out any) error {
 // ApprovalHeader carries a machine's side of asking an owner to approve a change to the org: ApprovalAsk
 // to ask for a request when the change needs one, then the request's Poll secret once it is approved.
 const (
-	ApprovalHeader = "X-Context-Drop-Approval"
+	ApprovalHeader = extension.HeaderApproval
 	ApprovalAsk    = "ask"
 )
 
 // Approval is a request for an owner to approve one change, in the browser.
-type Approval struct {
-	// Code is what the owner checks against the terminal, like ABCD-EFGH, and URL the page they approve on.
-	Code string `json:"code"`
-	URL  string `json:"url"`
-	// Poll is the secret the machine waits with, and then sends the change again with.
-	Poll string `json:"poll"`
-}
+type Approval = extension.Approval
 
 // approvalWait is how long the server lets a request for approval stand.
 const approvalWait = 10 * time.Minute
@@ -280,12 +276,6 @@ func (c Client) Keys(ctx context.Context, in KeysRequest) error {
 // ReportSent tells the org about messages delivered on this machine, from one of its agents to others.
 func (c Client) ReportSent(ctx context.Context, report SentReport) error {
 	return c.call(ctx, "messages", report, nil)
-}
-
-// SlackRead pulls messages from a conversation on the org's Slack.
-func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadResult, error) {
-	var out SlackReadResult
-	return out, c.call(ctx, "slack/read", req, &out)
 }
 
 // Ask has a copy of one agent answer a question, without interrupting it. An answer can take

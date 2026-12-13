@@ -6,6 +6,8 @@ export interface Model {
 	provider: string;
 	model: string;
 	base_url?: string;
+	/** The largest prompt the model's endpoint takes, where the server knows it (Dari Link says). */
+	context_window?: number;
 }
 
 /** A tool as the server describes it: JSON Schema parameters, and whether a cut-off call may run again. */

@@ -40,6 +40,8 @@ func TestMain(m *testing.M) {
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
 	// Naming agents runs the developer's own Claude Code, Codex, or Pi.
 	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
+	// Ending orphaned agents would stop the developer's own.
+	endOrphans = func(context.Context, *slog.Logger) {}
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

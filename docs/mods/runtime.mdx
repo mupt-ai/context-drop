@@ -1,0 +1,19 @@
+---
+title: "How mods run"
+sidebarTitle: "How mods run"
+description: "The sandbox each mod call runs in, and the two ways a server hosts the mods service."
+icon: "server"
+---
+
+Mods are served by the `context-drop-mods` service, which owns the mod tables (`mods`, `mod_kv`, `mod_versions`, `mod_calls`) and runs each call in its own [Deno](https://deno.com) process with no file, environment, or subprocess access, a 256 MB heap, and a 15-minute limit.
+
+## Hosting the mods service
+
+- **Single-binary self-hosting:** when `CONTEXT_DROP_MODS_URL` is unset and Deno is installed (`CONTEXT_DROP_DENO`, or `deno` on PATH), `context-drop-server` starts `context-drop-mods` in-process on a loopback port and talks to it over HTTP. Without Deno and without `CONTEXT_DROP_MODS_URL`, mods are off.
+- **Separate service:** run `context-drop-mods` independently (listening on `$PORT`, default `8081`) with its own database (`CONTEXT_DROP_MODS_DB`), and point the org server at it with `CONTEXT_DROP_MODS_URL` and `CONTEXT_DROP_MODS_SECRET`. The org server itself no longer needs Deno installed, caches each org's mod tool list, and degrades gracefully if the mods service is temporarily unreachable.
+
+[Self-Hosting](/server) lists each of these settings.
+
+## Callbacks and the key-value store
+
+For each call, the mods service mints a stateless HMAC-signed `cdx_` token encoding the org, mod, granted `can` capabilities, call depth, and expiry. The mod reaches the org server's endpoints (including `POST /v1/{org}/ext/{name}/{method}`) with that token — which the org server verifies and enforces against `can` — and calls `cd.kv` directly against the mods service's own loopback endpoint. Network access inside Deno is restricted to those two hosts. Owner approval of deploys stays on the org server (`describe` -> owner approval -> `put`).

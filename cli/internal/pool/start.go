@@ -732,7 +732,9 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
-		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
+		Prompt: in.Prompt, ReplyTo: in.ReplyTo, Trust: in.Trust, Timeout: timeout,
+		// An agent that asked for it, from another machine or the org's server, has it as its helper.
+		StartedBy: agents.Starter{ID: in.ReplyTo},
 	})
 	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
 	if err != nil {

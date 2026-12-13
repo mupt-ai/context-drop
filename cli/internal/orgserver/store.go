@@ -20,8 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/storage"
 )
 
@@ -127,9 +127,18 @@ CREATE TABLE IF NOT EXISTS relay (
 	done BOOLEAN NOT NULL DEFAULT FALSE,
 	taken BOOLEAN NOT NULL DEFAULT FALSE,
 	created BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS revoked_mod_calls (
+	call_id TEXT PRIMARY KEY,
+	expires BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mod_instances (
+	id TEXT PRIMARY KEY,
+	seen BIGINT NOT NULL,
+	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -152,6 +161,8 @@ var addedColumns = []struct{ table, column, def string }{
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
+	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
+	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // migrate makes the tables and adds the columns they lack.
@@ -230,10 +241,6 @@ type legacyState struct {
 	Orgs       []Org                      `json:"orgs"`
 	Machines   []Machine                  `json:"machines"`
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
-	// Slack's state from before Slack became an extension.
-	SlackInstalls json.RawMessage `json:"slack_installs,omitempty"`
-	SlackMembers  json.RawMessage `json:"slack_members,omitempty"`
-	SlackRoutes   json.RawMessage `json:"slack_routes,omitempty"`
 }
 
 // ImportJSON copies the JSON state file older servers kept into the database. Orgs, machines, and
@@ -246,18 +253,6 @@ func (s *Store) ImportJSON(path string) error {
 	var st legacyState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
-	}
-	if st.SlackInstalls != nil || st.SlackMembers != nil || st.SlackRoutes != nil {
-		if _, ok := st.Extensions["slack"]; !ok {
-			b, err := json.Marshal(map[string]json.RawMessage{"installs": st.SlackInstalls, "members": st.SlackMembers, "routes": st.SlackRoutes})
-			if err != nil {
-				return err
-			}
-			if st.Extensions == nil {
-				st.Extensions = map[string]json.RawMessage{}
-			}
-			st.Extensions["slack"] = b
-		}
 	}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		for _, o := range st.Orgs {
@@ -394,6 +389,63 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 	return err
 }
 
+// RevokeModCall records an ended mod call ID until its token expiry so its signed cdx_ token
+// cannot be reused on any server instance sharing this database. It is idempotent.
+func (s *Store) RevokeModCall(callID string, expiresMS int64) error {
+	if callID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO revoked_mod_calls VALUES (?, ?) ON CONFLICT (call_id) DO NOTHING`, callID, expiresMS)
+	return err
+}
+
+// IsModCallRevoked reports whether callID has been revoked.
+func (s *Store) IsModCallRevoked(callID string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM revoked_mod_calls WHERE call_id = ?`, callID).Scan(&one)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// BeatModInstance records a heartbeat (or graceful stop) for a mods-service instance. Once an
+// instance is marked stopped, subsequent out-of-order heartbeats cannot un-stop it.
+func (s *Store) BeatModInstance(instanceID string, stopped bool) error {
+	if instanceID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO mod_instances (id, seen, stopped) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET
+			seen = excluded.seen,
+			stopped = CASE WHEN mod_instances.stopped THEN mod_instances.stopped ELSE excluded.stopped END`,
+		instanceID, time.Now().UnixMilli(), stopped)
+	return err
+}
+
+// IsModInstanceLive reports whether instanceID is registered, not stopped, and heartbeated within ttl.
+func (s *Store) IsModInstanceLive(instanceID string, ttl time.Duration) (bool, error) {
+	if instanceID == "" {
+		return false, nil
+	}
+	var seen int64
+	var stopped bool
+	err := s.db.QueryRow(`SELECT seen, stopped FROM mod_instances WHERE id = ?`, instanceID).Scan(&seen, &stopped)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if stopped {
+		return false, nil
+	}
+	return time.Since(time.UnixMilli(seen)) <= ttl, nil
+}
+
 // SaveExtension writes an extension's state for one org.
 func (s *Store) SaveExtension(name, org string, v any) error {
 	raw, err := json.Marshal(v)
@@ -442,7 +494,7 @@ var ErrWritten = errors.New("the log has an entry there")
 
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
-func (s *Store) AppendLog(name, org string, e extensions.Entry) error {
+func (s *Store) AppendLog(name, org string, e extension.Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
@@ -457,21 +509,29 @@ func (s *Store) AppendLog(name, org string, e extensions.Entry) error {
 }
 
 // LogEntries returns a log's entries at from and after, in order.
-func (s *Store) LogEntries(name, org string, from int64) ([]extensions.Entry, error) {
+func (s *Store) LogEntries(name, org string, from int64) ([]extension.Entry, error) {
 	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []extensions.Entry
+	var out []extension.Entry
 	for rows.Next() {
-		var e extensions.Entry
+		var e extension.Entry
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// LogHead returns the place of a log's last entry, or 0 when it has none. It reads the key alone, never an
+// entry's data.
+func (s *Store) LogHead(name, org string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM extension_log WHERE name = ? AND org = ?`, name, org).Scan(&seq)
+	return seq, err
 }
 
 // TrimLog deletes a log's entries before a place.

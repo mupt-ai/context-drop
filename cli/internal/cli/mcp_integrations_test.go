@@ -8,18 +8,57 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/linear"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
+type fakeExt struct {
+	name     string
+	manifest extension.Manifest
+
+	mu        sync.Mutex
+	connected bool
+}
+
+func (f *fakeExt) Name() string                                  { return f.name }
+func (f *fakeExt) Register(*http.ServeMux, extension.Host) error { return nil }
+func (f *fakeExt) Owns(target string) bool                       { return strings.HasPrefix(target, f.name+":") }
+func (f *fakeExt) Manifest() extension.Manifest                  { return f.manifest }
+func (f *fakeExt) Send(_ context.Context, _ extension.Caller, target, _, _, _ string) (extension.SendResult, *extension.Error) {
+	return extension.SendResult{ID: target, Via: f.name}, nil
+}
+func (f *fakeExt) Summary(_ context.Context, _ string) extension.Summary {
+	f.mu.Lock()
+	conn := f.connected
+	f.mu.Unlock()
+	return extension.Summary{Name: f.name, Title: f.manifest.Title, Connected: conn}
+}
+func (f *fakeExt) setConnected(on bool) {
+	f.mu.Lock()
+	f.connected = on
+	f.mu.Unlock()
+}
+func (f *fakeExt) HandleCommand(_ context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+	if len(req.Command) == 1 && req.Command[0] == "connect" {
+		f.setConnected(true)
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "connected " + f.name}},
+			Done:  true,
+		}, nil
+	}
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "ok"}},
+		Done:  true,
+	}, nil
+}
+
 // joinOrgWith starts a server with these extensions, joins this machine to it as laptop, and returns
 // an MCP server for it and the org server, to close.
-func joinOrgWith(t *testing.T, exts ...extensions.Extension) (*mcpServer, *httptest.Server) {
+func joinOrgWith(t *testing.T, exts ...extension.Extension) (*mcpServer, *httptest.Server) {
 	t.Helper()
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -53,77 +92,88 @@ func listed(t *testing.T, s *mcpServer) (names []string, said string) {
 	return names, string(raw)
 }
 
-// builtinsWithout is the built-in tools' names but those that start with prefix.
-func builtinsWithout(prefixes ...string) []string {
-	return slices.DeleteFunc(builtinNames(), func(name string) bool {
-		return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
-	})
-}
-
-// connections is an org whose Slack and Linear can be connected and disconnected, and the MCP server
-// that lists its tools.
 type connections struct {
-	t     *testing.T
-	s     *mcpServer
-	hs    *httptest.Server
-	slack *slack.Ext
+	t       *testing.T
+	s       *mcpServer
+	hs      *httptest.Server
+	chat    *fakeExt
+	tracker *fakeExt
 }
 
 func newConnections(t *testing.T) *connections {
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
-			"viewer": map[string]any{"id": "u-bot", "name": "Ops Bot"}, "organization": map[string]any{"id": "lin-org", "name": "Acme"},
-			"webhookCreate": map[string]any{"success": true, "webhook": map[string]any{"id": "hook-1"}},
-			"webhookDelete": map[string]any{"success": true}}})
-	}))
-	t.Cleanup(api.Close)
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
-	s, hs := joinOrgWith(t, ext, &linear.Ext{API: api.URL})
-	return &connections{t: t, s: s, hs: hs, slack: ext}
+	chat := &fakeExt{
+		name: "chat",
+		manifest: extension.Manifest{
+			Name:    "chat",
+			Version: "1.0.0",
+			Title:   "TeamChat",
+			Targets: []extension.TargetSpec{
+				{Prefix: "#", Example: "#channel"},
+				{Prefix: "chat:", Example: "chat:ROOM/TS"},
+			},
+			SendWording: &extension.SendWording{
+				Place:      "TeamChat",
+				Usage:      "on TeamChat, use #channel or chat:ROOM/TS (a thread)",
+				TargetHint: "people on TeamChat: #channel or chat:ROOM/TS",
+				ReplyHint:  "their replies in that thread",
+				Format:     "TeamChat markup",
+			},
+			Tools: []extension.ToolSpec{
+				{Name: "chat_read", Description: "Read TeamChat messages", Audience: []extension.ToolAudience{extension.AudienceAgents}},
+			},
+			Commands: []extension.CommandSpec{
+				{Name: "connect", Short: "Connect TeamChat"},
+			},
+		},
+	}
+	tracker := &fakeExt{
+		name: "tracker",
+		manifest: extension.Manifest{
+			Name:    "tracker",
+			Version: "1.0.0",
+			Title:   "IssueTracker",
+			Targets: []extension.TargetSpec{
+				{Prefix: "tracker:", Example: "tracker:BUG-123"},
+			},
+			SendWording: &extension.SendWording{
+				Place:      "IssueTracker",
+				Usage:      "tracker:BUG-123 comments on that issue",
+				TargetHint: "tracker:BUG-123",
+				ReplyHint:  "later comments on that issue",
+				Format:     "markdown",
+			},
+			Tools: []extension.ToolSpec{
+				{Name: "tracker_read", Description: "Read issue", Audience: []extension.ToolAudience{extension.AudienceAgents}},
+				{Name: "tracker_issues", Description: "List issues", Audience: []extension.ToolAudience{extension.AudienceAgents}},
+			},
+			Commands: []extension.CommandSpec{
+				{Name: "connect", Short: "Connect IssueTracker"},
+			},
+		},
+	}
+	s, hs := joinOrgWith(t, chat, tracker)
+	return &connections{t: t, s: s, hs: hs, chat: chat, tracker: tracker}
 }
 
-func (c *connections) connectSlack() {
+func (c *connections) expect(when string, chatOn, trackerOn bool) {
 	c.t.Helper()
-	if err := c.slack.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		c.t.Fatal(err)
+	want := builtinNames()
+	if chatOn {
+		want = append(want, "chat_read")
 	}
-}
-
-func (c *connections) disconnectSlack() {
-	c.t.Helper()
-	if _, err := c.slack.Disconnect(context.Background(), "acme"); err != nil {
-		c.t.Fatal(err)
-	}
-}
-
-func (c *connections) linear(args ...string) {
-	c.t.Helper()
-	if out, stderr, err := executeRoot(c.t, append([]string{"linear"}, args...)...); err != nil {
-		c.t.Fatalf("linear %v: %v\n%s%s", args, err, out, stderr)
-	}
-}
-
-// expect checks the tools listed now: every one but those that start with a prefix in absent, and a send
-// that names the targets of Slack or Linear when they are connected, and only then.
-func (c *connections) expect(when string, slackOn, linearOn bool) {
-	c.t.Helper()
-	var absent []string
-	if !slackOn {
-		absent = append(absent, "slack_")
-	}
-	if !linearOn {
-		absent = append(absent, "linear_")
+	if trackerOn {
+		want = append(want, "tracker_read", "tracker_issues")
 	}
 	names, said := listed(c.t, c.s)
-	if !slices.Equal(names, builtinsWithout(absent...)) {
-		c.t.Fatalf("%s: tools %v", when, names)
+	if !slices.Equal(names, want) {
+		c.t.Fatalf("%s: tools %v, want %v", when, names, want)
 	}
 	for _, mention := range []struct {
 		on    bool
 		words []string
 	}{
-		{slackOn, []string{"#channel", "slack:CHANNEL/TS", "Slack"}},
-		{linearOn, []string{"linear:ENG-123", "Linear"}},
+		{chatOn, []string{"#channel", "chat:ROOM/TS", "TeamChat"}},
+		{trackerOn, []string{"tracker:BUG-123", "IssueTracker"}},
 	} {
 		for _, word := range mention.words {
 			if strings.Contains(said, word) != mention.on {
@@ -133,46 +183,118 @@ func (c *connections) expect(when string, slackOn, linearOn bool) {
 	}
 }
 
-func TestSlackAndLinearToolsAreListedOnlyWhileTheOrgIsConnected(t *testing.T) {
+func TestExtensionToolsAreListedOnlyWhileTheOrgIsConnected(t *testing.T) {
 	c := newConnections(t)
 	c.expect("neither connected", false, false)
 
-	c.connectSlack()
-	c.expect("Slack connected", true, false)
+	c.chat.setConnected(true)
+	c.expect("TeamChat connected", true, false)
 	_, said := listed(t, c.s)
-	if !strings.Contains(said, "slack:CHANNEL/TS (a thread). Their replies in that thread or DM come back to you") ||
-		!strings.Contains(said, "(Slack mrkdwn for people)") {
-		t.Fatalf("send with Slack alone reads badly:\n%s", said)
+	if !strings.Contains(said, "chat:ROOM/TS (a thread). Their replies in that thread come back to you") ||
+		!strings.Contains(said, "(TeamChat markup for people)") {
+		t.Fatalf("send with TeamChat alone reads badly:\n%s", said)
 	}
 
-	c.linear("install", "--key", "lin_api_x")
+	// Connect tracker via the dynamic top-level CLI command dispatch (`cdrop tracker connect`).
+	root := NewRootCommand(BuildInfo{})
+	rewritten := CommandArgs(root, []string{"tracker", "connect"})
+	if out, stderr, err := executeRoot(t, rewritten...); err != nil || !strings.Contains(out, "connected tracker") {
+		t.Fatalf("dynamic command dispatch: out=%q stderr=%q err=%v", out, stderr, err)
+	}
 	c.expect("both connected", true, true)
 	_, said = listed(t, c.s)
-	if !strings.Contains(said, "or Linear. To an agent") || !strings.Contains(said, "linear:ENG-123 comments on that issue. Their replies in that thread or DM, or later comments on that issue, come back") {
+	if !strings.Contains(said, "or IssueTracker. To an agent") || !strings.Contains(said, "tracker:BUG-123 comments on that issue") || !strings.Contains(said, "later comments on that issue") {
 		t.Fatalf("send with both reads badly:\n%s", said)
 	}
 
-	c.disconnectSlack()
-	c.expect("Linear connected", false, true)
-	c.linear("uninstall")
-	c.expect("neither connected again", false, false)
+	c.chat.setConnected(false)
+	c.expect("IssueTracker connected", false, true)
 
-	// A server that can't be reached changes nothing: the last answer stands.
+	// A server that can't be reached changes nothing: the last cached catalog stands.
 	c.hs.Close()
-	c.expect("the server away, after it said neither", false, false)
-	// With no answer yet, the tools are listed: an org that has them loses none to a slow start.
-	c.s = &mcpServer{client: c.s.client}
-	c.expect("the server away from the start", true, true)
-	// Listing left the built-in tools as they were.
+	c.expect("the server away, after it said IssueTracker connected", false, true)
+
+	// Listing left the core built-in tools unchanged.
 	for _, tool := range builtinTools {
-		if tool["name"] == "send" && tool["description"].(string) != sendTool(true, true)["description"] {
+		if tool["name"] == "send" && tool["description"].(string) != sendTool(nil)["description"] {
 			t.Fatalf("listing changed the built-in send: %q", tool["description"])
 		}
 	}
 }
 
-func TestAServerWithoutSlackOrLinearListsNeither(t *testing.T) {
+func TestAServerWithoutExtensionsListsOnlyBuiltins(t *testing.T) {
 	s, _ := joinOrgWith(t)
 	c := &connections{t: t, s: s}
-	c.expect("a server with neither", false, false)
+	c.expect("a server with no extensions", false, false)
+}
+
+func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	connected := false
+	modCalls := 0
+	extCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/acme/extensions/catalog":
+			cat := extensionCatalog{
+				AllToolNames: []string{"chat_read"},
+			}
+			if connected {
+				cat.Tools = []extension.RegisteredTool{{
+					Extension: "chat",
+					Tool:      extension.ToolSpec{Name: "chat_read", Description: "Read TeamChat"},
+				}}
+			}
+			_ = json.NewEncoder(w).Encode(cat)
+		case "/v1/acme/mods":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"name": "chat_read", "description": "Org mod sharing disconnected extension tool name"},
+			})
+		case "/v1/acme/mods/chat_read/call":
+			modCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"output": "from-mod"})
+		case "/v1/acme/extensions/tools/chat_read/call":
+			extCalls++
+			if !connected {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "not_connected", "message": "chat not connected"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"text": "from-ext"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	s := &mcpServer{
+		client: pool.Client{
+			Membership: pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "tok"},
+		},
+	}
+
+	// Disconnected extension tool: mod is listed and calls must go to mods/chat_read/call.
+	names, _ := listed(t, s)
+	if !slices.Contains(names, "chat_read") {
+		t.Fatalf("expected mod chat_read in tools list, got %v", names)
+	}
+	got, err := s.call(context.Background(), "chat_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call(chat_read) while disconnected failed: %v (modCalls=%d extCalls=%d)", err, modCalls, extCalls)
+	}
+	if got != "from-mod" || modCalls != 1 || extCalls != 0 {
+		t.Fatalf("disconnected call = %q (modCalls=%d extCalls=%d), want from-mod (1, 0)", got, modCalls, extCalls)
+	}
+
+	// Connected extension tool: extension takes precedence and calls go to extensions/tools/chat_read/call.
+	connected = true
+	_, _ = listed(t, s)
+	got, err = s.call(context.Background(), "chat_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call(chat_read) while connected failed: %v", err)
+	}
+	if got != "from-ext" || modCalls != 1 || extCalls != 1 {
+		t.Fatalf("connected call = %q (modCalls=%d extCalls=%d), want from-ext (1, 1)", got, modCalls, extCalls)
+	}
 }

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -40,8 +40,8 @@ CREATE INDEX IF NOT EXISTS receipts_message ON receipts(org, ext, message)`
 
 // What became of a receipt: still waiting (""), or one of these.
 const (
-	receiptRead  = extensions.ReceiptRead
-	receiptEnded = extensions.ReceiptEnded
+	receiptRead  = extension.ReceiptRead
+	receiptEnded = extension.ReceiptEnded
 	// receiptUnknown is a machine that can't tell after all, or a message not taken in after
 	// receiptWatched: the server stopped looking.
 	receiptUnknown = "unknown"
@@ -74,7 +74,7 @@ func checkAfter(waited time.Duration) time.Duration {
 // watch starts watching for agent to take in a message the server delivered, when its machine can
 // tell (res.At is set). ext names the extension that delivered it, which hears what came of it; chat
 // is the message's ID on the Messages page. It reports whether it is watching.
-func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string, w extensions.Watch, chat string) bool {
+func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string, w extension.Watch, chat string) bool {
 	if res.At == 0 || res.Error != nil {
 		return false
 	}
@@ -166,7 +166,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		return
 	}
 	var mu sync.Mutex
-	heard := map[[2]string][]extensions.Receipt{} // by extension and org
+	heard := map[[2]string][]extension.Receipt{} // by extension and org
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 8)
 	for _, k := range order {
@@ -184,7 +184,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	wg.Wait()
 	for k, rs := range heard {
 		for _, e := range s.Extensions {
-			if w, ok := e.(extensions.Watcher); ok && e.Name() == k[0] {
+			if w, ok := e.(extension.Watcher); ok && e.Name() == k[0] {
 				go w.Receipts(context.Background(), k[1], rs)
 			}
 		}
@@ -249,7 +249,7 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 // told is a receipt an extension hears about.
 type told struct {
 	ext string
-	extensions.Receipt
+	extension.Receipt
 }
 
 // checkAgent asks an agent's machine whether the agent has taken in its receipts' messages, records
@@ -320,7 +320,7 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 	if r.ext == "" || state == receiptUnknown {
 		return nil
 	}
-	x := told{ext: r.ext, Receipt: extensions.Receipt{Watch: extensions.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent, State: state}}
+	x := told{ext: r.ext, Receipt: extension.Receipt{Watch: extension.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent, State: state}}
 	if err := s.store.db.QueryRow(`SELECT COALESCE(sum(CASE WHEN state = '' THEN 1 ELSE 0 END), 0), COALESCE(sum(CASE WHEN state = ? THEN 1 ELSE 0 END), 0)
 		FROM receipts WHERE org = ? AND ext = ? AND message = ?`, receiptRead, r.org, r.ext, r.message).Scan(&x.Waiting, &x.Read); err != nil {
 		s.log.Warn("receipts", "err", err)
@@ -343,8 +343,8 @@ func (s *Server) markSlow(r receipt, status string) (told, bool) {
 		r.org, r.agent, r.ext, r.conv, r.id).Scan(&before); err != nil || before > 0 {
 		return told{}, false
 	}
-	return told{ext: r.ext, Receipt: extensions.Receipt{Watch: extensions.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent,
-		State: extensions.ReceiptSlow, Status: status}}, true
+	return told{ext: r.ext, Receipt: extension.Receipt{Watch: extension.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent,
+		State: extension.ReceiptSlow, Status: status}}, true
 }
 
 // agentStatus is what an agent is doing, as its machine last said: offline when it is not connected.

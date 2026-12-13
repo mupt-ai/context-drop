@@ -10,8 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -36,11 +37,16 @@ type runner struct {
 	since   time.Time // when this server took the persistent agent
 	active  time.Time // when it last started or finished a message, or was read
 	failed  string
+
+	// reading is held by the one read of the conversation being made, and heard is what the last one found
+	// (see transcript): only the holder of reading uses heard.
+	reading chan struct{}
+	heard   *heard
 }
 
 func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
 	ctx, cancel := context.WithCancel(ctx)
-	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), reading: make(chan struct{}, 1)}
 	go r.run(ctx)
 	return r
 }
@@ -96,7 +102,7 @@ func (r *runner) run(ctx context.Context) {
 			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
 			if err == nil {
 				r.serve(hctx, h)
-			} else if !errors.Is(err, extensions.ErrHeld) {
+			} else if !errors.Is(err, corehost.ErrHeld) {
 				r.e.host.Log().Warn("persistent agent", "org", r.org, "agent", r.name, "err", err)
 			}
 		}
@@ -109,7 +115,7 @@ func (r *runner) run(ctx context.Context) {
 }
 
 // serve works through the persistent agent's messages while this server hosts it.
-func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
+func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	log := r.log()
 	// Its worker acts as this persistent agent with this hosting's credential, and no earlier one.
 	err := r.update(func(c *persistent) error {
@@ -130,6 +136,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	r.queue = slices.Clone(st.Pending)
 	r.mu.Unlock()
 	log.Info("persistent agent up", "agent", r.id(), "waiting", len(st.Pending))
+	go r.warm(ctx)
 	defer func() {
 		r.mu.Lock()
 		r.hosting, r.queue, r.busy = false, nil, false
@@ -168,6 +175,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 		if ctx.Err() != nil {
 			return
 		}
+		go r.warm(ctx)
 	}
 }
 
@@ -208,7 +216,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("persistent agent: a message ran too long and was stopped", "after", r.e.turnTimeout())
 		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
-	case errors.Is(err, extensions.ErrWritten):
+	case errors.Is(err, extension.ErrWritten):
 		// Another server wrote the conversation's next place: it has the persistent agent now.
 		log.Warn("persistent agent: another server is writing its conversation")
 		pause(ctx, r.e.every())
@@ -421,6 +429,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
+	if in.Origin != nil {
+		j.Requester = in.Origin.Requester
+	}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()
@@ -454,7 +465,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	return pool.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
-// Idle implements extensions.Movable, from the persistent agent's own record, which the server running it
+// Idle implements corehost.Movable, from the persistent agent's own record, which the server running it
 // writes each message to as it arrives and takes it off when it is finished.
 func (r *runner) Idle() bool {
 	c, err := r.get()
@@ -507,8 +518,8 @@ func (r *runner) reads(o *pool.Origin) error {
 }
 
 // admits refuses a message from someone a persistent agent that hears only from its person does not hear from: an
-// agent on a machine they did not add, or another person's agent. A person on Slack has been told
-// apart already, by whom the app hands their message to.
+// agent on a machine they did not add, or another person's agent. People arriving through a messaging
+// extension have already been routed to the appropriate agent.
 func (r *runner) admits(o *pool.Origin) error {
 	c, err := r.get()
 	if err != nil || c.People != PeopleOwner || o == nil {

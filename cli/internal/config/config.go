@@ -263,24 +263,26 @@ type ServerConfig struct {
 	Database string
 	// Deno is the Deno executable mods run in; empty looks it up on PATH. Without Deno, mods are off.
 	Deno string
-	// ModsDir holds deployed mods, their key-value data, and secrets.
+	// ModsDir holds legacy on-disk mods for one-time import.
 	ModsDir string
-	// TokenKey seals the tokens extensions store, such as Slack bot tokens and Linear API keys.
-	// Without it, Slack and Linear are off.
+	// ModsURL is the remote context-drop-mods service base URL. Unset runs mods in-process on
+	// loopback when Deno is available.
+	ModsURL string
+	// ModsSecret signs stateless cdx_ mod tokens and authenticates org-server <-> mods-service calls.
+	ModsSecret string
+	// ModsDB is the Postgres URL/DSN or SQLite file path for the in-process mods service
+	// (default: <data dir>/mods.db, or CONTEXT_DROP_DATABASE_URL on Postgres).
+	ModsDB string
+	// ModsAPI overrides the org-server callback URL mods use when running in a remote mods service
+	// (default: BaseURL).
+	ModsAPI string
+	// ModsIAMAuth controls Cloud Run IAM ID token auth for remote mods calls (nil = auto-detect .run.app).
+	ModsIAMAuth *bool
+	// TokenKey seals tokens extensions store. Without it, extensions that seal tokens are off.
 	TokenKey string
-	// The GitHub extension's credentials are separate from GitHub sign-in.
-	GitHubSlug, GitHubAppClientID, GitHubAppClientSecret, GitHubPrivateKey string
-
-	// Linear OAuth app credentials; without a client ID, orgs connect Linear with an API key instead.
-	LinearClientID      string
-	LinearClientSecret  string
-	LinearWebhookSecret string
-	// Slack app credentials; without a client ID, Slack is off.
-	SlackClientID      string
-	SlackClientSecret  string
-	SlackSigningSecret string
-	// OpenAIAPIKey gives the server a small model (internal/llm), such as for Slack's auto mode;
-	// LLMModel picks it.
+	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
+	HostSecret string
+	// OpenAIAPIKey gives the server a small model (internal/llm); LLMModel picks it.
 	OpenAIAPIKey string
 	LLMModel     string
 	// GitHub and Google OAuth apps people sign in to the dashboard with; with neither, the server has
@@ -339,6 +341,17 @@ func envBool(key string) bool {
 	return v == "true" || v == "1"
 }
 
+// envOptionalBool reads an optional tri-state switch: unset returns nil; true/1 returns *true;
+// false/0 returns *false.
+func envOptionalBool(key string) *bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return nil
+	}
+	b := v == "true" || v == "1"
+	return &b
+}
+
 func LoadServerConfig() (ServerConfig, error) {
 	cfg := ServerConfig{
 		Addr:        envString("CONTEXT_DROP_ADDR", ":8080"),
@@ -354,6 +367,11 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
+		ModsURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_URL")), "/"),
+		ModsSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_SECRET")),
+		ModsDB:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DB")),
+		ModsAPI:     strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_API")), "/"),
+		ModsIAMAuth: envOptionalBool("CONTEXT_DROP_MODS_IAM_AUTH"),
 
 		AgentsKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_KEY")),
 		AgentsProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_PROVIDER")),
@@ -366,28 +384,17 @@ func LoadServerConfig() (ServerConfig, error) {
 		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),
 		MaxBytes:             envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
-		GitHubSlug:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_SLUG")),
-		GitHubAppClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_CLIENT_ID")),
-		GitHubAppClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET")),
-		GitHubPrivateKey:      os.Getenv("CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY"),
-
-		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
-		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
-		LinearWebhookSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_WEBHOOK_SECRET")),
-		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
-		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
-		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),
-		OpenAIAPIKey:        strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
-		LLMModel:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
-		GitHubClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),
-		GitHubClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_SECRET")),
-		GitHubURL:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_URL")),
-		GitHubAPIURL:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_API_URL")),
-		GoogleClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
-		GoogleClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
-		ConsoleURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
-		// CONTEXT_DROP_SLACK_KEY is the token key's older name.
-		TokenKey: strings.TrimSpace(firstEnv("CONTEXT_DROP_TOKEN_KEY", "CONTEXT_DROP_SLACK_KEY")),
+		HostSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
+		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
+		LLMModel:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
+		GitHubClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),
+		GitHubClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_SECRET")),
+		GitHubURL:          strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_URL")),
+		GitHubAPIURL:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_API_URL")),
+		GoogleClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
+		GoogleClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
+		ConsoleURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
+		TokenKey:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_TOKEN_KEY")),
 
 		UploadsPerHour:     int(envInt64("CONTEXT_DROP_UPLOADS_PER_HOUR", 60)),
 		UploadBytesPerHour: envInt64("CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR", 250*1024*1024),

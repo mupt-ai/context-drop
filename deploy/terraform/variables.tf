@@ -24,6 +24,22 @@ variable "max_instances" {
   description = "How many servers the public service runs at most. See the connection budget in main.tf."
   type        = number
   default     = 2
+
+  validation {
+    condition     = var.max_instances >= 1
+    error_message = "max_instances must be at least 1."
+  }
+}
+
+variable "database_conns" {
+  description = "Maximum open Postgres pool connections per org server (plus 1 dedicated LISTEN connection). See the connection budget in main.tf."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.database_conns >= 1
+    error_message = "database_conns must be at least 1."
+  }
 }
 
 variable "worker_image" {
@@ -50,10 +66,99 @@ variable "worker_max_instances" {
   default     = 5
 }
 
+variable "mods_image" {
+  description = "The mods service image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/mods:TAG. Empty leaves the mods service off."
+  type        = string
+  default     = ""
+}
+
+variable "mods_service_name" {
+  description = "The Cloud Run service that runs mods."
+  type        = string
+  default     = "context-drop-mods"
+}
+
+variable "mods_min_instances" {
+  description = "How many mods instances stay up with nothing to do."
+  type        = number
+  default     = 0
+}
+
+variable "mods_max_instances" {
+  description = "The most mods instances it runs. Sized with mods_database_conns to fit inside database_max_connections during a deploy."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.mods_max_instances >= 1
+    error_message = "mods_max_instances must be at least 1."
+  }
+}
+
+variable "mods_database_conns" {
+  description = "Maximum open Postgres connections per mods instance. See the connection budget in main.tf."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.mods_database_conns >= 1
+    error_message = "mods_database_conns must be at least 1."
+  }
+}
+
+variable "mods_concurrency" {
+  description = "How many mod calls one instance runs at once."
+  type        = number
+  default     = 4
+}
+
+variable "mods_memory" {
+  description = "The memory of each mods instance, sized for concurrent 256 MB-heap Deno processes with headroom."
+  type        = string
+  default     = "2Gi"
+}
+
+variable "mods_database_name" {
+  description = "The Postgres database on the Cloud SQL instance for the mods service."
+  type        = string
+  default     = "mods"
+}
+
+variable "mods_database_user" {
+  description = "The Postgres role on the Cloud SQL instance for the mods service."
+  type        = string
+  default     = "mods"
+}
+
+variable "mods_database_password" {
+  description = "Write-only password for the mods Postgres role. Set together with mods_database_password_version on first apply; never stored in state."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "mods_database_password_version" {
+  description = "Non-null version integer paired with mods_database_password on first apply (leave unset on routine deploys so CI plans produce no diff)."
+  type        = number
+  default     = null
+}
+
 variable "database_tier" {
-  description = "The Cloud SQL machine type."
+  description = "The Cloud SQL machine type. Raise database_max_connections alongside this when moving off db-f1-micro."
   type        = string
   default     = "db-f1-micro"
+}
+
+variable "database_max_connections" {
+  description = "Usable non-superuser connection limit for database_tier (22 on db-f1-micro: 25 max_connections minus 3 superuser_reserved_connections; ~47 on db-g1-small; 97+ on dedicated tiers). Peak deploy connections are validated against this."
+  type        = number
+  default     = 22
+
+  validation {
+    condition     = var.database_max_connections >= 1
+    error_message = "database_max_connections must be at least 1."
+  }
 }
 
 variable "database_version" {

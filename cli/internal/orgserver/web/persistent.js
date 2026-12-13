@@ -2,21 +2,15 @@
 
 // Persistent Agents: the org's persistent agents in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
-// hears people (Slack, and whatever the server adds), and what it may reach. Everything `cdrop agent`
+// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop agent`
 // does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // persistentHooks.
 (() => {
   const DOCS_PAGE = DOCS + "persistent-agents";
-  // What each tool lets an agent do, in a word or two under what it does it to. A tool this page does not know goes last,
-  // by the name its model calls it.
+  // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
   const TOOLS = [
-    ["Slack", { message_slack: "Post", read_slack: "Read" }],
     ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
-    ["GitHub", { github_list:"List", github_read_pr:"Read PRs", github_read_issue:"Read Issues", github_read_file:"Read Files", github_list_runs:"List Runs", github_read_job_log:"Read Job Logs",
-      github_issue:"Manage Issues", github_comment:"Comment", github_close_pr:"Close PRs", github_delete_branch:"Delete Branches",
-      github_rebase_pr:"Rebase PRs", github_rerun_failed_ci:"Rerun Failed CI", github_squash_merge_pr:"Squash-Merge PRs" }],
-    ["Linear", { message_linear: "Comment", read_linear: "Read" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];
@@ -44,7 +38,7 @@
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
   const named = (name) => list.agents.find((a) => a.name === name);
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
-  // Every place people message an agent (Slack, and later others) is a card on its one Messaging tab. The
+  // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const linked = (a) => a.provider === "dari-link" && a.own_key;
@@ -78,7 +72,7 @@
     cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
     expired: "That approval expired or was used already. Connect with Dari again.",
     keys: "That connection shares API keys. A persistent agent uses only the plans you share through Dari: connect again and share only plans.",
-    noplans: "That connection shares no plans. Connect again and choose a plan to share.",
+    noplans: "That connection shares no plan a persistent agent can use. Connect again and share a ChatGPT, Grok, OpenCode Go or Vercel plan.",
     forbidden: "You can no longer change this agent.",
     failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
   };
@@ -125,9 +119,12 @@
   const providerName = (a) => (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
-  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? "Your Subscriptions" : a.model) : "None");
+  // linkModel is what an agent on Dari Link thinks with: Dari's router, over all the plans it shares, or one
+  // of their models, without Dari's prefix (gpt-5.5 for dari/model/openai/gpt-5.5).
+  const linkModel = (a) => (!a.model || a.model === "dari/routing" ? "" : a.model.slice(a.model.lastIndexOf("/") + 1));
+  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? linkModel(a) || "Your Subscriptions" : a.model) : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
+  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -347,8 +344,17 @@
     const changed = () => { for (const fn of listen) fn(); };
     const chosen = () => pickedProvider(who.value, ways) || provider("");
     const listed = () => chosen().models.some((m) => m.id === picked);
-    const model = () => (listed() ? picked : other.value.trim());
+    const model = () => (chosen().link || listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
+    // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
+    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't.
+    const connected = start.linked && start.provider === "dari-link";
+    let linkChoices = null, linkWhy = "";
+    if (connected) {
+      api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
+        .then((res) => { linkChoices = res.models; }, (err) => { linkWhy = err.message; })
+        .then(() => draw());
+    }
     function draw() {
       const p = chosen(), out = [];
       base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
@@ -360,16 +366,30 @@
       } else if (p.link) {
         // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
         if (start.linked && start.provider === "dari-link") {
+          // Reconnect signs a plan in again, as when Dari says its sign-in ended; Dari ends the old connection.
+          const again = el("button", { type: "button", class: "btn ghost sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect");
           out.push(row("Shared Plans", el("span", { class: "pa-linked" },
             el("span", { class: "pa-ok" }, icon("check"), "Connected"),
-            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage")),
-          "You choose at Dari which plans it shares, and disconnect it there. A plan kept on your computer answers only while Dari runs there."));
+            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage"), again),
+          "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), linkError);
           // Why the last message got no answer, such as the computer with the plans being offline.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
+          if (linkChoices && linkChoices.length) {
+            out.push(el("div", { class: "pa-model-head" }, el("span", {}, "Model"), el("span", { class: "pa-plan" }, "Plan")));
+            for (const m of linkChoices) {
+              out.push(el("button", { type: "button", class: "pa-model", "aria-pressed": String(m.id === picked), onclick: () => {
+                picked = m.id;
+                draw();
+                changed();
+              } }, mark(), el("span", { class: "pa-model-name" }, el("span", {}, m.name), el("code", {}, m.id)), el("span", { class: "pa-plan" }, m.plan || "Every Plan")));
+            }
+          } else if (linkWhy) {
+            out.push(el("div", { class: "notice error pa-note", role: "alert" }, sentence(linkWhy)));
+          }
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
           out.push(row("Share a plan you pay for", go,
-            "Dari asks which of your plans, such as Claude or ChatGPT, to share with Context Drop. A plan kept on your computer answers only while Dari runs there; a connection that shares an API key is refused."), linkError);
+            "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
         }
       } else if (p.router) {
         // A router picks the model for each request: what is chosen is which router.
@@ -399,7 +419,7 @@
     }
     const switched = () => {
       const p = chosen();
-      picked = p.models.length ? p.models[0].id : "";
+      picked = p.link && connected ? start.model || "" : p.models.length ? p.models[0].id : "";
       other.value = "";
       draw();
       changed();
@@ -424,8 +444,9 @@
       key,
       reset,
       onchange: (fn) => listen.push(fn),
-      // Dari Link is chosen by connecting it, not by saving.
-      differs: () => !chosen().link && (chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
+      // Dari Link is chosen by connecting it, not by saving; once connected, which of its models is saved.
+      differs: () => (chosen().link ? connected && model() !== (start.model || "")
+        : chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
       body() {
         const out = {}, p = chosen();
         if (who.value && !p.custom) out.provider = p.id;
@@ -644,8 +665,23 @@
   function activity(a) {
     const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
     const log = part(a, "heard", [a.agent], () => el("div", { class: "entries pa-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
-      el("p", { class: "muted", role: "status" }, "Loading…")));
+      loadingLog()));
     return [failed, log, a.can_message ? part(a, "say", [a.name], () => composer(a)) : null];
+  }
+
+  // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
+  // tool calls, on the log's own rail, which the conversation then takes the place of.
+  function loadingLog() {
+    const bar = (size) => el("span", { class: "pa-sk-bar pa-sk-" + size });
+    const row = (kind, meta, ...body) => el("div", { class: "entry pa-sk" + kind, "aria-hidden": "true" },
+      el("div", { class: "entry-meta" }, bar(meta)), el("div", { class: "entry-body" }, body));
+    const call = (size, came) => el("div", { class: "tool-line" }, el("span", { class: "tool-time" }, bar("time")),
+      el("span", { class: "tool-text" }, bar(size)), el("span", { class: "tool-text" }, bar(came)));
+    return [el("span", { class: "sr-only", role: "status" }, "Loading…"),
+      row(" user", "meta", bar("ask")),
+      row("", "meta", bar("full"), bar("most"), bar("half")),
+      row(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
+      row("", "meta", bar("full"), bar("most"))];
   }
 
   // composer is the box a person messages an agent in. Enter sends it; Shift+Enter starts a new line.
@@ -671,7 +707,7 @@
         box.value = "";
         fit();
         follow = true;
-        await hear();
+        await hear(true);
         // Its answer comes in a few seconds; the page reads it again before the next poll.
         setTimeout(hear, 2500);
       }).then(fit);
@@ -685,14 +721,25 @@
     return el("form", { class: "pa-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, el("div", { class: "pa-say-row" }, box, go));
   }
 
-  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it.
+  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
+  // read for the same log is on its way waits for that one (opening the page draws it and loads it at once),
+  // unless fresh: a message was just sent, which a read that started before it would not have.
   let follow = false; // a message was just sent: the log goes to its end whatever was scrolled
   let reads = 0; // only the latest read is shown: one that started before it and ends after it is older
-  async function hear() {
+  let hearing = null; // the read on its way, and the log it is for
+  function hear(fresh) {
     const [name, tab] = at();
     const a = list && onPage() && name && (!tab || MOVED[tab] === "activity" || tab === "activity") ? named(name) : null;
     const shown = a && parts.get(a.name + "/heard");
-    if (!shown) return;
+    if (!shown) return Promise.resolve();
+    if (!fresh && hearing && hearing.node === shown.node) return hearing.done;
+    const read = { node: shown.node };
+    read.done = heard(a, shown).finally(() => { if (hearing === read) hearing = null; });
+    hearing = read;
+    return read.done;
+  }
+
+  async function heard(a, shown) {
     const mine = ++reads;
     let entries = [], note = "";
     try {
@@ -811,7 +858,7 @@
       let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : glyph();
       const actions = [];
       if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
-        // The picture just sent shows at once (as data: the page loads no other kind), until Slack's comes.
+        // The picture just sent shows at once (as data: the page loads no other kind), until the provider's comes.
         const read = new FileReader();
         read.onload = () => {
           const shown = el("img", { class: "pa-bot-icon", src: read.result, alt: "" });
@@ -984,18 +1031,20 @@
 
   persistentHooks.redraw = () => { if (list && onPage()) draw(); };
 
-  function repoCard(a, catalog) {
-    if (!catalog.connected && !catalog.key) return card("GitHub Repositories", {},
-      row("Repositories", "GitHub isn't connected"),
-      el("a", {class:"btn outline sm", href:"#connections/github"}, "Connect GitHub"));
-    if (catalog.error || !catalog.repos) return card("GitHub Repositories", {},
+  function repoCard(a, connection, catalog) {
+    const title = connection.title || connection.name;
+    const heading = title + " Repositories";
+    if (!catalog.connected && !catalog.key) return card(heading, {},
+      row("Repositories", title + " isn't connected"),
+      el("a", {class:"btn outline sm", href:"#connections/" + encodeURIComponent(connection.name)}, "Connect " + title));
+    if (catalog.error || !catalog.repos) return card(heading, {},
       el("p", {role:catalog.error ? "alert" : "status"}, catalog.error || "Loading repositories…"));
     const saved = a.repos || [];
     const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
     const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
     const copy = selected => !selected.length ? "None" : !a.sandbox || !a.tools.some(t => list.sandbox_tools.includes(t)) ? "Computer tools unavailable"
-      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the GitHub App";
-    if (!a.can_edit) return card("GitHub Repositories", {},
+      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the " + title + " App";
+    if (!a.can_edit) return card(heading, {},
       row("Repositories", was === "pick" ? saved.join(", ") : options.find(([v]) => v === was)[1]),
       row("Copy on Its Computer", copy(was === "*" ? catalog.repos : saved)));
     const which = choice("Repositories it reads", options, was);
@@ -1022,20 +1071,26 @@
     which.onchange(update);
     for (const box of ticks) box.onchange = update;
     update();
-    return card("GitHub Repositories", { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
+    return card(heading, { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
       row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
   }
 
   function permissions(a) {
-    const connection = state.integrations.find(i => i.name === "github");
-    const catalog = repositories(connection);
+    const connection = (state.integrations || []).find(i => i.repos_endpoint);
+    const catalog = connection ? repositories(connection) : null;
     const tools = list.tools;
-    const githubReady = Boolean(connection?.connected && a.repos?.length);
-    const available = t => (!t.startsWith("github_") || githubReady) && (a.sandbox || !list.sandbox_tools.includes(t));
+    const extTools = list.extension_tools || [];
+    const extByName = new Map(extTools.map(et => [et.name, et]));
+    const reposReady = Boolean(connection?.connected && a.repos?.length);
+    const available = t => {
+      const et = extByName.get(t);
+      if (et && et.requires_repos && !reposReady) return false;
+      return a.sandbox || !list.sandbox_tools.includes(t);
+    };
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
       .filter((m) => !m.startsWith("agent-")).sort();
-    return [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
+    const cards = [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
       const all = a.machines.includes("*"), mine = a.machines.includes("mine");
       const peopleWas = a.people === "org" ? "org" : "owner", was = all ? "*" : mine ? "mine" : "pick";
       const peopleWords = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
@@ -1073,11 +1128,24 @@
       return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
         row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
         ...picks, none, ...foot.nodes);
-    }), part(a, "github-repos", [catalog.key,catalog.repos,catalog.error,catalog.app,a.repos,a.tools,a.sandbox,a.can_edit], () => repoCard(a,catalog)),
-    part(a, "tools", [a.denied, a.sandbox, a.can_edit, githubReady, tools, list.sandbox_tools], () => {
+    })];
+    if (connection && catalog) {
+      cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
+    }
+    cards.push(part(a, "tools", [a.denied, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
-      const known = new Set(TOOLS.flatMap(([, words]) => Object.keys(words)));
-      const groups = [...TOOLS, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      // An extension's tools go under its connection's title, in the order the Connections page lists them.
+      const titles = new Map(connections().map((i) => [i.name, i.title]));
+      const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
+      const extGroups = new Map();
+      for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
+        const g = titles.get(et.extension) || et.extension || "Other";
+        if (!extGroups.has(g)) extGroups.set(g, {});
+        extGroups.get(g)[et.name] = et.label || et.name;
+      }
+      const allGroups = [...TOOLS, ...extGroups.entries()];
+      const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
+      const groups = [...allGroups, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
       // Each tool is pressed in or out, and saved as it is pressed.
       const one = (t, words, group) => {
         const on = available(t) && !a.denied.includes(t);
@@ -1095,7 +1163,8 @@
           const has = Object.entries(words).filter(([t]) => tools.includes(t));
           return has.length ? [row(title, el("div", { class: "pa-tools" }, has.map(([t, w]) => one(t, w, title))))] : [];
         }), error);
-    })];
+    }));
+    return cards;
   }
 
   // ———— A new agent ————

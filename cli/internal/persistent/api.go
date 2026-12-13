@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 // An app messages a persistent agent over the API with a key made for that agent alone (see keys.go), and
@@ -163,10 +163,10 @@ func (c persistent) turnJob() *job {
 }
 
 // turnTools are the tools a persistent agent has for one message: for an app's, message_app alone, when it
-// was not taken away; for any other, all it was given but message_app. refused says why an app's message is
-// not answered at all.
-func turnTools(c persistent, j job) (names []string, refused string) {
-	all := c.tools()
+// was not taken away; for any other, all it was given (including connected extension tools) but message_app.
+// refused says why an app's message is not answered at all.
+func (e *Ext) turnTools(ctx context.Context, org string, c persistent, j job) (names []string, refused string) {
+	all := e.agentTools(ctx, org, c)
 	if j.API == nil {
 		return slices.DeleteFunc(all, func(t string) bool { return t == appTool }), ""
 	}
@@ -174,6 +174,11 @@ func turnTools(c persistent, j job) (names []string, refused string) {
 		return nil, "the API key this message came with was revoked"
 	}
 	return slices.DeleteFunc(all, func(t string) bool { return t != appTool }), ""
+}
+
+func turnTools(c persistent, j job) (names []string, refused string) {
+	var e *Ext
+	return e.turnTools(context.Background(), "", c, j)
 }
 
 // mayCallNow refuses a tool call the message the persistent agent is working on does not allow. turn is the
@@ -234,7 +239,7 @@ func (e *Ext) appCaller(w http.ResponseWriter, r *http.Request) (persistent, api
 	}
 	if err != nil {
 		// Not knowing is not a refusal: the app sends it again.
-		extensions.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the server can't check API keys right now; send it again")
+		extension.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the server can't check API keys right now; send it again")
 		return persistent{}, apiKey{}, false
 	}
 	k := cur.key(id)
@@ -246,7 +251,7 @@ func (e *Ext) appCaller(w http.ResponseWriter, r *http.Request) (persistent, api
 
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="context-drop"`)
-	extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid API key")
+	extension.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid API key")
 }
 
 // allow counts one message from a key, and reports whether it is within the key's rate on this server.
@@ -297,7 +302,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		RequestID    string `json:"request_id"`
 		Text         string `json:"text"`
 	}
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	switch {
@@ -317,7 +322,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	if !e.allow(k.ID, now) {
 		w.Header().Set("Retry-After", "60")
-		extensions.WriteError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("a key sends at most %d messages a minute; try again later with the same request_id", apiRate))
+		extension.WriteError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("a key sends at most %d messages a minute; try again later with the same request_id", apiRate))
 		return
 	}
 	sum := sha256.Sum256([]byte(in.Text))
@@ -325,13 +330,13 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	ref, dup, queued, why, err := e.claim(org, cur.Name, cur.keyIDs(), k.ID, in.Conversation, in.RequestID, digest, now)
 	switch {
 	case err != nil:
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	case why == "conflict":
-		extensions.WriteError(w, http.StatusConflict, "conflict", "this request_id was sent with another message; use a new request_id for a new message")
+		extension.WriteError(w, http.StatusConflict, "conflict", "this request_id was sent with another message; use a new request_id for a new message")
 		return
 	case why != "":
-		extensions.WriteError(w, http.StatusTooManyRequests, "busy", why)
+		extension.WriteError(w, http.StatusTooManyRequests, "busy", why)
 		return
 	}
 	// A message taken before but not noted as queued may have been queued and finished long ago: its
@@ -361,11 +366,11 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 			unauthorized(w) // the key was revoked meanwhile
 			return
 		case err != nil:
-			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		case full:
 			w.Header().Set("Retry-After", "30")
-			extensions.WriteError(w, http.StatusTooManyRequests, "busy", fmt.Sprintf("the persistent agent has %d messages waiting; try again later with the same request_id", maxPending))
+			extension.WriteError(w, http.StatusTooManyRequests, "busy", fmt.Sprintf("the persistent agent has %d messages waiting; try again later with the same request_id", maxPending))
 			return
 		}
 		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
@@ -374,7 +379,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 			run.poke()
 		}
 	}
-	extensions.WriteJSON(w, http.StatusAccepted, map[string]any{"message_id": ref.Message, "conversation": in.Conversation,
+	extension.WriteJSON(w, http.StatusAccepted, map[string]any{"message_id": ref.Message, "conversation": in.Conversation,
 		"request_id": in.RequestID, "duplicate": dup})
 }
 
@@ -547,8 +552,8 @@ func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
 			ev.Seq = ents[len(ents)-1].Seq + 1
 		}
 		data, _ := json.Marshal(ev)
-		err = e.host.Append(name, org, extensions.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
-		if errors.Is(err, extensions.ErrWritten) {
+		err = e.host.Append(name, org, extension.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
+		if errors.Is(err, extension.ErrWritten) {
 			continue
 		}
 		if err == nil && ev.Seq > maxEvents {
@@ -658,7 +663,7 @@ func (e *Ext) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ents, err := e.host.Entries(convLog(cur.Name, k.ID, conversation), r.PathValue("org"), after+1)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	out := map[string]any{"conversation": conversation, "events": []apiEvent{}, "next": after}
@@ -681,5 +686,5 @@ func (e *Ext) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 		out["events"], out["next"] = events, events[len(events)-1].Seq
 	}
 	out["more"] = len(ents) > len(events)
-	extensions.WriteJSON(w, http.StatusOK, out)
+	extension.WriteJSON(w, http.StatusOK, out)
 }

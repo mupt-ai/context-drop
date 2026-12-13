@@ -275,19 +275,16 @@ func newReadCommand() *cobra.Command {
 }
 
 func newReplyCommand() *cobra.Command {
-	var wait bool
-	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "reply TARGET MESSAGE...",
-		Short: "Answer a person on Slack or Linear",
-		Long: "Post MESSAGE to people: #channel, @person (their DM with the org's Slack app), slack:CHANNEL/TS (a thread),\n" +
-			"or linear:ENG-123 (a comment on the issue). Use - as MESSAGE to read it from stdin. It is `send` for people\n" +
-			"only, never for agents, so a harness can let agents run it without asking: `cdrop setup agents`\n" +
-			"allows it. --wait prints the first replies on Slack.",
+		Short: "Answer a person through an org extension",
+		Long: "Post MESSAGE to people via an extension target (such as #channel, @person, or scheme:target).\n" +
+			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents, so a harness\n" +
+			"can let agents run it without asking: `cdrop setup agents` allows it.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `cdrop send` for %s", args[0])
+				return fmt.Errorf("reply is for people (#channel, @person, or scheme:target); use `cdrop send` for %s", args[0])
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {
@@ -297,11 +294,9 @@ func newReplyCommand() *cobra.Command {
 				}
 				text = string(data)
 			}
-			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "", wait, timeout)
+			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "")
 		},
 	}
-	cmd.Flags().BoolVar(&wait, "wait", false, "on Slack, wait for a reply and print it")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	return cmd
 }
 
@@ -346,10 +341,10 @@ func newSendCommand() *cobra.Command {
 			}
 			text = strings.TrimSpace(text)
 			if !all && pool.IsPeopleTarget(args[0]) {
-				if ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `cdrop upload` for a link)")
+				if wait || ask || len(files) > 0 || filter.set() || org.set() {
+					return fmt.Errorf("a person's target takes a message only, not --wait, --ask, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
 				}
-				return sendToPeople(cmd, args[0], text, from, wait, timeout)
+				return sendToPeople(cmd, args[0], text, from)
 			}
 			if ask {
 				if all || wait || len(files) > 0 || filter.set() || org.set() {

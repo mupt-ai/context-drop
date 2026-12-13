@@ -65,10 +65,10 @@ func TestOwnersSayHowAgentsWriteToPeople(t *testing.T) {
 	}
 }
 
-// A machine sets the style as `cdrop style` does, and an agent a person writes to is told it under
-// their message, where it is about to write back.
-func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
-	o, _, laptop, c := slackOrg(t)
+func TestMachineSetsStyleAndExtensionsReadItThroughHost(t *testing.T) {
+	ext := newFakeExt("chat", "TeamChat")
+	o := newOrg(t, ext)
+	c := o.join(&fakeMachine{name: "laptop"})
 	ctx := context.Background()
 	var got pool.StyleResult
 	if err := c.Post(ctx, "style", pool.StyleRequest{}, &got); err != nil || got.Text != "" {
@@ -78,29 +78,11 @@ func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &long}, nil); err == nil {
 		t.Fatal("a machine set a style that is too long")
 	}
-	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
-	reply := func(id, text, at string) pool.LocalSend {
-		t.Helper()
-		before := laptop.sentCount()
-		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": at, "thread_ts": ts})
-		waitFor(t, "the reply to reach the agent", func() bool { return laptop.sentCount() == before+1 })
-		laptop.mu.Lock()
-		defer laptop.mu.Unlock()
-		return laptop.sent[before]
-	}
-	if got := reply("E1", "yes", "1700000011.000000"); strings.Contains(got.Text, "how to write") || !strings.HasSuffix(got.Text, `"..."`) {
-		t.Fatalf("a message in an org that hasn't said: %q", got.Text)
-	}
-
 	style := "Two sentences. No headers."
 	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
 		t.Fatalf("a machine setting the style: %q, %v", got.Text, err)
 	}
-	if got := reply("E2", "wait", "1700000012.000000"); !strings.Contains(got.Text, "wait") || !strings.HasSuffix(got.Text, pool.StyleNote(style)) {
-		t.Fatalf("a message in an org with a style: %q", got.Text)
+	if hGot := ext.host.Style("acme"); hGot != style {
+		t.Fatalf("Host.Style = %q, want %q", hGot, style)
 	}
 }

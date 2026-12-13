@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -43,13 +43,13 @@ func names(who, name string) bool {
 
 // here is the machine a command runs on, as far as letting an agent start agents on it goes.
 type here struct {
-	env     extensions.CLI
+	env     clikit.CLI
 	machine string
 	// owner is the name of the person who added the machine, "" when nobody did; asked for once.
 	owner func() string
 }
 
-func hereOf(ctx context.Context, env extensions.CLI, c pool.Client) here {
+func hereOf(ctx context.Context, env clikit.CLI, c pool.Client) here {
 	return here{env: env, machine: c.Machine, owner: sync.OnceValue(func() string {
 		list, err := c.Machines(ctx)
 		if err != nil {
@@ -316,7 +316,7 @@ func (h here) args(st Status, on bool) (string, error) {
 	return fmt.Sprintf("%s starts agents on %s with no arguments of its own: a launcher, and its local-model flag, at most.", name, h.machine), nil
 }
 
-func startHereCommand(env extensions.CLI) *cobra.Command {
+func startHereCommand(env clikit.CLI) *cobra.Command {
 	var off, everywhere, allowArgs, noArgs bool
 	cmd := &cobra.Command{
 		Use:   "start-here NAME [DIR...]",
@@ -419,7 +419,7 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 
 // askStarts asks whether the agent being made may start agents on this machine, and in which folders. It
 // returns the folders, nil for a no.
-func askStarts(w extensions.Wizard, name, machine string) ([]string, error) {
+func askStarts(w clikit.Wizard, name, machine string) ([]string, error) {
 	const asked, where, which = "Can It Start Agents Here?", "Where Can It Start Them?", "Which Folder?"
 	i, err := w.Choose(asked, fmt.Sprintf("%s can start a new coding agent when the work needs one, on a machine that lets it. "+
 		"One it starts on %s runs as you in a new terminal pane, without asking for permission, since nobody is there to answer, and whoever may message %s can have it start one. "+

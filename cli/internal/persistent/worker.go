@@ -14,9 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -46,6 +45,8 @@ type modelSpec struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	BaseURL  string `json:"base_url,omitempty"`
+	// ContextWindow is the largest prompt the model's endpoint takes, where the server knows it.
+	ContextWindow int `json:"context_window,omitempty"`
 }
 
 type turnRequest struct {
@@ -70,10 +71,10 @@ type turnRequest struct {
 // computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	GitHub   []github.Clone `json:"github,omitempty"`
-	Key      string         `json:"key,omitempty"`
-	Template string         `json:"template,omitempty"`
-	Error    string         `json:"error,omitempty"`
+	Repos    []extension.RepoClone `json:"github,omitempty"`
+	Key      string                `json:"key,omitempty"`
+	Template string                `json:"template,omitempty"`
+	Error    string                `json:"error,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -88,7 +89,7 @@ func (e *workerError) Error() string {
 	return fmt.Sprintf("the persistent agents' worker answered %d: %s", e.Status, e.Message)
 }
 
-func (e *workerError) Is(target error) bool { return e.Written && target == extensions.ErrWritten }
+func (e *workerError) Is(target error) bool { return e.Written && target == extension.ErrWritten }
 
 // off reports whether this server has no worker, and so runs no persistent agents.
 func (e *Ext) off() bool { return e.Worker == "" }
@@ -240,7 +241,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
-	tools, refused := turnTools(st, j)
+	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
 		return refused, nil
 	}
@@ -248,13 +249,10 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return err.Error(), nil
 	}
-	connected, _ := r.e.GitHub.Connected(r.org)
-	if !connected {
-		tools = stripGitHub(tools)
-	}
+	connected, _ := r.e.host.RepoConnected(r.org)
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(tools)}
-	// An app's message never fetches files from Slack.
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
+	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
 		req.Images, notes = r.attached(ctx, j)
@@ -270,13 +268,13 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 			req.Computer = &computerSpec{Error: err.Error()}
 		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
 			timed, cancel := context.WithTimeout(ctx, 15*time.Second)
-			clone, err := r.e.GitHub.Clone(timed, r.org, st.workerKey(), st.Repos)
+			clone, err := r.e.host.RepoClone(timed, r.org, st.workerKey(), st.Repos)
 			cancel()
 			if err == nil && clone != nil {
-				req.Computer.GitHub = clone
+				req.Computer.Repos = clone
 				req.System = systemPrompt(r.org, st, true)
 			} else if err != nil {
-				r.e.host.Log().Warn("GitHub clone unavailable", "org", r.org, "agent", st.Name, "err", err)
+				r.e.host.Log().Warn("repository clone unavailable", "org", r.org, "agent", st.Name, "err", err)
 			}
 		}
 	}
@@ -289,12 +287,56 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	return res.Failed, nil
 }
 
-// transcript is what the worker reads of the persistent agent's conversation.
+// heard is the persistent agent's conversation as the worker last read it, and the place in its log it was read at.
+type heard struct {
+	seq  int64
+	msgs []agents.Message
+}
+
+// transcript is the persistent agent's conversation. A worker with no copy of the log, as after it scaled to
+// nothing, is sent the whole log and runs it, which takes seconds for a long conversation. So the runner keeps
+// the last transcript with the log's place it was read at, and asks the worker again only once the log has moved
+// on; reads that come at once wait for one and share it.
 func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
 	}
+	select {
+	case r.reading <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.reading }()
+	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
+	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
+	head, headErr := r.e.host.Head(st.logName(), r.org)
+	if h := r.heard; headErr == nil && h != nil && h.seq == head {
+		return h.msgs, nil
+	}
+	msgs, err := r.readLog(ctx, st, token)
+	if err != nil {
+		return nil, err
+	}
+	if headErr == nil {
+		r.heard = &heard{seq: head, msgs: msgs}
+	}
+	return msgs, nil
+}
+
+// warm reads the conversation before anyone asks, so the next read is answered here: as this server takes the
+// persistent agent, and after each message, while the worker still has the log open.
+func (r *runner) warm(ctx context.Context) {
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	if _, err := r.transcript(ctx, token); err != nil && ctx.Err() == nil {
+		r.log().Debug("persistent agent: its conversation was not read ahead", "err", err)
+	}
+}
+
+// readLog is what the worker reads of the persistent agent's conversation, from its log.
+func (r *runner) readLog(ctx context.Context, st persistent, token string) ([]agents.Message, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)

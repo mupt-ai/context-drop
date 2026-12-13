@@ -2,8 +2,8 @@
 
 Everything Context Drop runs on in Google Cloud, except what holds secrets or points a domain:
 
-- the public Cloud Run service (web, Slack, daemons), and the persistent agents' worker, a Cloud Run service of its own that runs persistent agents on pi-durable
-- the Cloud SQL (Postgres) instance, the drops bucket, the image repository, and the servers' service account
+- the public Cloud Run service (web, Slack, daemons), the persistent agents' worker (pi-durable), and the mods service (Deno)
+- the Cloud SQL (Postgres) instance (with a separate database and role for mods), the drops bucket, the image repository, and each service's service account
 
 Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domain mappings, and the GitHub deploy identity.
 
@@ -21,11 +21,12 @@ terraform plan \
   -var bucket=BUCKET \
   -var base_url=https://contextdrop.example.com \
   -var image=IMAGE \
+  -var mods_image=MODS_IMAGE \
   -var worker_image=WORKER_IMAGE \
   -out plan
 ```
 
-The database and the bucket cannot be destroyed by Terraform (`prevent_destroy`), and a release applies only a plan that changes the two services, so a plan that wants more is applied by hand.
+The database and the bucket cannot be destroyed by Terraform (`prevent_destroy`), and a release applies only a plan that changes the Cloud Run services, so a plan that wants more is applied by hand.
 
 A new project needs the Secret Manager API on before its first plan, which reads the secrets that exist (`gcloud services enable secretmanager.googleapis.com`).
 
@@ -45,6 +46,8 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
 | `context-drop-google-client-id`, `-client-secret` | sign-in with Google |
 | `context-drop-agents-worker-token` | persistent agents: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
+| `context-drop-mods-secret` | mods: the shared secret the server and the mods service call each other with. Any long random string |
+| `context-drop-mods-db` | mods: Postgres DSN for the mods database and role (`postgres://mods:PASSWORD@/mods?host=/cloudsql/PROJECT:REGION:context-drop`); with this, `context-drop-mods-secret`, and `mods_image`, the mods service is deployed |
 | `context-drop-agents-key` | a model for persistent agents of orgs that bring none |
 | `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
 | `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/persistent-agents.mdx) for persistent agents: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
@@ -55,7 +58,7 @@ printf %s "$VALUE" | gcloud secrets create context-drop-e2b-key --project PROJEC
 
 ## Deploying
 
-A release does it (`.github/workflows/deploy.yml`): it builds both images, plans with `-var image=… -var worker_image=…`, and applies that plan. By hand:
+A release does it (`.github/workflows/deploy.yml`): it builds all three images (`server`, `mods`, `agents-worker`), plans with `-var image=… -var mods_image=… -var worker_image=…`, and applies that plan. By hand:
 
 ```sh
 terraform plan \
@@ -63,6 +66,7 @@ terraform plan \
   -var bucket=BUCKET \
   -var base_url=https://contextdrop.example.com \
   -var image=REGION-docker.pkg.dev/PROJECT/context-drop/server:TAG \
+  -var mods_image=REGION-docker.pkg.dev/PROJECT/context-drop/mods:TAG \
   -var worker_image=REGION-docker.pkg.dev/PROJECT/context-drop/agents-worker:TAG \
   -out plan
 terraform apply plan
@@ -71,6 +75,49 @@ terraform apply plan
 ## Persistent agents
 
 With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the persistent agents, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a persistent agent needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. None stay up by default: the first message after a quiet spell waits a few seconds for one to start. Without the image or the secret, persistent agents are off.
+
+## Mods service
+
+With `mods_image` given and both `context-drop-mods-secret` and `context-drop-mods-db` created in Secret Manager, a separate Cloud Run service (`context-drop-mods`) runs mods in Deno and the public server is given `CONTEXT_DROP_MODS_URL` and `CONTEXT_DROP_MODS_SECRET`. The mods service has its own service account with access only to `context-drop-mods-secret`, `context-drop-mods-db`, and the Cloud SQL proxy (`roles/cloudsql.client`) — never the org server's secrets, storage bucket, or core database. Only the public server's service account may invoke it (`roles/run.invoker`).
+
+It runs with low concurrency (`mods_concurrency = 4`), `cpu_idle = true`, `mods_min_instances = 0`, `mods_max_instances = 2`, `mods_database_conns = 1`, `mods_memory = "2Gi"` (headroom for up to four 256 MB-heap Deno processes), and a 20-minute request timeout (`1200s`, above the 15-minute mod limit).
+
+On first apply, pass the write-only password for the `mods` Postgres role (it is never stored in Terraform state) and store the matching DSN in `context-drop-mods-db`:
+
+```sh
+MODS_DB_PASS=$(openssl rand -hex 24)
+printf %s "postgres://mods:${MODS_DB_PASS}@/mods?host=/cloudsql/PROJECT:REGION:context-drop" \
+  | gcloud secrets create context-drop-mods-db --project PROJECT --data-file=-
+printf %s "$(openssl rand -hex 32)" \
+  | gcloud secrets create context-drop-mods-secret --project PROJECT --data-file=-
+TF_VAR_mods_database_password="$MODS_DB_PASS" TF_VAR_mods_database_password_version=1 terraform plan \
+  -var project=PROJECT -var bucket=BUCKET -var base_url=https://contextdrop.example.com \
+  -var image=IMAGE -var mods_image=MODS_IMAGE -var worker_image=WORKER_IMAGE \
+  -out plan
+terraform apply plan
+```
+
+Subsequent releases omit both variables and produce no diff on the Postgres role. To rotate the password later, update it with `gcloud sql users set-password` and add a new version to `context-drop-mods-db`.
+
+Cloud SQL automatically grants built-in Postgres users `cloudsqlsuperuser`; revoke it once after the first apply so the `mods` role cannot access the core database:
+
+```sql
+REVOKE cloudsqlsuperuser FROM mods;
+ALTER DATABASE mods OWNER TO mods;
+REVOKE ALL ON DATABASE context_drop FROM PUBLIC;
+```
+
+If an existing deployment already has mod tables in the core database, run a one-time copy into the `mods` database with `CONTEXT_DROP_MODS_MIGRATE_FROM` before switching the server over (before revoking core DB access, or using an operator credential).
+
+## Cloud SQL connection budget
+
+Both the org server and the mods service share the Cloud SQL instance (`database_tier`, default `db-f1-micro`). A deploy can keep old and new Cloud Run revisions running at the same time, doubling each service's peak connections:
+
+- **Org server**: `2 × max_instances × (database_conns + 1)` (pool plus 1 `LISTEN` connection per instance). Defaults: `2 × 2 × (3 + 1) = 16` peak (`8` steady state).
+- **Mods service** (when enabled): `2 × mods_max_instances × mods_database_conns` (no `LISTEN`). Defaults: `2 × 2 × 1 = 4` peak (`2` steady state).
+- **Total default peak**: `20` connections, under `database_max_connections = 22` (`db-f1-micro`'s 25 `max_connections` minus 3 `superuser_reserved_connections` so non-superuser roles like `mods` keep headroom).
+
+Terraform enforces `peak_database_connections <= database_max_connections` via a precondition on `google_sql_database_instance.main`. When scaling up `max_instances`, `database_conns`, `mods_max_instances`, or `mods_database_conns`, upgrade `database_tier` and raise `database_max_connections` together (for example `db-g1-small` allows ~47 usable connections; dedicated tiers allow 97+).
 
 ## Rollback
 

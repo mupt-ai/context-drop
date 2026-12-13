@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -21,7 +21,7 @@ import (
 // photoMax is the largest picture taken, in bytes; the page sends a square it has already cropped.
 const photoMax = 4 << 20
 
-func (e *Ext) registerPhoto(mux *http.ServeMux, h extensions.Host) {
+func (e *Ext) registerPhoto(mux *http.ServeMux, h extension.Host) {
 	mux.HandleFunc("PUT /api/agents/{name}/photo", h.Web(e.handleWebSetPhoto))
 	mux.HandleFunc("DELETE /api/agents/{name}/photo", h.Web(e.handleWebRemovePhoto))
 	mux.HandleFunc("POST /api/agents/{name}/photo/{kind}/{app}", h.Web(e.handleWebPhotoTo))
@@ -47,7 +47,7 @@ func sameAgent(at string, a persistent) bool {
 
 // photoAgent is the persistent agent a console call about its picture names, when it is still the one the
 // page showed (?at=) and the person may change it; otherwise it has answered.
-func (e *Ext) photoAgent(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) (persistent, bool) {
+func (e *Ext) photoAgent(w http.ResponseWriter, r *http.Request, c extension.WebCaller) (persistent, bool) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
 		return cur, false
@@ -60,11 +60,11 @@ func (e *Ext) photoAgent(w http.ResponseWriter, r *http.Request, c extensions.We
 }
 
 func agentChanged(w http.ResponseWriter, name string) {
-	extensions.WriteError(w, http.StatusConflict, "changed", fmt.Sprintf("%s was removed and made again; reload to see the new one", name))
+	extension.WriteError(w, http.StatusConflict, "changed", fmt.Sprintf("%s was removed and made again; reload to see the new one", name))
 }
 
 // handleWebSetPhoto puts up a persistent agent's picture, in place of any it had.
-func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
@@ -73,10 +73,10 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extens
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
-		extensions.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("a picture is at most %d MB", photoMax>>20))
+		extension.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("a picture is at most %d MB", photoMax>>20))
 		return
 	case err != nil:
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "the picture did not arrive whole")
+		extension.WriteError(w, http.StatusBadRequest, "bad_request", "the picture did not arrive whole")
 		return
 	}
 	if _, err := e.host.SetAgentPhoto(c.Org, cur.Name, instance(cur), raw); err != nil {
@@ -86,7 +86,7 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extens
 	// Removed while the picture was kept: the picture goes with it, whatever is called that now.
 	now, err := e.get(c.Org, cur.Name)
 	if err != nil && !errors.Is(err, errNoAgent) {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	if err != nil || instance(now) != instance(cur) {
@@ -99,7 +99,7 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extens
 }
 
 // handleWebRemovePhoto takes a persistent agent's picture down.
-func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
@@ -114,13 +114,13 @@ func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c ext
 
 // handleWebPhotoTo gives the agent's picture to one of its own apps at a source, such as its Slack bot,
 // for an owner of the org: the source changes the app with the org's own credentials there.
-func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)
 	if !ok {
 		return
 	}
 	if c.UserID == "" || !c.Owner {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the icons of its apps")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the icons of its apps")
 		return
 	}
 	if err := e.host.AgentPhotoTo(r.Context(), r.PathValue("kind"), c.Org, cur.Name, instance(cur), cur.id(c.Org), r.PathValue("app")); err != nil {
@@ -134,10 +134,10 @@ func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c extensi
 func photoError(w http.ResponseWriter, err error) {
 	var perr *pool.Error
 	if errors.As(err, &perr) {
-		extensions.WriteError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
+		extension.WriteError(w, extension.StatusFor(perr), perr.Code, perr.Message)
 		return
 	}
-	extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 }
 
 // dropPhoto takes the picture of a persistent agent that is gone down, its own and no other's.

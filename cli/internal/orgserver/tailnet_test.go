@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -41,7 +41,7 @@ var (
 	ciRunner  = tailnet.Identity{NodeID: "n-ci", Node: "ci-runner", Tags: []string{"tag:ci"}}
 )
 
-func newTailnet(t *testing.T, exts ...extensions.Extension) *fakeTailnet {
+func newTailnet(t *testing.T, exts ...extension.Extension) *fakeTailnet {
 	t.Helper()
 	store := testStore(t)
 	s := New(store, "admin-secret", nil)

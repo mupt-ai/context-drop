@@ -1,6 +1,7 @@
 ---
 title: "Mods"
 description: "Commands an org adds: one TypeScript file each, run on the org's server."
+sidebarTitle: "Overview"
 icon: "puzzle-piece"
 ---
 
@@ -26,38 +27,19 @@ cdrop deploy stuck.ts        # live for the org at once
 cdrop stuck --machine devbox # call it like any command
 ```
 
-Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree/main/mods): `stuck` and `lock` (an org-wide lock on a path).
+Two reference mods are in [`cli/internal/modsserver/examples/`](https://github.com/mupt-ai/context-drop/tree/main/cli/internal/modsserver/examples): `stuck` and `lock` (an org-wide lock on a path).
+
+## Mod or extension?
+
+A mod is a command over what the org already reaches: its agents, a key-value store of its own, other mods, and the extensions the org has connected. It has no network access of its own and runs only when called. To connect a new outside service, keep its credentials, or receive its webhooks, write an [extension](/extensions#extension-or-mod), then [call it from a mod](/mods/extensions).
 
 ## Writing one
 
-`mod({...})` takes:
-
-| Field | What it is |
-|---|---|
-| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, `muse`, or `agy`: those start an agent. |
-| `description` | One line, shown in `cdrop mods` and to agents. |
-| `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
-| `can` | The capabilities it uses. Anything not listed fails. |
-| `run(input, cd)` | Does the work and returns the result: text prints as is, a list of objects as a table, anything else as JSON. |
-
-`z` covers `z.string()`, `z.number()`, `z.boolean()`, `z.enum([...])`, `z.array(x)`, `z.object({...})`, and `z.any()`, each with `.optional()`, `.default(v)`, and `.describe("...")`. A mod is one file; it cannot import anything but `@contextdrop/mod`.
+A mod's file default-exports `mod({...})`: a name, a description, an input schema, the capabilities it uses, and a `run` function that returns the result. [Write a mod](/mods/writing) covers each field, the `z` schema builder, and a longer example.
 
 ## What a mod can use
 
-`cd` is the mod's handle on the org:
-
-| `cd.` | Does | Capability |
-|---|---|---|
-| `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. A message a mod sends names the mod as its sender. | The same name |
-| `call(name, input)` | Call another mod (up to 4 deep) | `call` |
-| `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
-| `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | The org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
-| `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | The org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
-| `github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, `readJobLog` | Read from the connected GitHub repositories | `github:read` |
-| `github.issue`, `comment`, `closePr`, `deleteBranch`, `rebasePr`, `rerunFailedCi`, `squashMergePr` | Run bounded GitHub writes with the org owner's source approval. Every calling Mod in a nested write needs this capability. A persistent caller's attached repositories further restrict its scope. See [GitHub](/github) for inputs and merge checks. | `github:write` |
-| `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
-
-Previously deployed Mods with `github` retain read access only. Use `github:read` when deploying their source again. Claim org ownership before deploying a Mod with `github:write`.
+Inside `run`, `cd` is the mod's handle on the org: `list`, `read`, and `send`, other mods, a key-value store, and connected extensions. Each needs its capability in `can`; anything not listed fails. See [the `cd` handle](/mods/writing#the-cd-handle) and [Use extensions from a mod](/mods/extensions).
 
 ## Managing mods
 
@@ -79,4 +61,4 @@ cdrop setup agents
 
 ## How it runs
 
-Each call runs the mod in its own [Deno](https://deno.com) process with no file, environment, or subprocess access, network access only to the server itself, a 256 MB heap, and a 15-minute limit. The mod reaches the org through the server's own endpoints with a token that is valid only while the call runs and only for its `can` list. The server needs Deno installed (`CONTEXT_DROP_DENO`, or `deno` on its PATH); without it, mods are off.
+Each call runs on the org's server in its own [Deno](https://deno.com) process with no file, environment, or subprocess access. [How mods run](/mods/runtime) covers the limits and how a self-hosted server runs mods.

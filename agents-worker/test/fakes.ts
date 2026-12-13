@@ -67,8 +67,9 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 }
 
 // scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or
-// {refuse: [status, body]} for an error. A step may be a function of the messages the model was sent.
-type Reply = { call?: [string, object]; say?: string; refuse?: [number, object] };
+// {refuse: [status, body]} for an error, with prompt the prompt tokens it says it was sent (1 if not given). A step
+// may be a function of the messages the model was sent.
+type Reply = { call?: [string, object]; say?: string; refuse?: [number, object]; prompt?: number };
 type Step = Reply | ((body: Body) => Reply);
 
 export async function scriptedModel(steps: Step[]) {
@@ -90,6 +91,8 @@ export async function scriptedModel(steps: Step[]) {
 			? { role: "assistant", content: null, tool_calls: [{ id: `call_${next}`, type: "function", function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] }
 			: { role: "assistant", content: step.say };
 		const finish = step.call ? "tool_calls" : "stop";
+		const prompt = step.prompt ?? 1;
+		const usage = { prompt_tokens: prompt, completion_tokens: 1, total_tokens: prompt + 1 };
 		if (body.stream) {
 			res.writeHead(200, { "Content-Type": "text/event-stream" });
 			const chunk = (delta: object, finish_reason: string | null = null) =>
@@ -97,12 +100,12 @@ export async function scriptedModel(steps: Step[]) {
 			if (step.call) chunk({ role: "assistant", content: null, tool_calls: [{ index: 0, ...message.tool_calls[0] }] });
 			else chunk({ role: "assistant", content: step.say });
 			chunk({}, finish);
-			res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: body.model, choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`);
+			res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: body.model, choices: [], usage })}\n\n`);
 			res.end("data: [DONE]\n\n");
 			return;
 		}
 		res.writeHead(200, { "Content-Type": "application/json" });
-		res.end(JSON.stringify({ id: "x", object: "chat.completion", model: body.model, choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+		res.end(JSON.stringify({ id: "x", object: "chat.completion", model: body.model, choices: [{ index: 0, message, finish_reason: finish }], usage }));
 	});
 	return { server, url, seen, headers };
 }

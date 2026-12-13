@@ -58,3 +58,25 @@ func TestPromptFlagsSayWhatToDoWithThePrompt(t *testing.T) {
 		t.Fatal("both flags were taken")
 	}
 }
+
+// A persistent agent kept to some machines is told it still messages the org's other persistent agents, unless
+// it was not given message_agent.
+func TestAPersistentAgentKeptToSomeMachinesIsToldItMessagesThePersistentAgents(t *testing.T) {
+	const peers = "The org's other persistent agents: message_agent reaches them"
+	kept := systemPrompt("acme", persistent{Name: "qa", Machines: []string{"laptop"}})
+	if !strings.Contains(kept, "only the ones on the machines laptop") || !strings.Contains(kept, peers) {
+		t.Fatalf("an agent kept to the laptop is not told it reaches the persistent agents:\n%s", kept)
+	}
+	if mute := systemPrompt("acme", persistent{Name: "qa", Machines: []string{"laptop"}, Denied: []string{"message_agent"}}); strings.Contains(mute, peers) {
+		t.Fatalf("an agent without message_agent is told it reaches the persistent agents:\n%s", mute)
+	}
+}
+
+// A persistent agent is told its own address, agent-NAME, so it can give it out and know it when it sees it.
+func TestAPersistentAgentKnowsItsAddress(t *testing.T) {
+	for _, c := range []persistent{{Name: "ops"}, {Name: "ops", Personal: true, OwnerName: "Sam"}} {
+		if got := systemPrompt("acme", c); !strings.HasPrefix(got, "You are ops (agent-ops), ") {
+			t.Fatalf("personal=%v: prompt does not open with the agent's address:\n%s", c.Personal, got)
+		}
+	}
+}

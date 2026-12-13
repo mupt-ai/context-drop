@@ -65,15 +65,19 @@ func newCoordHost(t *testing.T) *coordHost {
 	newEnv = func() (*agents.Env, error) {
 		return &agents.Env{
 			Home: home,
-			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			Run: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 				cmd := strings.Join(append([]string{name}, args...), " ")
+				if len(stdin) > 0 {
+					cmd += " <<< " + string(stdin)
+				}
 				h.mu.Lock()
 				h.commands = append(h.commands, cmd)
 				h.mu.Unlock()
 				switch {
 				case strings.HasPrefix(cmd, "tmux list-panes"):
 					return []byte("%1\t/dev/ttys001\twork\t1\t@1\ta\t0\n%2\t/dev/ttys002\twork\t2\t@2\tb\t0\n"), nil
-				case strings.HasPrefix(cmd, "tmux send-keys"):
+				case strings.HasPrefix(cmd, "tmux send-keys"), strings.HasPrefix(cmd, "tmux load-buffer"), strings.HasPrefix(cmd, "tmux paste-buffer"),
+					strings.HasPrefix(cmd, "tmux kill-pane"):
 					return nil, nil
 				}
 				return nil, os.ErrNotExist
@@ -126,6 +130,23 @@ func (h *coordHost) ran(prefix string) bool {
 	return false
 }
 
+// pasted reports whether text was loaded into a tmux buffer that was then pasted into pane.
+func (h *coordHost) pasted(pane, text string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, c := range h.commands {
+		load, ok := strings.CutPrefix(c, "tmux load-buffer -b ")
+		buffer, loaded, _ := strings.Cut(load, " - <<< ")
+		if !ok || loaded != text && text != "" || i+1 == len(h.commands) {
+			continue
+		}
+		if h.commands[i+1] == "tmux paste-buffer -p -d -b "+buffer+" -t "+pane {
+			return true
+		}
+	}
+	return false
+}
+
 func TestSendAllSkipsTheSender(t *testing.T) {
 	h := newCoordHost(t)
 	_, stderr, err := executeRoot(t, "send", "--all", "--in", "tmux", "rebase", "on", "main")
@@ -133,9 +154,9 @@ func TestSendAllSkipsTheSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The message names the sending agent, so the recipient knows where to reply.
-	if !h.ran("tmux send-keys -t %2 -l -- [context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
+	if !h.ran("tmux load-buffer") || !h.pasted("%2", "[context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
 		"a result, a question), not to acknowledge: cdrop send "+h.a+` "..."  rebase on main`) ||
-		h.ran("tmux send-keys -t %1") {
+		h.pasted("%1", "") || h.ran("tmux send-keys -t %1") {
 		t.Fatalf("commands = %q", h.commands)
 	}
 	if !strings.Contains(stderr, "sent to "+h.b) || strings.Contains(stderr, h.a) {
@@ -166,6 +187,68 @@ func TestStopRefusesSelfAndStopsOthers(t *testing.T) {
 	}
 	if len(h.signals) != 1 {
 		t.Fatalf("signals = %q", h.signals)
+	}
+}
+
+// startedFor records that `start` opened pane for the session in pid at the request of by, as Launch does.
+func (h *coordHost) startedFor(t *testing.T, id string, pid int, pane, by string) {
+	t.Helper()
+	if err := os.MkdirAll(os.Getenv("CONTEXT_DROP_HOME"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), []map[string]any{{
+		"session": id, "agent": agents.Pi, "pid": pid, "started": h.procs[pid].Start, "mux": agents.MuxTmux, "pane": pane,
+		"at": time.Now(), "started_by": by,
+	}})
+}
+
+// rewriteCoordJSON changes each record of a JSON list in path.
+func rewriteCoordJSON(t *testing.T, path string, edit func(map[string]any)) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []map[string]any
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		edit(r)
+	}
+	writeCoordJSON(t, path, records)
+}
+
+func TestAnAgentStartedForAnotherStopsItselfWhenItsWorkIsDone(t *testing.T) {
+	h := newCoordHost(t)
+	// A session a person started, or one in a pane nobody opened for it, is not let off the guard.
+	h.startedFor(t, h.a, 42, "%1", "")
+	if _, stderr, err := executeRoot(t, "stop", h.a); err == nil || !strings.Contains(stderr, "--force") {
+		t.Fatalf("a person's session stopped itself: %v, %q", err, stderr)
+	}
+	// One an agent started ends itself, mid-turn as it is when it asks, and its pane closes; nothing is signalled.
+	h.startedFor(t, h.a, 42, "%1", "laptop/cc-starter")
+	start := h.procs[42].Start
+	h.onPoll = func(_ int, procs map[int]agents.Process) error {
+		if slices.Contains(h.commands, "tmux kill-pane -t %1") {
+			delete(procs, 42) // the agent ends with its pane
+		}
+		return nil
+	}
+	stdout, _, err := executeRoot(t, "stop", h.a, "--timeout", "2s")
+	if err != nil || !strings.Contains(stdout, "stopped "+h.a+" (closed tmux pane %1)") {
+		t.Fatalf("stop itself = %q, %v", stdout, err)
+	}
+	h.onPoll = nil
+	if !slices.Contains(h.commands, "tmux kill-pane -t %1") || len(h.signals) != 0 {
+		t.Fatalf("commands %q, signals %q: want its own pane closed and nothing signalled", h.commands, h.signals)
+	}
+	// The record is for that process alone: one left by an earlier process with the same PID is no one's.
+	h.procs[42] = agents.Process{PID: 42, PPID: 1, TTY: "/dev/ttys001", Command: "pi", Start: start}
+	h.startedFor(t, h.a, 42, "%1", "laptop/cc-starter")
+	rewriteCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), func(r map[string]any) { r["started"] = start.Add(-time.Hour) })
+	if _, stderr, err := executeRoot(t, "stop", h.a); err == nil || !strings.Contains(stderr, "--force") {
+		t.Fatalf("a record of another process let the session stop itself: %v, %q", err, stderr)
 	}
 }
 

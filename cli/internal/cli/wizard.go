@@ -8,15 +8,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 )
 
-// wizard is setup's pages for a command of an extension (extensions.Wizard): the same frame, keys and
+// wizard is setup's pages for a command of an extension (clikit.Wizard): the same frame, keys and
 // checklist as `cdrop setup`.
 type wizard struct{ t *tui }
 
-// openWizard is extensions.CLI's Wizard: nil without a terminal to draw on.
-func openWizard(cmd *cobra.Command, subtitle string) extensions.Wizard {
+// openWizard is clikit.CLI's Wizard: nil without a terminal to draw on.
+func openWizard(cmd *cobra.Command, subtitle string) clikit.Wizard {
 	if !hasTerminal(cmd) {
 		return nil
 	}
@@ -26,7 +26,7 @@ func openWizard(cmd *cobra.Command, subtitle string) extensions.Wizard {
 // left turns setup's own word for a person leaving into the one extensions know.
 func left(err error) error {
 	if errors.Is(err, errAborted) {
-		return extensions.ErrAborted
+		return clikit.ErrAborted
 	}
 	return err
 }
@@ -55,7 +55,7 @@ func (w wizard) Pick(title, desc string, items []string, on []bool) ([]bool, err
 		p.items = append(p.items, &checkItem{label: label, checked: i < len(on) && on[i]})
 	}
 	if w.t.run(p) != navNext {
-		return nil, extensions.ErrAborted
+		return nil, clikit.ErrAborted
 	}
 	out := make([]bool, len(items))
 	var picked []string
@@ -88,7 +88,7 @@ func (w wizard) Work(title string, work func(ctx context.Context, say func(lines
 	}, func(ctx context.Context) error { return work(ctx, say) })
 	switch {
 	case n != navNext:
-		return extensions.ErrAborted
+		return clikit.ErrAborted
 	case err != nil:
 		// The command says why, once, under the checklist.
 		w.t.step(title, "✗ "+title)

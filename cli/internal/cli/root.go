@@ -40,7 +40,10 @@ type options struct {
 var version string
 
 func NewRootCommand(build BuildInfo) *cobra.Command {
-	version = build.Version
+	// Written only when it changes: a daemon a test runs reads it while the test builds more commands.
+	if version != build.Version {
+		version = build.Version
+	}
 	cmd := &cobra.Command{
 		Use:   "cdrop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
@@ -83,7 +86,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	}
 	section("Start here", newSetupCommand())
 	section("Agents", newListCommand(), newReadCommand(), newPeekCommand(), newKeysCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
-		persistent.Command(extensionCLI()))
+		newWhoamiCommand(), persistent.Command(extensionCLI()))
 	section("People", newReplyCommand(), newUploadCommand(), newStyleCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand())

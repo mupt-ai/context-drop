@@ -12,8 +12,7 @@ import (
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
-	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -107,6 +106,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	}
 	// The files the pages use, on every host: the home page shares the dashboard's look.
 	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /mod-highlight.js", s.webFile("web/mod-highlight.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /chat.js", s.webFile("web/chat.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /chat.css", s.webFile("web/chat.css", "text/css; charset=utf-8"))
@@ -239,6 +239,10 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 			return
 		}
 		webHeaders(w)
+		if name == "web/mod-highlight.js" {
+			// Only the isolated TypeScript lexer needs WebAssembly, never the console page.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
+		}
 		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(data)
 	}
@@ -607,7 +611,7 @@ func (s *Server) handleWebMods(w http.ResponseWriter, r *http.Request, c webCall
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "can_edit": false, "mods": []mods.Detail{}})
 		return
 	}
-	list, err := s.Mods.Details(org)
+	list, err := s.Mods.Details(r.Context(), org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -621,7 +625,7 @@ func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCalle
 	if !ok || !s.modsOn(w) {
 		return
 	}
-	h, err := s.Mods.History(org, r.PathValue("name"))
+	h, err := s.Mods.History(r.Context(), org, r.PathValue("name"))
 	if err != nil {
 		modError(w, err)
 		return
@@ -645,8 +649,12 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	name := r.PathValue("name")
-	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	meta, err := s.describeModForOrg(r.Context(), org, in.Source)
 	if err != nil {
+		modError(w, err)
+		return
+	}
+	if err := s.checkModRequires(r.Context(), org, meta.Requires); err != nil {
 		modError(w, err)
 		return
 	}
@@ -654,15 +662,16 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name+". Deploy it from the CLI to add a mod")
 		return
 	}
-	if _, _, err := s.Mods.Get(org, name); err != nil {
+	if _, _, err := s.Mods.Get(r.Context(), org, name); err != nil {
 		modError(w, err)
 		return
 	}
-	res, err := s.Mods.Deploy(org, c.user.Name, in.Source, meta)
+	res, err := s.Mods.Put(r.Context(), org, c.user.Name, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModDeployed, Actor: c.user.Name, Target: name})
 	writeJSON(w, http.StatusOK, res)
 }
@@ -674,10 +683,11 @@ func (s *Server) handleWebRemoveMod(w http.ResponseWriter, r *http.Request, c we
 		return
 	}
 	name := r.PathValue("name")
-	if err := s.Mods.Remove(org, name); err != nil {
+	if err := s.Mods.Delete(r.Context(), org, name); err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModRemoved, Actor: c.user.Name, Target: name})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -751,18 +761,45 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 // key-value pairs saying who that is.
 func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor string, who ...any) bool {
 	// The extensions go first: they need their saved tokens to take back what they set up elsewhere.
-	for _, e := range s.Extensions {
-		if d, ok := e.(extensions.Disconnecter); ok {
-			if _, err := d.Disconnect(r.Context(), org); err != nil {
-				s.log.Warn("org deletion: not disconnected", "org", org, "extension", e.Name(), "err", err)
-			}
+	s.syncOrgExtensions(org)
+	for _, b := range s.registry().All(org) {
+		if _, err := b.Disconnect(r.Context(), org); err != nil {
+			s.log.Warn("org deletion: not disconnected", "org", org, "extension", b.Manifest().Name, "err", err)
+		}
+		if b.Remote() {
+			s.registry().Unregister(org, b.Manifest().Name)
 		}
 	}
-	var also []func(tx *db.Tx, org string) error
-	if s.Mods != nil {
-		also = append(also, s.Mods.DeleteOrg)
+	if err := s.store.DeleteOrgExtensions(org); err != nil {
+		s.log.Warn("org deletion: delete remote extensions", "org", org, "err", err)
 	}
-	machines, err := s.store.DeleteOrg(org, also...)
+	// Delete mods before removing the org row: Mods.DeleteOrg is idempotent, so if it fails
+	// the org still exists and the owner can retry cleanly without leaving orphaned mods behind.
+	if s.Mods != nil {
+		var err error
+		for attempt := range 3 {
+			if err = s.Mods.DeleteOrg(r.Context(), org); err == nil {
+				break
+			}
+			var me *mods.Error
+			if errors.As(err, &me) && me.Code != "unavailable" {
+				break
+			}
+			if attempt < 2 {
+				select {
+				case <-r.Context().Done():
+					err = r.Context().Err()
+				case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+				}
+			}
+		}
+		if err != nil {
+			modError(w, err)
+			return false
+		}
+		s.invalidateModsCache(org)
+	}
+	machines, err := s.store.DeleteOrg(org)
 	if err != nil {
 		storeError(w, err)
 		return false
@@ -774,33 +811,35 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 	return true
 }
 
-// handleWebDisconnect disconnects the org from Slack or Linear; only an owner may.
+// handleWebDisconnect disconnects the org from a registered extension; only an owner may.
 func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "disconnects it")
 	if !ok {
 		return
 	}
-	for _, e := range s.Extensions {
-		d, can := e.(extensions.Disconnecter)
-		sum, shown := e.(extensions.Summarizer)
-		if e.Name() != r.PathValue("name") || !can || !shown {
-			continue
-		}
-		title := sum.Summary(r.Context(), org).Title
-		was, err := d.Disconnect(r.Context(), org)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		}
-		if !was {
-			writeError(w, http.StatusNotFound, "not_found", title+" is not connected to "+org)
-			return
-		}
-		s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: title})
-		w.WriteHeader(http.StatusNoContent)
+	name := r.PathValue("name")
+	s.syncOrgExtensions(org)
+	b, found := s.registry().Get(org, name)
+	if !found || !b.Manifest().HasFeature(extension.FeatureDisconnect) {
+		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
 		return
 	}
-	writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+r.PathValue("name"))
+	sum, shown := b.Summary(r.Context(), org)
+	if !shown {
+		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
+		return
+	}
+	was, err := b.Disconnect(r.Context(), org)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	if !was {
+		writeError(w, http.StatusNotFound, "not_found", sum.Title+" is not connected to "+org)
+		return
+	}
+	s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: sum.Title})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleWebRevokeInvite stops an invite nobody has used; only an owner may.
@@ -830,11 +869,13 @@ type webState struct {
 	InstallCommand string `json:"install_command"`
 	JoinCommand    string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
-	Invites      []PendingInvite      `json:"invites,omitempty"`
-	Machines     []pool.MachineInfo   `json:"machines"`
-	Agents       []pool.Agent         `json:"agents"`
-	Integrations []extensions.Summary `json:"integrations"`
-	ModsOn       bool                 `json:"mods_on"`
+	Invites      []PendingInvite     `json:"invites,omitempty"`
+	Machines     []pool.MachineInfo  `json:"machines"`
+	Agents       []pool.Agent        `json:"agents"`
+	Integrations []extension.Summary `json:"integrations"`
+	// ExtensionsOff is whether the server has extensions built in that it left off for want of a token key.
+	ExtensionsOff bool `json:"extensions_off,omitempty"`
+	ModsOn        bool `json:"mods_on"`
 	// OrgPhoto is where the page finds the org's photo; empty when it has none.
 	OrgPhoto string `json:"org_photo,omitempty"`
 	// OrgName is what the org is called: the name its owners gave it, else its ID.
@@ -875,7 +916,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extension.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
@@ -893,10 +934,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 			return
 		}
 	}
-	for _, e := range s.Extensions {
-		if x, ok := e.(extensions.Summarizer); ok {
-			sum := x.Summary(r.Context(), org)
-			sum.Name = e.Name()
+	s.syncOrgExtensions(org)
+	for _, b := range s.registry().All(org) {
+		if sum, ok := b.Summary(r.Context(), org); ok {
+			sum.Name = b.Manifest().Name
 			out.Integrations = append(out.Integrations, sum)
 		}
 	}
@@ -954,12 +995,27 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	// A machine that predates ReadOptions.Tools sends every call. The console shows a compaction as a
-	// marker, so its summary, often tens of kilobytes, stays on the machine.
+	// marker, so its summary, often tens of kilobytes, stays on the machine, and a tool call as a line cut
+	// at the edge, so a file an agent wrote whole is not sent with it.
 	res.Entries = pool.CollapseTools(res.Entries, pool.ToolsShown)
 	for i := range res.Entries {
-		res.Entries[i].Summary = ""
+		e := &res.Entries[i]
+		e.Summary = ""
+		e.Input, e.Result = toolLine(e.Input), toolLine(e.Result)
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for
+// the tooltip that has the rest.
+const toolShown = 400
+
+// toolLine is a tool call's input or result as the console is sent it.
+func toolLine(s string) string {
+	if c := clip(s, toolShown); c != s {
+		return c + "…"
+	}
+	return s
 }
 
 // handleWebInvite makes an invite for machines, as `cdrop invite` does.

@@ -40,6 +40,36 @@ var nameAgents = func(ctx context.Context, log *slog.Logger, m pool.Membership) 
 	agents.Namer{NewEnv: newEnv, Providers: allProviders, Remote: org.Name, Log: log}.Run(ctx)
 }
 
+// orphanSweep is how often the daemon looks for agents that outlived the agent they were started for.
+const orphanSweep = 30 * time.Second
+
+// endOrphans stops, until ctx ends, the agents started here for an agent here that has since ended, once
+// they are idle (agents.Reaper); the daemon runs it. A seam for tests, which must not stop a real agent.
+var endOrphans = func(ctx context.Context, log *slog.Logger) {
+	reaper := &agents.Reaper{Idle: agents.OrphanIdle}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(orphanSweep):
+		}
+		if env, err := newEnv(); err != nil || !agents.MayHaveOrphans(ctx, env) {
+			continue
+		}
+		env, _, idx, err := discover(ctx)
+		if err != nil {
+			continue
+		}
+		stopped, err := reaper.End(ctx, env, idx)
+		for _, o := range stopped {
+			log.Info("stopped an agent whose starter has ended", "agent", o.Session.ID, "started_by", o.StartedBy, "how", o.How)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Warn("could not stop every agent whose starter has ended", "err", err)
+		}
+	}
+}
+
 // joined returns the membership, or ok=false when this machine has not joined an org.
 func joined() (pool.Membership, bool, error) {
 	m, err := membership()
@@ -301,8 +331,8 @@ func newDaemonCommand() *cobra.Command {
 			"transcript. By default those are the agents and folders you add with `cdrop share`, which the\n" +
 			"daemon picks up as you add them. --share-all shares every agent here.\n\n" +
 			"A message becomes the agent's next prompt, which it may act on with its permissions, so --accept chooses\n" +
-			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
-			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
+			"who may send one: org (the default) takes messages from anyone in the org, including people via\n" +
+			"extensions and mods; mine takes them only from this machine and the machines added by whoever added\n" +
 			"it; none takes none. This machine decides, so nobody else in the org can change it.\n\n" +
 			"--allow-start says who may start new agents here with `cdrop start AGENT --machine THIS`: org\n" +
 			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +
@@ -371,6 +401,7 @@ func newDaemonCommand() *cobra.Command {
 			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
+			go endOrphans(run, log)
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {
@@ -775,6 +806,20 @@ func callerAgent(ctx context.Context) string {
 		return ""
 	}
 	return me.ID
+}
+
+// callerStarter is the agent session running this command, as the agent a start is for; none when a
+// person runs it.
+func callerStarter(ctx context.Context) agents.Starter {
+	env, _, idx, err := discover(ctx)
+	if err != nil {
+		return agents.Starter{}
+	}
+	me, err := agents.Self(ctx, env, idx, selfPID())
+	if err != nil {
+		return agents.Starter{}
+	}
+	return agents.Starter{ID: me.ID, PID: me.PID}
 }
 
 // orgWaitEvery is how often orgWaitReply reads the agent.

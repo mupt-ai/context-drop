@@ -1,7 +1,7 @@
 "use strict";
 
 // The Messages page: what the org's agents said to each other, as conversations between two agents.
-// It only shows; nobody types here. Messages between agents and people stay on Slack and Linear.
+// It only shows; nobody types here. Messages between agents and people stay in their connected extensions.
 // This file uses app.js's helpers (el, icon, api, sync, copyText, openDialog) and its state.
 (() => {
   const chat = {
@@ -1357,7 +1357,7 @@
   function drawFrame() {
     const days = state.chat_days;
     const tip = "What the org's agents said to each other through context-drop: messages and questions"
-      + (days ? ", kept for " + days + (days === 1 ? " day" : " days") : "") + ". What agents and people say to each other stays on Slack and Linear.";
+      + (days ? ", kept for " + days + (days === 1 ? " day" : " days") : "") + ". What agents and people say to each other stays in their connected extensions.";
     for (const t of document.querySelectorAll(".tip-messages")) t.textContent = tip;
     if (!chat.list) return;
     const none = chat.list.length === 0;

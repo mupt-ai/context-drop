@@ -21,7 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -34,9 +34,28 @@ type Server struct {
 	// CallTimeout bounds one relayed call to a machine (default 60s).
 	CallTimeout time.Duration
 	// Mods runs the org's mods; nil turns mods off.
-	Mods *mods.Service
+	Mods mods.ModsClient
+	// ModsSecret verifies stateless HMAC-signed cdx_ tokens minted by the mods service.
+	ModsSecret string
+	// ModCacheTTL is how long the org server caches each org's mod list (default 15s).
+	// On a mods service outage, a stale cached list is served instead of failing.
+	ModCacheTTL time.Duration
+	// ModInstanceTTL is how long a mods-service instance stays considered live after its last
+	// heartbeat (default 30s). Tokens from instances that stop or miss heartbeats are rejected.
+	ModInstanceTTL time.Duration
+	modsCacheMu    sync.Mutex
+	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
-	Extensions []extensions.Extension
+	Extensions []extension.Extension
+	// ExtensionsOff is set where the server was built with extensions and runs none of them, for want of the
+	// key their tokens are sealed with (CONTEXT_DROP_TOKEN_KEY): the console says so where it would list them.
+	ExtensionsOff bool
+	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
+	Registry *extension.MemoryRegistry
+	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
+	ExtSecret string
+	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
+	ExtHTTP *http.Client
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
@@ -81,10 +100,13 @@ type Server struct {
 	devices  limiter
 	clients  limiter
 
-	mu       sync.Mutex
-	machines map[key]*machine // the connections this server holds, and the machines it hosts
-	seq      atomic.Uint64
-	relay    relay
+	mu         sync.Mutex
+	machines   map[key]*machine // the connections this server holds, and the machines it hosts
+	bgCtx      context.Context  // cancelled when Run stops, for background tasks started by HTTP handlers
+	bgStopping bool
+	bgWG       sync.WaitGroup
+	seq        atomic.Uint64
+	relay      relay
 }
 
 type key struct{ org, name string }
@@ -117,6 +139,10 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 // Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
 // for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.bgCtx = ctx
+	s.bgStopping = false
+	s.mu.Unlock()
 	if s.relay.dsn != "" {
 		go s.relay.listen(ctx)
 		go s.relay.pickUp(ctx)
@@ -132,11 +158,18 @@ func (s *Server) Run(ctx context.Context) {
 	if err := s.store.Beat(s.ID, s.Build); err != nil {
 		s.log.Warn("heartbeat", "err", err)
 	}
-	// Run returns once its extensions have stopped what they were doing.
+	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
+	stopBG := func() {
+		s.mu.Lock()
+		s.bgStopping = true
+		s.mu.Unlock()
+		s.bgWG.Wait()
+	}
+	defer stopBG()
 	for _, e := range s.Extensions {
-		if b, ok := e.(extensions.Background); ok {
+		if b, ok := e.(extension.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
 	}
@@ -152,6 +185,7 @@ func (s *Server) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			stopBG()
 			if err := s.store.Stopped(s.ID); err != nil {
 				s.log.Warn("presence", "err", err)
 			}
@@ -261,7 +295,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
-	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
+	mux.HandleFunc("POST /v1/mods/revoke", s.handleModRevoke)
+	mux.HandleFunc("POST /v1/mods/heartbeat", s.handleModHeartbeat)
+	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
 	s.registerConnect(mux)
@@ -271,11 +307,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 		return
 	}
 	s.registerTailnet(mux)
-	for _, e := range s.Extensions {
-		if err := e.Register(mux, host{s: s, ext: e.Name()}); err != nil {
-			s.log.Error("extension is off", "extension", e.Name(), "err", err)
-		}
-	}
+	s.registerExtensions(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -404,8 +436,45 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			h(w, r, caller{org: k.org, machine: k.name, host: hash(tok)})
 			return
 		}
-		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil {
-			if g, ok := s.Mods.Grant(tok); ok && g.Org == r.PathValue("org") {
+		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil && s.ModsSecret != "" {
+			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") && g.CallID != "" && g.InstanceID != "" {
+				revoked, err := s.store.IsModCallRevoked(g.CallID)
+				if err != nil {
+					s.log.Warn("checking mod call revocation", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this credential just now; try again")
+					return
+				}
+				if revoked {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod call has ended")
+					return
+				}
+				live, err := s.store.IsModInstanceLive(g.InstanceID, s.modInstanceTTL())
+				if err != nil {
+					s.log.Warn("checking mods service instance", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not verify this credential just now; try again")
+					return
+				}
+				if !live {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mods service instance is no longer live")
+					return
+				}
+				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod)
+				if err != nil {
+					s.log.Warn("checking mod permissions", "org", g.Org, "mod", g.Mod, "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this mod's permissions just now; try again")
+					return
+				}
+				if !exists {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod no longer exists")
+					return
+				}
+				effective := make(map[string]bool, len(g.Can))
+				for c, allowed := range g.Can {
+					if allowed && curCan[c] {
+						effective[c] = true
+					}
+				}
+				g.Can = effective
 				h(w, r, caller{org: g.Org, mod: &g})
 				return
 			}
@@ -953,7 +1022,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
 	in.From = sender(in.From, c.machine)
-	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, origin, in)
+	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", origin, in)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
@@ -965,8 +1034,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 
 // startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
 // asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
-// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn.
-func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
+// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn:
+// requester when the server knows whose request it is (a persistent agent's turn), else the person behind
+// the asking agent.
+func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.StartCall(asker, in.StartOptions)
 	var repos []string
@@ -996,13 +1067,13 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
-			s.noteStarter(org, asker, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+			s.noteStarter(org, asker, replyTo, requester, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
 		}
 		return nil, perr
 	}
 	var res pool.StartResult
 	if json.Unmarshal(out, &res) == nil {
-		s.noteStarter(org, asker, replyTo, in.Machine, began, res)
+		s.noteStarter(org, asker, replyTo, requester, in.Machine, began, res)
 	}
 	return out, nil
 }
@@ -1153,13 +1224,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	var ext extensions.Extension
+	var ext extension.Binding
 	if to != "" {
-		if ext = s.extension(to); ext == nil {
+		s.syncOrgExtensions(c.org)
+		var ok bool
+		if ext, ok = s.registry().Owns(c.org, to); !ok {
 			writeError(w, http.StatusBadRequest, "unsupported", fmt.Sprintf("no extension on this server sends to %q", to))
 			return
 		}
-		if !allowed(w, c, ext.Name()) {
+		if !allowed(w, c, ext.Manifest().Name) {
 			return
 		}
 	} else if !allowed(w, c, "send") {
@@ -1238,6 +1311,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			origin := &pool.Origin{}
 			if c.mod == nil {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+				if pool.IsAgentMachine(machine) {
+					// A persistent agent binds the person behind the sending agent to the turn the message starts.
+					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
+				}
 			}
 			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "send", perr)
@@ -1278,28 +1355,188 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 		writeError(w, http.StatusNotImplemented, "unsupported", "this server does not run mods")
 		return false
 	}
+	s.wireModTypes()
 	return true
 }
 
 func modError(w http.ResponseWriter, err error) {
 	var e *mods.Error
 	if errors.As(err, &e) {
-		status := map[string]int{"not_found": http.StatusNotFound, "bad_request": http.StatusBadRequest,
-			"mod_failed": http.StatusUnprocessableEntity}[e.Code]
+		status := map[string]int{
+			"not_found":   http.StatusNotFound,
+			"bad_request": http.StatusBadRequest,
+			"mod_failed":  http.StatusUnprocessableEntity,
+			"unavailable": http.StatusServiceUnavailable,
+		}[e.Code]
 		if status == 0 {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, e.Code, e.Message)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "failed", err.Error())
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the mods service is unavailable: "+err.Error())
+}
+
+const defaultModCacheTTL = 15 * time.Second
+
+type cachedModList struct {
+	list []mods.Summary
+	at   time.Time
+}
+
+// listModsCached returns the org's mod tool list for display (handleMods), caching briefly and
+// serving a stale cached list if the mods service is temporarily unreachable.
+// Do NOT use this for authorization; use currentModCan instead.
+func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary, error) {
+	ttl := s.ModCacheTTL
+	if ttl == 0 {
+		ttl = defaultModCacheTTL
+	}
+	s.modsCacheMu.Lock()
+	entry, has := s.modsCache[org]
+	s.modsCacheMu.Unlock()
+	if has && ttl > 0 && time.Since(entry.at) < ttl {
+		return slices.Clone(entry.list), nil
+	}
+	list, err := s.Mods.List(ctx, org)
+	if err != nil {
+		if has {
+			s.log.Warn("mods service unavailable, serving cached mod list", "org", org, "err", err)
+			return slices.Clone(entry.list), nil
+		}
+		return nil, err
+	}
+	s.modsCacheMu.Lock()
+	if s.modsCache == nil {
+		s.modsCache = map[string]cachedModList{}
+	}
+	s.modsCache[org] = cachedModList{list: slices.Clone(list), at: time.Now()}
+	s.modsCacheMu.Unlock()
+	return list, nil
+}
+
+// currentModCan performs an authoritative, fail-closed lookup of a mod's live existence and
+// current capability set directly against the mods service. It bypasses s.modsCache so deletions,
+// redeploys on any org-server instance, and mods-service outages take effect immediately.
+func (s *Server) currentModCan(ctx context.Context, org, name string) (map[string]bool, bool, error) {
+	m, _, err := s.Mods.Get(ctx, org, name)
+	if err != nil {
+		var me *mods.Error
+		if errors.Is(err, mods.ErrNotFound) || (errors.As(err, &me) && me.Code == "not_found") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return normalizeModCan(m.Can), true, nil
+}
+
+func normalizeModCan(can []string) map[string]bool {
+	out := make(map[string]bool, len(can))
+	for _, c := range can {
+		out[c] = true
+	}
+	return out
+}
+
+// handleModRevoke records an ended mod call ID from the mods service so its signed cdx_ token
+// cannot be reused after the Deno process exits. It is idempotent.
+func (s *Server) handleModRevoke(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		CallID  string `json:"call_id"`
+		Expires int64  `json:"expires"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.CallID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "call_id is required")
+		return
+	}
+	if in.Expires <= 0 {
+		in.Expires = time.Now().Add(mods.DefaultTimeout + time.Minute).UnixMilli()
+	}
+	if err := s.store.RevokeModCall(in.CallID, in.Expires); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const defaultModInstanceTTL = 30 * time.Second
+
+func (s *Server) modInstanceTTL() time.Duration {
+	if s.ModInstanceTTL > 0 {
+		return s.ModInstanceTTL
+	}
+	return defaultModInstanceTTL
+}
+
+// handleModHeartbeat records a mods-service instance's heartbeat (or graceful stop).
+func (s *Server) handleModHeartbeat(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		InstanceID string `json:"instance_id"`
+		Stopped    bool   `json:"stopped"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "instance_id is required")
+		return
+	}
+	if err := s.store.BeatModInstance(in.InstanceID, in.Stopped); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) invalidateModsCache(org string) {
+	s.modsCacheMu.Lock()
+	delete(s.modsCache, org)
+	s.modsCacheMu.Unlock()
+}
+
+// modCapabilities returns the full set of capabilities a mod may request on this server:
+// core capabilities plus every capability supplied by the registered extensions.
+func (s *Server) modCapabilities() []string {
+	return s.modCapabilitiesFor("")
+}
+
+// handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
+func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
+	name := r.PathValue("name")
+	method := r.PathValue("method")
+	s.syncOrgExtensions(c.org)
+	b, ok := s.registry().Get(c.org, name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
+		return
+	}
+	if b.CallMethod(w, r, c.ext(), method) {
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
 	if !s.modsOn(w) || !machinesOnly(w, c) {
 		return
 	}
-	list, err := s.Mods.List(c.org)
+	list, err := s.listModsCached(r.Context(), c.org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -1318,24 +1555,30 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	meta, err := s.describeModForOrg(r.Context(), c.org, in.Source)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	if err := s.checkModRequires(r.Context(), c.org, meta.Requires); err != nil {
+		modError(w, err)
+		return
+	}
+	ownerCap, _ := s.capabilityRequiresOwner(c.org, meta.Can)
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, slices.Contains(meta.Can, "github:write")) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, ownerCap) {
 		return
 	}
 	author := c.machine
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
 	}
-	res, err := s.Mods.Deploy(c.org, author, in.Source, meta)
+	res, err := s.Mods.Put(r.Context(), c.org, author, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(c.org)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1362,7 +1605,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		who.OriginHost = c.mod.OriginHost
 		who.OriginMachine = c.mod.OriginMachine
-		who.BlockGitHubWrite = !c.mod.Can["github:write"]
+		for _, spec := range s.registry().Capabilities(c.org) {
+			if spec.RequiresOwner && !c.mod.Can[spec.Name] {
+				who.BlockedCaps = append(who.BlockedCaps, spec.Name)
+			}
+		}
 	} else if pool.IsAgentMachine(c.machine) {
 		who.OriginHost = c.host
 		who.OriginMachine = c.machine
@@ -1378,37 +1625,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 // allowLongWrite lets a response wait for a mod to finish: the HTTP server's
 // write timeout is far shorter than a mod's time limit.
 func (s *Server) allowLongWrite(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.Mods.Timeout + time.Minute))
-}
-
-// handleKV is a running mod's own key-value store.
-func (s *Server) handleKV(w http.ResponseWriter, r *http.Request, c caller) {
-	if !s.modsOn(w) {
-		return
+	timeout := mods.DefaultTimeout
+	if t, ok := s.Mods.(interface{ CallTimeout() time.Duration }); ok && t.CallTimeout() > 0 {
+		timeout = t.CallTimeout()
 	}
-	if c.mod == nil {
-		writeError(w, http.StatusForbidden, "forbidden", "only a running mod has a key-value store")
-		return
-	}
-	if !allowed(w, c, "kv") {
-		return
-	}
-	var in struct {
-		Op       string          `json:"op"`
-		Key      string          `json:"key"`
-		Value    json.RawMessage `json:"value"`
-		Expected json.RawMessage `json:"expected"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	value, written, err := s.Mods.KV(*c.mod, in.Op, in.Key, in.Value, in.Expected)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	if value == nil {
-		value = json.RawMessage("null")
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"value": value, "written": written})
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute))
 }

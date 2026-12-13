@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -135,11 +135,11 @@ func TestARelayedCallWhoseNotificationWasMissedStillRuns(t *testing.T) {
 
 func TestOnlyOneServerWinsAKeyThatWasAbsent(t *testing.T) {
 	a, b := twoServers(t)
-	ma, err := mods.OpenStore(a.server.store.DB())
+	ma, err := modsserver.OpenStore(a.server.store.DB())
 	if err != nil {
 		t.Fatal(err)
 	}
-	mb, _ := mods.OpenStore(b.server.store.DB())
+	mb, _ := modsserver.OpenStore(b.server.store.DB())
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 10 {

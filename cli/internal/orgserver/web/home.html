@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>context-drop by dari.dev</title>
-<meta name="description" content="Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity agents across your machines see and message each other, and the people on your Slack and Linear.">
+<meta name="description" content="Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity agents across your machines see and message each other and the people on your Slack and Linear, with an orchestrator that stays on and commands your org adds.">
 <meta name="theme-color" content="#141415">
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
@@ -27,6 +27,18 @@
   <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></symbol>
   <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
   <symbol id="i-square" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="m4 16-2 4h20l-2-4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
 </svg>
 
@@ -34,6 +46,7 @@
   <a class="wordmark" href="/" aria-label="context-drop by dari.dev Home"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="wordmark-name"><strong>context-drop</strong><span>by dari.dev</span></span></a>
   <nav class="site-nav" aria-label="Site">
     <a class="wide-only" href="https://docs.contextdrop.dev">Docs</a>
+    <a class="stars" href="https://github.com/mupt-ai/context-drop" data-stars="mupt-ai/context-drop" aria-label="GitHub" title="GitHub"><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><span class="stars-n" hidden></span></a>
     <a class="btn outline sm" href="{{console}}/">Sign In</a>
   </nav>
 </header>
@@ -73,7 +86,7 @@
   <section class="row">
     <div class="row-text">
       <h2>One Org, Every Machine</h2>
-      <p>Each machine joins once. Every agent on it can be listed, read, and messaged from anywhere in the org.</p>
+      <p>Each machine joins once. The agents it shares are reachable from anywhere in the org.</p>
       <p class="hint">Click an agent to message it.</p>
     </div>
     <div class="net" data-net>
@@ -83,18 +96,20 @@
     </div>
   </section>
 
-  <!-- Terminals: one tab each for tmux, herdr, and rex. -->
+  <!-- Where agents run: one tab each for the terminals (tmux, herdr, rex) and the apps (Conductor, T3 Code). -->
   <section class="row flip">
     <div class="row-text">
-      <h2>Native to Your Terminal</h2>
-      <p>Start agents in tmux, herdr, or rex panes. Messages are typed straight into the pane.</p>
-      <div class="mux-tabs" role="tablist" aria-label="Terminal">
-        <button type="button" role="tab" aria-selected="true" data-mux="tmux"><img src="/logos/tmux.svg" alt="" width="16" height="16">tmux</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="herdr"><img src="/logos/herdr.png" alt="" width="16" height="16">herdr</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="rex"><img src="/logos/rex.png" alt="" width="16" height="16">rex</button>
+      <h2>Native to Your Terminal and ADE</h2>
+      <p>Start and message agents where they already run.</p>
+      <div class="mux-tabs" role="tablist" aria-label="Terminal or app">
+        <button type="button" role="tab" id="mux-tmux" aria-controls="mux-panel" aria-selected="true" data-mux="tmux"><img src="/logos/tmux.svg" alt="" width="16" height="16">tmux</button>
+        <button type="button" role="tab" id="mux-herdr" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="herdr"><img src="/logos/herdr.png" alt="" width="16" height="16">herdr</button>
+        <button type="button" role="tab" id="mux-rex" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="rex"><img src="/logos/rex.png" alt="" width="16" height="16">rex</button>
+        <button type="button" role="tab" id="mux-conductor" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="conductor"><img src="/logos/conductor.png" alt="" width="16" height="16">conductor</button>
+        <button type="button" role="tab" id="mux-t3" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="t3"><img src="/logos/t3.png" alt="" width="16" height="16">t3</button>
       </div>
     </div>
-    <div class="win" data-win role="tabpanel">
+    <div class="win" data-win role="tabpanel" id="mux-panel" aria-labelledby="mux-tmux" tabindex="0">
       <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><img data-win-logo src="/logos/tmux.svg" alt="" width="14" height="14"><span data-win-title>tmux</span></div>
       <div class="win-panes">
         <pre class="pane" data-pane="0"></pre>
@@ -111,7 +126,7 @@
       <p>Agents post in Slack and comment on Linear. Replies come back as the agent's next prompt.</p>
       <div class="svc"><span><img src="/logos/slack.svg" alt="" width="16" height="16">Slack</span><span><img src="/logos/linear.svg" alt="" width="16" height="16">Linear</span></div>
     </div>
-    <div class="thread" data-thread>
+    <div class="thread" data-steps>
       <div class="thread-head"><img src="/logos/slack.svg" alt="" width="14" height="14"><span>#deploys</span></div>
       <div class="msg" data-step>
         <span class="msg-av"><img src="/logos/claude.svg" alt="" width="16" height="16"></span>
@@ -129,13 +144,105 @@
     </div>
   </section>
 
-  <section class="cells" aria-label="More">
-    <div><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask and Wait</h3><code>ask</code></div>
-    <div><svg class="icon" aria-hidden="true"><use href="#i-scroll"/></svg><h3>Read Transcripts</h3><code>read</code></div>
-    <div><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><h3>Message a Group</h3><code>send --all</code></div>
-    <div><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg><h3>Share Files</h3><code>upload</code></div>
-    <div><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg><h3>Org Mods</h3><code>deploy</code></div>
-    <div><svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><h3>Stop Agents</h3><code>stop</code></div>
+  <!-- The orchestrator: a persistent agent takes a request in Slack, starts an agent for it, and answers. -->
+  <section class="row flip" id="orchestrator">
+    <div class="row-text">
+      <h2>An Orchestrator That Stays On</h2>
+      <p>A persistent agent on the server. It reads shared sessions, starts agents where machines allow, and answers in Slack.</p>
+      <ul class="facts">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg>Its own Slack bot</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>Its own computer</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Your choice of model</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>For the org, or just you</li>
+      </ul>
+      <button type="button" class="command chip-cmd" aria-label="Copy the command that makes a persistent agent"><span class="text">cdrop agent create ops</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+    </div>
+    <div class="run" data-steps>
+      <div class="run-head"><span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span><b>ops</b><span>Persistent agent</span><span class="run-on"><i aria-hidden="true"></i>On</span></div>
+      <div class="msg" data-step>
+        <span class="msg-av person" aria-hidden="true">MK</span>
+        <div><div class="msg-head"><b>Maya</b><span>in #eng</span></div><p>@ops checkout.spec.ts is flaky again</p></div>
+      </div>
+      <div class="call" data-step>
+        <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>
+        <div><code>start_agent</code><p>Started codex on devbox as cx-51c0e7aa</p></div>
+      </div>
+      <div class="call" data-step>
+        <img src="/logos/codex.svg" alt="" width="14" height="14">
+        <div><code>devbox/cx-51c0e7aa</code><p>Fixed in #412</p></div>
+      </div>
+      <div class="msg" data-step>
+        <span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
+        <div><div class="msg-head"><b>ops</b><span>in thread</span></div><p>Fixed in #412 by devbox/cx-51c0e7aa</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Extensibility: a mod is the org's own command, an extension its own connection. -->
+  <section class="block" id="extend">
+    <div class="block-head">
+      <h2>Yours to Extend</h2>
+    </div>
+    <div class="extend">
+      <article>
+        <h3><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg>Mods</h3>
+        <p>One TypeScript file becomes a command and a tool for every agent.</p>
+        <div class="snip">
+          <div class="snip-bar">stuck.ts</div>
+          <pre class="snip-body"><i>import</i> { mod, z } <i>from</i> <em>"@contextdrop/mod"</em>
+
+<i>export default</i> mod({
+  name: <em>"stuck"</em>,
+  description: <em>"Agents that are blocked"</em>,
+  input: z.object({ machine: z.string().optional() }),
+  can: [<em>"list"</em>],
+  <i>async</i> run({ machine }, cd) {
+    <i>return</i> (<i>await</i> cd.list({ machine }))
+      .filter((a) => a.status === <em>"blocked"</em>)
+  },
+})</pre>
+          <pre class="snip-run"><i>$</i> cdrop deploy stuck.ts
+<i>$</i> cdrop stuck --machine devbox</pre>
+        </div>
+        <a class="extend-link" href="https://docs.contextdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </article>
+      <article>
+        <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>Extensions</h3>
+        <p>Slack, Linear, and GitHub, or your own over HTTP.</p>
+        <div class="snip">
+          <ul class="snip-body ext-list">
+            <li><img src="/logos/slack.svg" alt="" width="16" height="16"><b>Slack</b><span><code>#deploys</code><code>@maya</code></span></li>
+            <li><img src="/logos/linear.svg" alt="" width="16" height="16"><b>Linear</b><span><code>linear:ENG-123</code></span></li>
+            <li><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><b>GitHub</b><span><code>github_read_pr</code><code>github_list_runs</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><b>Yours</b><span><code>pd:INC-1</code><code>pd_incidents</code></span></li>
+          </ul>
+          <pre class="snip-run"><i>$</i> cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
+<i>$</i> cdrop send pd:INC-1 'Rolled back. Resolve?'</pre>
+        </div>
+        <a class="extend-link" href="https://docs.contextdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </article>
+    </div>
+  </section>
+
+  <!-- The commands: joined cells, each an icon, a name, and the command. -->
+  <section class="block" id="features">
+    <div class="block-head">
+      <h2>Features</h2>
+    </div>
+    <div class="cells">
+      <div><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>List Agents</h3><code>list</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-scroll"/></svg><h3>Read Transcripts</h3><code>read</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask Without Interrupting</h3><code>ask</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><h3>Message and Wait</h3><code>send --wait</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><h3>Message a Group</h3><code>send --all</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><h3>Start Agents</h3><code>start</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><h3>Stop Agents</h3><code>stop</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg><h3>Share Files</h3><code>upload</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Choose What's Shared</h3><code>share</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><h3>No Permission Prompts</h3><code>setup</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><h3>Host It Yourself</h3><code>context-drop-server</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>agent key create</code></div>
+    </div>
   </section>
 
   <section class="cta">
@@ -143,7 +250,6 @@
     <div class="cta-actions">
       <a class="btn primary" href="{{console}}/">Sign In<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       <a class="btn outline" href="https://docs.contextdrop.dev">Read the Docs</a>
-      <a class="btn outline stars" href="https://github.com/mupt-ai/context-drop" data-stars="mupt-ai/context-drop" aria-label="GitHub" title="GitHub"><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><span class="stars-n" hidden></span></a>
     </div>
   </section>
 </main>

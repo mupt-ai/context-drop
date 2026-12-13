@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 )
 
 // screen is a terminal's output, kept so a test can wait for a page before it types.
@@ -49,7 +49,7 @@ func TestAnExtensionsWizardIsSetupsPages(t *testing.T) {
 	defer keyboard.Close()
 	term := &screen{}
 	ui := &tui{in: keys, out: term, cols: 80, rows: 24, wake: make(chan struct{}, 1)}
-	var w extensions.Wizard = wizard{ui}
+	var w clikit.Wizard = wizard{ui}
 	defer w.Close()
 
 	type picked struct {
@@ -89,7 +89,7 @@ func TestAnExtensionsWizardIsSetupsPages(t *testing.T) {
 	}()
 	term.shows(t, "Which Model?")
 	io.WriteString(keyboard, "\x1b")
-	if err := <-left; !errors.Is(err, extensions.ErrAborted) {
-		t.Fatalf("leaving a page returned %v, want extensions.ErrAborted", err)
+	if err := <-left; !errors.Is(err, clikit.ErrAborted) {
+		t.Fatalf("leaving a page returned %v, want clikit.ErrAborted", err)
 	}
 }

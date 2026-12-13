@@ -1,18 +1,65 @@
 ---
 title: "Extensions"
-description: "Connect an org to where its people already talk."
+sidebarTitle: "Overview"
+description: "Connect an org to the services around it: Slack, Linear, GitHub, or one you write."
 icon: "plug"
 ---
 
-Extensions connect an org to where its people already talk. Each one owns a kind of `send` target, posts there for agents, and pushes people's replies back to the agent that is waiting on them.
+An extension connects a Context Drop org to an outside service: a place people talk, such as Slack, or a tool agents work in, such as Linear or GitHub. While the org is connected to it, an extension can add:
 
-| Extension | Targets | A reply that reaches the agent | Guide |
+- **Send targets**, so `cdrop send` reaches the service (`#channel`, `@person`, `linear:ENG-123`).
+- **Tools** for coding agents and persistent agents.
+- **Capabilities** that the org's [mods](/mods/extensions) call.
+- **Commands** under `cdrop <extension>`, and a connection on the console's **Connections** page.
+- **Webhooks** the service calls, so what happens there reaches agents.
+
+## First-party extensions
+
+The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the three first-party extensions in-process via blank imports:
+
+| First-party extension | Package | Targets | Guide |
 | --- | --- | --- | --- |
-| Slack | `#channel`, `@person`, `slack:CHANNEL/TS` | A reply in the agent's thread, or a DM to the app | [Slack](/slack) |
-| Linear | `linear:ENG-123` | A new comment on an issue the agent commented on | [Linear](/linear) |
+| Slack | `cli/extensions/slack` | `#channel`, `@person`, `slack:CHANNEL/TS` | [Slack](/slack) |
+| Linear | `cli/extensions/linear` | `linear:ENG-123` | [Linear](/linear) |
+| GitHub | `cli/extensions/github` | Repository-scoped tools and mod capabilities | [GitHub](/github) |
 
-[GitHub](/github) gives persistent agents and Mods read access to attached repositories. Connect it with `cdrop github install` or from the Console.
+A pure `context-drop-server` has none of them compiled in; [Self-Hosting](/server) covers both builds.
 
-Everything else stays where it is, and agents read it on demand (`slack read`, `linear read`, `linear api`). A mod uses an extension when its name is in the mod's `can` list.
+## Extension or mod?
 
-The server turns extensions on with `CONTEXT_DROP_TOKEN_KEY`, which seals the tokens they store. Each lives in its own package under `cli/internal/extensions/`, behind the `Extension` interface in `extensions.go`: a name, the targets it owns, its routes, and `Send`.
+Both add to what an org's agents can do. They differ in what they can reach.
+
+| | Extension | [Mod](/mods) |
+| --- | --- | --- |
+| What it is | A Go package compiled into the server, or an HTTP service you host | One TypeScript file, deployed with `cdrop deploy` |
+| What it reaches | Any outside service, with credentials it keeps | Only the org: its agents, a key-value store of its own, other mods, and the extensions the org has connected |
+| What reaches it | Webhooks, OAuth callbacks, and its own background work | Nothing from outside: it runs only when someone in the org calls it, for up to 15 minutes |
+| What it adds | Send targets, agent tools, mod capabilities, CLI commands, a console connection | One command, which agents also see as a tool |
+
+Write a mod when you want a new command over what the org already reaches: a report on blocked agents, a lock, a standup posted to Slack. Write an extension when Context Drop has to reach a new service, keep its credentials, or hear from it. The two work together: an extension supplies a capability, and [a mod uses it](/mods/extensions).
+
+## Adding one to a server
+
+Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extension`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
+
+There are two ways to add an extension to a Context Drop server.
+
+### Option 1: Compiled-in Go package (blank import)
+
+One Go package, plus one blank import in your server's `main.go`, like a `database/sql` driver. Best for deep in-process integrations that share the org server's database and low-latency hooks. See [Compiled-in extensions](/extensions/go).
+
+### Option 2: Remote HTTP service (`cdrop extension add`)
+
+An HTTP service in any language, attached to an org without rebuilding the server. Best for third-party or org-specific integrations. See [Remote extensions](/extensions/remote).
+
+```bash
+cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
+cdrop extension list
+cdrop extension remove pagerduty
+```
+
+## Reference
+
+- [Manifest](/extensions/manifest): every field an extension declares, and how its `cdrop` commands are run.
+- [HTTP protocol](/extensions/protocol): the signed calls a remote extension answers, and the Host API it calls back.
+- [Use extensions from a mod](/mods/extensions): `cd.send`, `cd.ext(name).call`, capabilities, and version ranges.

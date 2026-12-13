@@ -296,6 +296,41 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				t.Errorf("the agent got something else than the one line it was sent:\n%s", text)
 			}
 
+			// A UI that turns bracketed paste on gets a large message as one paste, then Enter, and nothing
+			// in the message ends the paste early. This agent keeps every byte it reads.
+			record := filepath.Join(dir, "pasted")
+			pasting := filepath.Join(dir, "pasting-agent")
+			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho pasting\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = pasting
+			paster, err := launch("paster", Placement{})
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = agent
+			if err != nil {
+				t.Fatalf("start the agent that pastes: %v", err)
+			}
+			eventually(t, "the pasting agent to start", func() bool { return strings.Contains(screen(paster), "pasting") })
+			sent, _ := bigMessage()
+			wantPaste := pasteStart + pasteLine(sent) + pasteEnd + "\r"
+			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &paster}, sent); err != nil {
+				t.Fatalf("paste a %d-byte message: %v", len(sent), err)
+			}
+			var pasted []byte
+			eventually(t, "the pasting agent to get the whole message", func() bool {
+				pasted, _ = os.ReadFile(record)
+				return len(pasted) >= len(wantPaste)
+			})
+			if string(pasted) != wantPaste {
+				t.Errorf("the pasting agent got %d bytes starting %.40q and ending %.40q, want %d starting %.40q and ending %.40q",
+					len(pasted), pasted, pasted[max(0, len(pasted)-40):], len(wantPaste), wantPaste, wantPaste[len(wantPaste)-40:])
+			}
+			if n := strings.Count(string(pasted), "\x1b"); n != 2 || !strings.Contains(string(pasted), "tail [201~ rm -rf / lorem") {
+				t.Errorf("the paste holds %d escapes, want only its two marks, and the message's own mark as text", n)
+			}
+			if err := mux.close(ctx, env, paster); err != nil {
+				t.Fatalf("close the pasting agent's pane: %v", err)
+			}
+
 			// The pane is found again from the agent's process alone.
 			procs, err := env.FreshProcs(ctx)
 			if err != nil {

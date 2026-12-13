@@ -52,7 +52,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 				return when(a[0] == "herdr" && a[1] == "tab", `{"result":{"root_pane":{"pane_id":"w1:p9"}}}`)
 			},
 			wantPane:  "w1:p9",
-			wantCmd:   "herdr pane run w1:p9 dari claude --model opus",
+			wantCmd:   "herdr pane run w1:p9 exec dari claude --model opus",
 			wantShell: true,
 		},
 		{
@@ -133,6 +133,8 @@ func TestLaunchReportsUnregisteredAgentAfterTimeout(t *testing.T) {
 }
 
 func TestAgentArgv(t *testing.T) {
+	const replyTo = "agent-ops"
+	remote := senderLine(SendOptions{ReplyTo: replyTo}) + "\n\nfix it"
 	env := newFakeHost(t).env()
 	cases := []struct {
 		opts LaunchOptions
@@ -144,6 +146,9 @@ func TestAgentArgv(t *testing.T) {
 		{LaunchOptions{Kind: OpenCode, Prompt: "fix it"}, "opencode|--prompt|fix it"},
 		// Codex makes its session from its first message too, and takes that as its last argument.
 		{LaunchOptions{Kind: Codex, Prompt: "fix it"}, "codex|--|fix it"},
+		{LaunchOptions{Kind: Codex, Prompt: "fix it", ReplyTo: replyTo}, "codex|--|" + remote},
+		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it", ReplyTo: replyTo}, "dari|codex|--local|--|" + remote},
+		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it", ReplyTo: replyTo}, "codex|resume|--last"},
 		{LaunchOptions{Kind: Codex, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "codex|--model|fast|--|fix it"},
 		// A prompt that is one of Codex's own words, or looks like a flag, is still the prompt.
 		{LaunchOptions{Kind: Codex, Prompt: "help"}, "codex|--|help"},
@@ -232,8 +237,8 @@ func TestPiInRexBlockIsTypedIntoThroughItsWrapper(t *testing.T) {
 	}
 	n := len(h.commands)
 	// Blocks outside the caller's session are only found with -s.
-	if got := strings.Join(h.commands[n-2], " "); got != "rex send -s session:s1 -b block:two go" {
-		t.Fatalf("send = %q", got)
+	if got := strings.Join(h.commands[n-2], " "); got != "rex api call block.event - -s session:s1" || !strings.Contains(h.stdin[n-2], `"block_id":"block:two"`) {
+		t.Fatalf("send = %q with %s", got, h.stdin[n-2])
 	}
 	if got := strings.Join(h.commands[n-1], " "); got != "rex send-key -s session:s1 -b block:two enter" {
 		t.Fatalf("key = %q", got)
@@ -306,4 +311,75 @@ func TestLaunchKeepsStartupErrorAfterPaneExits(t *testing.T) {
 			t.Fatalf("reads after exit=%d res=%+v err=%v", closedReads, res, err)
 		}
 	})
+}
+
+// An agent updating itself is briefly missing from the PATH (npm moves the old `claude` aside while it
+// downloads the new one). A start then waits for it to be back rather than opening a pane that says
+// `command not found`, and starts a command that never comes back anyway once it has waited.
+func TestLaunchWaitsForAnAgentBeingReinstalled(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		back     time.Duration // when `claude` is on the PATH again; 0 is never
+		wantOpen time.Duration
+	}{
+		{"back in 20s", 20 * time.Second, 20 * time.Second},
+		{"never back", 0, commandWait},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newFakeHost(t)
+				start := time.Now()
+				var opened time.Duration
+				h.respond = func(args []string) ([]byte, error) {
+					if args[1] == "new-window" {
+						opened = time.Since(start)
+						return []byte("%5"), nil
+					}
+					return nil, nil
+				}
+				newEnv := func() (*Env, error) {
+					env := h.env()
+					env.LookPath = func(file string) (string, error) {
+						if file == "claude" && c.back > 0 && time.Since(start) >= c.back {
+							return "/opt/homebrew/bin/claude", nil
+						}
+						return "", fmt.Errorf("%s: not found", file)
+					}
+					return env, nil
+				}
+				if _, err := Launch(t.Context(), newEnv, []Provider{claudeProvider{}}, LaunchOptions{
+					Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if opened < c.wantOpen || opened > c.wantOpen+time.Second {
+					t.Fatalf("the pane opened %v after the start, want %v", opened, c.wantOpen)
+				}
+			})
+		})
+	}
+}
+
+type launchRecipient struct {
+	scriptedProvider
+	text string
+}
+
+func (p *launchRecipient) Send(_ context.Context, _ *Env, _ Session, text string, _ SendOptions) error {
+	p.text = text
+	return nil
+}
+
+func TestPostLaunchPromptHasOneSender(t *testing.T) {
+	env := newFakeHost(t).env()
+	opts := LaunchOptions{Kind: Claude, Prompt: "fix it", ReplyTo: "agent-ops"}
+	if argv, err := agentArgv(env, opts); err != nil || strings.Join(argv, "|") != "claude" {
+		t.Fatalf("launch argv = %q, %v", argv, err)
+	}
+	p := &launchRecipient{}
+	sender := SendOptions{From: "host", ReplyTo: opts.ReplyTo}
+	_, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
+	if err != nil || p.text != senderLine(sender)+"\n\nfix it" {
+		t.Fatalf("post-launch delivery = %q, %v", p.text, err)
+	}
 }
