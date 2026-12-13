@@ -15,8 +15,10 @@ export const useProvider = (p: Provider) => {
 	provider = p;
 };
 
-/** Use is one message's use of an agent's computer: when the message first opened it, if it did. */
+/** Use is one message's use of an agent's computer: whether the message tried to open it, and when it first
+ * did, if an open succeeded. */
 export interface Use {
+	tried?: boolean;
 	since?: number;
 }
 
@@ -34,6 +36,7 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 	return exclusive(keyOf(who), async () => {
 		// It runs from when it is asked to start or resume, once it has: an open that fails ran nothing.
 		const asked = Date.now();
+		if (use) use.tried = true;
 		const box = await provider.open(who, aliveMs);
 		if (use) use.since ??= asked;
 		return box;
@@ -42,14 +45,15 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 
 // done ends a message's use of a computer the org is billed for: it pauses the sandbox, so it stops costing
 // anything, and returns the whole seconds it ran for the message, from when the message first opened it to the end
-// of the pause. A message that never opened it ran it for none. A pause that fails is logged, and the sandbox pauses
-// by itself once it sits idle; the org is billed only up to here.
+// of the pause. A message that never tried to open it ran it for none. One whose opens all failed is paused all the
+// same, as an open can start the sandbox and fail after, and is billed for none. A pause that fails is logged, and
+// the sandbox pauses by itself once it sits idle; the org is billed only up to here.
 export async function done(who: Who, use: Use): Promise<number> {
-	if (use.since === undefined) return 0;
+	if (!use.tried) return 0;
 	await exclusive(keyOf(who), () => provider.pause(who)).catch((error) =>
 		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `a computer was not paused: ${messageOf(error)}`, org: who.org })}\n`),
 	);
-	return Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
+	return use.since === undefined ? 0 : Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
 }
 
 // check tries an E2B key before an agent is given a computer with it, and returns why it will not do.

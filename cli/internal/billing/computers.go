@@ -47,9 +47,17 @@ type Computers struct {
 	kick chan struct{}
 }
 
-// A deleted org's computer time not yet sent, and the deleted orgs billing has yet to be told of, are kept
-// under the org's ID and when it was made, which billing names it by once the server has forgotten it.
+// Each hold is kept with when its org was made, so its time is billed to that org even if another is made
+// under the name by the time it is sent. A deleted org's computer time not yet sent, and the deleted orgs
+// billing has yet to be told of, are kept the same way.
 const schema = `
+CREATE TABLE IF NOT EXISTS computer_holds (
+	org TEXT NOT NULL,
+	id TEXT NOT NULL,
+	created TEXT NOT NULL,
+	at BIGINT NOT NULL,
+	PRIMARY KEY (org, id)
+);
 CREATE TABLE IF NOT EXISTS computer_time_gone (
 	org TEXT NOT NULL,
 	created TEXT NOT NULL,
@@ -104,6 +112,10 @@ func (c *Computers) Hold(ctx context.Context, org, id string) error {
 	if err := c.Ledger.SetPolicy(ctx, org, p, "billing"); err != nil {
 		return err
 	}
+	if _, err := c.db.ExecContext(ctx, `INSERT INTO computer_holds VALUES (?, ?, ?, ?) ON CONFLICT (org, id) DO NOTHING`,
+		org, id, stamp(created), time.Now().UnixMilli()); err != nil {
+		return err
+	}
 	_, err = c.Ledger.HoldUpTo(ctx, org, managed.Sandbox, id, MessageSeconds)
 	switch {
 	case errors.Is(err, managed.ErrOverCap):
@@ -140,6 +152,9 @@ func (c *Computers) OrgDeleting(tx *db.Tx, org string, created time.Time) error 
 			return err
 		}
 	}
+	if _, err := tx.Exec(`DELETE FROM computer_holds WHERE org = ?`, org); err != nil {
+		return err
+	}
 	_, err = tx.Exec(`INSERT INTO computer_orgs_gone VALUES (?, ?) ON CONFLICT (org, created) DO NOTHING`, org, at)
 	return err
 }
@@ -162,6 +177,10 @@ func (c *Computers) Run(ctx context.Context) {
 			c.Log.Warn("billing: stale computer holds not charged", "err", err)
 		} else if n > 0 {
 			c.Log.Warn("billing: charged computer holds whose server went away", "holds", n)
+		}
+		// A hold kept past any time it could be sent in (charged, or settled at nothing) is let go.
+		if _, err := c.db.ExecContext(ctx, `DELETE FROM computer_holds WHERE at < ?`, time.Now().Add(-40*24*time.Hour).UnixMilli()); err != nil {
+			c.Log.Warn("billing: old holds not let go", "err", err)
 		}
 		if err := c.Send(ctx); err != nil && ctx.Err() == nil {
 			c.Log.Warn("billing: computer time not sent", "err", err)
@@ -217,7 +236,7 @@ func (c *Computers) sendLive(ctx context.Context) error {
 	}
 	var f failures
 	for _, sp := range spent {
-		created, found, err := c.Created(sp.Org)
+		created, found, err := c.heldFor(ctx, sp.Org, sp.ID)
 		if err == nil && !found {
 			continue // deleted since: its time went with its deletion
 		}
@@ -227,11 +246,29 @@ func (c *Computers) sendLive(ctx context.Context) error {
 		if err == nil {
 			err = c.Ledger.Sent(ctx, sp.Org, sp.ID)
 		}
+		if err == nil {
+			_, err = c.db.ExecContext(ctx, `DELETE FROM computer_holds WHERE org = ? AND id = ?`, sp.Org, sp.ID)
+		}
 		if f.add(err) {
 			break
 		}
 	}
 	return f.first
+}
+
+// heldFor is when the org a hold was made for was made: as the hold kept it, or else the org's now. found
+// is false once the org is gone.
+func (c *Computers) heldFor(ctx context.Context, org, id string) (time.Time, bool, error) {
+	var at string
+	err := c.db.QueryRowContext(ctx, `SELECT created FROM computer_holds WHERE org = ? AND id = ?`, org, id).Scan(&at)
+	switch {
+	case db.NoRows(err):
+		return c.Created(org)
+	case err != nil:
+		return time.Time{}, false, err
+	}
+	created, err := time.Parse(time.RFC3339Nano, at)
+	return created, err == nil, err
 }
 
 func (c *Computers) sendGone(ctx context.Context) error {

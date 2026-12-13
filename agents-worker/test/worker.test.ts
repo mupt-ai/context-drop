@@ -318,11 +318,11 @@ test("a computer the org is billed for is paused after each message, which says 
 	assert.equal(idle.body.computer_seconds, 0);
 	assert.equal(events.length, 2);
 
-	// One whose computer never started ran it for none, and has nothing to pause.
+	// One whose computer failed to start is billed for none, and paused all the same: it may have started.
 	const down = await post("/v1/turn", request(org, model, { org: "acme-down", id: "job-4", tools, computer: metered }));
 	assert.equal(down.body.failed, "", JSON.stringify(down.body));
 	assert.equal(down.body.computer_seconds, 0);
-	assert.deepEqual(events.slice(2), ["open acme-down"]);
+	assert.deepEqual(events.slice(2), ["open acme-down", "pause acme-down"]);
 	events.splice(2);
 
 	// An org's own E2B account is neither paused nor timed.

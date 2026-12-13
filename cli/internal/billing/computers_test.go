@@ -249,23 +249,23 @@ func TestADeletedOrgsTimeIsSentBeforeBillingIsToldItIsGone(t *testing.T) {
 	}
 }
 
-func TestAnOrgGoneBeforeItsDeletionIsRecordedKeepsItsTime(t *testing.T) {
+func TestAHoldIsBilledToTheOrgItWasMadeFor(t *testing.T) {
 	r := newRig(t)
 	r.pay("acme", 100000)
 	must(t, r.c.Hold(ctx, "acme", "a1"))
 	must(t, r.c.Settle(ctx, "acme", "a1", 30))
-	// Its row is gone, and its deletion's transaction has not reached the ledger yet.
-	created := r.orgs["acme"]
-	delete(r.orgs, "acme")
+	// Another acme is made by the time its time is sent, as if the first went in between.
+	r.orgs["acme"] = made.AddDate(0, 0, 1)
 	must(t, r.c.Send(ctx))
-	if len(r.bill.usage) != 0 {
+	if len(r.bill.usage) != 1 || r.bill.usage[0]["created"] != stamp(made) {
 		t.Fatalf("sent %v", r.bill.usage)
 	}
-	r.orgs["acme"] = created
-	r.remove(t, "acme")
+	// Sent, it is not sent again, nor kept.
 	must(t, r.c.Send(ctx))
-	if len(r.bill.usage) != 1 || r.bill.usage[0]["id"] != "a1" {
-		t.Fatalf("sent %v", r.bill.usage)
+	var n int
+	must(t, r.d.QueryRowContext(ctx, `SELECT COUNT(*) FROM computer_holds`).Scan(&n))
+	if len(r.bill.usage) != 1 || n != 0 {
+		t.Fatalf("sent %v; %d holds kept", r.bill.usage, n)
 	}
 }
 

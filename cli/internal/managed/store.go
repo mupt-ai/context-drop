@@ -484,8 +484,12 @@ func (s *Store) Sent(ctx context.Context, org, id string) error {
 
 // ForgetOrg takes away everything the ledger keeps for org, in tx, the transaction that deletes it: an
 // org made later under its name starts with nothing. It returns the holds on m settled at more than
-// nothing and not yet sent, which whoever bills for them must still send.
+// nothing and not yet sent, which whoever bills for them must still send. It locks the org's ledger
+// first, as every change to it does, so no hold is settled between what it reads and what it deletes.
 func ForgetOrg(tx *db.Tx, org string, m Meter) ([]Spent, error) {
+	if _, found, err := locked(tx, org); err != nil || !found {
+		return nil, err // with no policy, the org has never held anything
+	}
 	rows, err := tx.Query(`SELECT h.org, h.id, h.cost, h.at FROM managed_holds h
 		WHERE h.org = ? AND h.meter = ? AND h.state = ? AND h.cost > 0
 		AND NOT EXISTS (SELECT 1 FROM managed_sent x WHERE x.org = h.org AND x.id = h.id)
