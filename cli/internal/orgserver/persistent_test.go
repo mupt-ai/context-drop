@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -1357,15 +1357,15 @@ func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
 	pendingSrc := newFakeExt("chat", "TeamChat")
 	pendingSrc.connected["acme"] = true
 	pendingSrc.ready = true
-	pendingSrc.addAppFn = func(_, _, _, name string) (extension.App, error) {
-		return extension.App{ID: "A1", Name: name, Installed: false, InstallURL: "https://chat.example/approve/" + name}, nil
+	pendingSrc.addAppFn = func(_, _, _, name string) (extensionapi.App, error) {
+		return extensionapi.App{ID: "A1", Name: name, Installed: false, InstallURL: "https://chat.example/approve/" + name}, nil
 	}
 
 	readyInstalled := newFakeExt("desk", "HelpDesk")
 	readyInstalled.connected["acme"] = true
 	readyInstalled.ready = true
-	readyInstalled.addAppFn = func(_, _, _, name string) (extension.App, error) {
-		return extension.App{ID: "A2", Name: name, Installed: true, InstallURL: "https://desk.example/already"}, nil
+	readyInstalled.addAppFn = func(_, _, _, name string) (extensionapi.App, error) {
+		return extensionapi.App{ID: "A2", Name: name, Installed: true, InstallURL: "https://desk.example/already"}, nil
 	}
 
 	unreadySrc := newFakeExt("pager", "Pager")

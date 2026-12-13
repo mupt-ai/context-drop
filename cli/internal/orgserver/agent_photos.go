@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -160,14 +160,14 @@ func (h host) RemoveAgentPhoto(org, name, instance string) error {
 }
 
 // AgentPhotoTo gives one of a persistent agent's own apps at the source named kind its picture, through
-// the source (extension.AgentIconer), which checks that the app is the agent's own when it asks the
+// the source (extensionapi.AgentIconer), which checks that the app is the agent's own when it asks the
 // provider: no other agent's bot, nor the org's own app, is changed this way.
 func (h host) AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error {
 	src, err := h.source(kind)
 	if err != nil {
 		return pool.Errorf("not_found", "%s", err.Error())
 	}
-	iconer, ok := src.(extension.AgentIconer)
+	iconer, ok := src.(extensionapi.AgentIconer)
 	if !ok {
 		return pool.Errorf("not_found", "this server cannot change an app's icon on %s", kind)
 	}

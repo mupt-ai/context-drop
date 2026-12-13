@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -85,17 +85,17 @@ type host struct {
 	ext string
 }
 
-func (h host) Authed(fn func(http.ResponseWriter, *http.Request, extension.Caller)) http.HandlerFunc {
+func (h host) Authed(fn func(http.ResponseWriter, *http.Request, extensionapi.Caller)) http.HandlerFunc {
 	return h.s.authed(func(w http.ResponseWriter, r *http.Request, c caller) { fn(w, r, c.ext()) })
 }
 
-func (h host) Web(fn func(http.ResponseWriter, *http.Request, extension.WebCaller)) http.HandlerFunc {
+func (h host) Web(fn func(http.ResponseWriter, *http.Request, extensionapi.WebCaller)) http.HandlerFunc {
 	return h.s.webAPI(signedIn, func(w http.ResponseWriter, r *http.Request, c webCaller) {
 		org, role, ok := h.s.webOrg(w, r, c)
 		if !ok {
 			return
 		}
-		out := extension.WebCaller{Org: org, Machine: c.machine, Owner: role == roleOwner}
+		out := extensionapi.WebCaller{Org: org, Machine: c.machine, Owner: role == roleOwner}
 		if c.user != nil {
 			out.UserID, out.Name = c.user.ID, c.user.Name
 		}
@@ -103,7 +103,7 @@ func (h host) Web(fn func(http.ResponseWriter, *http.Request, extension.WebCalle
 	})
 }
 
-func (h host) Approved(w http.ResponseWriter, r *http.Request, c extension.Caller, action, what string) bool {
+func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, action, what string) bool {
 	return h.s.approved(w, r, c.Org, c.Machine, change{action: action, binding: hash(what)})
 }
 
@@ -112,7 +112,7 @@ func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.
 	return perr
 }
 
-func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w extension.Watch, files ...pool.Attachment) *pool.Error {
+func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensionapi.Watch, files ...pool.Attachment) *pool.Error {
 	res, perr := h.deliver(ctx, org, agent, text, from, files)
 	if perr == nil {
 		h.s.watch(org, agent, text, res, h.ext, w, "")
@@ -134,7 +134,7 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	// the extension knows, goes to a persistent agent, to bind to the turn the message starts.
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
-		origin.Requester = extension.RequesterOf(ctx)
+		origin.Requester = extensionapi.RequesterOf(ctx)
 	}
 	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)
@@ -145,13 +145,13 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	return res, perr
 }
 
-func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (extension.File, error) {
+func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (extensionapi.File, error) {
 	for _, e := range h.s.Extensions {
-		if at, ok := e.(extension.Attacher); ok && e.Name() == a.Source {
+		if at, ok := e.(extensionapi.Attacher); ok && e.Name() == a.Source {
 			return at.Attachment(ctx, org, agent, a)
 		}
 	}
-	return extension.File{}, errors.New("nothing here can open it")
+	return extensionapi.File{}, errors.New("nothing here can open it")
 }
 
 func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {
@@ -190,14 +190,14 @@ func (h host) Changed(r *http.Request, org, by, what string) {
 	h.s.record(r, org, Event{Event: evChanged, Actor: by, Target: what})
 }
 
-func (h host) Sources(ctx context.Context, org, agent string) []extension.AgentSource {
-	out := []extension.AgentSource{}
+func (h host) Sources(ctx context.Context, org, agent string) []extensionapi.AgentSource {
+	out := []extensionapi.AgentSource{}
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(extension.Source); ok {
+		if src, ok := e.(extensionapi.Source); ok {
 			at := src.Apps(ctx, org, agent)
 			at.Kind = e.Name()
 			if at.Apps == nil {
-				at.Apps = []extension.App{}
+				at.Apps = []extensionapi.App{}
 			}
 			out = append(out, at)
 		}
@@ -207,9 +207,9 @@ func (h host) Sources(ctx context.Context, org, agent string) []extension.AgentS
 
 // source is the extension named kind that persistent agents hear people through, or the first
 // registered Source when kind is empty.
-func (h host) source(kind string) (extension.Source, error) {
+func (h host) source(kind string) (extensionapi.Source, error) {
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(extension.Source); ok && (kind == "" || e.Name() == kind) {
+		if src, ok := e.(extensionapi.Source); ok && (kind == "" || e.Name() == kind) {
 			return src, nil
 		}
 	}
@@ -219,10 +219,10 @@ func (h host) source(kind string) (extension.Source, error) {
 	return nil, fmt.Errorf("this server reaches nobody on %s", kind)
 }
 
-func (h host) AddApp(ctx context.Context, kind, org, by, agent, name string) (extension.App, error) {
+func (h host) AddApp(ctx context.Context, kind, org, by, agent, name string) (extensionapi.App, error) {
 	src, err := h.source(kind)
 	if err != nil {
-		return extension.App{}, err
+		return extensionapi.App{}, err
 	}
 	return src.AddApp(ctx, org, by, agent, name)
 }
@@ -238,7 +238,7 @@ func (h host) RemoveApp(ctx context.Context, kind, org, agent, name string) erro
 func (h host) RemoveApps(ctx context.Context, org, agent string) error {
 	var errs []error
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(extension.Source); ok {
+		if src, ok := e.(extensionapi.Source); ok {
 			errs = append(errs, src.RemoveApps(ctx, org, agent))
 		}
 	}
@@ -253,9 +253,9 @@ func (h host) Places(ctx context.Context, kind, org string, names []string) ([]s
 	return src.Places(ctx, org, names)
 }
 
-func (h host) repoProvider() extension.RepoProvider {
+func (h host) repoProvider() extensionapi.RepoProvider {
 	for _, e := range h.s.Extensions {
-		if rp, ok := e.(extension.RepoProvider); ok {
+		if rp, ok := e.(extensionapi.RepoProvider); ok {
 			return rp
 		}
 	}
@@ -264,7 +264,7 @@ func (h host) repoProvider() extension.RepoProvider {
 
 func (h host) AgentRepoScope(org, machine, hostFP, directTool string) ([]string, error) {
 	for _, e := range h.s.Extensions {
-		if rs, ok := e.(extension.RepoScoper); ok {
+		if rs, ok := e.(extensionapi.RepoScoper); ok {
 			return rs.AgentRepoScope(org, machine, hostFP, directTool)
 		}
 	}
@@ -278,7 +278,7 @@ func (h host) RepoConnected(org string) (bool, bool) {
 	return false, false
 }
 
-func (h host) RepoClone(ctx context.Context, org, agent string, scope []string) ([]extension.RepoClone, error) {
+func (h host) RepoClone(ctx context.Context, org, agent string, scope []string) ([]extensionapi.RepoClone, error) {
 	if rp := h.repoProvider(); rp != nil {
 		return rp.Clone(ctx, org, agent, scope)
 	}
@@ -304,9 +304,9 @@ func (h host) NormalizeRepo(raw string) (string, error) {
 	return n, nil
 }
 
-func (h host) ExtensionTools(ctx context.Context, org string, audience extension.ToolAudience) []extension.RegisteredTool {
+func (h host) ExtensionTools(ctx context.Context, org string, audience extensionapi.ToolAudience) []extensionapi.RegisteredTool {
 	h.s.syncOrgExtensions(org)
-	var out []extension.RegisteredTool
+	var out []extensionapi.RegisteredTool
 	for _, b := range h.s.registry().All(org) {
 		m := b.Manifest()
 		sum, hasSummary := b.Summary(ctx, org)
@@ -315,7 +315,7 @@ func (h host) ExtensionTools(ctx context.Context, org string, audience extension
 			if audience != "" && !t.HasAudience(audience) {
 				continue
 			}
-			out = append(out, extension.RegisteredTool{
+			out = append(out, extensionapi.RegisteredTool{
 				Extension: m.Name,
 				Connected: connected,
 				Tool:      t,
@@ -325,7 +325,7 @@ func (h host) ExtensionTools(ctx context.Context, org string, audience extension
 	return out
 }
 
-func (h host) CallExtensionTool(ctx context.Context, org string, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+func (h host) CallExtensionTool(ctx context.Context, org string, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
 	return h.s.callExtensionTool(ctx, org, c, tool, args)
 }
 
@@ -340,19 +340,19 @@ func (h host) Update(ctx context.Context, name, org string, v any, fn func() err
 }
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {
-		return extension.ErrTaken
+		return extensionapi.ErrTaken
 	} else {
 		return err
 	}
 }
-func (h host) Append(name, org string, e extension.Entry) error {
+func (h host) Append(name, org string, e extensionapi.Entry) error {
 	if err := h.s.store.AppendLog(name, org, e); errors.Is(err, ErrWritten) {
-		return extension.ErrWritten
+		return extensionapi.ErrWritten
 	} else {
 		return err
 	}
 }
-func (h host) Entries(name, org string, from int64) ([]extension.Entry, error) {
+func (h host) Entries(name, org string, from int64) ([]extensionapi.Entry, error) {
 	return h.s.store.LogEntries(name, org, from)
 }
 func (h host) Head(name, org string) (int64, error)         { return h.s.store.LogHead(name, org) }
@@ -368,20 +368,20 @@ func (h host) Log() *slog.Logger                            { return h.s.log }
 func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.handOff(w, r) }
 
 // ext is the caller as extensions see it.
-func (c caller) ext() extension.Caller {
+func (c caller) ext() extensionapi.Caller {
 	if c.mod != nil {
-		ext := extension.NewCaller(c.org, "", c.mod.Mod, c.mod.Can)
+		ext := extensionapi.NewCaller(c.org, "", c.mod.Mod, c.mod.Can)
 		ext.OriginHost = c.mod.OriginHost
 		ext.OriginMachine = c.mod.OriginMachine
 		return ext
 	}
-	ext := extension.NewCaller(c.org, c.machine, "", nil)
+	ext := extensionapi.NewCaller(c.org, c.machine, "", nil)
 	ext.OriginHost = c.host
 	return ext
 }
 
 // extension returns the extension that owns a send target.
-func (s *Server) extension(target string) extension.Extension {
+func (s *Server) extension(target string) extensionapi.Extension {
 	for _, e := range s.Extensions {
 		if e.Owns(target) {
 			return e

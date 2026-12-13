@@ -9,56 +9,55 @@ A compiled-in extension is a Go package that runs inside the org server, the way
 
 ## Register a package
 
-Import the public contract package `contextdrop.dev/context-drop/extension` and register a factory in `init()`. A complete working one-file extension lives in [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
+Import the public contract package `contextdrop.dev/context-drop/extensionapi` and register a factory in `init()`. A complete working one-file extension lives in [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
 
 ```go
 package example
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 func init() {
-	extension.Register("example", func(_ context.Context, _ extension.BuildContext) (extension.Extension, error) {
+	extensionapi.Register("example", func(_ context.Context, _ extensionapi.BuildContext) (extensionapi.Extension, error) {
 		return &Ext{}, nil
 	})
 }
 
-type Ext struct{ host extension.Host }
+type Ext struct{ host extensionapi.Host }
 
 func (e *Ext) Name() string            { return "example" }
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
-func (e *Ext) Register(_ *http.ServeMux, h extension.Host) error {
+func (e *Ext) Register(_ *http.ServeMux, h extensionapi.Host) error {
 	e.host = h
 	return nil
 }
 
-func (e *Ext) Manifest() extension.Manifest {
-	return extension.Manifest{
+func (e *Ext) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
 		Name:    "example",
 		Version: "1.0.0",
 		Title:   "Example",
-		Targets: []extension.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
-		Tools: []extension.ToolSpec{{
-			Name:        "example_last",
-			Description: "Return the last message sent to an example: target.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
-			Method:      "last",
-			Capability:  "example",
-			Audience:    []extension.ToolAudience{extension.AudienceAgents, extension.AudiencePersistent},
-		}},
-		Capabilities: []extension.CapabilitySpec{{Name: "example"}},
-		Commands: []extension.CommandSpec{{
-			Name:  "ping",
-			Short: "Echo text through the example extension",
-			Flags: []extension.FlagSpec{{Name: "text", Type: "string", Default: "hello"}},
-		}},
+		Targets: []extensionapi.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
 	}
+}
+
+func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
+	if !c.May("example") {
+		return extensionapi.SendResult{}, extensionapi.Errorf("forbidden", "mod lacks capability example")
+	}
+	var last struct{ Target, Text string }
+	if err := e.host.Update(ctx, e.Name(), c.Org, &last, func() error {
+		last.Target, last.Text = target, text
+		return nil
+	}); err != nil {
+		return extensionapi.SendResult{}, extensionapi.Errorf("failed", "%v", err)
+	}
+	return extensionapi.SendResult{ID: target}, nil
 }
 ```
 
@@ -78,11 +77,11 @@ func main() {
 }
 ```
 
-At startup, `server.Main` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+At startup, `server.Main` calls `extensionapi.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
 ## Feature to Go interface mapping
 
-Each optional interface in `contextdrop.dev/context-drop/extension` maps to a manifest `Feature`:
+Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a manifest `Feature`:
 
 | Feature | Go interface | Purpose |
 | --- | --- | --- |

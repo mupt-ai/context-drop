@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -188,19 +188,19 @@ func testDatabase(t *testing.T) string {
 	return u.String()
 }
 
-func newOrg(t *testing.T, exts ...extension.Extension) *org {
+func newOrg(t *testing.T, exts ...extensionapi.Extension) *org {
 	t.Helper()
 	return newOrgOn(t, testStore(t), exts...)
 }
 
 // newOrgOn serves an org from a store, which another server may share.
-func newOrgOn(t *testing.T, store *Store, exts ...extension.Extension) *org {
+func newOrgOn(t *testing.T, store *Store, exts ...extensionapi.Extension) *org {
 	t.Helper()
 	return builtOn(t, store, "", exts...)
 }
 
 // builtOn is newOrgOn for a server of a named build, as a deploy starts beside the ones it replaces.
-func builtOn(t *testing.T, store *Store, build string, exts ...extension.Extension) *org {
+func builtOn(t *testing.T, store *Store, build string, exts ...extensionapi.Extension) *org {
 	t.Helper()
 	s := New(store, "admin-secret", nil)
 	s.Build = build

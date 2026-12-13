@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -110,7 +110,7 @@ func (e *Ext) observe(ctx context.Context, w *prWatch) (watchStatus, error) {
 	return p, nil
 }
 
-func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMessage) (string, error) {
+func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
 	if !ok || c.Mod != "" || machine != c.Machine {
 		return "", errors.New("only a persistent agent can watch a PR")

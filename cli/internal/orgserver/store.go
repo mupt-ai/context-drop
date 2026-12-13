@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/storage"
 )
@@ -494,7 +494,7 @@ var ErrWritten = errors.New("the log has an entry there")
 
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
-func (s *Store) AppendLog(name, org string, e extension.Entry) error {
+func (s *Store) AppendLog(name, org string, e extensionapi.Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
@@ -509,15 +509,15 @@ func (s *Store) AppendLog(name, org string, e extension.Entry) error {
 }
 
 // LogEntries returns a log's entries at from and after, in order.
-func (s *Store) LogEntries(name, org string, from int64) ([]extension.Entry, error) {
+func (s *Store) LogEntries(name, org string, from int64) ([]extensionapi.Entry, error) {
 	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []extension.Entry
+	var out []extensionapi.Entry
 	for rows.Next() {
-		var e extension.Entry
+		var e extensionapi.Entry
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
 			return nil, err
 		}

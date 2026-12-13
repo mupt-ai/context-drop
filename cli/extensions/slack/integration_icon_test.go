@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 )
 
@@ -119,7 +119,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	shown := func(name string) string {
 		return "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png "+name))
 	}
-	bot := func() extension.App {
+	bot := func() extensionapi.App {
 		t.Helper()
 		return consoleAgents(t, l.Ada)["ops"].Sources[0].Apps[0]
 	}

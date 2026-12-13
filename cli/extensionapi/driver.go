@@ -1,4 +1,4 @@
-package extension
+package extensionapi
 
 import (
 	"context"
@@ -70,15 +70,15 @@ var (
 // or name is already registered.
 func Register(name string, factory Factory) {
 	if !ValidExtensionName(name) {
-		panic(fmt.Sprintf("extension.Register: invalid extension name %q", name))
+		panic(fmt.Sprintf("extensionapi.Register: invalid extension name %q", name))
 	}
 	if factory == nil {
-		panic(fmt.Sprintf("extension.Register: nil factory for %q", name))
+		panic(fmt.Sprintf("extensionapi.Register: nil factory for %q", name))
 	}
 	driversMu.Lock()
 	defer driversMu.Unlock()
 	if _, dup := driverMap[name]; dup {
-		panic(fmt.Sprintf("extension.Register: duplicate extension %q", name))
+		panic(fmt.Sprintf("extensionapi.Register: duplicate extension %q", name))
 	}
 	driverMap[name] = factory
 	drivers = append(drivers, Driver{Name: name, Factory: factory})

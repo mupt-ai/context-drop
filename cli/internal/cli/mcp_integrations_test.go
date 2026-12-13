@@ -11,54 +11,54 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 type fakeExt struct {
 	name     string
-	manifest extension.Manifest
+	manifest extensionapi.Manifest
 
 	mu        sync.Mutex
 	connected bool
 }
 
-func (f *fakeExt) Name() string                                  { return f.name }
-func (f *fakeExt) Register(*http.ServeMux, extension.Host) error { return nil }
-func (f *fakeExt) Owns(target string) bool                       { return strings.HasPrefix(target, f.name+":") }
-func (f *fakeExt) Manifest() extension.Manifest                  { return f.manifest }
-func (f *fakeExt) Send(_ context.Context, _ extension.Caller, target, _, _, _ string) (extension.SendResult, *extension.Error) {
-	return extension.SendResult{ID: target, Via: f.name}, nil
+func (f *fakeExt) Name() string                                     { return f.name }
+func (f *fakeExt) Register(*http.ServeMux, extensionapi.Host) error { return nil }
+func (f *fakeExt) Owns(target string) bool                          { return strings.HasPrefix(target, f.name+":") }
+func (f *fakeExt) Manifest() extensionapi.Manifest                  { return f.manifest }
+func (f *fakeExt) Send(_ context.Context, _ extensionapi.Caller, target, _, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
+	return extensionapi.SendResult{ID: target, Via: f.name}, nil
 }
-func (f *fakeExt) Summary(_ context.Context, _ string) extension.Summary {
+func (f *fakeExt) Summary(_ context.Context, _ string) extensionapi.Summary {
 	f.mu.Lock()
 	conn := f.connected
 	f.mu.Unlock()
-	return extension.Summary{Name: f.name, Title: f.manifest.Title, Connected: conn}
+	return extensionapi.Summary{Name: f.name, Title: f.manifest.Title, Connected: conn}
 }
 func (f *fakeExt) setConnected(on bool) {
 	f.mu.Lock()
 	f.connected = on
 	f.mu.Unlock()
 }
-func (f *fakeExt) HandleCommand(_ context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+func (f *fakeExt) HandleCommand(_ context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	if len(req.Command) == 1 && req.Command[0] == "connect" {
 		f.setConnected(true)
-		return extension.CommandResponse{
-			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "connected " + f.name}},
+		return extensionapi.CommandResponse{
+			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "connected " + f.name}},
 			Done:  true,
 		}, nil
 	}
-	return extension.CommandResponse{
-		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "ok"}},
+	return extensionapi.CommandResponse{
+		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "ok"}},
 		Done:  true,
 	}, nil
 }
 
 // joinOrgWith starts a server with these extensions, joins this machine to it as laptop, and returns
 // an MCP server for it and the org server, to close.
-func joinOrgWith(t *testing.T, exts ...extension.Extension) (*mcpServer, *httptest.Server) {
+func joinOrgWith(t *testing.T, exts ...extensionapi.Extension) (*mcpServer, *httptest.Server) {
 	t.Helper()
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -103,50 +103,50 @@ type connections struct {
 func newConnections(t *testing.T) *connections {
 	chat := &fakeExt{
 		name: "chat",
-		manifest: extension.Manifest{
+		manifest: extensionapi.Manifest{
 			Name:    "chat",
 			Version: "1.0.0",
 			Title:   "TeamChat",
-			Targets: []extension.TargetSpec{
+			Targets: []extensionapi.TargetSpec{
 				{Prefix: "#", Example: "#channel"},
 				{Prefix: "chat:", Example: "chat:ROOM/TS"},
 			},
-			SendWording: &extension.SendWording{
+			SendWording: &extensionapi.SendWording{
 				Place:      "TeamChat",
 				Usage:      "on TeamChat, use #channel or chat:ROOM/TS (a thread)",
 				TargetHint: "people on TeamChat: #channel or chat:ROOM/TS",
 				ReplyHint:  "their replies in that thread",
 				Format:     "TeamChat markup",
 			},
-			Tools: []extension.ToolSpec{
-				{Name: "chat_read", Description: "Read TeamChat messages", Audience: []extension.ToolAudience{extension.AudienceAgents}},
+			Tools: []extensionapi.ToolSpec{
+				{Name: "chat_read", Description: "Read TeamChat messages", Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents}},
 			},
-			Commands: []extension.CommandSpec{
+			Commands: []extensionapi.CommandSpec{
 				{Name: "connect", Short: "Connect TeamChat"},
 			},
 		},
 	}
 	tracker := &fakeExt{
 		name: "tracker",
-		manifest: extension.Manifest{
+		manifest: extensionapi.Manifest{
 			Name:    "tracker",
 			Version: "1.0.0",
 			Title:   "IssueTracker",
-			Targets: []extension.TargetSpec{
+			Targets: []extensionapi.TargetSpec{
 				{Prefix: "tracker:", Example: "tracker:BUG-123"},
 			},
-			SendWording: &extension.SendWording{
+			SendWording: &extensionapi.SendWording{
 				Place:      "IssueTracker",
 				Usage:      "tracker:BUG-123 comments on that issue",
 				TargetHint: "tracker:BUG-123",
 				ReplyHint:  "later comments on that issue",
 				Format:     "markdown",
 			},
-			Tools: []extension.ToolSpec{
-				{Name: "tracker_read", Description: "Read issue", Audience: []extension.ToolAudience{extension.AudienceAgents}},
-				{Name: "tracker_issues", Description: "List issues", Audience: []extension.ToolAudience{extension.AudienceAgents}},
+			Tools: []extensionapi.ToolSpec{
+				{Name: "tracker_read", Description: "Read issue", Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents}},
+				{Name: "tracker_issues", Description: "List issues", Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents}},
 			},
-			Commands: []extension.CommandSpec{
+			Commands: []extensionapi.CommandSpec{
 				{Name: "connect", Short: "Connect IssueTracker"},
 			},
 		},
@@ -241,9 +241,9 @@ func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
 				AllToolNames: []string{"chat_read"},
 			}
 			if connected {
-				cat.Tools = []extension.RegisteredTool{{
+				cat.Tools = []extensionapi.RegisteredTool{{
 					Extension: "chat",
-					Tool:      extension.ToolSpec{Name: "chat_read", Description: "Read TeamChat"},
+					Tool:      extensionapi.ToolSpec{Name: "chat_read", Description: "Read TeamChat"},
 				}}
 			}
 			_ = json.NewEncoder(w).Encode(cat)

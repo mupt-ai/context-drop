@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -61,9 +61,9 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 
 // extensionCatalog is the org server's registry-driven list of connected extensions' tools and send targets.
 type extensionCatalog struct {
-	Tools        []extension.RegisteredTool `json:"tools"`
-	SendTargets  []extension.SendTargetInfo `json:"send_targets"`
-	AllToolNames []string                   `json:"all_tool_names"`
+	Tools        []extensionapi.RegisteredTool `json:"tools"`
+	SendTargets  []extensionapi.SendTargetInfo `json:"send_targets"`
+	AllToolNames []string                      `json:"all_tool_names"`
 }
 
 type mcpServer struct {
@@ -151,7 +151,7 @@ var builtinTools = []map[string]any{
 }
 
 // sendTool builds the `send` MCP tool dynamically from the org's connected send-capable extensions.
-func sendTool(targets []extension.SendTargetInfo) map[string]any {
+func sendTool(targets []extensionapi.SendTargetInfo) map[string]any {
 	about := "Send a message to an agent"
 	id := "agent ID, like laptop/cc-1a2b3c4d or agent-ops"
 	text := "the whole message"
@@ -272,7 +272,7 @@ func withStyle(tools []map[string]any, style string) []map[string]any {
 // When the server cannot be reached, the last known catalog stands so transient hiccups drop no tools.
 func (s *mcpServer) fetchCatalog(ctx context.Context) (extensionCatalog, bool) {
 	var cat extensionCatalog
-	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(extension.AudienceAgents)}, &cat)
+	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(extensionapi.AudienceAgents)}, &cat)
 	if err != nil {
 		if errors.Is(err, pool.ErrUnsupported) {
 			empty := extensionCatalog{}

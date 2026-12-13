@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 const subscriber = "agent-ops/pi-12345678"
@@ -22,7 +22,7 @@ type watchHost struct {
 	messages        []string
 }
 
-func (h *watchHost) Address(org, agent string) (string, *extension.Error) {
+func (h *watchHost) Address(org, agent string) (string, *extensionapi.Error) {
 	if h.replacement || agent != subscriber {
 		return "agent-ops/pi-99999999", nil
 	}
@@ -38,7 +38,7 @@ func (h *watchHost) AgentRepoScope(org, machine, host, tool string) ([]string, e
 	}
 	return []string{"octo/docs"}, nil
 }
-func (h *watchHost) Deliver(_ context.Context, org, agent, text, from string) *extension.Error {
+func (h *watchHost) Deliver(_ context.Context, org, agent, text, from string) *extensionapi.Error {
 	if org != "acme" || agent != subscriber || from != Name {
 		panic("incorrect recipient")
 	}
@@ -67,12 +67,12 @@ func TestWatchPR(t *testing.T) {
 	defer srv.Close()
 	e := &Ext{host: h, base: srv.URL}
 	ctx := t.Context()
-	caller := extension.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, OriginHost: "fingerprint"}
-	subscribe := func(c extension.Caller) error {
+	caller := extensionapi.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, OriginHost: "fingerprint"}
+	subscribe := func(c extensionapi.Caller) error {
 		_, err := e.CallTool(ctx, c, watchTool, json.RawMessage(`{"repo":"octo/docs","pr":42}`))
 		return err
 	}
-	for _, bad := range []func(*extension.Caller){func(c *extension.Caller) { c.Mod = "reader" }, func(c *extension.Caller) { c.OriginHost = "invalid" }, func(c *extension.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
+	for _, bad := range []func(*extensionapi.Caller){func(c *extensionapi.Caller) { c.Mod = "reader" }, func(c *extensionapi.Caller) { c.OriginHost = "invalid" }, func(c *extensionapi.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
 		c := caller
 		bad(&c)
 		if subscribe(c) == nil {

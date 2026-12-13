@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // DefaultServer is hosted Context Drop.
@@ -181,12 +181,12 @@ func (c Client) call(ctx context.Context, name string, in, out any) error {
 // ApprovalHeader carries a machine's side of asking an owner to approve a change to the org: ApprovalAsk
 // to ask for a request when the change needs one, then the request's Poll secret once it is approved.
 const (
-	ApprovalHeader = extension.HeaderApproval
+	ApprovalHeader = extensionapi.HeaderApproval
 	ApprovalAsk    = "ask"
 )
 
 // Approval is a request for an owner to approve one change, in the browser.
-type Approval = extension.Approval
+type Approval = extensionapi.Approval
 
 // approvalWait is how long the server lets a request for approval stand.
 const approvalWait = 10 * time.Minute
