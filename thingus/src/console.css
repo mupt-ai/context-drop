@@ -600,6 +600,12 @@ details[open] summary {
     grid-template-columns: 1fr minmax(160px, 22%);
     gap: 4px 22px;
   }
+  .step section > .task {
+    grid-column: 1 / -1;
+  }
+  .step .task > .message {
+    flex-basis: 100%;
+  }
   .step section > p {
     grid-column: 1;
   }
