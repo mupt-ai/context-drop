@@ -31,12 +31,14 @@ for (const panel of panels) {
 window.addEventListener("hashchange", displayPanel);
 displayPanel();
 // Open before native fragment navigation moves focus off the invoking link.
-for (const link of document.querySelectorAll(".portals a, .guide .howto")) {
+for (const link of document.querySelectorAll(
+  ".portals a[aria-haspopup], .guide .howto, #watch",
+)) {
   link.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
       return;
     event.preventDefault();
-    if (link.closest(".portals")) opener = link;
+    if (!link.closest("dialog")) opener = link;
     history.pushState({ panel: link.hash }, "", link.hash);
     displayPanel();
     const video = document.querySelector("dialog[open] video");
@@ -47,3 +49,54 @@ for (const link of document.querySelectorAll(".portals a, .guide .howto")) {
     }
   });
 }
+// The transcript remains complete for screen readers, reduced motion and no JS.
+const replay = $("replay");
+const composer = document.querySelector(".compose div");
+const placeholder = composer.textContent;
+const posts = [...document.querySelectorAll(".post")];
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const followup = posts[2].querySelector("p").textContent;
+let clock;
+function finish() {
+  clearTimeout(clock);
+  clock = undefined;
+  for (const post of posts) post.style.removeProperty("opacity");
+  composer.textContent = placeholder;
+  composer.classList.remove("writing");
+  replay.textContent = "Replay";
+}
+function play() {
+  if (motion.matches || clock !== undefined) return;
+  replay.textContent = "Show all";
+  for (const post of posts.slice(2)) post.style.opacity = "0";
+  let n = 0;
+  function type() {
+    composer.classList.add("writing");
+    composer.textContent = followup.slice(0, ++n);
+    clock = n < followup.length ? setTimeout(type, 44) : setTimeout(send, 420);
+  }
+  function send() {
+    composer.textContent = "Drop is typing…";
+    composer.classList.remove("writing");
+    posts[2].style.opacity = "1";
+    clock = setTimeout(finish, 850);
+  }
+  clock = setTimeout(type, 1200);
+}
+const observer = new IntersectionObserver(
+  ([entry]) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    replay.hidden = motion.matches;
+    play();
+  },
+  { threshold: 0.35 },
+);
+observer.observe(document.querySelector(".thread"));
+replay.addEventListener("click", () =>
+  clock === undefined ? play() : finish(),
+);
+motion.addEventListener("change", () => {
+  finish();
+  replay.hidden = motion.matches;
+});
