@@ -352,8 +352,8 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extens
 }
 
 // handleWebLinkModels lists what a persistent agent connected with Dari Link may think with, as Dari says
-// now: its router, and the models of the plans the grant shares, and whether a plan's sign-in ended. Only whoever
-// may change the agent sees it.
+// now: its router, and the models of the plans the grant shares, and why only reconnecting would serve it, where
+// that is so. Only whoever may change the agent sees it.
 func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
@@ -368,7 +368,7 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 		extensionapi.WriteError(w, http.StatusBadGateway, "dari", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "sign_in_ended": g.signInEnded()})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect()})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {

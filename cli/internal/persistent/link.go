@@ -428,18 +428,22 @@ func (g linkGrant) unavailable() string {
 // was, or the provider ended the sign-in Dari kept.
 func signedOut(reason string) bool { return reason == "plan_moved" || reason == "credentials_missing" }
 
-// signInEnded is whether Dari says a plan the grant shares must be signed in again, which only reconnecting
-// fixes. A plan at its limit, the person's limit, or the plans' computer being offline is not.
-func (g linkGrant) signInEnded() bool {
+// reconnect is why only reconnecting serves the grant again, as the console says beside Reconnect: "sign_in"
+// where Dari says a plan the grant shares must be signed in again, "no_plan" where the connection shares no plan
+// now, and empty otherwise. A plan or the person at a limit, or the plans' computer being offline, is neither.
+func (g linkGrant) reconnect() string {
+	if g.State == "unavailable" && g.Reason == "model_not_granted" {
+		return "no_plan"
+	}
 	if g.State == "unavailable" && signedOut(g.Reason) {
-		return true
+		return "sign_in"
 	}
 	for _, p := range g.Plans {
 		if p.NeedsReconnect || signedOut(p.Reason) {
-			return true
+			return "sign_in"
 		}
 	}
-	return false
+	return ""
 }
 
 // planTitles names the plans that need signing in again.

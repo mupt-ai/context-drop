@@ -295,48 +295,51 @@ func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
 	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
 	}
-	// ended is whether the console is told a plan's sign-in ended, for Reconnect: never for a limit or an offline computer.
+	// reconnect is why the console offers Reconnect, where only reconnecting serves the grant: never for a limit or an
+	// offline computer.
 	for _, c := range []struct {
-		name  string
-		set   func(d *fakeDari)
-		want  string
-		ended bool
+		name      string
+		set       func(d *fakeDari)
+		want      string
+		reconnect string
 	}{
 		// A plan left on a computer, as where Dari no longer keeps its kind, serves only while it is on.
 		{"its computer is offline", func(d *fakeDari) {
 			d.plans, d.state, d.reason = []map[string]any{devicePlan(false)}, "unavailable", "link_device_offline"
-		}, "Mac mini is offline", false},
+		}, "Mac mini is offline", ""},
 		// Dari stopped keeping the plan where it was, or the provider ended the sign-in Dari kept: it is signed in again.
 		{"Dari moved the plan", func(d *fakeDari) {
 			p := keptPlan()
 			p["state"], p["reason"] = "unavailable", "plan_moved"
 			d.plans, d.state, d.reason = []map[string]any{p}, "unavailable", "plan_moved"
-		}, "ChatGPT must be signed in again", true},
+		}, "ChatGPT must be signed in again", "sign_in"},
 		{"the provider ended the sign-in", func(d *fakeDari) {
 			p := keptPlan()
 			p["state"], p["reason"], p["needs_reconnect"] = "unavailable", "credentials_missing", true
 			d.plans, d.state, d.reason = []map[string]any{p}, "unavailable", "credentials_missing"
-		}, "ChatGPT must be signed in again", true},
+		}, "ChatGPT must be signed in again", "sign_in"},
 		{"the plan is at its limit", func(d *fakeDari) {
 			d.plans, d.state, d.reason = []map[string]any{keptPlan()}, "unavailable", "subscription_exhausted"
-		}, "at their usage limits", false},
+		}, "at their usage limits", ""},
 		{"the person's limit is used", func(d *fakeDari) {
 			d.plans, d.state, d.reason = []map[string]any{keptPlan()}, "unavailable", "grant_budget_exhausted"
-		}, "the most you allowed it", false},
+		}, "the most you allowed it", ""},
+		// The connection shares no plan now: connecting again chooses the plans at Dari.
+		{"it shares no plan now", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{keptPlan()}, "unavailable", "model_not_granted"
+		}, "shares no plan now", "no_plan"},
 		// A Claude plan serves only Claude Code's own requests, never a persistent agent's.
 		{"it shares only a Claude plan", func(d *fakeDari) {
 			d.plans, d.state, d.reason = []map[string]any{{"kind": "anthropic_claude_code", "title": "Claude", "client": "claude_code"}}, "", ""
-		}, "shares no plan it can use", false},
+		}, "shares no plan it can use", ""},
 		{"Dari can't make a token", func(d *fakeDari) {
 			d.plans, d.state, d.reason, d.down = []map[string]any{keptPlan()}, "", "", true
-		}, "Dari Link refused: 502", false},
+		}, "Dari Link refused: 502", ""},
 	} {
 		d.set(c.set)
 		say(t, l, c.name)
 		failedWith(t, l, c.want)
-		var listed struct {
-			SignInEnded bool `json:"sign_in_ended"`
-		}
+		var listed struct{ Reconnect string }
 		code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &listed)
 		if d.down {
 			if code != http.StatusBadGateway {
@@ -344,8 +347,8 @@ func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
 			}
 			continue
 		}
-		if code != http.StatusOK || listed.SignInEnded != c.ended {
-			t.Fatalf("%s: the models ops may think with: %d, sign-in ended %v, want %v", c.name, code, listed.SignInEnded, c.ended)
+		if code != http.StatusOK || listed.Reconnect != c.reconnect {
+			t.Fatalf("%s: the models ops may think with: %d, reconnect %q, want %q", c.name, code, listed.Reconnect, c.reconnect)
 		}
 	}
 	if n := len(w.given()); n != 0 {

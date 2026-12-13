@@ -348,12 +348,12 @@
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
     // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
     // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't. linkEnded is
-    // Dari saying a plan it shares must be signed in again, which only Reconnect fixes.
+    // why only Reconnect serves it again, as Dari says: a plan's sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "", linkEnded = false;
+    let linkChoices = null, linkWhy = "", linkEnded = "";
     if (connected) {
       api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; linkEnded = !!res.sign_in_ended; }, (err) => { linkWhy = err.message; })
+        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
         .then(() => draw());
     }
     function draw() {
@@ -367,10 +367,10 @@
       } else if (p.link) {
         // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
         if (start.linked && start.provider === "dari-link") {
-          // The connection's state sits by the label. Reconnect is there only once Dari says a plan's sign-in ended:
+          // The connection's state sits by the label. Reconnect is there only once Dari says nothing else serves it:
           // it signs the plans in again, and Dari ends the old connection.
           const again = linkEnded ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect") : null;
-          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded ? "Sign-In Ended" : "Connected");
+          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded ? "Sign-In Ended" : "Connected");
           out.push(el("div", { class: "pa-row" },
             el("span", { class: "pa-label" }, "Shared Plans",
               help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
