@@ -425,6 +425,7 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	laptop.Mu.Lock()
 	laptop.AgentList = nil
 	laptop.Mu.Unlock()
+	waitFor(t, "the laptop to report the last agent gone", func() bool { return len(o.Server.Agents("acme")) == 0 })
 	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000042.000000", "thread_ts": ts})
 	waitFor(t, "the notice that no agent is left", func() bool { return len(notices()) == 2 })
 	if got := notices()[1]; !strings.Contains(got, "laptop/cc-00000002") || !strings.Contains(got, "no agent") {
