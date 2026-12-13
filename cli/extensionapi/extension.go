@@ -442,6 +442,7 @@ type Watcher interface {
 
 // Caller is who made a request: a machine in an org, or a running mod.
 type Caller struct {
+	FollowUpRef string // opaque; only set by the host on opted-in persistent calls
 	// OriginMachine is the authenticated caller that began a mod invocation chain.
 	OriginMachine string
 	OriginHost    string // fingerprint of the persistent hosting that started this call
@@ -676,4 +677,18 @@ func Page(w http.ResponseWriter, status int, title, body string) {
 	w.WriteHeader(status)
 	fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Context Drop</title>"+
 		"<body style=\"font-family:system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem\"><h1>%s</h1>%s", html.EscapeString(title), body)
+}
+
+// FollowUps is optional. Empty text checks access before a read; otherwise
+// the same check precedes delivery to the bound session. No caller-supplied target.
+type FollowUps interface {
+	FollowUp(ctx context.Context, request FollowUpRequest) error
+}
+
+type FollowUpRequest struct {
+	Org      string `json:"org"`
+	Ref      string `json:"ref"`
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	Text     string `json:"text,omitempty"`
 }

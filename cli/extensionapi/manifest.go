@@ -92,6 +92,7 @@ func KnownFeature(f Feature) bool { return slices.Contains(AllFeatures, f) }
 type Need string
 
 const (
+	NeedFollowUp Need = "follow_up"
 	// NeedDeliver permits delivering messages (and watched messages) into agents' sessions.
 	NeedDeliver Need = "deliver"
 	// NeedAsk permits asking a copy of an agent a question without interrupting it.
@@ -112,6 +113,7 @@ const (
 
 // AllNeeds lists every valid Host API permission.
 var AllNeeds = []Need{
+	NeedFollowUp,
 	NeedDeliver,
 	NeedAsk,
 	NeedAddress,
@@ -128,6 +130,8 @@ func KnownNeed(n Need) bool { return slices.Contains(AllNeeds, n) }
 // NeedDescription returns a short human-readable explanation of a Host API permission for approval screens.
 func NeedDescription(n Need) string {
 	switch n {
+	case NeedFollowUp:
+		return "follow up only with the persistent agent that requested it"
 	case NeedDeliver:
 		return "deliver messages into agents' sessions"
 	case NeedAsk:
@@ -221,6 +225,8 @@ type ToolSpec struct {
 	Capability string `json:"capability,omitempty"`
 	// RequiresRepos means a persistent agent only sees this tool when granted repositories.
 	RequiresRepos bool `json:"requires_repos,omitempty"`
+	// FollowUpRead opts into follow-ups and names the safe tool to reauthorize before reading.
+	FollowUpRead string `json:"follow_up_read,omitempty"`
 }
 
 // HasAudience reports whether t targets audience. An empty Audience defaults to AudienceAgents.

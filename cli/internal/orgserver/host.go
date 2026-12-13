@@ -47,7 +47,8 @@ func (s *Store) gcm() (cipher.AEAD, error) {
 }
 
 // Seal encrypts a secret for storage.
-func (s *Store) Seal(plain string) (string, error) {
+func (s *Store) Seal(plain string) (string, error) { return s.seal(plain, nil) }
+func (s *Store) seal(plain string, purpose []byte) (string, error) {
 	gcm, err := s.gcm()
 	if err != nil {
 		return "", err
@@ -56,11 +57,12 @@ func (s *Store) Seal(plain string) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), nil)), nil
+	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), purpose)), nil
 }
 
 // Unseal decrypts a secret Seal made.
-func (s *Store) Unseal(sealed string) (string, error) {
+func (s *Store) Unseal(sealed string) (string, error) { return s.unseal(sealed, nil) }
+func (s *Store) unseal(sealed string, purpose []byte) (string, error) {
 	gcm, err := s.gcm()
 	if err != nil {
 		return "", err
@@ -72,7 +74,7 @@ func (s *Store) Unseal(sealed string) (string, error) {
 	if len(raw) < gcm.NonceSize() {
 		return "", errors.New("sealed token is too short")
 	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], purpose)
 	if err != nil {
 		return "", errors.New("cannot unseal a stored token; was the token key changed?")
 	}

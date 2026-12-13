@@ -29,9 +29,9 @@ For PR details, request a `view` and pass the returned `cursor` to continue that
 
 ### Follow a ready PR
 
-When reporting a PR ready, a persistent agent can call `github_watch_pr` with `repo` and `pr`. Reading a PR never subscribes anyone. The GitHub extension checks active watches about every two minutes. It tries **one** private message to the subscribing session on the first observed merge conflict, behind-base status or failed head check rollup. Subscribe again after fixing the issue.
+When reporting a PR ready, a persistent agent can call `github_watch_pr` with `repo` and `pr`. Reading a PR never subscribes anyone. The GitHub extension checks active watches about every two minutes. It tries **one** private message to the subscribing session on the first observed merge, merge conflict, behind-base status or failed head check rollup. Subscribe again after fixing the issue.
 
-Watches live in memory (32 per org per server). They end on restart, PR close or merge, connection change, polling error, or loss of the original worker grant, including credential rotation. Both watch and PR read permissions are required. There is no delivery retry or coordination across servers. Missing check visibility and changes between polls can hide failures. A watch is not a merge gate.
+Watches are stored per org (limit 32) and survive worker rotation and server restarts with the same store and token key. Only GitHub’s `MERGED` state reports a merge. Closing without merging ends the watch silently, as do a connection change, polling error, agent replacement or loss of watch, PR read or repository access. Servers may poll concurrently but only one consumes a subscription before attempting delivery. A crash after that point can lose the alert; there is no retry. Missing check visibility and changes between polls can hide failures. A watch is not a merge gate.
 
 ### Enable a write tool
 

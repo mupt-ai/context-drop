@@ -154,6 +154,7 @@ func VerifyHostGrant(secret, token string, now time.Time) (HostGrant, bool) {
 
 // RemoteCaller is the JSON-serializable form of Caller sent to remote extensions.
 type RemoteCaller struct {
+	FollowUpRef   string   `json:"follow_up_ref,omitempty"`
 	Org           string   `json:"org"`
 	Machine       string   `json:"machine,omitempty"`
 	Mod           string   `json:"mod,omitempty"`
@@ -180,6 +181,7 @@ func ToRemoteCaller(c Caller) RemoteCaller {
 		Can:           can,
 		OriginMachine: c.OriginMachine,
 		OriginHost:    c.OriginHost,
+		FollowUpRef:   c.FollowUpRef,
 	}
 }
 
@@ -196,6 +198,7 @@ func (rc RemoteCaller) ToCaller() Caller {
 	c.ReplyTo = rc.ReplyTo
 	c.OriginMachine = rc.OriginMachine
 	c.OriginHost = rc.OriginHost
+	c.FollowUpRef = rc.FollowUpRef
 	return c
 }
 
@@ -756,3 +759,6 @@ func (b *RemoteBinding) ForwardWebhook(w http.ResponseWriter, r *http.Request, o
 	_, _ = w.Write(data)
 	return true
 }
+
+// Approved reports the host permissions granted to this remote binding.
+func (b *RemoteBinding) Approved(n Need) bool { return slices.Contains(b.cfg.ApprovedNeeds, n) }
