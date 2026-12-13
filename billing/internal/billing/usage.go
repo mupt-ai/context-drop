@@ -57,6 +57,10 @@ CREATE INDEX IF NOT EXISTS billing_usage_org ON billing_usage (org, at);
 CREATE TABLE IF NOT EXISTS billing_gone (
 	org TEXT PRIMARY KEY,
 	since BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS billing_ending (
+	org TEXT PRIMARY KEY,
+	since BIGINT NOT NULL
 )`
 
 // Usage states.
@@ -346,19 +350,20 @@ func (s *Service) endOrphans(ctx context.Context, orphans []string) {
 			due = append(due, g.org)
 		}
 	}
-	if len(due) == 0 {
-		return
-	}
 	for _, org := range due {
-		if err := s.endOrg(ctx, org); err != nil {
-			s.log.Warn("billing: a gone org's subscriptions not ended", "org", org, "err", err)
+		if err := s.ending(ctx, org); err != nil {
+			s.log.Warn("billing: a gone org not set to end", "org", org, "err", err)
 		}
 	}
+	s.EndOrgs(ctx)
 }
 
 // OrgDeleted is Context Drop saying org was deleted, as the operator agreed: its usage is sent and its
-// subscriptions ended at once, each with a last invoice. Context Drop is asked again first, so a
-// message that is stale, or sent by mistake, ends nothing while the org is there.
+// subscriptions ended, each with a last invoice, as soon as Stripe's meter has counted all its usage
+// (it counts what it takes a minute or two later, and an invoice made before then misses it). Context
+// Drop is asked again first, so a message that is stale, or sent by mistake, ends nothing while the
+// org is there. Once it is set to end, what is left is done every minute until it is, so a nil error
+// does not mean it has ended yet.
 func (s *Service) OrgDeleted(ctx context.Context, org string) error {
 	if s.exists == nil {
 		return ErrNotWired
@@ -370,7 +375,87 @@ func (s *Service) OrgDeleted(ctx context.Context, org string) error {
 	if there {
 		return ErrOrgThere
 	}
-	return s.endOrg(ctx, org)
+	if err := s.ending(ctx, org); err != nil {
+		return err
+	}
+	s.EndOrgs(ctx)
+	return nil
+}
+
+// ending sets a gone org to end.
+func (s *Service) ending(ctx context.Context, org string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO billing_ending (org, since) VALUES (?, ?) ON CONFLICT (org) DO NOTHING`, org, s.now().Unix())
+	return err
+}
+
+// EndOrgs ends what it can of the orgs set to end, and leaves the rest for the next try.
+func (s *Service) EndOrgs(ctx context.Context) {
+	rows, err := s.db.QueryContext(ctx, `SELECT org FROM billing_ending ORDER BY since`)
+	if err != nil {
+		s.log.Warn("billing: orgs to end not read", "err", err)
+		return
+	}
+	var orgs []string
+	for rows.Next() {
+		var org string
+		if rows.Scan(&org) == nil {
+			orgs = append(orgs, org)
+		}
+	}
+	rows.Close()
+	for _, org := range orgs {
+		switch err := s.endOrg(ctx, org); {
+		case err == nil:
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM billing_ending WHERE org = ?`, org)
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM billing_gone WHERE org = ?`, org)
+		case errors.Is(err, errNotCounted):
+			s.log.Debug("billing: a gone org waits for Stripe to count its usage", "org", org)
+		default:
+			s.log.Warn("billing: a gone org's subscriptions not ended yet", "org", org, "err", err)
+		}
+	}
+}
+
+// errNotCounted is usage Stripe took that its meter has yet to count: a last invoice made now would
+// miss it.
+var errNotCounted = errors.New("Stripe has yet to count usage it took")
+
+// counted reports whether Stripe's meter has counted all the usage sent for x's period, so a last invoice
+// made now has it.
+func (s *Service) counted(ctx context.Context, x sub) (bool, error) {
+	var sent int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(seconds), 0) FROM billing_usage WHERE org = ? AND state = ? AND at >= ?`,
+		x.org, usageReported, x.periodStart).Scan(&sent); err != nil {
+		return false, err
+	}
+	if sent == 0 {
+		return true, nil
+	}
+	var live subscription
+	if err := s.stripe.get(ctx, "/v1/subscriptions/"+url.PathEscape(x.id), &live); err != nil {
+		return false, err
+	}
+	if len(live.Items.Data) != 1 || live.Items.Data[0].Price.Recurring == nil || live.Items.Data[0].Price.Recurring.Meter == "" {
+		return false, errors.New("the subscription is not on a meter")
+	}
+	q := url.Values{
+		"customer":   {x.customer},
+		"start_time": {strconv.FormatInt(x.periodStart/60*60, 10)},
+		"end_time":   {strconv.FormatInt((s.now().Unix()/60+2)*60, 10)},
+	}
+	var sums struct {
+		Data []struct {
+			AggregatedValue float64 `json:"aggregated_value"`
+		} `json:"data"`
+	}
+	if err := s.stripe.get(ctx, "/v1/billing/meters/"+url.PathEscape(live.Items.Data[0].Price.Recurring.Meter)+"/event_summaries?"+q.Encode(), &sums); err != nil {
+		return false, err
+	}
+	var total float64
+	for _, d := range sums.Data {
+		total += d.AggregatedValue
+	}
+	return int64(total) >= sent, nil
 }
 
 // endOrg sends org's usage to Stripe and ends its subscriptions that have not ended, with a last
@@ -393,6 +478,15 @@ func (s *Service) endOrg(ctx context.Context, org string) error {
 	var failed error
 	for _, x := range subs {
 		if ended[x.status] {
+			continue
+		}
+		switch ok, err := s.counted(ctx, x); {
+		case err != nil:
+			s.log.Warn("billing: whether Stripe counted a gone org's usage not read", "org", org, "subscription", x.id, "err", err)
+			failed = ErrStripe
+			continue
+		case !ok:
+			failed = errNotCounted
 			continue
 		}
 		var out subscription

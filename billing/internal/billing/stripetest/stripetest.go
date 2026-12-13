@@ -45,6 +45,10 @@ type Fake struct {
 	endless   bool // every list page says there are more
 	meter     []MeterEvent
 	meterIDs  map[string]bool
+	// counted is how many of the meter events the meter has counted, as its summaries and invoices show
+	// them; lag keeps it from counting new ones until Count.
+	counted int
+	lag     bool
 }
 
 // MeterEvent is usage Stripe's meter took.
@@ -253,6 +257,9 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 		}
 		f.meterIDs[id] = true
 		f.meter = append(f.meter, MeterEvent{Name: c.Form["event_name"], Identifier: id, Customer: c.Form["payload[stripe_customer_id]"], Value: value, Timestamp: ts})
+		if !f.lag {
+			f.counted = len(f.meter)
+		}
 		return 200, jsonOf(map[string]any{"object": "billing.meter_event", "identifier": c.Form["identifier"]})
 	case r.Method == "DELETE" && strings.HasPrefix(path, "/v1/subscriptions/"):
 		sub, ok := f.subs[strings.TrimPrefix(path, "/v1/subscriptions/")]
@@ -261,7 +268,21 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 		}
 		sub["status"] = "canceled"
 		sub["invoiced_now"] = c.Form["invoice_now"] == "true"
+		// The last invoice has what the meter has counted.
+		sub["invoiced_seconds"] = f.countedFor(sub["customer"].(string), 0, 1<<62)
 		return 200, jsonOf(sub)
+	case r.Method == "GET" && strings.HasPrefix(path, "/v1/billing/meters/") && strings.HasSuffix(path, "/event_summaries"):
+		if strings.TrimSuffix(strings.TrimPrefix(path, "/v1/billing/meters/"), "/event_summaries") != "mtr_test_sandbox" {
+			return 404, notFound
+		}
+		q := r.URL.Query()
+		start, err1 := strconv.ParseInt(q.Get("start_time"), 10, 64)
+		end, err2 := strconv.ParseInt(q.Get("end_time"), 10, 64)
+		if q.Get("customer") == "" || err1 != nil || err2 != nil || start >= end {
+			return 400, []byte(`{"error":{"type":"invalid_request_error"}}`)
+		}
+		sum := map[string]any{"object": "billing.meter_event_summary", "aggregated_value": f.countedFor(q.Get("customer"), start, end), "start_time": start, "end_time": end}
+		return 200, jsonOf(map[string]any{"object": "list", "data": []any{sum}, "has_more": false})
 	case r.Method == "POST" && path == "/v1/billing_portal/sessions":
 		return 200, jsonOf(map[string]any{"id": "bps_1", "url": "https://billing.stripe.test/p/session/bps_1"})
 	case r.Method == "GET" && strings.HasPrefix(path, "/v1/subscriptions/"):
@@ -413,6 +434,32 @@ func (f *Fake) ForgetKeys() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = map[string]*keyed{}
+}
+
+// countedFor is the value the meter has counted for customer, from start until end. f.mu is held.
+func (f *Fake) countedFor(customer string, start, end int64) int64 {
+	var n int64
+	for _, e := range f.meter[:f.counted] {
+		if e.Customer == customer && e.Timestamp >= start && e.Timestamp < end {
+			n += e.Value
+		}
+	}
+	return n
+}
+
+// Lag has the meter take usage without counting it, as Stripe's does for a while: its summaries, and an
+// invoice made meanwhile, leave it out until Count.
+func (f *Fake) Lag() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lag = true
+}
+
+// Count counts all the usage the meter took, and stops it lagging.
+func (f *Fake) Count() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lag, f.counted = false, len(f.meter)
 }
 
 // MeterEvents are the usage the meter took, in order.

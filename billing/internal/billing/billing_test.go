@@ -76,7 +76,7 @@ func TestCheckoutSellsOnlyConfiguredPricesToTheOrgsOwnCustomer(t *testing.T) {
 	first := sessions[0].Form
 	for k, want := range map[string]string{"mode": "subscription", "customer": "cus_1", "client_reference_id": "acme",
 		"line_items[0][price]": "price_pro", "metadata[context_drop_org]": "acme",
-		"subscription_data[billing_cycle_anchor]":       "1798761600", // 2027-01-01, the month after the session's end
+		"subscription_data[billing_cycle_anchor]":       "1798761600", // 2027-01-01, the month after the one the checkout was made in
 		"subscription_data[metadata][context_drop_org]": "acme", "success_url": "https://console.test/#billing"} {
 		if first[k] != want {
 			t.Fatalf("checkout %s = %q, want %q (all: %v)", k, first[k], want, first)

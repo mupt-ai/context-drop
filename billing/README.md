@@ -8,7 +8,7 @@ Context Drop's billing service. Orgs pay for the sandbox time their agents use o
 - **Limit:** each org has a monthly spending limit, $50 by default, which an owner may set up to $500. Its entitlement gives the seconds that limit buys, free hours included, for Context Drop to hold sandboxes against.
 - **Usage:** Context Drop sends each settled hold's seconds to `POST /v1/usage` under the hold's ID. The service sends them to Stripe's meter every minute, under that ID as the meter event's identifier and the idempotency key, so each is counted once.
 - **Failed payments:** an org keeps its sandboxes for 7 days while Stripe retries, then loses them.
-- **Deleted orgs:** when Context Drop says an org was deleted (`POST /v1/orgs/deleted`), its usage is sent and its subscription ended at once, with a last invoice. In case that message never comes, the hourly reconcile does the same for an org Context Drop has said is gone on two looks an hour apart.
+- **Deleted orgs:** when Context Drop says an org was deleted (`POST /v1/orgs/deleted`), its usage is sent, and its subscription is ended with a last invoice as soon as Stripe's meter has counted that usage, usually within a couple of minutes. An invoice made before then would miss it, so the service checks the meter's event summaries every minute until they match what it sent. If that message never comes, the hourly reconcile does the same for an org that Context Drop has said is gone on two checks an hour apart.
 - **Tax:** with `BILLING_STRIPE_AUTOMATIC_TAX=true`, checkout asks for a billing address and Stripe Tax charges tax on every invoice.
 
 It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothing from `cli/`. It has its own database, secrets and deployment. Self-hosted Context Drop never runs it.
@@ -23,7 +23,7 @@ It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothi
 | `POST /v1/owner/status` | an org's owner, with an owner assertion | Returns the org's billing as this service's records have it. Only the console's origin may read it from a page. |
 | `POST /v1/billing/stripe` | Stripe | The webhook. It must be signed within 5 minutes. Each event is read once, and its subscription is then read from Stripe. |
 | `GET /v1/entitlements/{org}?created=` | Context Drop's own services | Returns `{active, plan, from, until, sandbox_seconds}`. |
-| `POST /v1/orgs/deleted` | Context Drop's own services | Takes `{org, created}` once an org is deleted: ends its subscription with a last invoice. |
+| `POST /v1/orgs/deleted` | Context Drop's own services | Takes `{org, created}` once an org is deleted, and sets its subscription to end with a last invoice once Stripe has counted its usage. |
 | `POST /v1/usage` | Context Drop's own services | Takes `{org, created, id, seconds, at}`: sandbox time an org used, once per `id`. |
 
 ## What it needs from Context Drop (`internal/identity`)
@@ -32,11 +32,11 @@ It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothi
 - **`Orgs`**: whether an org is still there. An org is named by its ID and when it was made (`identity.Org`), because Context Drop's org IDs are names that are free again after a deletion.
 - **`Callers`**: which first-party service is reading entitlements or sending usage.
 
-Until these are provided, `identity.Unwired` refuses every owner request and every entitlement read, and no checkout is started.
+`identity.ContextDrop` provides `Orgs` and `Callers`. Context Drop's server and this service share a secret (`BILLING_SERVICE_TOKEN` here, `CONTEXT_DROP_BILLING_TOKEN` there). Context Drop sends it on every call, and this service sends it when it asks `GET <BILLING_CONTEXT_DROP_URL>/v1/billing/orgs/{org}?created=`. `Assertions` is still `identity.Unwired`, so every owner request is refused and no checkout is started until the console signs owner assertions.
 
 ## Configuration
 
-`BILLING_DATABASE_URL`, `BILLING_CONSOLE_URL`, `BILLING_STRIPE_SECRET_KEY`, `BILLING_STRIPE_WEBHOOK_SECRET`, `BILLING_STRIPE_PRICES` (`plan=price_…,…`) and `BILLING_STRIPE_METER_EVENT` are all required. `BILLING_ADDR` and `BILLING_STRIPE_AUTOMATIC_TAX` are optional. Run `billing-server help` for details.
+`BILLING_DATABASE_URL`, `BILLING_CONSOLE_URL`, `BILLING_STRIPE_SECRET_KEY`, `BILLING_STRIPE_WEBHOOK_SECRET`, `BILLING_STRIPE_PRICES` (`plan=price_…,…`) and `BILLING_STRIPE_METER_EVENT` are all required. `BILLING_ADDR`, `BILLING_STRIPE_AUTOMATIC_TAX`, and the pair `BILLING_CONTEXT_DROP_URL` and `BILLING_SERVICE_TOKEN` are optional. Run `billing-server help` for details.
 
 ## Tests
 

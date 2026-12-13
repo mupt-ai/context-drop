@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -537,5 +538,37 @@ func TestNoAttemptIsClaimedOverASubscriptionPaidMeanwhile(t *testing.T) {
 	}
 	if b, _, _ := r.s.attemptOf(ctx, "acme"); b.id != a.id || b.state != attemptDone {
 		t.Fatalf("the attempt changed: %+v", b)
+	}
+}
+
+func TestACheckoutEndsWithTheMonthItWasMadeIn(t *testing.T) {
+	r := newRig(t)
+	// 40 minutes before the month turns, a session ends as it does, and anchors to the 1st after.
+	r.clock.add(time.Date(2026, 12, 31, 23, 20, 0, 0, time.UTC).Sub(r.clock.now()))
+	if _, err := r.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	f := r.stripe.Posts("/v1/checkout/sessions")[0].Form
+	turn := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	if f["expires_at"] != strconv.FormatInt(turn, 10) || f["subscription_data[billing_cycle_anchor]"] != strconv.FormatInt(turn, 10) {
+		t.Fatalf("expires %s, anchored %s", f["expires_at"], f["subscription_data[billing_cycle_anchor]"])
+	}
+	// Under half an hour before it turns, none is made: Stripe would not take one that short.
+	r2 := newRig(t)
+	r2.clock.add(time.Date(2026, 12, 31, 23, 40, 0, 0, time.UTC).Sub(r2.clock.now()))
+	if _, err := r2.checkout("team"); !errors.Is(err, ErrMonthTurning) {
+		t.Fatalf("checkout as the month turns: %v", err)
+	}
+	if n := len(r2.stripe.Posts("/v1/checkout/sessions")); n != 0 {
+		t.Fatalf("sessions asked for: %d", n)
+	}
+	// Once it has turned, it is made as usual.
+	r2.clock.add(25 * time.Minute)
+	if _, err := r2.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	f = r2.stripe.Posts("/v1/checkout/sessions")[0].Form
+	if f["subscription_data[billing_cycle_anchor]"] != strconv.FormatInt(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), 10) {
+		t.Fatalf("anchored %s", f["subscription_data[billing_cycle_anchor]"])
 	}
 }

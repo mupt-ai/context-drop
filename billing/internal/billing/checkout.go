@@ -42,6 +42,10 @@ const (
 )
 
 // ErrCheckoutOpen is an org with a checkout that can still be paid, which could not be ended just now.
+// ErrMonthTurning is a checkout asked for in the last minutes of a month (UTC): one paid in either month
+// can't be anchored to the right 1st.
+var ErrMonthTurning = errors.New("billing runs by calendar month (UTC), and this one ends in under half an hour: check out again once it turns")
+
 var ErrCheckoutOpen = errors.New("the org has a checkout open that could not be closed just now; try again in a few minutes")
 
 // ErrNoOrg is an org that is not there (any more).
@@ -117,10 +121,19 @@ func (s *Service) Checkout(ctx context.Context, org, plan, back string) (string,
 		if err != nil {
 			return "", err
 		}
+		// A session ends by the end of the month it was made in, so whenever it is paid, the subscription it
+		// makes is anchored to the 1st after.
+		expires := now.Add(CheckoutTTL)
+		if turn := nextMonth(now); expires.After(turn) {
+			if turn.Sub(now) < stripeMinTTL {
+				return "", ErrMonthTurning
+			}
+			expires = turn
+		}
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
 		next := attempt{org: org, id: hex.EncodeToString(b), plan: plan, customer: customer, back: back,
-			expires: now.Add(CheckoutTTL).Unix(), state: attemptCreating}
+			expires: expires.Unix(), state: attemptCreating}
 		if err := s.orgThere(ctx, org); err != nil {
 			return "", err
 		}
@@ -237,7 +250,7 @@ func (s *Service) requestSession(ctx context.Context, a attempt) (session, error
 		"metadata[context_drop_attempt]": a.id,
 		"subscription_data[metadata][context_drop_org]": a.org,
 		// Billing periods are calendar months (UTC), as Context Drop counts usage against limits.
-		"subscription_data[billing_cycle_anchor]": strconv.FormatInt(nextMonth(time.Unix(a.expires, 0)).Unix(), 10),
+		"subscription_data[billing_cycle_anchor]": strconv.FormatInt(nextMonth(time.Unix(a.expires-1, 0)).Unix(), 10),
 		"success_url": a.back,
 		"cancel_url":  a.back,
 	}

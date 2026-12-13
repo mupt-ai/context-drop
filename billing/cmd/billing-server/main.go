@@ -2,8 +2,9 @@
 // orgs' owners, Stripe's webhook, and entitlement reads for Context Drop's own services. It runs apart
 // from Context Drop, with its own database and secrets; nothing in Context Drop imports it.
 //
-// Until Context Drop can vouch for owners, orgs and services (see internal/identity), it refuses every
-// owner's request and every entitlement read.
+// Until Context Drop can vouch for owners (see internal/identity), it refuses every owner's request.
+// Context Drop's server is known by the secret the two share; without it, every entitlement read and
+// usage report is refused too.
 package main
 
 import (
@@ -36,6 +37,9 @@ Configuration is provided with environment variables, all required:
   BILLING_STRIPE_METER_EVENT   the event name of the Stripe meter usage is sent to (sandbox_seconds)
 Optional:
   BILLING_ADDR                 where to listen (default :8080)
+  BILLING_CONTEXT_DROP_URL     Context Drop's server, which billing asks whether an org is still there, and
+  BILLING_SERVICE_TOKEN          the secret it shares with billing (its CONTEXT_DROP_BILLING_TOKEN); with them,
+                               Context Drop reads entitlements, sends usage and says when an org is deleted
   BILLING_STRIPE_AUTOMATIC_TAX true to have Stripe Tax charge tax, which the Stripe account must have set up
 `
 
@@ -67,14 +71,24 @@ func run() error {
 		return fmt.Errorf("database: %w", err)
 	}
 	defer d.Close()
-	// Nothing vouches for Context Drop's people, orgs or services yet: refuse them all.
+	// Nothing vouches for owners yet: refuse them all. Context Drop's server is known by the secret the two
+	// share, where it is set.
 	var who identity.Unwired
+	var orgs identity.Orgs = who
+	var callers identity.Callers = who
+	if (env("BILLING_CONTEXT_DROP_URL") == "") != (env("BILLING_SERVICE_TOKEN") == "") {
+		return errors.New("BILLING_CONTEXT_DROP_URL and BILLING_SERVICE_TOKEN go together")
+	}
+	if env("BILLING_CONTEXT_DROP_URL") != "" {
+		cd := identity.ContextDrop{URL: env("BILLING_CONTEXT_DROP_URL"), Token: env("BILLING_SERVICE_TOKEN")}
+		orgs, callers = cd, cd
+	}
 	b, err := billing.New(d, billing.Config{SecretKey: env("BILLING_STRIPE_SECRET_KEY"), WebhookSecret: env("BILLING_STRIPE_WEBHOOK_SECRET"),
-		Prices: prices, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), AutomaticTax: env("BILLING_STRIPE_AUTOMATIC_TAX") == "true", Log: slog.Default(), OrgExists: server.OrgExists(who)})
+		Prices: prices, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), AutomaticTax: env("BILLING_STRIPE_AUTOMATIC_TAX") == "true", Log: slog.Default(), OrgExists: server.OrgExists(orgs)})
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Config{Billing: b, DB: d, Owners: who, Callers: who, Console: env("BILLING_CONSOLE_URL"), Log: slog.Default()})
+	srv, err := server.New(server.Config{Billing: b, DB: d, Owners: who, Callers: callers, Console: env("BILLING_CONSOLE_URL"), Log: slog.Default()})
 	if err != nil {
 		return err
 	}

@@ -262,7 +262,7 @@ func callsTo(r *rig, method string) []stripetest.Call {
 	return out
 }
 
-func TestADeletedOrgIsBilledAndEndedAtOnce(t *testing.T) {
+func TestADeletedOrgIsEndedOnceStripeHasCountedItsUsage(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	r.paid("acme", "sub_1", "price_team")
@@ -277,25 +277,41 @@ func TestADeletedOrgIsBilledAndEndedAtOnce(t *testing.T) {
 		t.Fatalf("ended: %d", n)
 	}
 	r.orgs.remove("acme", true)
-	// Stripe failing leaves it to be sent again.
-	r.stripe.Fail(1)
-	if err := r.s.OrgDeleted(ctx, "acme"); err == nil {
-		t.Fatal("ended with Stripe failing")
-	}
+	// Stripe's meter counts what it takes a while later: the org waits for it, or its last invoice would
+	// miss that usage.
+	r.stripe.Lag()
 	if err := r.s.OrgDeleted(ctx, "acme"); err != nil {
 		t.Fatal(err)
 	}
+	r.s.EndOrgs(ctx)
+	if ev := r.stripe.MeterEvents(); len(ev) != 1 || ev[0].Identifier != "hold_last" {
+		t.Fatalf("usage sent: %+v", ev)
+	}
+	if n := len(callsTo(r, "DELETE")); n != 0 {
+		t.Fatalf("ended before Stripe counted its usage: %d", n)
+	}
+	// Once it has, Stripe failing leaves it for the next try.
+	r.stripe.Count()
+	r.stripe.Fail(1)
+	r.s.EndOrgs(ctx)
+	if n := len(callsTo(r, "DELETE")); n != 0 {
+		t.Fatalf("ended with Stripe failing: %d", n)
+	}
+	r.s.EndOrgs(ctx)
 	ends := callsTo(r, "DELETE")
 	if len(ends) != 1 || ends[0].Form["invoice_now"] != "true" {
 		t.Fatalf("ended: %+v", ends)
 	}
-	if ev := r.stripe.MeterEvents(); len(ev) != 1 || ev[0].Identifier != "hold_last" {
-		t.Fatalf("usage before the end: %+v", ev)
+	var invoiced any
+	r.stripe.Edit("sub_1", func(m map[string]any) { invoiced = m["invoiced_seconds"] })
+	if invoiced != int64(700) {
+		t.Fatalf("the last invoice had %v seconds", invoiced)
 	}
 	if st, _ := r.s.Status(ctx, "acme"); st.Subscribed {
 		t.Fatalf("after: %+v", st)
 	}
 	// Again changes nothing.
+	r.s.EndOrgs(ctx)
 	if err := r.s.OrgDeleted(ctx, "acme"); err != nil || len(callsTo(r, "DELETE")) != 1 {
 		t.Fatalf("again: %v", err)
 	}

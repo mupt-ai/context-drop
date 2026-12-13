@@ -473,7 +473,7 @@ func (s *Service) Forget(ctx context.Context, org string) error {
 		if unsent > 0 {
 			return ErrUsageUnsent
 		}
-		for _, table := range []string{"billing_checkouts", "billing_subscriptions", "billing_customers", "billing_limits", "billing_usage", "billing_gone"} {
+		for _, table := range []string{"billing_checkouts", "billing_subscriptions", "billing_customers", "billing_limits", "billing_usage", "billing_gone", "billing_ending"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 				return err
 			}
@@ -534,6 +534,7 @@ func (s *Service) Run(ctx context.Context) {
 			if _, err := s.ReportUsage(ctx); err != nil {
 				s.log.Warn("billing: usage not sent", "err", err)
 			}
+			s.EndOrgs(ctx)
 		}
 	}
 }

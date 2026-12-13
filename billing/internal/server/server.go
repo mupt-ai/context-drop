@@ -352,7 +352,7 @@ func billingError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, billing.ErrUnknownPlan), errors.Is(err, billing.ErrBadLimit):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-	case errors.Is(err, billing.ErrSubscribed), errors.Is(err, billing.ErrCheckoutOpen):
+	case errors.Is(err, billing.ErrSubscribed), errors.Is(err, billing.ErrCheckoutOpen), errors.Is(err, billing.ErrMonthTurning):
 		writeError(w, http.StatusConflict, "refused", err.Error())
 	case errors.Is(err, billing.ErrNoCustomer), errors.Is(err, billing.ErrNoOrg):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
