@@ -100,8 +100,15 @@ func (f *fakeWorker) given() []workerTurn {
 	return slices.Clone(f.turns)
 }
 
-// computer is a persistent agent's computer as the server names it to the worker: the E2B account it is in.
-type computer struct{ Key, Template string }
+// computer is a persistent agent's computer as the server names it to the worker: the E2B account it is in, or
+// why it has none, and whether the org is billed for its time.
+type computer struct {
+	Key, Template, Error string
+	Metered              bool
+}
+
+// meteredSeconds is how long the stand-in says a metered computer ran for a message that ran a command on it.
+const meteredSeconds = 7
 
 var (
 	channelRE = regexp.MustCompile(`(?m)^channel: (\S+)$`)
@@ -270,6 +277,13 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			send(http.StatusConflict, map[string]any{"error": "another server is writing this persistent agent's conversation", "written": true})
 		case err != nil:
 			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		case in.Computer != nil && in.Computer.Metered:
+			// A metered computer is paused at the end of the message, and the worker says how long it ran.
+			var ran int64
+			if strings.Contains(in.Text, "run: ") {
+				ran = meteredSeconds
+			}
+			send(http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran})
 		default:
 			send(http.StatusOK, map[string]string{"failed": failed})
 		}
@@ -376,7 +390,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	} else if name == "bash" {
 		// The worker runs its computer's tools itself, in the E2B account the server named.
 		result = entry{Role: "tool", Name: name, Result: "no computer"}
-		if box != nil {
+		if box != nil && box.Error != "" {
+			result.Result = "your computer is not available: " + box.Error
+		} else if box != nil {
 			result.Result = "ran " + args["command"].(string) + " in " + box.Key
 		}
 		if code, err := log.add(result); err != nil {

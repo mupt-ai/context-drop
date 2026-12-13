@@ -101,6 +101,12 @@ export const e2b: Provider = {
 		if (who.github) await prepareRepos(sandbox, box.sandboxId, who.github);
 		return sandbox;
 	},
+	// The one the agent uses: the one this instance last used, or else the oldest E2B lists. One that is gone, or
+	// paused already, is left as it is.
+	pause: async (who) => {
+		const id = known.get(keyOf(who)) ?? (await find(who))[0];
+		if (id) await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || Promise.reject(error));
+	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {
 		const key = keyOf(who);

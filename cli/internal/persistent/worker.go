@@ -3,6 +3,8 @@ package persistent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,6 +77,8 @@ type computerSpec struct {
 	Key      string                   `json:"key,omitempty"`
 	Template string                   `json:"template,omitempty"`
 	Error    string                   `json:"error,omitempty"`
+	// Metered has the worker pause the computer at the end of the message, and say how long it ran.
+	Metered bool `json:"metered,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -236,7 +240,7 @@ func (e *Ext) forgetWorker(org string, c persistent) {
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
 // any other is not, and the model is told.
-func (r *runner) turn(ctx context.Context, j job, token string) (failed string, err error) {
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, err error) {
 	st, err := r.get()
 	if err != nil {
 		return "", err
@@ -250,6 +254,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 		return err.Error(), nil
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
+	var hold string
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
@@ -264,6 +269,15 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(st)
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
+		if err == nil && st.E2BSealed == "" && r.e.Computers != nil {
+			// On the server's account, and billed: the message holds its time first.
+			hold = holdID(r.org, st.workerKey(), j.ID, try)
+			if err = r.e.Computers.Hold(ctx, r.org, hold); err != nil {
+				hold = ""
+				r.e.host.Log().Info("persistent agent: its computer was refused", "org", r.org, "agent", st.Name, "why", err)
+			}
+			req.Computer.Metered = hold != ""
+		}
 		if err != nil {
 			req.Computer = &computerSpec{Error: err.Error()}
 		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
@@ -280,11 +294,39 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	}
 	var res struct {
 		Failed string `json:"failed"`
+		// ComputerSeconds is how long a metered computer ran for the message.
+		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
-	if err := r.e.worker(ctx, "turn", req, &res); err != nil {
+	err = r.e.worker(ctx, "turn", req, &res)
+	if hold != "" {
+		r.counted(hold, res.ComputerSeconds, err)
+	}
+	if err != nil {
 		return "", err
 	}
 	return res.Failed, nil
+}
+
+// counted settles a message's computer time at what the worker said it ran, or charges it in full when the
+// worker said nothing, as when it failed or the message was cut off.
+func (r *runner) counted(hold string, seconds *int64, failed error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var err error
+	if failed == nil && seconds != nil && *seconds >= 0 {
+		err = r.e.Computers.Settle(ctx, r.org, hold, *seconds)
+	} else {
+		err = r.e.Computers.Charge(ctx, r.org, hold)
+	}
+	if err != nil {
+		r.e.host.Log().Warn("persistent agent: its computer time was not counted", "org", r.org, "hold", hold, "err", err)
+	}
+}
+
+// holdID names one try of a message's computer time: each try is held, and billed, once.
+func holdID(org, agent, job string, try int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", org, agent, job, try)))
+	return "m" + hex.EncodeToString(sum[:20])
 }
 
 // heard is the persistent agent's conversation as the worker last read it, and the place in its log it was read at.

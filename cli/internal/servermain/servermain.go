@@ -18,9 +18,11 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/api"
+	"contextdrop.dev/context-drop/internal/billing"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/llm"
+	"contextdrop.dev/context-drop/internal/managed"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -114,6 +116,9 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
+  CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
+                                     pay for them, and are billed by the second
+  CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
 `
 
 func wantsHelp(args []string) bool {
@@ -398,7 +403,11 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	s.Extensions = append(s.Extensions, built...)
 	s.Loopback = loopback(cfg.Addr)
-	s.Extensions = append(s.Extensions, newAgents(cfg))
+	agents := newAgents(cfg)
+	if err := bill(ctx, cfg, st, s, agents); err != nil {
+		return nil, stopMods, err
+	}
+	s.Extensions = append(s.Extensions, agents)
 	return s, stopMods, nil
 }
 
@@ -411,6 +420,36 @@ func newAgents(cfg config.ServerConfig) *persistent.Ext {
 	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
 		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
 		Link:    persistent.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
+}
+
+// bill has the server bill orgs for persistent agents' computers on its E2B account, when it has a billing
+// service: each message holds its computer time against what the org paid for, and the time is sent on.
+func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *persistent.Ext) error {
+	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
+		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
+	}
+	if cfg.BillingURL == "" {
+		return nil
+	}
+	ledger, err := managed.Open(st.DB())
+	if err != nil {
+		return fmt.Errorf("open the managed ledger: %w", err)
+	}
+	computers := &billing.Computers{Billing: &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, Ledger: ledger,
+		Created: st.OrgCreated, Log: slog.Default()}
+	agents.Computers = computers
+	s.BillingToken = cfg.BillingToken
+	s.OrgDeleted = func(org string, created time.Time) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := computers.OrgDeleted(ctx, org, created); err != nil {
+			// Billing finds it gone by itself within a couple of hours, and ends it then.
+			slog.Warn("billing was not told of a deleted org", "org", org, "err", err)
+		}
+	}
+	go computers.Run(ctx)
+	slog.Info("persistent agents' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
+	return nil
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

@@ -405,3 +405,56 @@ func TestAPolicyMayNotGoPastItsBounds(t *testing.T) {
 		}
 	})
 }
+
+func TestAComputersTimeIsHeldUpToWhatIsLeft(t *testing.T) {
+	stores(t, func(t *testing.T, s *Store, _ *clock) {
+		set(t, s, "acme", pilot)
+		if got, err := s.HoldUpTo(ctx, "acme", Sandbox, "m1", 60); err != nil || got != 60 {
+			t.Fatalf("held %d: %v", got, err)
+		}
+		// 40 of the month's 100 are left: the next message holds those.
+		if got, err := s.HoldUpTo(ctx, "acme", Sandbox, "m2", 60); err != nil || got != 40 {
+			t.Fatalf("held %d: %v", got, err)
+		}
+		if _, err := s.HoldUpTo(ctx, "acme", Sandbox, "m3", 60); !errors.Is(err, ErrOverCap) {
+			t.Fatalf("held with nothing left: %v", err)
+		}
+		// One that ran over is counted at what it ran.
+		must(t, s.Settle(ctx, "acme", Sandbox, "m2", 55, ""))
+		if u := use(t, s, "acme", Sandbox); u.Spent != 55 || u.Held != 60 {
+			t.Fatalf("usage: %+v", u)
+		}
+	})
+}
+
+func TestSettledTimeIsListedUntilItIsSent(t *testing.T) {
+	stores(t, func(t *testing.T, s *Store, c *clock) {
+		set(t, s, "acme", Policy{Enabled: true, ModelMicros: 100, SandboxSeconds: 100, MaxCalls: 3, MaxSandboxes: 4})
+		for _, id := range []string{"m1", "m2", "m3", "m4"} {
+			must(t, s.Hold(ctx, "acme", Sandbox, id, 10))
+			c.set(c.now().Add(time.Second))
+		}
+		must(t, s.Hold(ctx, "acme", Model, "c1", 10))
+		must(t, s.Settle(ctx, "acme", Model, "c1", 5, ""))
+		must(t, s.Settle(ctx, "acme", Sandbox, "m1", 7, ""))
+		must(t, s.Settle(ctx, "acme", Sandbox, "m2", 0, "")) // never opened its computer
+		must(t, s.Charge(ctx, "acme", "m3", ""))             // its cost is not known
+		must(t, s.Settle(ctx, "acme", Sandbox, "m4", 3, ""))
+		must(t, s.SetPolicy(ctx, "globex", pilot, "operator"))
+		must(t, s.Hold(ctx, "globex", Sandbox, "g1", 10))
+		must(t, s.Settle(ctx, "globex", Sandbox, "g1", 9, ""))
+		if got, _ := s.Unsent(ctx, Sandbox, "", 10); len(got) != 3 {
+			t.Fatalf("every org's: %+v", got)
+		}
+		got, err := s.Unsent(ctx, Sandbox, "acme", 10)
+		must(t, err)
+		if len(got) != 2 || got[0].ID != "m1" || got[0].Cost != 7 || got[1].ID != "m4" || !got[0].At.Equal(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)) {
+			t.Fatalf("unsent: %+v", got)
+		}
+		must(t, s.Sent(ctx, "acme", "m1"))
+		must(t, s.Sent(ctx, "acme", "m1"))
+		if got, _ := s.Unsent(ctx, Sandbox, "acme", 10); len(got) != 1 || got[0].ID != "m4" {
+			t.Fatalf("after one is sent: %+v", got)
+		}
+	})
+}

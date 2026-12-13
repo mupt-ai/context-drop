@@ -799,10 +799,18 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 		}
 		s.invalidateModsCache(org)
 	}
+	created, _, err := s.store.OrgCreated(org)
+	if err != nil {
+		storeError(w, err)
+		return false
+	}
 	machines, err := s.store.DeleteOrg(org)
 	if err != nil {
 		storeError(w, err)
 		return false
+	}
+	if s.OrgDeleted != nil && !created.IsZero() {
+		go s.OrgDeleted(org, created)
 	}
 	for _, name := range machines {
 		s.disconnect(org, name, actor+" deleted the org")

@@ -8,7 +8,17 @@ import { e2b } from "./e2b.ts";
 import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "./types.ts";
 
 // E2B is the only kind of sandbox for now. Another implements Provider (types.ts) and is chosen here.
-const provider: Provider = e2b;
+let provider: Provider = e2b;
+
+// useProvider puts another provider in E2B's place, for the worker's tests, which reach no E2B.
+export const useProvider = (p: Provider) => {
+	provider = p;
+};
+
+/** Use is one message's use of an agent's computer: when the message first opened it, if it did. */
+export interface Use {
+	since?: number;
+}
 
 // A command runs for RUN_DEFAULT seconds when the model names no timeout, and never longer than RUN_MAX.
 const RUN_DEFAULT = 120;
@@ -18,10 +28,26 @@ const READ_MAX = 32 << 20;
 
 // The server gives an agent one message at a time, and an instance opens or kills an agent's sandbox one call at a
 // time, so two are not made at once, and one made while it is being killed is killed too.
-function open(who: Who, aliveMs: number): Promise<Sandbox> {
+function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 	// Without the key its tools fail, and tell the model why.
 	if (who.error) return Promise.reject(new Error(`your computer is not available: ${who.error}`));
-	return exclusive(keyOf(who), () => provider.open(who, aliveMs));
+	return exclusive(keyOf(who), () => {
+		// It runs from when it is started or resumed.
+		if (use) use.since ??= Date.now();
+		return provider.open(who, aliveMs);
+	});
+}
+
+// done ends a message's use of a computer the org is billed for: it pauses the sandbox, so it stops costing
+// anything, and returns the whole seconds it ran for the message, from when the message first opened it to the end
+// of the pause. A message that never opened it ran it for none. A pause that fails is logged, and the sandbox pauses
+// by itself once it sits idle; the org is billed only up to here.
+export async function done(who: Who, use: Use): Promise<number> {
+	if (use.since === undefined) return 0;
+	await exclusive(keyOf(who), () => provider.pause(who)).catch((error) =>
+		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `a computer was not paused: ${messageOf(error)}`, org: who.org })}\n`),
+	);
+	return Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
 }
 
 // check tries an E2B key before an agent is given a computer with it, and returns why it will not do.
@@ -39,12 +65,12 @@ const text = new TextDecoder("utf-8", { ignoreBOM: true });
 type Used = "id" | "cwd" | "absolutePath" | "joinPath" | "canonicalPath" | "exists" | "fileInfo" | "readTextFile" | "writeFile" | "openBinaryReader" | "exec";
 
 // env is an agent's computer as pi-durable's tools reach it. It is made at each use, and opens the sandbox only when
-// a tool calls it, so a message that uses no tool wakes no computer.
-export function env(who: Who): ExecutionEnv {
+// a tool calls it, so a message that uses no tool wakes no computer. use, given, notes when the message first opened it.
+export function env(who: Who, use?: Use): ExecutionEnv {
 	const home = provider.home;
 	const file = async <T>(path: string, context: Context, call: (box: Sandbox, signal?: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> => {
 		try {
-			return ok(await call(await open(who, 0), context.abortSignal));
+			return ok(await call(await open(who, 0, use), context.abortSignal));
 		} catch (error) {
 			if (context.abortSignal?.aborted) return err(new FileError("aborted", "aborted", path));
 			return err(new FileError(error instanceof NotFound ? "not_found" : "unknown", messageOf(error), path));
@@ -100,7 +126,7 @@ export function env(who: Who): ExecutionEnv {
 			const signal = context.abortSignal;
 			const limit = Math.min(options?.timeout ?? RUN_DEFAULT, RUN_MAX);
 			try {
-				const box = await open(who, limit * 1000);
+				const box = await open(who, limit * 1000, use);
 				const exitCode = await box.run(typeof command === "string" ? command : command.map(quote).join(" "), {
 					cwd: options?.cwd || home,
 					env: options?.env,

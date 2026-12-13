@@ -91,6 +91,11 @@ type Server struct {
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
 	// Loopback is the address this server answers itself at, for the processes extensions run.
 	Loopback string
+	// BillingToken is the secret this server and the billing service share, for a server that bills orgs
+	// for what it pays for; empty, billing has no way in. OrgDeleted, set, is told of each org deleted,
+	// with when it was made, once it is gone.
+	BillingToken string
+	OrgDeleted   func(org string, created time.Time)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
@@ -270,6 +275,7 @@ func (s *Server) dropStale() {
 // be read is left off, and logged.
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
+	mux.HandleFunc("GET /v1/billing/orgs/{org}", s.handleBillingOrg)
 	mux.HandleFunc("POST /v1/orgs/{org}/join-token", s.handleRotateToken)
 	mux.HandleFunc("POST /v1/join", s.handleJoin)
 	mux.HandleFunc("POST /v1/signup", s.handleSignup)

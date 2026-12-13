@@ -24,6 +24,9 @@ export interface Computer {
 	key?: string;
 	template?: string;
 	error?: string;
+	/** Set when the server pays for the computer and bills the org for its time: it is paused at the end of each
+	 * message, and the seconds it ran are sent back. */
+	metered?: boolean;
 }
 
 /** Which agent a call is about. */

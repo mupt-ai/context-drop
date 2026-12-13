@@ -41,7 +41,12 @@ CREATE TABLE IF NOT EXISTS managed_holds (
 	at BIGINT NOT NULL,
 	PRIMARY KEY (org, id)
 );
-CREATE INDEX IF NOT EXISTS managed_holds_state ON managed_holds(state, at)`
+CREATE INDEX IF NOT EXISTS managed_holds_state ON managed_holds(state, at);
+CREATE TABLE IF NOT EXISTS managed_sent (
+	org TEXT NOT NULL,
+	id TEXT NOT NULL,
+	PRIMARY KEY (org, id)
+)`
 
 // A hold's states. An open hold is a call being made; a settled one cost what it says; a charged one is
 // counted at its whole amount until a cost source says otherwise; a cancelled one was never made.
@@ -133,13 +138,26 @@ func adjust(tx *db.Tx, org string, m Meter, period string, spent, held int64) er
 // is within its cap. A call held already is refused with ErrDuplicate, whatever became of it: the
 // caller must not make it again.
 func (s *Store) Hold(ctx context.Context, org string, m Meter, id string, amount int64) error {
+	_, err := s.hold(ctx, org, m, id, amount, false)
+	return err
+}
+
+// HoldUpTo is Hold for a call whose cost is known only once it ends, such as a message's time on a
+// computer: it holds most, or what is left of the org's cap this month where that is less, and returns
+// what it held. It is refused, as Hold is, once nothing is left. The call may cost more than was held,
+// and is settled at what it cost.
+func (s *Store) HoldUpTo(ctx context.Context, org string, m Meter, id string, most int64) (int64, error) {
+	return s.hold(ctx, org, m, id, most, true)
+}
+
+func (s *Store) hold(ctx context.Context, org string, m Meter, id string, amount int64, upTo bool) (int64, error) {
 	switch {
 	case !m.valid():
-		return fmt.Errorf("no meter named %q", m)
+		return 0, fmt.Errorf("no meter named %q", m)
 	case id == "":
-		return errors.New("a hold is named by its call")
+		return 0, errors.New("a hold is named by its call")
 	case amount <= 0:
-		return errors.New("a hold is for more than nothing")
+		return 0, errors.New("a hold is for more than nothing")
 	}
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		p, found, err := locked(tx, org)
@@ -170,6 +188,9 @@ func (s *Store) Hold(ctx context.Context, org string, m Meter, id string, amount
 		if err != nil && !db.NoRows(err) {
 			return err
 		}
+		if left := capacity - spent - held; upTo && left > 0 && left < amount {
+			amount = left
+		}
 		if spent+held+amount > capacity || amount > capacity {
 			return fmt.Errorf("%w: %d spent and %d held of %d, and this call holds %d", ErrOverCap, spent, held, capacity, amount)
 		}
@@ -181,7 +202,10 @@ func (s *Store) Hold(ctx context.Context, org string, m Meter, id string, amount
 		}
 		return adjust(tx, org, m, period, 0, amount)
 	})
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return amount, nil
 }
 
 // hold is a hold as the ledger has it.
@@ -417,4 +441,43 @@ func firstOf(s ...string) string {
 		}
 	}
 	return ""
+}
+
+// Spent is a hold settled at more than nothing, for passing on to whoever bills the org for it: At is
+// when it was held, which is the month it is counted in.
+type Spent struct {
+	Org, ID string
+	Cost    int64
+	At      time.Time
+}
+
+// Unsent is up to n holds on m settled at more than nothing and not yet marked sent, the oldest first:
+// every org's, or only org's when it is given. A hold charged in full, whose cost is not known, is never
+// among them.
+func (s *Store) Unsent(ctx context.Context, m Meter, org string, n int) ([]Spent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT h.org, h.id, h.cost, h.at FROM managed_holds h
+		WHERE h.meter = ? AND h.state = ? AND h.cost > 0 AND (? = '' OR h.org = ?)
+		AND NOT EXISTS (SELECT 1 FROM managed_sent x WHERE x.org = h.org AND x.id = h.id)
+		ORDER BY h.at LIMIT ?`, string(m), settled, org, org, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Spent
+	for rows.Next() {
+		var sp Spent
+		var at int64
+		if err := rows.Scan(&sp.Org, &sp.ID, &sp.Cost, &at); err != nil {
+			return nil, err
+		}
+		sp.At = time.UnixMilli(at).UTC()
+		out = append(out, sp)
+	}
+	return out, rows.Err()
+}
+
+// Sent marks a settled hold as passed on, so Unsent lists it no more.
+func (s *Store) Sent(ctx context.Context, org, id string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO managed_sent VALUES (?, ?) ON CONFLICT (org, id) DO NOTHING`, org, id)
+	return err
 }
