@@ -999,12 +999,11 @@
 
   function placesCard(a, got, starts) {
     const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop agent start-here " + a.name + "` there.";
-    const side = a.can_edit ? el("a", { class: "btn ghost sm", href: href(a.name, "permissions") }, "Change Reach") : null;
     if (!got || !got.list) {
-      return card("Machines", { tip, side }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't ask the machines: " + got.error)
+      return card("Machines", { tip }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't ask the machines: " + got.error)
         : el("p", { class: "pa-none", role: "status" }, "Asking the machines…"));
     }
-    if (!got.list.length) return card("Machines", { tip, side }, el("p", { class: "pa-none" }, "No machines in the org yet."));
+    if (!got.list.length) return card("Machines", { tip }, el("p", { class: "pa-none" }, "No machines in the org yet."));
     // The ones it starts agents on first, then the ones it reaches, then the rest.
     const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
     const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
@@ -1020,7 +1019,7 @@
       return el("span", { class: "pa-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
         m.named ? null : el("span", { class: "pa-faint" }, "Shared"));
     };
-    return card("Machines", { tip, side },
+    return card("Machines", { tip },
       el("div", { class: "pa-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Reaches"), el("span", {}, "Starts Agents In")),
       ...sorted.map((m) => el("div", { class: "pa-place" },
         el("span", { class: "pa-place-name" }, status(m.online ? "online" : "offline", m.name)),
