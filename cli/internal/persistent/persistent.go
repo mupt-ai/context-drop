@@ -428,8 +428,12 @@ func (e *Ext) runner(org, name string) *runner {
 func (e *Ext) modelOf(c persistent) (Model, error) {
 	switch {
 	case c.Provider == dariLink:
-		// Dari Link's tokens are served on Dari's default router, and nowhere else.
-		return Model{Provider: dariLink, Model: firstOf(c.Model.Model, dariRouter), BaseURL: e.linkURL() + "/v1"}, nil
+		// Transcript reads need the wire model, not a token or a live grant.
+		model := firstOf(c.Model.Model, dariRouter)
+		if strings.HasPrefix(model, linkRouterPrefix) {
+			model = dariRouter
+		}
+		return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1"}, nil
 	case c.KeySealed != "":
 		return c.Model, nil
 	case e.Key == "":
@@ -441,19 +445,14 @@ func (e *Ext) modelOf(c persistent) (Model, error) {
 // config is the model and key one message of a persistent agent's runs with. On Dari Link, the key is an
 // access token made for the message, and the model the one Dari serves it.
 func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, string, error) {
+	if c.Provider == dariLink {
+		return e.linkAccess(ctx, org, c)
+	}
 	m, err := e.modelOf(c)
-	switch {
-	case err != nil:
+	if err != nil {
 		return Model{}, "", err
-	case c.Provider == dariLink:
-		// Dari says whether the grant still serves the model chosen, or its router.
-		model, window, key, err := e.linkAccess(ctx, org, c)
-		if err != nil {
-			return Model{}, "", err
-		}
-		m.Model, m.ContextWindow = model, window
-		return m, key, nil
-	case c.KeySealed != "":
+	}
+	if c.KeySealed != "" {
 		key, err := e.host.Unseal(c.KeySealed)
 		return m, key, err
 	}

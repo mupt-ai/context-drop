@@ -328,7 +328,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 	case key != "":
 		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the persistent agent's Model tab in the console")
 	case model.BaseURL != "":
-		bad(w, "Dari Link is served on Dari's own router: leave out --base-url")
+		bad(w, "Dari Link supplies the router endpoint: leave out --base-url")
 	case model.Model != "" && model.Model != dariRouter && !connected:
 		bad(w, "connect with Dari first: an agent on Dari Link thinks with a model of the plans you share, or Dari's router")
 	case model.Model != "" && model.Model != was.Model.Model && connected:
