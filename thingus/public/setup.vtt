@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.920
+On a local workspace, a simulated Discord approval
+connects Drop to one server. You need Manage Server.
+
+00:00:05.000 --> 00:00:10.470
+Create a team agent named Editor. Choose a computer
+with a shared coding session, here called edit-pc.
+
+00:00:10.500 --> 00:00:15.490
+Tell Editor what to check. Review any automatic
+app creation on connected services before confirming.
+
+00:00:15.560 --> 00:00:17.760
+Editor can send work to a shared session.
+
+00:00:17.800 --> 00:00:23.480
+Choose #edits and verify Maya’s account.
+Save server access. A request alone grants nothing.
+
+00:00:23.500 --> 00:00:30.100
+Switch from Server access to Editor.
+Select #edits and Maya, then save agent access.
+
+00:00:30.200 --> 00:00:33.150
+Test a mention without sending a message.
+Maya reaches Editor in #edits.
+
+00:00:33.200 --> 00:00:36.100
+The same request in #builds is blocked.
+
+00:00:36.200 --> 00:00:38.930
+Back in #edits, the route is assigned to Editor.

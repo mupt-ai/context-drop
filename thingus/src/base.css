@@ -1,0 +1,145 @@
+@font-face {
+  font-family: Geist;
+  src: url("./geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Mono;
+  src: url("./geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --mint: #98edc6;
+  --bg: #101213;
+  --panel: #191c1f;
+  --line: #303438;
+  --sub: #b6bec3;
+  --fg: #f7f8f9;
+  --hover: #24282c;
+  --dim: #a0acb4;
+  --shade: #1d322b;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    450 16px/1.55 Geist,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  accent-color: var(--mint);
+}
+button,
+select,
+summary,
+input[type="checkbox"],
+label:has(input[type="radio"]) {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 4px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+h1,
+h2,
+h3,
+p,
+figure {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+  font-weight: 590;
+  line-height: 1.13;
+}
+p {
+  color: var(--sub);
+  text-wrap: pretty;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  color: var(--mint);
+}
+.brand,
+.button,
+.row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.brand {
+  font-weight: 670;
+  font-size: 22px;
+}
+.button {
+  justify-content: center;
+  line-height: 1.35;
+  min-height: 43px;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 570;
+  font-size: 15px;
+  background: var(--hover);
+}
+.button:hover {
+  background: #32383e;
+  color: #fff;
+}
+.go {
+  background: var(--mint);
+  color: #0d241c;
+}
+.go:hover {
+  background: #bbffdb;
+  color: #10251c;
+}
+.button span {
+  font-size: 18px;
+  line-height: 1;
+}
+.subtle {
+  border: 1px solid #3e4449;
+  background: #212529;
+}
+::selection {
+  background: var(--mint);
+  color: #0e201b;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
