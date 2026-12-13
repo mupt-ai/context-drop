@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -17,7 +17,7 @@ import (
 type fakeExt struct {
 	name  string
 	title string
-	host  extension.Host
+	host  extensionapi.Host
 
 	mu          sync.Mutex
 	connected   map[string]bool
@@ -25,7 +25,7 @@ type fakeExt struct {
 	publicCalls int
 	connectable bool
 	ready       bool
-	addAppFn    func(org, by, agent, name string) (extension.App, error)
+	addAppFn    func(org, by, agent, name string) (extensionapi.App, error)
 	addedApps   []string
 	places      map[string]string // "#name" -> "ID"
 }
@@ -52,7 +52,7 @@ func (f *fakeExt) Public(mux *http.ServeMux) {
 	})
 }
 
-func (f *fakeExt) Register(mux *http.ServeMux, h extension.Host) error {
+func (f *fakeExt) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	f.host = h
 	f.Public(mux)
 	mux.HandleFunc("GET /v1/"+f.name+"/oauth", func(w http.ResponseWriter, r *http.Request) {
@@ -61,22 +61,22 @@ func (f *fakeExt) Register(mux *http.ServeMux, h extension.Host) error {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("POST /v1/{org}/"+f.name+"/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	mux.HandleFunc("POST /v1/{org}/"+f.name+"/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 		f.mu.Lock()
 		on := f.connected[c.Org]
 		f.mu.Unlock()
-		extension.WriteJSON(w, http.StatusOK, map[string]bool{"installed": on})
+		extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"installed": on})
 	}))
-	mux.HandleFunc("POST /v1/{org}/"+f.name+"/setup", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	mux.HandleFunc("POST /v1/{org}/"+f.name+"/setup", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 		var in struct {
 			Key string `json:"key"`
 			New bool   `json:"new"`
 		}
-		if !extension.Decode(w, r, &in) {
+		if !extensionapi.Decode(w, r, &in) {
 			return
 		}
 		if in.Key == "" {
-			extension.WriteError(w, http.StatusBadRequest, "bad_request", "key required")
+			extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "key required")
 			return
 		}
 		bind := in.Key
@@ -91,18 +91,18 @@ func (f *fakeExt) Register(mux *http.ServeMux, h extension.Host) error {
 		f.connected[c.Org] = true
 		f.mu.Unlock()
 		h.Connection(r, c.Org, c.Machine, f.title, "Acme", true)
-		extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
-	mux.HandleFunc("POST /v1/{org}/"+f.name+"/install", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	mux.HandleFunc("POST /v1/{org}/"+f.name+"/install", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 		if !h.Approved(w, r, c, f.name+".connect", "install") {
 			return
 		}
 		f.mu.Lock()
 		f.connected[c.Org] = true
 		f.mu.Unlock()
-		extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
-	mux.HandleFunc("POST /v1/{org}/"+f.name+"/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	mux.HandleFunc("POST /v1/{org}/"+f.name+"/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 		if !h.Approved(w, r, c, f.name+".disconnect", "") {
 			return
 		}
@@ -110,23 +110,23 @@ func (f *fakeExt) Register(mux *http.ServeMux, h extension.Host) error {
 		f.connected[c.Org] = false
 		f.mu.Unlock()
 		h.Connection(r, c.Org, c.Machine, f.title, "", false)
-		extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
 	return nil
 }
 
 func (f *fakeExt) Owns(target string) bool { return strings.HasPrefix(target, f.name+":") }
 
-func (f *fakeExt) Send(_ context.Context, _ extension.Caller, target, _, _, _ string) (extension.SendResult, *extension.Error) {
-	return extension.SendResult{ID: target, Via: f.name}, nil
+func (f *fakeExt) Send(_ context.Context, _ extensionapi.Caller, target, _, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
+	return extensionapi.SendResult{ID: target, Via: f.name}, nil
 }
 
-func (f *fakeExt) Summary(_ context.Context, org string) extension.Summary {
+func (f *fakeExt) Summary(_ context.Context, org string) extensionapi.Summary {
 	f.mu.Lock()
 	on := f.connected[org]
 	canConnect := f.connectable
 	f.mu.Unlock()
-	s := extension.Summary{
+	s := extensionapi.Summary{
 		Name:      f.name,
 		Title:     f.title,
 		Connected: on,
@@ -134,7 +134,7 @@ func (f *fakeExt) Summary(_ context.Context, org string) extension.Summary {
 		Setup:     "cdrop " + f.name + " setup",
 	}
 	if !on {
-		s.Form = []extension.Field{{Name: "token", Label: "API Token", Secret: true}}
+		s.Form = []extensionapi.Field{{Name: "token", Label: "API Token", Secret: true}}
 	}
 	return s
 }
@@ -154,7 +154,7 @@ func (f *fakeExt) FinishConnect(r *http.Request, org, by string, code string) er
 	case "":
 		return errors.New("missing code")
 	case "taken":
-		return extension.ErrTaken
+		return extensionapi.ErrTaken
 	case "fail":
 		return errors.New("provider failure")
 	}
@@ -168,13 +168,13 @@ func (f *fakeExt) FinishConnect(r *http.Request, org, by string, code string) er
 }
 
 var (
-	_ extension.Extension    = (*fakeExt)(nil)
-	_ extension.Publisher    = (*fakeExt)(nil)
-	_ extension.Summarizer   = (*fakeExt)(nil)
-	_ extension.Connecter    = (*fakeExt)(nil)
-	_ extension.Former       = (*fakeExt)(nil)
-	_ extension.Disconnecter = (*fakeExt)(nil)
-	_ extension.Source       = (*fakeExt)(nil)
+	_ extensionapi.Extension    = (*fakeExt)(nil)
+	_ extensionapi.Publisher    = (*fakeExt)(nil)
+	_ extensionapi.Summarizer   = (*fakeExt)(nil)
+	_ extensionapi.Connecter    = (*fakeExt)(nil)
+	_ extensionapi.Former       = (*fakeExt)(nil)
+	_ extensionapi.Disconnecter = (*fakeExt)(nil)
+	_ extensionapi.Source       = (*fakeExt)(nil)
 )
 
 func (f *fakeExt) SetupForm(_ context.Context, org, _ string, values map[string]string) error {
@@ -198,15 +198,15 @@ func (f *fakeExt) Disconnect(_ context.Context, org string) (bool, error) {
 	return true, nil
 }
 
-func (f *fakeExt) Apps(_ context.Context, org, _ string) extension.AgentSource {
+func (f *fakeExt) Apps(_ context.Context, org, _ string) extensionapi.AgentSource {
 	f.mu.Lock()
 	on := f.connected[org]
 	ready := f.ready
 	f.mu.Unlock()
-	return extension.AgentSource{Kind: f.name, Title: f.title, Connected: on, Ready: ready}
+	return extensionapi.AgentSource{Kind: f.name, Title: f.title, Connected: on, Ready: ready}
 }
 
-func (f *fakeExt) AddApp(_ context.Context, org, by, agent, name string) (extension.App, error) {
+func (f *fakeExt) AddApp(_ context.Context, org, by, agent, name string) (extensionapi.App, error) {
 	f.mu.Lock()
 	f.addedApps = append(f.addedApps, name)
 	fn := f.addAppFn
@@ -214,7 +214,7 @@ func (f *fakeExt) AddApp(_ context.Context, org, by, agent, name string) (extens
 	if fn != nil {
 		return fn(org, by, agent, name)
 	}
-	return extension.App{ID: "A1", Name: name}, nil
+	return extensionapi.App{ID: "A1", Name: name}, nil
 }
 
 func (f *fakeExt) RemoveApp(_ context.Context, _, _, _ string) error { return nil }
@@ -234,12 +234,12 @@ func (f *fakeExt) Places(_ context.Context, _ string, names []string) ([]string,
 	return out, nil
 }
 
-func (f *fakeExt) Manifest() extension.Manifest {
-	return extension.Manifest{
+func (f *fakeExt) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
 		Name:    f.name,
 		Version: "1.0.0",
 		Title:   f.title,
-		Targets: []extension.TargetSpec{{Prefix: f.name + ":", Example: f.name + ":1"}},
+		Targets: []extensionapi.TargetSpec{{Prefix: f.name + ":", Example: f.name + ":1"}},
 	}
 }
 

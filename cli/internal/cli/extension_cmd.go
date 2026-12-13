@@ -16,7 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -54,13 +54,13 @@ func newExtensionAddCommand() *cobra.Command {
 				return err
 			}
 			var res struct {
-				Name          string           `json:"name"`
-				Version       string           `json:"version"`
-				Title         string           `json:"title"`
-				URL           string           `json:"url"`
-				Needs         []extension.Need `json:"needs"`
-				HostToken     string           `json:"host_token"`
-				SigningSecret string           `json:"signing_secret,omitempty"`
+				Name          string              `json:"name"`
+				Version       string              `json:"version"`
+				Title         string              `json:"title"`
+				URL           string              `json:"url"`
+				Needs         []extensionapi.Need `json:"needs"`
+				HostToken     string              `json:"host_token"`
+				SigningSecret string              `json:"signing_secret,omitempty"`
 			}
 			req := map[string]string{"url": args[0], "secret": secret}
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/add", req, &res); err != nil {
@@ -254,10 +254,10 @@ func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext orgse
 	// Walk subcommand tree.
 	var cmdPath []string
 	candidates := ext.Commands
-	var spec *extension.CommandSpec
+	var spec *extensionapi.CommandSpec
 	rest := rawArgs
 	for len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-		var matched *extension.CommandSpec
+		var matched *extensionapi.CommandSpec
 		for i := range candidates {
 			if candidates[i].Name == rest[0] {
 				matched = &candidates[i]
@@ -306,20 +306,20 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 	origArgs := payload["args"]
 	origFlags := payload["flags"]
 	for {
-		var resp extension.CommandResponse
+		var resp extensionapi.CommandResponse
 		if err := c.Post(cmd.Context(), endpoint, payload, &resp); err != nil {
 			return err
 		}
-		var nextForm *extension.CommandStep
-		var nextWait *extension.CommandStep
+		var nextForm *extensionapi.CommandStep
+		var nextWait *extensionapi.CommandStep
 		for i := range resp.Steps {
 			step := resp.Steps[i]
 			switch step.Kind {
-			case extension.StepText:
+			case extensionapi.StepText:
 				if step.Text != "" {
 					fmt.Fprintln(cmd.OutOrStdout(), step.Text)
 				}
-			case extension.StepTable:
+			case extensionapi.StepTable:
 				if step.Table != nil {
 					tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 					fmt.Fprintln(tw, strings.Join(step.Table.Columns, "\t"))
@@ -328,7 +328,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 					}
 					_ = tw.Flush()
 				}
-			case extension.StepJSON:
+			case extensionapi.StepJSON:
 				if len(step.JSON) > 0 {
 					var v any
 					if json.Unmarshal(step.JSON, &v) == nil {
@@ -337,14 +337,14 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 						fmt.Fprintln(cmd.OutOrStdout(), string(step.JSON))
 					}
 				}
-			case extension.StepLink:
+			case extensionapi.StepLink:
 				if step.Label != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), step.Label)
 				}
 				clikit.ShowLink(cmd, step.URL, step.Open)
-			case extension.StepOpenAndWait:
+			case extensionapi.StepOpenAndWait:
 				nextWait = &resp.Steps[i]
-			case extension.StepForm:
+			case extensionapi.StepForm:
 				nextForm = &resp.Steps[i]
 			}
 		}
@@ -425,7 +425,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 					return cmd.Context().Err()
 				case <-time.After(pollEvery):
 				}
-				var pollResp extension.CommandResponse
+				var pollResp extensionapi.CommandResponse
 				if err := c.Post(cmd.Context(), endpoint, map[string]any{
 					"command":      cmdPath,
 					"args":         origArgs,
@@ -437,19 +437,19 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				}
 				if pollResp.Done {
 					for _, st := range pollResp.Steps {
-						if st.Kind == extension.StepText && st.Text != "" {
+						if st.Kind == extensionapi.StepText && st.Text != "" {
 							fmt.Fprintln(cmd.OutOrStdout(), st.Text)
-						} else if st.Kind == extension.StepJSON && len(st.JSON) > 0 {
+						} else if st.Kind == extensionapi.StepJSON && len(st.JSON) > 0 {
 							fmt.Fprintln(cmd.OutOrStdout(), string(st.JSON))
 						}
 					}
 					return nil
 				}
 				for _, st := range pollResp.Steps {
-					if st.Kind == extension.StepText && st.Text != "" {
+					if st.Kind == extensionapi.StepText && st.Text != "" {
 						fmt.Fprintln(cmd.OutOrStdout(), st.Text)
 					}
-					if st.Kind == extension.StepOpenAndWait {
+					if st.Kind == extensionapi.StepOpenAndWait {
 						if st.URL != "" && st.URL != lastURL {
 							if st.Label != "" {
 								fmt.Fprintln(cmd.ErrOrStderr(), st.Label)
@@ -469,9 +469,9 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 	}
 }
 
-func parseDeclarativeArgs(spec extension.CommandSpec, args []string) ([]string, map[string]any, error) {
-	byName := map[string]extension.FlagSpec{}
-	byShort := map[string]extension.FlagSpec{}
+func parseDeclarativeArgs(spec extensionapi.CommandSpec, args []string) ([]string, map[string]any, error) {
+	byName := map[string]extensionapi.FlagSpec{}
+	byShort := map[string]extensionapi.FlagSpec{}
 	values := map[string]any{}
 	for _, f := range spec.Flags {
 		byName[f.Name] = f
@@ -491,7 +491,7 @@ func parseDeclarativeArgs(spec extension.CommandSpec, args []string) ([]string, 
 			positional = append(positional, args[i+1:]...)
 			break
 		}
-		var f extension.FlagSpec
+		var f extensionapi.FlagSpec
 		var found bool
 		var rawVal string
 		var hasVal bool
@@ -591,7 +591,7 @@ func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
 	_ = tw.Flush()
 }
 
-func printCommandSpecHelp(w io.Writer, extName string, path []string, spec extension.CommandSpec) {
+func printCommandSpecHelp(w io.Writer, extName string, path []string, spec extensionapi.CommandSpec) {
 	use := spec.Use
 	if use == "" {
 		use = strings.Join(path, " ")

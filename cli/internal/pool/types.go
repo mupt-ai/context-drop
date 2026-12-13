@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
@@ -149,7 +149,7 @@ func IsPeopleTarget(t string) bool {
 }
 
 // SendResult is one target's outcome.
-type SendResult = extension.SendResult
+type SendResult = extensionapi.SendResult
 
 // SendResponse is what `send` returns.
 type SendResponse struct {
@@ -172,11 +172,11 @@ type SentReport struct {
 }
 
 // Error is a command failure.
-type Error = extension.Error
+type Error = extensionapi.Error
 
 // Errorf builds an Error.
 func Errorf(code, format string, args ...any) *Error {
-	return extension.Errorf(code, format, args...)
+	return extensionapi.Errorf(code, format, args...)
 }
 
 // Frame is one message on a daemon's connection to the server.
@@ -216,7 +216,7 @@ type LocalSend struct {
 }
 
 // Attachment is a file a person's message came with, as the extension that took the message names it.
-type Attachment = extension.Attachment
+type Attachment = extensionapi.Attachment
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which
 // it has once they are in its transcript.

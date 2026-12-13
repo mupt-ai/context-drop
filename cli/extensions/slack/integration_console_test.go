@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -122,7 +122,7 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	if !i.Connected || i.Connect || !strings.HasPrefix(i.Detail, "Acme · “Lab Agents”") {
 		t.Fatalf("Slack after: %+v", i)
 	}
-	if want := []extension.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
+	if want := []extensionapi.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
 	}
 	if got := logged(t, a, "acme", evConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Slack | Acme" {
@@ -291,7 +291,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 
 func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	l, _, fs, laptop, _ := staffedLab(t)
-	slackOf := func(a consoleAgent) extension.AgentSource {
+	slackOf := func(a consoleAgent) extensionapi.AgentSource {
 		t.Helper()
 		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
 			t.Fatalf("%s's sources: %+v, want Slack", a.Name, a.Sources)
@@ -369,7 +369,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 
 func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	l, ext, _, laptop, _ := staffedLab(t)
-	slackOf := func() extension.AgentSource {
+	slackOf := func() extensionapi.AgentSource {
 		t.Helper()
 		a := consoleAgents(t, l.Bob)["ops"]
 		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
@@ -390,7 +390,7 @@ func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}
-	ext.Relevant = func(context.Context, extension.Listener, string) (bool, string, error) { return true, "", nil }
+	ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
 	}
@@ -404,7 +404,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 	if code := l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("making ops a bot: %d", code)
 	}
-	slackOf := func() extension.AgentSource {
+	slackOf := func() extensionapi.AgentSource {
 		t.Helper()
 		return consoleAgents(t, l.Ada)["ops"].Sources[0]
 	}
@@ -419,7 +419,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
 	}
-	ext.Relevant = func(context.Context, extension.Listener, string) (bool, string, error) { return true, "", nil }
+	ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
 		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
 	}
@@ -430,7 +430,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
 		t.Fatalf("setting Slack up: %d", code)
 	}
-	apps := func(name string) []extension.App {
+	apps := func(name string) []extensionapi.App {
 		t.Helper()
 		a := consoleAgents(t, l.Ada)[name]
 		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -21,10 +21,10 @@ type followUp struct {
 }
 
 type followUpAuthorizer interface {
-	AuthorizeFollowUp(org, agent, fingerprint, repo string, tool, read extension.ToolSpec) bool
+	AuthorizeFollowUp(org, agent, fingerprint, repo string, tool, read extensionapi.ToolSpec) bool
 }
 
-func (h host) bindFollowUp(c extension.Caller, bt extension.BoundTool, args json.RawMessage) (string, error) {
+func (h host) bindFollowUp(c extensionapi.Caller, bt extensionapi.BoundTool, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
 	if !ok || machine != c.Machine || !pool.IsAgentMachine(machine) || c.Mod != "" || c.OriginHost == "" {
 		return "", pool.Errorf("forbidden", "only a persistent agent can request follow-up")
@@ -51,7 +51,7 @@ func (h host) bindFollowUp(c extension.Caller, bt extension.BoundTool, args json
 	return h.s.store.seal(string(raw), followUpPurpose)
 }
 
-func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Binding) bool {
+func (h host) allowedFollowUp(f *followUp, fingerprint string, b extensionapi.Binding) bool {
 	if strings.TrimSpace(f.Resource) == "" || f.Resource == "*" {
 		return false
 	}
@@ -60,9 +60,9 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 	if m.Name != f.Extension {
 		return false
 	}
-	var tool, read extension.ToolSpec
+	var tool, read extensionapi.ToolSpec
 	for _, t := range m.Tools {
-		if !t.HasAudience(extension.AudiencePersistent) {
+		if !t.HasAudience(extensionapi.AudiencePersistent) {
 			continue
 		}
 		if t.Name == f.Tool {
@@ -77,8 +77,8 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 	}
 	install := ""
 	if b.Remote() {
-		remote, ok := b.(*extension.RemoteBinding)
-		if !ok || !remote.Approved(extension.NeedFollowUp) {
+		remote, ok := b.(*extensionapi.RemoteBinding)
+		if !ok || !remote.Approved(extensionapi.NeedFollowUp) {
 			return false
 		}
 		install = b.URL()
@@ -89,7 +89,7 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 			}
 			install = ""
 			for _, rec := range records {
-				if rec.Name == h.ext && rec.URL == b.URL() && slices.Contains(rec.Needs, extension.NeedFollowUp) {
+				if rec.Name == h.ext && rec.URL == b.URL() && slices.Contains(rec.Needs, extensionapi.NeedFollowUp) {
 					install = rec.HostTokenHash
 				}
 			}
@@ -115,11 +115,11 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 	return false
 }
 
-func (h host) FollowUp(ctx context.Context, in extension.FollowUpRequest) error {
+func (h host) FollowUp(ctx context.Context, in extensionapi.FollowUpRequest) error {
 	return h.redeem(ctx, in, false)
 }
 
-func (h host) redeem(ctx context.Context, in extension.FollowUpRequest, remote bool) error {
+func (h host) redeem(ctx context.Context, in extensionapi.FollowUpRequest, remote bool) error {
 	raw, err := h.s.store.unseal(in.Ref, followUpPurpose)
 	var f followUp
 	if err != nil || json.Unmarshal([]byte(raw), &f) != nil || f.Org != in.Org || f.Extension != h.ext || f.Read != in.Action || f.Resource != in.Resource {
@@ -141,8 +141,8 @@ func (h host) redeem(ctx context.Context, in extension.FollowUpRequest, remote b
 	return pool.Errorf("forbidden", "follow-up no longer permitted")
 }
 
-func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
-	var in extension.FollowUpRequest
+func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
+	var in extensionapi.FollowUpRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -152,7 +152,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g extens
 	}
 	in.Org = org
 	if err := (host{s: s, ext: g.Extension}).redeem(r.Context(), in, true); err != nil {
-		extension.Fail(w, pool.AsError(err))
+		extensionapi.Fail(w, pool.AsError(err))
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

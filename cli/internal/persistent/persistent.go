@@ -11,7 +11,7 @@
 // given, and people hear from it only when it calls one that messages them.
 //
 // Nothing else in the server knows about persistent agents. They are hosted through the Extension interface, take
-// what people say through extension.Fronter, are limited through extension.Limiter, and live in
+// what people say through extensionapi.Fronter, are limited through extensionapi.Limiter, and live in
 // presence as machines the server hosts. The console has a page of its own for them (see web.go).
 package persistent
 
@@ -27,7 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -86,20 +86,20 @@ type cached struct {
 
 func runnerKey(org, name string) string { return org + "/" + name }
 
-// Name implements extension.Extension.
+// Name implements extensionapi.Extension.
 func (e *Ext) Name() string { return Name }
 
-// Owns implements extension.Extension. A persistent agent is an agent, messaged by its ID like any other, so it
+// Owns implements extensionapi.Extension. A persistent agent is an agent, messaged by its ID like any other, so it
 // owns no kind of send target.
 func (e *Ext) Owns(string) bool { return false }
 
-// Send implements extension.Extension.
-func (e *Ext) Send(context.Context, extension.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+// Send implements extensionapi.Extension.
+func (e *Ext) Send(context.Context, extensionapi.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "message a persistent agent by its agent ID")
 }
 
-// Register implements extension.Extension.
-func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
+// Register implements extensionapi.Extension.
+func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	ch, ok := h.(corehost.CoreHost)
 	if !ok {
 		return errors.New("persistent extension requires CoreHost")
@@ -180,9 +180,9 @@ func (e *Ext) forget(org string) {
 	e.mu.Unlock()
 }
 
-// Front implements extension.Fronter. A DM from a person goes to their own persistent agent, when they have one;
+// Front implements extensionapi.Fronter. A DM from a person goes to their own persistent agent, when they have one;
 // anything else said to the app goes to the org's front persistent agent.
-func (e *Ext) Front(org string, from extension.Sender) (string, bool) {
+func (e *Ext) Front(org string, from extensionapi.Sender) (string, bool) {
 	if !e.ready {
 		return "", false
 	}
@@ -215,7 +215,7 @@ func (e *Ext) Front(org string, from extension.Sender) (string, bool) {
 	return st.Agents[pick].id(org), true
 }
 
-// Reached implements extension.Fronter: a persistent agent may answer where it was asked, whatever channels it was
+// Reached implements extensionapi.Fronter: a persistent agent may answer where it was asked, whatever channels it was
 // given. This is told as a message is handed to it, before it can answer, and never of ones the app turned away.
 func (e *Ext) Reached(org, agent, channel string) {
 	machine, _, ok := pool.SplitID(agent)
@@ -242,11 +242,11 @@ func (e *Ext) Reached(org, agent, channel string) {
 	e.forget(org)
 }
 
-// Listeners implements extension.Overhearer: a persistent agent may hear what people say in the channels it
+// Listeners implements extensionapi.Overhearer: a persistent agent may hear what people say in the channels it
 // was given and may read, when it has a prompt to say what is relevant to it. What its own bot heard, in a
 // channel someone invited the bot to, only it may hear, whether or not it was given the channel. One that
 // hears only its person hears only them.
-func (e *Ext) Listeners(org string, from extension.Sender) []extension.Listener {
+func (e *Ext) Listeners(org string, from extensionapi.Sender) []extensionapi.Listener {
 	if !e.ready || from.Channel == "" {
 		return nil
 	}
@@ -258,7 +258,7 @@ func (e *Ext) Listeners(org string, from extension.Sender) []extension.Listener 
 		}
 	}
 	sort.Strings(names)
-	var out []extension.Listener
+	var out []extensionapi.Listener
 	for _, n := range names {
 		c := st.Agents[n]
 		switch {
@@ -266,13 +266,13 @@ func (e *Ext) Listeners(org string, from extension.Sender) []extension.Listener 
 		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
 		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:
-			out = append(out, extension.Listener{Agent: c.id(org), Name: n, Prompt: c.Prompt})
+			out = append(out, extensionapi.Listener{Agent: c.id(org), Name: n, Prompt: c.Prompt})
 		}
 	}
 	return out
 }
 
-// AsApp implements extension.Fronter: persistent agents post as the org's app itself.
+// AsApp implements extensionapi.Fronter: persistent agents post as the org's app itself.
 func (e *Ext) AsApp(org, agent string) bool {
 	if !e.ready {
 		return false
@@ -285,7 +285,7 @@ func (e *Ext) AsApp(org, agent string) bool {
 	return c != nil && agent == c.id(org)
 }
 
-// Address implements extension.Addresser: agent-<name> is the persistent agent that has the name now, and a
+// Address implements extensionapi.Addresser: agent-<name> is the persistent agent that has the name now, and a
 // full ID only the one it was made for. Neither reaches one that is gone, nor another made under its name since.
 func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 	machine, session, full := pool.SplitID(address)
@@ -308,10 +308,10 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 	return c.id(org), true, nil
 }
 
-// MayReach implements extension.Limiter: a persistent agent posts in and reads only the channels it was given
+// MayReach implements extensionapi.Limiter: a persistent agent posts in and reads only the channels it was given
 // or someone invited its own bot to, the conversations people reached it in, and DMs with the people it may
 // message, and posts in the thread under a message its own bot overheard.
-func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
+func (e *Ext) MayReach(org, machine string, r extensionapi.Reach) error {
 	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind == "" {
 		return nil
 	}
@@ -347,7 +347,7 @@ func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
 	return fmt.Errorf("%s was not given channel %s: it posts and reads only in the channels it was given or its bot was invited to, and where people messaged it", name, r.Channel)
 }
 
-// Run implements extension.Background: it runs every persistent agent of every org, on whichever server gets to
+// Run implements extensionapi.Background: it runs every persistent agent of every org, on whichever server gets to
 // each first, until ctx ends.
 func (e *Ext) Run(ctx context.Context) {
 	if !e.ready || e.off() {
@@ -428,8 +428,12 @@ func (e *Ext) runner(org, name string) *runner {
 func (e *Ext) modelOf(c persistent) (Model, error) {
 	switch {
 	case c.Provider == dariLink:
-		// Dari Link's tokens are served on Dari's default router, and nowhere else.
-		return Model{Provider: dariLink, Model: firstOf(c.Model.Model, dariRouter), BaseURL: e.linkURL() + "/v1"}, nil
+		// Transcript reads need the wire model, not a token or a live grant.
+		model := firstOf(c.Model.Model, dariRouter)
+		if strings.HasPrefix(model, linkRouterPrefix) {
+			model = dariRouter
+		}
+		return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1"}, nil
 	case c.KeySealed != "":
 		return c.Model, nil
 	case e.Key == "":
@@ -441,19 +445,14 @@ func (e *Ext) modelOf(c persistent) (Model, error) {
 // config is the model and key one message of a persistent agent's runs with. On Dari Link, the key is an
 // access token made for the message, and the model the one Dari serves it.
 func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, string, error) {
+	if c.Provider == dariLink {
+		return e.linkAccess(ctx, org, c)
+	}
 	m, err := e.modelOf(c)
-	switch {
-	case err != nil:
+	if err != nil {
 		return Model{}, "", err
-	case c.Provider == dariLink:
-		// Dari says whether the grant still serves the model chosen, or its router.
-		model, window, key, err := e.linkAccess(ctx, org, c)
-		if err != nil {
-			return Model{}, "", err
-		}
-		m.Model, m.ContextWindow = model, window
-		return m, key, nil
-	case c.KeySealed != "":
+	}
+	if c.KeySealed != "" {
 		key, err := e.host.Unseal(c.KeySealed)
 		return m, key, err
 	}
@@ -565,16 +564,16 @@ func (e *Ext) list(org string) (List, error) {
 	return out, nil
 }
 
-func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extension.Caller) {
-	if !extension.MachinesOnly(w, c) {
+func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensionapi.Caller) {
+	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
 	out, err := e.list(c.Org)
 	if err != nil {
-		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, out)
+	extensionapi.WriteJSON(w, http.StatusOK, out)
 }
 
 // waitRunning waits a moment for this server to have a persistent agent up.
@@ -672,7 +671,7 @@ func (e *Ext) throwAway(org string, c persistent) {
 	}
 }
 
-// Disconnect implements extension.Disconnecter: an owner removes the org's persistent agents in the console, and
+// Disconnect implements extensionapi.Disconnecter: an owner removes the org's persistent agents in the console, and
 // an org that is deleted takes its persistent agents with it.
 func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
 	if !e.ready {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -17,55 +17,55 @@ import (
 // enforces org scope and the extension's owner-approved `needs` permissions.
 
 func (s *Server) registerExtHostAPI(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/ext-host/follow-up", s.extHostAuth(extension.NeedFollowUp, s.handleFollowUp))
-	mux.HandleFunc("POST /v1/ext-host/deliver", s.extHostAuth(extension.NeedDeliver, s.handleExtHostDeliver))
-	mux.HandleFunc("POST /v1/ext-host/ask", s.extHostAuth(extension.NeedAsk, s.handleExtHostAsk))
-	mux.HandleFunc("POST /v1/ext-host/address", s.extHostAuth(extension.NeedAddress, s.handleExtHostAddress))
-	mux.HandleFunc("POST /v1/ext-host/agent-name", s.extHostAuth(extension.NeedAgentName, s.handleExtHostAgentName))
-	mux.HandleFunc("POST /v1/ext-host/approvals/check", s.extHostAuth(extension.NeedApprovals, s.handleExtHostApprovalCheck))
-	mux.HandleFunc("POST /v1/ext-host/entries/append", s.extHostAuth(extension.NeedEntries, s.handleExtHostEntriesAppend))
-	mux.HandleFunc("POST /v1/ext-host/entries/list", s.extHostAuth(extension.NeedEntries, s.handleExtHostEntriesList))
-	mux.HandleFunc("POST /v1/ext-host/entries/trim", s.extHostAuth(extension.NeedEntries, s.handleExtHostEntriesTrim))
-	mux.HandleFunc("POST /v1/ext-host/entries/connection", s.extHostAuth(extension.NeedEntries, s.handleExtHostEntriesConnection))
-	mux.HandleFunc("POST /v1/ext-host/routing/front", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingFront))
-	mux.HandleFunc("POST /v1/ext-host/routing/as-app", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingAsApp))
-	mux.HandleFunc("POST /v1/ext-host/routing/reached", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingReached))
-	mux.HandleFunc("POST /v1/ext-host/routing/listeners", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingListeners))
-	mux.HandleFunc("POST /v1/ext-host/routing/may-reach", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingMayReach))
-	mux.HandleFunc("POST /v1/ext-host/routing/style", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingStyle))
-	mux.HandleFunc("POST /v1/ext-host/routing/has-org", s.extHostAuth(extension.NeedRouting, s.handleExtHostRoutingHasOrg))
-	mux.HandleFunc("POST /v1/ext-host/state/get", s.extHostAuth(extension.NeedState, s.handleExtHostStateGet))
-	mux.HandleFunc("POST /v1/ext-host/state/put", s.extHostAuth(extension.NeedState, s.handleExtHostStatePut))
-	mux.HandleFunc("POST /v1/ext-host/once", s.extHostAuth(extension.NeedState, s.handleExtHostOnce))
-	mux.HandleFunc("POST /v1/ext-host/claim", s.extHostAuth(extension.NeedState, s.handleExtHostClaim))
-	mux.HandleFunc("POST /v1/ext-host/release", s.extHostAuth(extension.NeedState, s.handleExtHostRelease))
-	mux.HandleFunc("POST /v1/ext-host/owner", s.extHostAuth(extension.NeedState, s.handleExtHostOwner))
+	mux.HandleFunc("POST /v1/ext-host/follow-up", s.extHostAuth(extensionapi.NeedFollowUp, s.handleFollowUp))
+	mux.HandleFunc("POST /v1/ext-host/deliver", s.extHostAuth(extensionapi.NeedDeliver, s.handleExtHostDeliver))
+	mux.HandleFunc("POST /v1/ext-host/ask", s.extHostAuth(extensionapi.NeedAsk, s.handleExtHostAsk))
+	mux.HandleFunc("POST /v1/ext-host/address", s.extHostAuth(extensionapi.NeedAddress, s.handleExtHostAddress))
+	mux.HandleFunc("POST /v1/ext-host/agent-name", s.extHostAuth(extensionapi.NeedAgentName, s.handleExtHostAgentName))
+	mux.HandleFunc("POST /v1/ext-host/approvals/check", s.extHostAuth(extensionapi.NeedApprovals, s.handleExtHostApprovalCheck))
+	mux.HandleFunc("POST /v1/ext-host/entries/append", s.extHostAuth(extensionapi.NeedEntries, s.handleExtHostEntriesAppend))
+	mux.HandleFunc("POST /v1/ext-host/entries/list", s.extHostAuth(extensionapi.NeedEntries, s.handleExtHostEntriesList))
+	mux.HandleFunc("POST /v1/ext-host/entries/trim", s.extHostAuth(extensionapi.NeedEntries, s.handleExtHostEntriesTrim))
+	mux.HandleFunc("POST /v1/ext-host/entries/connection", s.extHostAuth(extensionapi.NeedEntries, s.handleExtHostEntriesConnection))
+	mux.HandleFunc("POST /v1/ext-host/routing/front", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingFront))
+	mux.HandleFunc("POST /v1/ext-host/routing/as-app", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingAsApp))
+	mux.HandleFunc("POST /v1/ext-host/routing/reached", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingReached))
+	mux.HandleFunc("POST /v1/ext-host/routing/listeners", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingListeners))
+	mux.HandleFunc("POST /v1/ext-host/routing/may-reach", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingMayReach))
+	mux.HandleFunc("POST /v1/ext-host/routing/style", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingStyle))
+	mux.HandleFunc("POST /v1/ext-host/routing/has-org", s.extHostAuth(extensionapi.NeedRouting, s.handleExtHostRoutingHasOrg))
+	mux.HandleFunc("POST /v1/ext-host/state/get", s.extHostAuth(extensionapi.NeedState, s.handleExtHostStateGet))
+	mux.HandleFunc("POST /v1/ext-host/state/put", s.extHostAuth(extensionapi.NeedState, s.handleExtHostStatePut))
+	mux.HandleFunc("POST /v1/ext-host/once", s.extHostAuth(extensionapi.NeedState, s.handleExtHostOnce))
+	mux.HandleFunc("POST /v1/ext-host/claim", s.extHostAuth(extensionapi.NeedState, s.handleExtHostClaim))
+	mux.HandleFunc("POST /v1/ext-host/release", s.extHostAuth(extensionapi.NeedState, s.handleExtHostRelease))
+	mux.HandleFunc("POST /v1/ext-host/owner", s.extHostAuth(extensionapi.NeedState, s.handleExtHostOwner))
 }
 
-func (s *Server) verifyExtHostToken(tok string) (extension.HostGrant, bool) {
-	if strings.HasPrefix(tok, extension.HostTokenPrefix) {
-		g, ok := extension.VerifyHostGrant(s.extSigningSecret(), tok, time.Now())
+func (s *Server) verifyExtHostToken(tok string) (extensionapi.HostGrant, bool) {
+	if strings.HasPrefix(tok, extensionapi.HostTokenPrefix) {
+		g, ok := extensionapi.VerifyHostGrant(s.extSigningSecret(), tok, time.Now())
 		if !ok {
-			return extension.HostGrant{}, false
+			return extensionapi.HostGrant{}, false
 		}
 		// Ensure the extension is still registered for this org (or server-wide).
 		s.syncOrgExtensions(g.Org)
 		if _, exists := s.registry().Get(g.Org, g.Extension); !exists {
-			return extension.HostGrant{}, false
+			return extensionapi.HostGrant{}, false
 		}
 		return g, true
 	}
 	if strings.HasPrefix(tok, "cdet_") {
 		g, ok, err := s.store.AuthenticateExtensionToken(tok)
 		if err != nil || !ok {
-			return extension.HostGrant{}, false
+			return extensionapi.HostGrant{}, false
 		}
 		return g, true
 	}
-	return extension.HostGrant{}, false
+	return extensionapi.HostGrant{}, false
 }
 
-func (s *Server) extHostAuth(need extension.Need, fn func(http.ResponseWriter, *http.Request, extension.HostGrant)) http.HandlerFunc {
+func (s *Server) extHostAuth(need extensionapi.Need, fn func(http.ResponseWriter, *http.Request, extensionapi.HostGrant)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := bearer(r)
 		g, ok := s.verifyExtHostToken(tok)
@@ -81,7 +81,7 @@ func (s *Server) extHostAuth(need extension.Need, fn func(http.ResponseWriter, *
 	}
 }
 
-func extHostCheckOrg(w http.ResponseWriter, g extension.HostGrant, org string) (string, bool) {
+func extHostCheckOrg(w http.ResponseWriter, g extensionapi.HostGrant, org string) (string, bool) {
 	if org == "" {
 		return g.Org, true
 	}
@@ -92,14 +92,14 @@ func extHostCheckOrg(w http.ResponseWriter, g extension.HostGrant, org string) (
 	return org, true
 }
 
-func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
-		Org         string            `json:"org"`
-		Agent       string            `json:"agent"`
-		Text        string            `json:"text"`
-		From        string            `json:"from"`
-		Watch       *extension.Watch  `json:"watch,omitempty"`
-		Attachments []pool.Attachment `json:"attachments,omitempty"`
+		Org         string              `json:"org"`
+		Agent       string              `json:"agent"`
+		Text        string              `json:"text"`
+		From        string              `json:"from"`
+		Watch       *extensionapi.Watch `json:"watch,omitempty"`
+		Attachments []pool.Attachment   `json:"attachments,omitempty"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -111,7 +111,7 @@ func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g 
 	h := host{s: s, ext: g.Extension}
 	var perr *pool.Error
 	if in.Watch != nil || len(in.Attachments) > 0 {
-		var watch extension.Watch
+		var watch extensionapi.Watch
 		if in.Watch != nil {
 			watch = *in.Watch
 		}
@@ -120,13 +120,13 @@ func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g 
 		perr = h.Deliver(r.Context(), org, in.Agent, in.Text, in.From)
 	}
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"delivered": true})
 }
 
-func (s *Server) handleExtHostAsk(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostAsk(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org      string `json:"org"`
 		Agent    string `json:"agent"`
@@ -143,13 +143,13 @@ func (s *Server) handleExtHostAsk(w http.ResponseWriter, r *http.Request, g exte
 	h := host{s: s, ext: g.Extension}
 	ans, perr := h.Ask(r.Context(), org, in.Agent, in.Question, in.From)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"answer": ans})
 }
 
-func (s *Server) handleExtHostAddress(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostAddress(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
 		Address string `json:"address"`
@@ -163,13 +163,13 @@ func (s *Server) handleExtHostAddress(w http.ResponseWriter, r *http.Request, g 
 	}
 	id, perr := s.address(org, in.Address)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"id": id})
 }
 
-func (s *Server) handleExtHostAgentName(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostAgentName(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
 		Agent   string `json:"agent"`
@@ -192,7 +192,7 @@ func (s *Server) handleExtHostAgentName(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleExtHostApprovalCheck(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostApprovalCheck(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org            string `json:"org"`
 		Machine        string `json:"machine"`
@@ -210,7 +210,7 @@ func (s *Server) handleExtHostApprovalCheck(w http.ResponseWriter, r *http.Reque
 	}
 	// Namespace action under the extension name so an extension cannot forge core actions, and refuse one
 	// whose name is the server's own (stored before such names were reserved): its namespace is a core one.
-	if extension.CoreName(g.Extension) {
+	if extensionapi.CoreName(g.Extension) {
 		writeError(w, http.StatusForbidden, "forbidden", "extension name \""+g.Extension+"\" is reserved")
 		return
 	}
@@ -234,7 +234,7 @@ func extLogNamespace(ext, logName string) string {
 	return "ext:" + ext + "/" + logName
 }
 
-func (s *Server) handleExtHostEntriesAppend(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostEntriesAppend(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org  string `json:"org"`
 		Log  string `json:"log,omitempty"`
@@ -249,7 +249,7 @@ func (s *Server) handleExtHostEntriesAppend(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	err := s.store.AppendLog(extLogNamespace(g.Extension, in.Log), org, extension.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
+	err := s.store.AppendLog(extLogNamespace(g.Extension, in.Log), org, extensionapi.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
 	if errors.Is(err, ErrWritten) {
 		writeError(w, http.StatusConflict, "written", "the log already has an entry at that sequence")
 		return
@@ -261,7 +261,7 @@ func (s *Server) handleExtHostEntriesAppend(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostEntriesList(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostEntriesList(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org  string `json:"org"`
 		Log  string `json:"log,omitempty"`
@@ -280,12 +280,12 @@ func (s *Server) handleExtHostEntriesList(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if entries == nil {
-		entries = []extension.Entry{}
+		entries = []extensionapi.Entry{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 }
 
-func (s *Server) handleExtHostEntriesTrim(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostEntriesTrim(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org    string `json:"org"`
 		Log    string `json:"log,omitempty"`
@@ -305,7 +305,7 @@ func (s *Server) handleExtHostEntriesTrim(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostStateGet(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostStateGet(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org string `json:"org"`
 	}
@@ -325,7 +325,7 @@ func (s *Server) handleExtHostStateGet(w http.ResponseWriter, r *http.Request, g
 	writeJSON(w, http.StatusOK, map[string]any{"found": found, "data": data})
 }
 
-func (s *Server) handleExtHostStatePut(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostStatePut(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org  string          `json:"org"`
 		Data json.RawMessage `json:"data"`
@@ -349,7 +349,7 @@ func (s *Server) handleExtHostStatePut(w http.ResponseWriter, r *http.Request, g
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostOnce(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostOnce(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		ID string `json:"id"`
 	}
@@ -360,7 +360,7 @@ func (s *Server) handleExtHostOnce(w http.ResponseWriter, r *http.Request, g ext
 	writeJSON(w, http.StatusOK, map[string]bool{"first": s.store.Once("ext:"+g.Extension+":"+g.Org, in.ID)})
 }
 
-func (s *Server) handleExtHostClaim(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostClaim(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org string `json:"org"`
 		Key string `json:"key"`
@@ -384,7 +384,7 @@ func (s *Server) handleExtHostClaim(w http.ResponseWriter, r *http.Request, g ex
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostRelease(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRelease(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org string `json:"org"`
 		Key string `json:"key"`
@@ -403,7 +403,7 @@ func (s *Server) handleExtHostRelease(w http.ResponseWriter, r *http.Request, g 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostOwner(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostOwner(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Key string `json:"key"`
 	}
@@ -419,7 +419,7 @@ func (s *Server) handleExtHostOwner(w http.ResponseWriter, r *http.Request, g ex
 	writeJSON(w, http.StatusOK, map[string]any{"owned": ok, "mine": ok && org == g.Org})
 }
 
-func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org       string `json:"org"`
 		By        string `json:"by"`
@@ -447,7 +447,7 @@ func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
 		Machine string `json:"machine"`
@@ -461,13 +461,13 @@ func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	agent, found := (host{s: s, ext: g.Extension}).Front(org, extension.Sender{
+	agent, found := (host{s: s, ext: g.Extension}).Front(org, extensionapi.Sender{
 		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"agent": agent, "ok": found})
 }
 
-func (s *Server) handleExtHostRoutingAsApp(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingAsApp(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org   string `json:"org"`
 		Agent string `json:"agent"`
@@ -482,7 +482,7 @@ func (s *Server) handleExtHostRoutingAsApp(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]bool{"as_app": (host{s: s, ext: g.Extension}).AsApp(org, in.Agent)})
 }
 
-func (s *Server) handleExtHostRoutingReached(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingReached(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
 		Agent   string `json:"agent"`
@@ -499,7 +499,7 @@ func (s *Server) handleExtHostRoutingReached(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
 		Machine string `json:"machine"`
@@ -513,16 +513,16 @@ func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	listeners := (host{s: s, ext: g.Extension}).Listeners(org, extension.Sender{
+	listeners := (host{s: s, ext: g.Extension}).Listeners(org, extensionapi.Sender{
 		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
 	})
 	if listeners == nil {
-		listeners = []extension.Listener{}
+		listeners = []extensionapi.Listener{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"listeners": listeners})
 }
 
-func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org         string `json:"org"`
 		Machine     string `json:"machine"`
@@ -545,7 +545,7 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 	if kind == "" {
 		kind = g.Extension
 	}
-	err := (host{s: s, ext: g.Extension}).MayReach(org, in.Machine, extension.Reach{
+	err := (host{s: s, ext: g.Extension}).MayReach(org, in.Machine, extensionapi.Reach{
 		Kind: kind, Channel: in.Channel, User: in.User, UserMachine: in.UserMachine,
 		Read: in.Read, Overheard: in.Overheard, Member: in.Member,
 	})
@@ -556,7 +556,7 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"allowed": true})
 }
 
-func (s *Server) handleExtHostRoutingStyle(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingStyle(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org string `json:"org"`
 	}
@@ -570,7 +570,7 @@ func (s *Server) handleExtHostRoutingStyle(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]string{"style": s.store.Style(org)})
 }
 
-func (s *Server) handleExtHostRoutingHasOrg(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
+func (s *Server) handleExtHostRoutingHasOrg(w http.ResponseWriter, r *http.Request, g extensionapi.HostGrant) {
 	var in struct {
 		Org string `json:"org"`
 	}

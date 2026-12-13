@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
@@ -49,14 +49,14 @@ const (
 	evChanged      = orgserver.EventChanged
 )
 
-func newOrg(t *testing.T, exts ...extension.Extension) *org {
+func newOrg(t *testing.T, exts ...extensionapi.Extension) *org {
 	return &org{Org: orgtest.NewOrg(t, exts...)}
 }
-func newAccounts(t *testing.T, exts ...extension.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extensionapi.Extension) (*org, *logintest.Provider) {
 	o, p := orgtest.NewAccounts(t, exts...)
 	return &org{Org: o}, p
 }
-func newLab(t *testing.T, exts ...extension.Extension) lab { return orgtest.NewLab(t, exts...) }
+func newLab(t *testing.T, exts ...extensionapi.Extension) lab { return orgtest.NewLab(t, exts...) }
 func newFakeWorker(t *testing.T) *fakeWorker {
 	return orgtest.NewFakeWorker(t, "message_slack", "read_slack")
 }
@@ -81,7 +81,7 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 func logged(t *testing.T, b *browser, orgName, event string) []string {
 	return orgtest.Logged(t, b, orgName, event)
 }
-func integration(t *testing.T, b *browser, orgName, name string) extension.Summary {
+func integration(t *testing.T, b *browser, orgName, name string) extensionapi.Summary {
 	return orgtest.Integration(t, b, orgName, name)
 }
 func clickConnect(t *testing.T, b *browser, orgName, name string) (int, *url.URL) {

@@ -1,4 +1,4 @@
-package extension
+package extensionapi
 
 import (
 	"bytes"

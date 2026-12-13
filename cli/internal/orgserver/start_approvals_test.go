@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -51,7 +51,7 @@ func (o *staffed) personDM(t *testing.T, userID, text string) {
 	if ops == "" {
 		t.Fatal("the org has no ops to message")
 	}
-	if perr := (host{s: o.server, ext: "chat"}).Deliver(extension.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
+	if perr := (host{s: o.server, ext: "chat"}).Deliver(extensionapi.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
 		t.Fatal(perr)
 	}
 }
@@ -395,7 +395,7 @@ func TestAPersonalPersistentAgentStartsOnItsOwnPersonsMachineWithoutApproval(t *
 		t.Helper()
 		ctx := context.Background()
 		if requester != "" {
-			ctx = extension.WithRequester(ctx, requester)
+			ctx = extensionapi.WithRequester(ctx, requester)
 		}
 		if perr := (host{s: o.server, ext: "chat"}).Deliver(ctx, "acme", adaCos, text, "a message"); perr != nil {
 			t.Fatal(perr)

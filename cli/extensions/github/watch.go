@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -28,11 +28,11 @@ type prWatch struct {
 type subscriptions struct{ Watches []prWatch }
 
 func (e *Ext) followUp(ctx context.Context, org string, w *prWatch, text string) error {
-	h, ok := e.host.(extension.FollowUps)
+	h, ok := e.host.(extensionapi.FollowUps)
 	if !ok {
 		return errWatchEnded
 	}
-	return h.FollowUp(ctx, extension.FollowUpRequest{Org: org, Ref: w.Ref, Resource: w.Repo, Action: "github_read_pr", Text: text})
+	return h.FollowUp(ctx, extensionapi.FollowUpRequest{Org: org, Ref: w.Ref, Resource: w.Repo, Action: "github_read_pr", Text: text})
 }
 
 // Read only structured status, never PR text or check output.
@@ -103,7 +103,7 @@ func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus,
 	return p, nil
 }
 
-func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMessage) (string, error) {
+func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
 	if c.FollowUpRef == "" || !ok || c.Mod != "" || machine != c.Machine {
 		return "", errors.New("only a persistent agent can watch a PR")

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 const subscriber = "agent-ops/pi-12345678"
@@ -36,7 +36,7 @@ func (h *watchHost) Update(_ context.Context, _, _ string, v any, fn func() erro
 	h.st = *st
 	return nil
 }
-func (h *watchHost) FollowUp(_ context.Context, in extension.FollowUpRequest) error {
+func (h *watchHost) FollowUp(_ context.Context, in extensionapi.FollowUpRequest) error {
 	h.calls++
 	if h.replacement || h.calls == h.revokeAt || h.deny != "" || in.Ref != "ref" || in.Org != "acme" || in.Resource != "octo/docs" || in.Action != "github_read_pr" {
 		return errWatchEnded
@@ -68,12 +68,12 @@ func TestWatchPR(t *testing.T) {
 	defer srv.Close()
 	e := &Ext{host: h, base: srv.URL}
 	ctx := t.Context()
-	caller := extension.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, FollowUpRef: "ref"}
-	subscribe := func(c extension.Caller) error {
+	caller := extensionapi.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, FollowUpRef: "ref"}
+	subscribe := func(c extensionapi.Caller) error {
 		_, err := e.CallTool(ctx, c, watchTool, json.RawMessage(`{"repo":"octo/docs","pr":42}`))
 		return err
 	}
-	for _, bad := range []func(*extension.Caller){func(c *extension.Caller) { c.Mod = "reader" }, func(c *extension.Caller) { c.FollowUpRef = "" }, func(c *extension.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
+	for _, bad := range []func(*extensionapi.Caller){func(c *extensionapi.Caller) { c.Mod = "reader" }, func(c *extensionapi.Caller) { c.FollowUpRef = "" }, func(c *extensionapi.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
 		c := caller
 		bad(&c)
 		if subscribe(c) == nil {

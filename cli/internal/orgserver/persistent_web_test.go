@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -17,11 +17,11 @@ import (
 // consoleAgent is a persistent agent as the console's page gets it.
 type consoleAgent struct {
 	persistent.Status
-	CanEdit    bool                    `json:"can_edit"`
-	CanRemove  bool                    `json:"can_remove"`
-	CanMessage bool                    `json:"can_message"`
-	Sources    []extension.AgentSource `json:"sources"`
-	Photo      string                  `json:"photo"`
+	CanEdit    bool                       `json:"can_edit"`
+	CanRemove  bool                       `json:"can_remove"`
+	CanMessage bool                       `json:"can_message"`
+	Sources    []extensionapi.AgentSource `json:"sources"`
+	Photo      string                     `json:"photo"`
 }
 
 // staffedLab is the lab with a messaging extension and persistent agents on its server, a machine of Ada's

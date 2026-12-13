@@ -555,7 +555,7 @@
             <input class="input" id="org-name-input" maxlength="64" autocomplete="off" spellcheck="false" required>
             <div class="org-card-actions">
               <button type="submit" class="btn primary sm" id="org-name-save">Save Changes</button>
-              <button type="button" class="btn ghost sm" id="org-name-cancel">Cancel</button>
+              <button type="button" class="btn outline sm" id="org-name-cancel">Cancel</button>
             </div>
           </form>
           <div id="org-photo-error" class="notice error" role="alert" hidden></div>
@@ -566,15 +566,20 @@
           </dl>
         </section>
         <section class="settings-card" aria-labelledby="style-title">
-          <div class="heading"><h2 id="style-title">How Agents Write to People</h2></div>
-          <p class="org-card-sub">Every agent in the org is told this when it messages a person. Say what you want: the length, the tone, the format, what to lead with. Agents that are running pick a change up within a minute.</p>
+          <div class="heading">
+            <h2 id="style-title">How Agents Write to People</h2>
+            <span class="help">
+              <button type="button" aria-label="About How Agents Write to People" aria-describedby="tip-style"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+              <span class="tip" role="tooltip" id="tip-style">Every agent in the org is told this when it messages a person. Say what you want: the length, the tone, the format, what to lead with. Agents that are running pick a change up within a minute.</span>
+            </span>
+          </div>
           <form class="style-form" id="style-form">
             <label class="sr-only" for="style-input">How agents write to people</label>
             <textarea class="input style-input" id="style-input" rows="7" maxlength="2000"></textarea>
             <div id="style-error" class="notice error" role="alert" hidden></div>
             <div class="org-card-actions">
               <button type="submit" class="btn primary sm" id="style-save">Save Changes</button>
-              <button type="button" class="btn ghost sm" id="style-reset" hidden>Reset to Default</button>
+              <button type="button" class="btn outline sm" id="style-reset" hidden>Reset to Default</button>
             </div>
           </form>
         </section>
@@ -604,7 +609,7 @@
         <div id="settings-photo-error" class="notice error" role="alert" hidden></div>
         <div class="settings-photo-actions">
           <button type="button" class="btn primary" id="settings-photo-upload">Upload Photo</button>
-          <button type="button" class="btn ghost" id="settings-photo-remove" hidden>Remove Photo</button>
+          <button type="button" class="btn outline" id="settings-photo-remove" hidden>Remove Photo</button>
         </div>
       </section>
     </section>

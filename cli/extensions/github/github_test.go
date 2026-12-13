@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 type memoryHost struct {
-	extension.Host
+	extensionapi.Host
 	record install
 	seen   map[string]bool
 }
@@ -130,7 +130,7 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	}))
 	defer server.Close()
 	e := Ext{App: app, host: host, base: server.URL, login: server.URL, tokens: map[tokenKey]cachedToken{}}
-	state, _ := extension.SealState(host, time.Now().Add(time.Minute), "github.install", "acme", "machine")
+	state, _ := extensionapi.SealState(host, time.Now().Add(time.Minute), "github.install", "acme", "machine")
 	callback := func(state string) int {
 		r := httptest.NewRequest("GET", "/v1/github/oauth?installation_id=42&code=ok&state="+url.QueryEscape(state), nil)
 		w := httptest.NewRecorder()
@@ -144,7 +144,7 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if callback(state) != 400 {
 		t.Fatal("replayed state accepted")
 	}
-	state, _ = extension.SealState(host, time.Now().Add(2*time.Minute), "github.install", "acme", "machine")
+	state, _ = extensionapi.SealState(host, time.Now().Add(2*time.Minute), "github.install", "acme", "machine")
 	if callback(state) != 200 || host.record.ID != 42 {
 		t.Fatal("verified installation missing")
 	}

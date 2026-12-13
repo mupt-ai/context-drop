@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // newAccounts serves an org server where people sign in, at a stand-in for GitHub and Google. Org
 // acme is on it already, started the old way: no people in it.
-func newAccounts(t *testing.T, exts ...extension.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extensionapi.Extension) (*org, *logintest.Provider) {
 	t.Helper()
 	o := newOrg(t, exts...)
 	p := logintest.New()
@@ -643,7 +643,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("GET /install.sh: %d from %s, %s, %d bytes", resp.StatusCode, resp.Request.URL, resp.Header.Get("Content-Type"), len(script))
 	}
-	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
+	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|png|woff2))[")]`).FindAllStringSubmatch(home, -1) {
 		if code, _ := get(base + m[1]); code != http.StatusOK {
 			t.Errorf("the home page's %s: %d", m[1], code)
 		}

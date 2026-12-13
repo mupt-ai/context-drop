@@ -19,7 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -179,18 +179,18 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			a.sent = append(a.sent, in)
 			// As the server does: a computer first, then anything the test has it refuse.
 			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" {
-				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
+				extensionapi.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
 				return
 			}
 			if in.E2BKey == "e2b_wrong" {
-				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
+				extensionapi.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
 				return
 			}
 			if len(a.refuse) > 0 {
 				e := a.refuse[0]
 				a.refuse = a.refuse[1:]
 				if e != nil {
-					extension.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
+					extensionapi.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
 					return
 				}
 			}

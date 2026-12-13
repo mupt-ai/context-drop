@@ -1,0 +1,109 @@
+---
+title: "Compiled-in extensions"
+sidebarTitle: "Go package"
+description: "Write an extension as a Go package and compile it into your own server build with one blank import."
+icon: "golang"
+---
+
+A compiled-in extension is a Go package that runs inside the org server, the way the first-party Slack, Linear, and GitHub extensions do. It shares the server's database and is called in-process, so it suits deep integrations. Adding one means building your own server binary; to add an integration without rebuilding, write a [remote extension](/extensions/remote) instead.
+
+## Register a package
+
+Import the public contract package `contextdrop.dev/context-drop/extensionapi` and register a factory in `init()`. A complete working one-file extension lives in [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
+
+```go
+package example
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"contextdrop.dev/context-drop/extensionapi"
+)
+
+func init() {
+	extensionapi.Register("example", func(_ context.Context, _ extensionapi.BuildContext) (extensionapi.Extension, error) {
+		return &Ext{}, nil
+	})
+}
+
+type Ext struct{ host extensionapi.Host }
+
+func (e *Ext) Name() string            { return "example" }
+func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
+func (e *Ext) Register(_ *http.ServeMux, h extensionapi.Host) error {
+	e.host = h
+	return nil
+}
+
+func (e *Ext) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
+		Name:    "example",
+		Version: "1.0.0",
+		Title:   "Example",
+		Targets: []extensionapi.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
+	}
+}
+
+func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
+	if !c.May("example") {
+		return extensionapi.SendResult{}, extensionapi.Errorf("forbidden", "mod lacks capability example")
+	}
+	var last struct{ Target, Text string }
+	if err := e.host.Update(ctx, e.Name(), c.Org, &last, func() error {
+		last.Target, last.Text = target, text
+		return nil
+	}); err != nil {
+		return extensionapi.SendResult{}, extensionapi.Errorf("failed", "%v", err)
+	}
+	return extensionapi.SendResult{ID: target}, nil
+}
+```
+
+Then blank-import your package in a server `main.go` (from this repo or your own Go module, just like `cli/cmd/context-drop-managed/main.go`):
+
+```go
+package main
+
+import (
+	_ "contextdrop.dev/context-drop/extensions/example"
+
+	"contextdrop.dev/context-drop/server"
+)
+
+func main() {
+	server.Main()
+}
+```
+
+At startup, `server.Main` calls `extensionapi.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+
+## Feature to Go interface mapping
+
+Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a manifest `Feature`:
+
+| Feature | Go interface | Purpose |
+| --- | --- | --- |
+| `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
+| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and persistent agents |
+| `capabilities` | `Capable`, `MethodHandler` | Mod capabilities and `POST /v1/{org}/ext/{name}/{method}` |
+| `connect` | `Connecter` | One-click OAuth connection from the console |
+| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. persistent agent model) |
+| `form` | `Former` | Setup form submitted from the console |
+| `summary` | `Summarizer` | Connection status shown on the console Connections page |
+| `disconnect` | `Disconnecter` | Disconnect an org from the console or on org deletion |
+| `webhooks` | `Publisher` / `Manifest.Webhooks` | Inbound webhooks (`public: true` allowed on Funnel) |
+| `background` | `Background` | Long-running background loop |
+| `source` | `Source` | Persistent-agent bots/apps and named places |
+| `front` | `Fronter` | Front-agent routing for org app messages |
+| `address` | `Addresser` | Resolve extension-owned agent addresses |
+| `overhear` | `Overhearer` | Channel listeners for unaddressed messages |
+| `limit` | `Limiter` | Constrain which channels/users machines may reach |
+| `attachments` | `Attacher` | Fetch message attachments for agents |
+| `watch` | `Watcher` | Receive delivery/read receipts for watched messages |
+| `icons` | `Iconer` | Update org app icons from the console |
+| `agent_icons` | `AgentIconer` | Update a single persistent agent's app icon |
+| `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
+
+The [manifest](/extensions/manifest) page describes every field a `Manifest()` returns.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -271,7 +271,7 @@ var sandboxTools = []string{"bash", "read", "write", "edit"}
 func (e *Ext) allTools(ctx context.Context, org string) []string {
 	out := slices.Clone(Tools)
 	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudiencePersistent) {
 			if !slices.Contains(out, rt.Tool.Name) {
 				out = append(out, rt.Tool.Name)
 			}
@@ -300,8 +300,8 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 	if e == nil || e.host == nil {
 		return out
 	}
-	extTools := e.host.ExtensionTools(ctx, org, extension.AudiencePersistent)
-	extByName := make(map[string]extension.RegisteredTool, len(extTools))
+	extTools := e.host.ExtensionTools(ctx, org, extensionapi.AudiencePersistent)
+	extByName := make(map[string]extensionapi.RegisteredTool, len(extTools))
 	for _, rt := range extTools {
 		extByName[rt.Tool.Name] = rt
 	}
@@ -320,7 +320,7 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 		}
 		return sourceApps[extName]
 	}
-	extActive := func(rt extension.RegisteredTool) bool {
+	extActive := func(rt extensionapi.RegisteredTool) bool {
 		return rt.Connected || hasSourceApp(rt.Extension)
 	}
 	// Drop any tool owned by a registered extension that is currently disconnected,
@@ -362,7 +362,7 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c persistent, tool s
 	if e == nil || e.host == nil {
 		return false
 	}
-	for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+	for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudiencePersistent) {
 		if rt.Tool.Name != tool {
 			continue
 		}
@@ -371,7 +371,7 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c persistent, tool s
 	return false
 }
 
-func (c persistent) permitsExtension(t extension.ToolSpec) bool {
+func (c persistent) permitsExtension(t extensionapi.ToolSpec) bool {
 	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
 		(!t.DefaultDenied || slices.Contains(c.EnabledWrites, t.Name))
 }
@@ -477,7 +477,7 @@ func (m Model) complete(key string) (Model, error) {
 
 // AuthorizeFollowUp requires the worker fingerprint at issue only. Later
 // calls authenticate the sealed instance ID, never the current worker.
-func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read extension.ToolSpec) bool {
+func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read extensionapi.ToolSpec) bool {
 	machine, _, ok := pool.SplitID(id)
 	if !ok || !pool.IsAgentMachine(machine) {
 		return false
@@ -487,7 +487,7 @@ func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read ex
 		return false
 	}
 	// Turn restrictions apply to the originating call, not unrelated later turns.
-	for _, t := range []extension.ToolSpec{tool, read} {
+	for _, t := range []extensionapi.ToolSpec{tool, read} {
 		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name, "") != "") {
 			return false
 		}

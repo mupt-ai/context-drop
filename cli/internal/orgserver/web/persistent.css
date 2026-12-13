@@ -54,11 +54,16 @@
 .pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* What went wrong on a card, and the foot that saves it. */
 .pa-note { margin: 4px 16px 12px; }
-.pa-linked { display: inline-flex; align-items: center; gap: 8px; }
-.pa-ok { display: inline-flex; align-items: center; gap: 6px; color: hsl(var(--muted-foreground)); }
-.pa-ok .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
-.pa-linked .btn.ghost { margin-right: -12px; color: hsl(var(--muted-foreground)); }
-.pa-linked .btn.ghost:hover { color: hsl(var(--foreground)); }
+.pa-linked { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
+/* A link out of the console, in a card's head or a row: the page it opens, and the arrow that says it leaves. */
+.pa-card-head .link, .pa-row .link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+.pa-card-head .link .icon, .pa-row .link .icon { width: 13px; height: 13px; color: hsl(var(--faint)); }
+/* A Dari Link connection's state, by its label: mint while it serves, amber once a plan's sign-in ended. */
+.pa-link-state { margin-left: 4px; }
+.pa-link-state .dot { background: hsl(var(--brand)); }
+.pa-link-state.ended { color: hsl(var(--warning)); }
+.pa-link-state.ended .dot { background: hsl(var(--warning)); }
+.pa-value:has(> .link + .btn) { gap: 16px; }
 .pa-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-card > .entries { border-top: 1px solid hsl(var(--border)); }
 .pa-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }

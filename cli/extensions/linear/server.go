@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -24,11 +24,11 @@ import (
 const Name = "linear"
 
 func init() {
-	extension.Register(Name, Build)
+	extensionapi.Register(Name, Build)
 }
 
 // Build constructs the in-process Linear extension from environment configuration.
-func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, error) {
+func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Extension, error) {
 	clientID := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_CLIENT_SECRET"))
 	webhookSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_WEBHOOK_SECRET"))
@@ -74,7 +74,7 @@ type Ext struct {
 	RefreshInterval time.Duration
 	RefreshWindow   time.Duration
 
-	host extension.Host
+	host extensionapi.Host
 	// ready is set once Register has loaded the extension's state.
 	ready bool
 }
@@ -141,14 +141,14 @@ var errTaken = errors.New("workspace taken")
 // ErrNotInstalled means the org has not connected Linear.
 var ErrNotInstalled = errors.New("this org has not connected Linear; run `cdrop linear install`")
 
-// Name implements extension.Extension.
+// Name implements extensionapi.Extension.
 func (e *Ext) Name() string { return Name }
 
-// Capabilities implements extension.Capable.
+// Capabilities implements extensionapi.Capable.
 func (e *Ext) Capabilities() []string { return []string{Name} }
 
-// HandleMethod implements extension.MethodHandler.
-func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, method string) bool {
+// HandleMethod implements extensionapi.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
 	switch method {
 	case "read":
 		e.handleRead(w, r, c)
@@ -190,20 +190,20 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.C
 	return false
 }
 
-func (e *Ext) handleToolMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, toolName string) {
+func (e *Ext) handleToolMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, toolName string) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		extension.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
+		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
 		return
 	}
 	out, err := e.CallTool(r.Context(), c, toolName, raw)
 	if err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			extension.Fail(w, perr)
+			extensionapi.Fail(w, perr)
 			return
 		}
-		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	if json.Valid([]byte(out)) {
@@ -212,14 +212,14 @@ func (e *Ext) handleToolMethod(w http.ResponseWriter, r *http.Request, c extensi
 		_, _ = w.Write([]byte(out))
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, out)
+	extensionapi.WriteJSON(w, http.StatusOK, out)
 }
 
 // Owns reports whether a target is a Linear issue.
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, Prefix) }
 
-// Register implements extension.Extension.
-func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
+// Register implements extensionapi.Extension.
+func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	e.host = h
 	err := h.Each(Name, func(org string, data json.RawMessage) error {
 		var st state
@@ -253,7 +253,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
 	return nil
 }
 
-// Public implements extension.Publisher: Linear's servers deliver comment webhooks.
+// Public implements extensionapi.Publisher: Linear's servers deliver comment webhooks.
 func (e *Ext) Public(mux *http.ServeMux) {
 	if !e.ready {
 		return
@@ -360,7 +360,7 @@ func (e *Ext) storeToken(in *Install, tok Token) error {
 
 // saveInstall records an install unless another org already has that Linear workspace.
 func (e *Ext) saveInstall(inst Install) error {
-	if err := e.host.Claim(Name, inst.LinearOrg, inst.Org); errors.Is(err, extension.ErrTaken) {
+	if err := e.host.Claim(Name, inst.LinearOrg, inst.Org); errors.Is(err, extensionapi.ErrTaken) {
 		return errTaken
 	} else if err != nil {
 		return err
@@ -398,12 +398,12 @@ func asPoolError(err error) *pool.Error {
 
 // ── approvals & audit helpers ───────────────────────────────────────────────
 
-func (e *Ext) approvedHTTP(w http.ResponseWriter, r *http.Request, c extension.Caller, action, what string) bool {
+func (e *Ext) approvedHTTP(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, action, what string) bool {
 	return e.host.Approved(w, r, c, action, what)
 }
 
-func (e *Ext) checkApproval(ctx context.Context, c extension.Caller, action, what string) *pool.Error {
-	approvalHdr := extension.ApprovalHeader(ctx)
+func (e *Ext) checkApproval(ctx context.Context, c extensionapi.Caller, action, what string) *pool.Error {
+	approvalHdr := extensionapi.ApprovalHeader(ctx)
 	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/linear", nil).WithContext(ctx)
 	if approvalHdr != "" {
 		req.Header.Set(pool.ApprovalHeader, approvalHdr)
@@ -429,19 +429,19 @@ func (e *Ext) recordConnection(_ context.Context, r *http.Request, org, by, name
 
 // ── install ─────────────────────────────────────────────────────────────────
 
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.MachinesOnly(w, c) {
+func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		Key string `json:"key"`
 	}
-	if !extension.Decode(w, r, &in) {
+	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	in.Key = strings.TrimSpace(in.Key)
 	if in.Key == "" && !e.oauth() {
-		extension.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
+		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
 		return
 	}
 	if !e.approvedHTTP(w, r, c, Name+".connect", in.Key) { // with this key, or with the server's app
@@ -449,24 +449,24 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extension.
 	}
 	if in.Key == "" {
 		state := e.state(c.Org, c.Machine, time.Now().Add(oauthStateTTL))
-		extension.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(r.Context()), state)})
+		extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(r.Context()), state)})
 		return
 	}
 	who, perr := e.installWithKey(r.Context(), r, c, in.Key)
 	if perr != nil {
-		status := extension.StatusFor(perr)
+		status := extensionapi.StatusFor(perr)
 		if perr.Code == "exists" {
 			status = http.StatusConflict
 		} else if perr.Code == "failed" {
 			status = http.StatusInternalServerError
 		}
-		extension.WriteError(w, status, perr.Code, perr.Message)
+		extensionapi.WriteError(w, status, perr.Code, perr.Message)
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, map[string]string{"workspace": who.OrgName, "user": who.UserName})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"workspace": who.OrgName, "user": who.UserName})
 }
 
-func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extension.Caller, key string) (Workspace, *pool.Error) {
+func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extensionapi.Caller, key string) (Workspace, *pool.Error) {
 	cl := Client{Auth: key, URL: e.API}
 	who, err := cl.Whoami(ctx)
 	if err != nil {
@@ -523,16 +523,16 @@ func (e *Ext) deleteWebhook(ctx context.Context, in Install) {
 	}
 }
 
-func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.MachinesOnly(w, c) || !e.approvedHTTP(w, r, c, Name+".disconnect", "") {
+func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.MachinesOnly(w, c) || !e.approvedHTTP(w, r, c, Name+".disconnect", "") {
 		return
 	}
 	if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
-		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.recordConnection(r.Context(), r, c.Org, c.Machine, "Linear", "", false)
-	extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // Disconnect takes the org's workspace away, with the webhook an API key made for it.
@@ -556,18 +556,18 @@ type Status struct {
 	Since     time.Time `json:"since,omitempty"`
 }
 
-func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.MachinesOnly(w, c) {
+func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
 	in, ok := e.install(c.Org)
-	extension.WriteJSON(w, http.StatusOK, Status{Installed: ok, Workspace: in.Name, User: in.UserName, Since: in.InstalledAt})
+	extensionapi.WriteJSON(w, http.StatusOK, Status{Installed: ok, Workspace: in.Name, User: in.UserName, Since: in.InstalledAt})
 }
 
 // ── send and read ───────────────────────────────────────────────────────────
 
 // Send comments on an issue. When an agent sends, later comments on the issue are pushed to it.
-func (e *Ext) Send(ctx context.Context, c extension.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
 	cl, perr := e.client(ctx, c.Org)
 	if perr != nil {
 		return pool.SendResult{}, perr
@@ -654,43 +654,43 @@ func (e *Ext) doRead(ctx context.Context, org, target string, limit int) (ReadRe
 	return ReadResult{Issue: issue, Comments: list}, nil
 }
 
-func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.Allowed(w, c, Name) {
+func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.Allowed(w, c, Name) {
 		return
 	}
 	var in ReadRequest
-	if !extension.Decode(w, r, &in) {
+	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	res, perr := e.doRead(r.Context(), c.Org, in.Target, in.Limit)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, res)
+	extensionapi.WriteJSON(w, http.StatusOK, res)
 }
 
 // tool is a handler that reads a request, runs fn with the org's Linear client, and returns its result.
-func tool[T any](e *Ext, fn func(context.Context, Client, T) (any, error)) func(http.ResponseWriter, *http.Request, extension.Caller) {
-	return func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-		if !extension.Allowed(w, c, Name) {
+func tool[T any](e *Ext, fn func(context.Context, Client, T) (any, error)) func(http.ResponseWriter, *http.Request, extensionapi.Caller) {
+	return func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+		if !extensionapi.Allowed(w, c, Name) {
 			return
 		}
 		var in T
-		if !extension.Decode(w, r, &in) {
+		if !extensionapi.Decode(w, r, &in) {
 			return
 		}
 		cl, perr := e.client(r.Context(), c.Org)
 		if perr != nil {
-			extension.Fail(w, perr)
+			extensionapi.Fail(w, perr)
 			return
 		}
 		out, err := fn(r.Context(), cl, in)
 		if err != nil {
-			extension.Fail(w, asPoolError(err))
+			extensionapi.Fail(w, asPoolError(err))
 			return
 		}
-		extension.WriteJSON(w, http.StatusOK, out)
+		extensionapi.WriteJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -723,17 +723,17 @@ func (e *Ext) doAPI(ctx context.Context, org string, in APIRequest) (json.RawMes
 // handleAPI runs any GraphQL query or mutation on the org's Linear workspace, with the org's
 // credential, and returns its data: searching, creating and changing issues, projects, cycles and the
 // rest, for agents and mods.
-func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.Allowed(w, c, Name) {
+func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.Allowed(w, c, Name) {
 		return
 	}
 	var in APIRequest
-	if !extension.Decode(w, r, &in) {
+	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	data, perr := e.doAPI(r.Context(), c.Org, in)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -765,12 +765,12 @@ type webhook struct {
 func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		extension.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	var hook webhook
 	if err := json.Unmarshal(body, &hook); err != nil {
-		extension.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	var inst Install
@@ -784,7 +784,7 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 		secret, err = e.host.Unseal(inst.SecretSealed)
 	}
 	if inst.Org == "" || err != nil || Verify(secret, r.Header, body, time.Now()) != nil {
-		extension.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad or unknown webhook")
+		extensionapi.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad or unknown webhook")
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -828,20 +828,20 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 }
 
 // Summary says whether the org is connected to Linear, for the dashboard.
-func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
+func (e *Ext) Summary(_ context.Context, org string) extensionapi.Summary {
 	in, ok := e.install(org)
 	if !ok {
 		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
 		// asks for an API key.
-		return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Setup: "cdrop linear install", Connect: e.oauth()}
+		return extensionapi.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Setup: "cdrop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {
 		detail += " · as " + in.UserName
 	}
-	facts := []extension.Fact{{Label: "Workspace", Value: in.Name}}
+	facts := []extensionapi.Fact{{Label: "Workspace", Value: in.Name}}
 	if in.UserName != "" {
-		facts = append(facts, extension.Fact{Label: "Comments As", Value: in.UserName})
+		facts = append(facts, extensionapi.Fact{Label: "Comments As", Value: in.UserName})
 	}
-	return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
+	return extensionapi.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

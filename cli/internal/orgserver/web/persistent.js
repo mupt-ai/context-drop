@@ -209,7 +209,7 @@
   function saving(undo) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     const save = el("button", { type: "submit", class: "btn primary sm" }, "Save");
-    const foot = el("div", { class: "pa-foot", hidden: "" }, el("button", { type: "button", class: "btn ghost sm", onclick: undo }, "Discard"), save);
+    const foot = el("div", { class: "pa-foot", hidden: "" }, el("button", { type: "button", class: "btn outline sm", onclick: undo }, "Discard"), save);
     return { error, save, nodes: [error, foot], show(changed, ready = true) {
       foot.hidden = !changed;
       save.disabled = !ready;
@@ -347,12 +347,13 @@
     const model = () => (chosen().link || listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
     // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
-    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't.
+    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't. linkEnded is
+    // why only Reconnect serves it again, as Dari says: a plan's sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "";
+    let linkChoices = null, linkWhy = "", linkEnded = "";
     if (connected) {
       api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; }, (err) => { linkWhy = err.message; })
+        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
         .then(() => draw());
     }
     function draw() {
@@ -366,12 +367,14 @@
       } else if (p.link) {
         // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
         if (start.linked && start.provider === "dari-link") {
-          // Reconnect signs a plan in again, as when Dari says its sign-in ended; Dari ends the old connection.
-          const again = el("button", { type: "button", class: "btn ghost sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect");
-          out.push(row("Shared Plans", el("span", { class: "pa-linked" },
-            el("span", { class: "pa-ok" }, icon("check"), "Connected"),
-            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage"), again),
-          "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), linkError);
+          // The connection's state sits by the label. Reconnect is there only once Dari says nothing else serves it:
+          // it signs the plans in again, and Dari ends the old connection.
+          const again = linkEnded ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect") : null;
+          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded ? "Sign-In Ended" : "Connected");
+          out.push(el("div", { class: "pa-row" },
+            el("span", { class: "pa-label" }, "Shared Plans",
+              help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
+            el("div", { class: "pa-value" }, el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
           // Why the last message got no answer, such as the computer with the plans being offline.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
           if (linkChoices && linkChoices.length) {
@@ -940,7 +943,7 @@
 
   function keysCard(a, got) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
-    const docs = el("a", { class: "btn ghost sm", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
+    const docs = el("a", { class: "link", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
     const tip = "A key lets one app message " + a.name + " and read its answers. While it answers an app, its only tool is replying to that app. " +
       "It is one memory, shared with everyone who messages it: give a key only to an app you trust with what it knows.";
     if (!got || !got.list) {
@@ -999,12 +1002,11 @@
 
   function placesCard(a, got, starts) {
     const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop agent start-here " + a.name + "` there.";
-    const side = a.can_edit ? el("a", { class: "btn ghost sm", href: href(a.name, "permissions") }, "Change Reach") : null;
     if (!got || !got.list) {
-      return card("Machines", { tip, side }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't ask the machines: " + got.error)
+      return card("Machines", { tip }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't ask the machines: " + got.error)
         : el("p", { class: "pa-none", role: "status" }, "Asking the machines…"));
     }
-    if (!got.list.length) return card("Machines", { tip, side }, el("p", { class: "pa-none" }, "No machines in the org yet."));
+    if (!got.list.length) return card("Machines", { tip }, el("p", { class: "pa-none" }, "No machines in the org yet."));
     // The ones it starts agents on first, then the ones it reaches, then the rest.
     const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
     const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
@@ -1020,7 +1022,7 @@
       return el("span", { class: "pa-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
         m.named ? null : el("span", { class: "pa-faint" }, "Shared"));
     };
-    return card("Machines", { tip, side },
+    return card("Machines", { tip },
       el("div", { class: "pa-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Reaches"), el("span", {}, "Starts Agents In")),
       ...sorted.map((m) => el("div", { class: "pa-place" },
         el("span", { class: "pa-place-name" }, status(m.online ? "online" : "offline", m.name)),
@@ -1035,10 +1037,10 @@
     const title = connection.title || connection.name;
     const heading = title + " Repositories";
     if (!catalog.connected && !catalog.key) return card(heading, {},
-      row("Repositories", title + " isn't connected"),
-      el("a", {class:"btn outline sm", href:"#connections/" + encodeURIComponent(connection.name)}, "Connect " + title));
-    if (catalog.error || !catalog.repos) return card(heading, {},
-      el("p", {role:catalog.error ? "alert" : "status"}, catalog.error || "Loading repositories…"));
+      row("Repositories", el("span", { class: "pa-linked" }, el("span", {}, title + " isn't connected"),
+        el("a", { class: "btn outline sm", href: "#connections/" + encodeURIComponent(connection.name) }, "Connect " + title))));
+    if (catalog.error) return card(heading, {}, el("div", { class: "notice error pa-note", role: "alert" }, catalog.error));
+    if (!catalog.repos) return card(heading, {}, el("p", { class: "pa-none", role: "status" }, "Loading repositories…"));
     const saved = a.repos || [];
     const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
     const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
@@ -1226,7 +1228,7 @@
       list.server_sandbox ? null : field("E2B API Key", e2b),
       field("Prompt", told),
       error,
-      el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), go));
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
     openDialog("New Persistent Agent", "The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
     name.focus();
   }

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
@@ -378,11 +378,11 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if key != "" {
 		st.SetSealKey(key)
 	}
-	var model extension.Model
+	var model extensionapi.Model
 	if s.Model != nil {
 		model = s.Model
 	}
-	built, err := extension.BuildAll(ctx, extension.BuildContext{
+	built, err := extensionapi.BuildAll(ctx, extensionapi.BuildContext{
 		Getenv:      os.Getenv,
 		Log:         slog.Default(),
 		Model:       model,
@@ -393,7 +393,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
-		s.ExtensionsOff = len(extension.Registered()) > 0
+		s.ExtensionsOff = len(extensionapi.Registered()) > 0
 		return s, stopMods, nil
 	}
 	s.Extensions = append(s.Extensions, built...)

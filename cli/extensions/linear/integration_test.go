@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
@@ -108,12 +108,12 @@ func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
 	return &linear.Ext{ClientID: "lin-cid", ClientSecret: "lin-cs", WebhookSecret: "app-hook", API: api.URL, TokenURL: api.URL + "/oauth/token"}, fl
 }
 
-func linearOrg(t *testing.T, more ...extension.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
+func linearOrg(t *testing.T, more ...extensionapi.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
 	api := httptest.NewServer(fl)
 	t.Cleanup(api.Close)
-	o := orgtest.NewOrg(t, append([]extension.Extension{&linear.Ext{API: api.URL}}, more...)...)
+	o := orgtest.NewOrg(t, append([]extensionapi.Extension{&linear.Ext{API: api.URL}}, more...)...)
 	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
@@ -418,7 +418,7 @@ func TestAnOwnerConnectsLinearFromTheConsoleInOneClick(t *testing.T) {
 	if !i.Connected || i.Detail != "Acme · as Ops Bot" || i.Connect {
 		t.Fatalf("Linear after: %+v", i)
 	}
-	if want := []extension.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
+	if want := []extensionapi.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
 		t.Fatalf("Linear's facts: %+v by %q since %v, want %+v by Ada", i.Facts, i.By, i.Since, want)
 	}
 	if got := orgtest.Logged(t, a, "lab", orgserver.EventConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Linear | Acme" {
