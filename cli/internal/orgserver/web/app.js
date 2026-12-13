@@ -411,7 +411,7 @@ function shownID(a) {
 function agentBrief(id) {
   const a = state.agents.find((x) => x.id === id);
   const shown = el("span", { class: "id" }, id);
-  const copy = el("button", { type: "button", class: "btn ghost sm", onclick: (e) => {
+  const copy = el("button", { type: "button", class: "btn outline sm", onclick: (e) => {
     e.stopPropagation();
     copyText(id, shown, (on) => { copy.textContent = on ? "Copied" : "Copy ID"; });
   } }, "Copy ID");
@@ -697,7 +697,7 @@ function askGroupName(title, value, done) {
   } },
   el("label", { class: "field left" }, el("span", {}, "Name"), input),
   el("div", { class: "actions" },
-    el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"),
+    el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"),
     el("button", { type: "submit", class: "btn primary" }, value ? "Save" : "Create Group")));
   openDialog(title, "", form);
   input.focus();
@@ -1574,7 +1574,7 @@ function renderMachines() {
       el("td", { class: "muted wide" }, day(m.joined_at)),
       anyAddedBy ? el("td", { class: "muted wide" }, addedBy(m) || "–") : null,
       anyRemovable ? el("td", { class: "num" }, m.removable
-        ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
+        ? el("button", { type: "button", class: "btn outline sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
     )));
   renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
 }
@@ -1587,7 +1587,7 @@ function renderInvites(section, rows, kind) {
     el("tr", {},
       el("td", {}, i.by),
       el("td", { class: "muted" }, dayTime(i.expires)),
-      el("td", { class: "num" }, el("button", { type: "button", class: "btn ghost sm", onclick: (e) => revokeInvite(i, e.currentTarget) }, "Revoke")),
+      el("td", { class: "num" }, el("button", { type: "button", class: "btn outline sm", onclick: (e) => revokeInvite(i, e.currentTarget) }, "Revoke")),
     )));
 }
 
@@ -1825,7 +1825,7 @@ function modSource(m) {
     el("option", { value: i }, (i ? "" : "Current · ") + dayTime(v.deployed) + " · " + v.author)));
   const picker = el("div", { class: "select" }, select, icon("down"));
   pageSelect(select);
-  const changes = el("button", { type: "button", class: "btn ghost sm", onclick: () => draw(!comparing) });
+  const changes = el("button", { type: "button", class: "btn outline sm", onclick: () => draw(!comparing) });
   const body = el("div", {});
   const tools = el("div", { class: "source-tools" });
   let comparing = false;
@@ -1842,7 +1842,7 @@ function modSource(m) {
       body.replaceChildren(diff.node);
     } else if (src) {
       const code = sourceView(src);
-      const copy = el("button", { type: "button", class: "btn ghost sm", onclick: () => copyText(src, code, (done) => {
+      const copy = el("button", { type: "button", class: "btn outline sm", onclick: () => copyText(src, code, (done) => {
         copy.replaceChildren(icon(done ? "check" : "copy"), done ? "Copied" : "Copy");
       }) }, icon("copy"), "Copy");
       const n = code.childElementCount;
@@ -1932,7 +1932,7 @@ function renderMod() {
       el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, m.name)),
       canEdit ? el("div", { class: "actions" },
         el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit current"),
-        el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
+        el("button", { type: "button", class: "btn outline sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
     el("p", { class: "mod-lead" }, m.description),
     el("div", { class: "mod-facts" }, facts),
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
@@ -1966,7 +1966,7 @@ function editMod(m) {
   editor.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Edit")),
     el("p", { class: "muted" }, "Saving replaces " + m.name + " for the whole org at once. The name has to stay " + m.name + "."),
     box, el("h3", { class: "diff-title" }, "Your changes"), review, err,
-    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn ghost sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
+    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn outline sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
   modEditing = m.name;
   box.focus();
   editor.scrollIntoView({ block: "start" });
@@ -2923,7 +2923,7 @@ function confirmRemoveMachine(m) {
   openDialog("Remove " + m.name + "?", "",
     el("p", { class: "dialog-text" }, "Its daemon disconnects now. To add it back, run ",
       el("code", {}, "cdrop leave --force"), " and then ", el("code", {}, "cdrop join"), " on it."),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
 function confirmRemove(p) {
@@ -2938,7 +2938,7 @@ function confirmRemove(p) {
   }) }, "Remove");
   openDialog("Remove " + p.name + "?", "",
     el("p", { class: "dialog-text" }, p.name + " will no longer see " + state.org + ". Machines they added stay in it."),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
 // confirmDo asks before a change to the org, and makes it on a yes. after runs once it is made; by
@@ -2956,7 +2956,7 @@ function confirmDo(title, text, label, kind, does, after) {
   }) }, label);
   openDialog(title, "",
     el("p", { class: "dialog-text" }, text),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), go));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
   return go;
 }
 
@@ -3049,7 +3049,7 @@ function intro() {
     me.user ? (started || !machines ? "Add a Machine" : "Add Your Machine") : "Invite a Machine");
   const other = started && !grantsOnly()
     ? el("button", { type: "button", class: "btn outline", onclick: go("#people") }, "Invite People")
-    : el("button", { type: "button", class: "btn ghost", onclick: go("#agents") }, "See the Agents");
+    : el("button", { type: "button", class: "btn outline", onclick: go("#agents") }, "See the Agents");
   openDialog("Welcome to " + state.org, "",
     el("p", { class: "dialog-text" }, lead),
     el("ul", { class: "caps" }, caps),
