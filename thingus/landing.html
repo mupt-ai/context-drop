@@ -84,21 +84,101 @@
           FAQ
         </a>
       </nav>
-      <section class="exchange" aria-label="Example conversations">
-        <h2><span>#launch</span> <small>Sample conversation</small></h2>
-        <ol id="trail">
-          <li>
-            <strong>Jo / #launch</strong>@Drop are we good to launch at 5?
-          </li>
-          <li><strong>Maya’s Mac / Claude Code</strong>I exported cut 07.</li>
-          <li>
-            <strong>Sam’s PC / Codex</strong>The launch page still plays cut 06.
-          </li>
-          <li>
-            <strong>Drop / #launch</strong>Hold the launch. Sam’s page is one
-            cut behind Maya’s export.
-          </li>
-        </ol>
+      <section
+        class="exchange"
+        aria-label="Example conversation in the launch channel"
+      >
+        <div class="town">
+          <svg aria-hidden="true" viewBox="0 0 600 600">
+            <defs>
+              <!-- Each roof shelters a computer. The two lit displays are shared sessions. -->
+              <g id="home" shape-rendering="crispEdges">
+                <path fill="#0b0c16" d="M-55 40h110v10H-55z" />
+                <path fill="#575371" d="M-43 0h86v43h-86z" />
+                <path fill="#34324d" d="M-36 4h72v39h-72z" />
+                <path
+                  fill="currentColor"
+                  d="M-26 -38h9v10h-9zM-31 -43h19v7h-19zM-39 -27h78v8h7v10h7v10h6v10H-59V1h6V-9h7v-10h7z"
+                />
+                <path
+                  opacity=".27"
+                  d="M-59 4h118v7H-59zM-53 -8h9v6h-9zm18 -11h18v5h-18zm31 8h13v6H-4zm22-11h15v6H18zm18 15h14v6H36z"
+                />
+                <path
+                  fill="#fff4cb"
+                  opacity=".78"
+                  d="M-39 -27h78v4h-78zM-46 -19h7v5h-7zM-53 -9h7v5h-7z"
+                />
+                <path fill="#141521" d="M-22 15h44v24h-44z" />
+                <path fill="currentColor" d="M-18 18h36v17h-36z" />
+                <path
+                  fill="#151629"
+                  d="M-12 21h4v3h4v5h-4v3h-4v-4h4v-3h-4zM0 29h9v3H0z"
+                />
+                <path fill="#ccc4df" d="M-5 37H5v4H-5zM-15 41h30v3h-30z" />
+              </g>
+              <g id="grass" fill="#6a937e">
+                <path d="M0 0h4v6H0zm7 4h4v6H7zm7-6h4v6h-4z" />
+              </g>
+              <g id="bush" shape-rendering="crispEdges">
+                <path d="M0 0v-14h6v-8h6v-6h14v6h6v8h7V0Z" fill="#34625c" />
+                <path d="M5 -10v-9h7v-6h12v5h-8v4h-6v6Z" fill="#83d6a2" />
+                <path d="M28 -16h6v6h-6zm-12 7h6v6h-6z" fill="#ffd265" />
+              </g>
+            </defs>
+            <path
+              d="M300 397H50V145H108M300 397H546V446H494"
+              fill="none"
+              stroke="#98edc6"
+              stroke-width="3"
+              stroke-dasharray="5 8"
+            />
+            <use href="#grass" x="36" y="35" />
+            <use href="#grass" x="330" y="157" />
+            <use href="#grass" x="422" y="49" />
+            <use href="#grass" x="566" y="244" />
+            <use href="#grass" x="74" y="335" />
+            <use href="#grass" x="208" y="447" />
+            <use href="#grass" x="41" y="547" />
+            <use href="#grass" x="560" y="566" />
+            <use href="#bush" x="22" y="100" />
+            <use href="#bush" x="546" y="218" />
+            <use href="#bush" x="136" y="470" />
+            <use href="#bush" x="543" y="552" />
+            <use href="#home" x="108" y="72" color="#ffd265" />
+            <use href="#home" x="494" y="521" color="#ff906c" />
+            <g color="#8885a4">
+              <use
+                href="#home"
+                transform="translate(505 132) scale(-.72 .72)"
+              />
+              <use href="#home" transform="translate(94 468) scale(-.72 .72)" />
+            </g>
+          </svg>
+          <div class="house maya">
+            <strong>Maya’s Mac</strong>Claude Code<span>Exported cut 07</span>
+          </div>
+          <div class="house jo">Jo’s laptop</div>
+          <div class="board">
+            <h2>#launch <small>Team channel</small></h2>
+            <p><strong>Jo</strong> @Drop can we launch at 5?</p>
+            <p>
+              <strong>Drop</strong> Hold off. The page still plays cut 06. Maya
+              exported cut 07.
+            </p>
+          </div>
+          <div class="house kai">Kai’s PC</div>
+          <div class="house sam">
+            <strong>Sam’s PC</strong>Codex<span>Page plays cut 06</span>
+          </div>
+          <img
+            class="messenger"
+            src="/thingus/mark.svg"
+            width="46"
+            height="46"
+            alt=""
+          />
+        </div>
       </section>
       <dialog
         class="player"
