@@ -8,10 +8,11 @@
 //   - session.go, provider.go, env.go: what every part shares. A Session is one live agent, a Provider
 //     adapts one kind of agent, and an Env is the machine they are found on (its processes, files and
 //     commands), which a test replaces with a made-up one.
-//   - harness_<kind>*.go: one agent program each (claude, codex, pi, opencode, muse, antigravity, devin): its
-//     Provider, which finds its sessions, reads their transcripts and sends to them. A devin session runs on
-//     Devin's cloud, not here, and harness_devin_relay.go carries its answers to the agent that asked. A harness's part of
-//     a feature every harness has sits in that feature's file: ask.go, lineage.go and lineage_forks.go.
+//   - harness_<kind>*.go: one agent program each (claude, codex, pi, opencode, muse, antigravity, devin):
+//     its Provider, which finds its sessions, reads their transcripts and sends to them. A devin session
+//     runs on Devin's cloud, not here, and harness_devin_relay.go carries its answers to the agent that
+//     asked. A harness's part of a feature every harness has sits in that feature's file: ask.go,
+//     lineage.go and lineage_forks.go.
 //   - mux_*.go: the terminal multiplexers agents run in (tmux, herdr, rex), behind the one interface in
 //     mux.go, and what is read from and typed into a pane (mux_pane.go).
 //   - app_*.go: desktop apps that run agents with no terminal: the agents' own (app_desktop.go), T3 Code
