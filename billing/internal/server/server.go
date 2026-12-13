@@ -177,11 +177,13 @@ func (s *Server) spend(ctx context.Context, o identity.Owner) (bool, error) {
 		if _, err := tx.Exec(`DELETE FROM billing_assertions WHERE expires < ?`, s.now().Unix()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO billing_assertions (nonce, expires) VALUES (?, ?)`, o.Nonce, o.Expires.Unix()+1)
-		if db.Duplicate(err) {
-			return nil
+		// ON CONFLICT rather than a duplicate key's error, which would end a Postgres transaction.
+		res, err := tx.Exec(`INSERT INTO billing_assertions (nonce, expires) VALUES (?, ?) ON CONFLICT (nonce) DO NOTHING`, o.Nonce, o.Expires.Unix()+1)
+		if err != nil {
+			return err
 		}
-		fresh = err == nil
+		n, err := res.RowsAffected()
+		fresh = n == 1
 		return err
 	})
 	return fresh, err

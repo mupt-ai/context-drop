@@ -517,3 +517,25 @@ func TestAPaidCheckoutIsSettledFromStripeWhenItsEventCantBe(t *testing.T) {
 		t.Fatalf("not kept: %+v", e)
 	}
 }
+
+func TestNoAttemptIsClaimedOverASubscriptionPaidMeanwhile(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	// Checkout looked, found nothing paid and the last attempt done; then a webhook kept the
+	// subscription its session made, and let that attempt go.
+	if _, err := r.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := r.s.attemptOf(ctx, "acme")
+	cs := r.stripe.Pay(a.session, "sub_1", r.clock.now().Add(30*24*time.Hour))
+	if code := r.deliver(ev("evt_paid", "checkout.session.completed", cs)); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	next := attempt{org: "acme", id: "late", plan: "pro", customer: a.customer, back: back, expires: r.clock.now().Add(CheckoutTTL).Unix(), state: attemptCreating}
+	if claimed, err := r.s.claim(ctx, next, a.id); claimed || !errors.Is(err, ErrSubscribed) {
+		t.Fatalf("claimed over a subscription: %v %v", claimed, err)
+	}
+	if b, _, _ := r.s.attemptOf(ctx, "acme"); b.id != a.id || b.state != attemptDone {
+		t.Fatalf("the attempt changed: %+v", b)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"contextdrop.dev/billing/internal/billing"
 	"contextdrop.dev/billing/internal/billing/stripetest"
 	"contextdrop.dev/billing/internal/db"
+	"contextdrop.dev/billing/internal/db/dbtest"
 	"contextdrop.dev/billing/internal/identity"
 )
 
@@ -69,11 +70,7 @@ type lab struct {
 
 func newLab(t *testing.T, wired bool) *lab {
 	t.Helper()
-	d, err := db.Open(filepath.Join(t.TempDir(), "billing.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
+	d := dbtest.Open(t)
 	f := stripetest.New(t)
 	who := &fakeIdentity{assertions: map[string]identity.Owner{}, gone: map[string]bool{}}
 	var owners identity.Assertions = identity.Unwired{}
@@ -298,5 +295,16 @@ func TestOrgKeysRoundTrip(t *testing.T) {
 		if _, err := identity.ParseKey(bad); err == nil {
 			t.Fatalf("%q parsed", bad)
 		}
+	}
+}
+
+func TestAnAssertionUsedAgainIsRefusedNotAnError(t *testing.T) {
+	l := newLab(t, true)
+	a := l.who.vouch("twice", "u_ada", acme, time.Minute)
+	if resp, _ := l.post("/v1/owner/status", map[string]string{"assertion": a}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first: %d", resp.StatusCode)
+	}
+	if resp, _ := l.post("/v1/owner/status", map[string]string{"assertion": a}); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("again: %d", resp.StatusCode)
 	}
 }

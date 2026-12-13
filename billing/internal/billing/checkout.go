@@ -136,7 +136,10 @@ func (s *Service) Checkout(ctx context.Context, org, plan, back string) (string,
 }
 
 // claim saves a new attempt for its org, unless the org has an attempt other than the done one
-// named was (empty for none), as when another owner started one at the same moment.
+// named was (empty for none), as when another owner started one at the same moment. It refuses with
+// ErrSubscribed when the org has a subscription that has not ended, looked at after the attempt row is
+// taken: a paid checkout's subscription is kept before its attempt is done, so one paid since Checkout
+// last looked is seen here.
 func (s *Service) claim(ctx context.Context, a attempt, was string) (bool, error) {
 	claimed := false
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
@@ -153,8 +156,18 @@ func (s *Service) claim(ctx context.Context, a attempt, was string) (bool, error
 			return err
 		}
 		n, err := res.RowsAffected()
-		claimed = n == 1
-		return err
+		if err != nil || n != 1 {
+			return err
+		}
+		var live int
+		if err := tx.QueryRow(`SELECT count(*) FROM billing_subscriptions WHERE org = ? AND status NOT IN ('canceled', 'incomplete_expired')`, a.org).Scan(&live); err != nil {
+			return err
+		}
+		if live > 0 {
+			return ErrSubscribed
+		}
+		claimed = true
+		return nil
 	})
 	return claimed, err
 }
