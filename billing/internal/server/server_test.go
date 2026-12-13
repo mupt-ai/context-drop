@@ -368,3 +368,34 @@ func TestAnOwnerSetsTheOrgsLimit(t *testing.T) {
 		t.Fatalf("no limit: %d", resp.StatusCode)
 	}
 }
+
+func TestOnlyContextDropSaysAnOrgWasDeleted(t *testing.T) {
+	l := newLab(t, true)
+	post := func(body any, auth string) int {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", l.url+"/v1/orgs/deleted", bytes.NewReader(b))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	body := map[string]any{"org": "acme", "created": acme.Created}
+	if code := post(body, ""); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", code)
+	}
+	if code := post(body, "Bearer context-drop-server"); code != http.StatusConflict {
+		t.Fatalf("an org still there: %d", code)
+	}
+	l.who.gone[acme.Key()] = true
+	if code := post(body, "Bearer context-drop-server"); code != http.StatusOK {
+		t.Fatalf("deleted: %d", code)
+	}
+	if code := post(map[string]any{"org": "acme"}, "Bearer context-drop-server"); code != http.StatusBadRequest {
+		t.Fatalf("no creation time: %d", code)
+	}
+}

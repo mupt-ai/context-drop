@@ -227,7 +227,7 @@ func (s *Service) create(ctx context.Context, a attempt) (string, error) {
 
 func (s *Service) requestSession(ctx context.Context, a attempt) (session, error) {
 	var cs session
-	err := s.stripe.postKeyed(ctx, "/v1/checkout/sessions", "cdrop-checkout-"+a.id, form{
+	params := form{
 		"mode":                           "subscription",
 		"customer":                       a.customer,
 		"client_reference_id":            a.org,
@@ -240,7 +240,16 @@ func (s *Service) requestSession(ctx context.Context, a attempt) (session, error
 		"subscription_data[billing_cycle_anchor]": strconv.FormatInt(nextMonth(time.Unix(a.expires, 0)).Unix(), 10),
 		"success_url": a.back,
 		"cancel_url":  a.back,
-	}, &cs)
+	}
+	if s.tax {
+		// Stripe works out the tax from the address the payer gives, and keeps it on the customer.
+		params["automatic_tax[enabled]"] = "true"
+		params["billing_address_collection"] = "required"
+		params["customer_update[address]"] = "auto"
+		params["customer_update[name]"] = "auto"
+		params["tax_id_collection[enabled]"] = "true"
+	}
+	err := s.stripe.postKeyed(ctx, "/v1/checkout/sessions", "cdrop-checkout-"+a.id, params, &cs)
 	if err == nil && (!strings.HasPrefix(cs.ID, "cs_") || !strings.HasPrefix(cs.URL, "https://")) {
 		err = errors.New("stripe: a checkout session without an ID or a page")
 	}

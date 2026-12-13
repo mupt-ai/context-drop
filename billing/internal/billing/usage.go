@@ -71,6 +71,8 @@ var (
 	ErrBadUsage = errors.New("not a usage record")
 	// ErrUsageConflict is usage sent again under an ID it has already, with other figures.
 	ErrUsageConflict = errors.New("that usage was recorded differently already")
+	// ErrOrgThere is a deletion of an org Context Drop still has.
+	ErrOrgThere = errors.New("the org is still there")
 	// ErrBadLimit is a spending limit out of range.
 	ErrBadLimit = fmt.Errorf("a limit is from 0 to %d cents", MaxLimitCents)
 )
@@ -305,8 +307,9 @@ func parseTiers(s string) []tier {
 }
 
 // endOrphans ends, with a last invoice for what they used, the subscriptions of orgs Context Drop has
-// said are gone on two looks at least goneFor apart, as the operator agreed. Usage not yet sent to
-// Stripe is sent first, so the last invoice has it.
+// said are gone on two looks at least goneFor apart. It catches a deletion whose OrgDeleted never came;
+// the look twice is because nothing told it of the deletion, and an org wrongly missing once (a fault
+// in Context Drop's answer) must not lose its subscription.
 func (s *Service) endOrphans(ctx context.Context, orphans []string) {
 	now := s.now()
 	keep := map[string]bool{}
@@ -346,30 +349,63 @@ func (s *Service) endOrphans(ctx context.Context, orphans []string) {
 	if len(due) == 0 {
 		return
 	}
-	if _, err := s.ReportUsage(ctx); err != nil {
-		s.log.Warn("billing: usage not sent before ending gone orgs' subscriptions", "err", err)
-		return
-	}
 	for _, org := range due {
-		subs, err := s.subs(ctx, org)
-		if err != nil {
-			s.log.Warn("billing: a gone org's subscriptions not read", "org", org, "err", err)
+		if err := s.endOrg(ctx, org); err != nil {
+			s.log.Warn("billing: a gone org's subscriptions not ended", "org", org, "err", err)
+		}
+	}
+}
+
+// OrgDeleted is Context Drop saying org was deleted, as the operator agreed: its usage is sent and its
+// subscriptions ended at once, each with a last invoice. Context Drop is asked again first, so a
+// message that is stale, or sent by mistake, ends nothing while the org is there.
+func (s *Service) OrgDeleted(ctx context.Context, org string) error {
+	if s.exists == nil {
+		return ErrNotWired
+	}
+	there, err := s.exists(ctx, org)
+	if err != nil {
+		return err
+	}
+	if there {
+		return ErrOrgThere
+	}
+	return s.endOrg(ctx, org)
+}
+
+// endOrg sends org's usage to Stripe and ends its subscriptions that have not ended, with a last
+// invoice for what it used. It fails, to be tried again, while any of that can't be done.
+func (s *Service) endOrg(ctx context.Context, org string) error {
+	if _, err := s.ReportUsage(ctx); err != nil {
+		return err
+	}
+	var unsent int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM billing_usage WHERE org = ? AND state = ?`, org, usagePending).Scan(&unsent); err != nil {
+		return err
+	}
+	if unsent > 0 {
+		return ErrUsageUnsent // the last invoice would miss it
+	}
+	subs, err := s.subs(ctx, org)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, x := range subs {
+		if ended[x.status] {
 			continue
 		}
-		for _, x := range subs {
-			if ended[x.status] {
-				continue
-			}
-			var out subscription
-			err := s.stripe.del(ctx, "/v1/subscriptions/"+url.PathEscape(x.id), form{"invoice_now": "true", "prorate": "false"}, &out)
-			if err != nil && !notFound(err) {
-				s.log.Error("billing: a gone org's subscription could not be ended", "org", org, "subscription", x.id, "err", err)
-				continue
-			}
-			s.log.Warn("billing: ended the subscription of an org that is gone, with a last invoice", "org", org, "subscription", x.id)
-			if _, err := s.sync(ctx, x.id, x.customer, ""); err != nil {
-				s.log.Warn("billing: an ended subscription not read again", "subscription", x.id, "err", err)
-			}
+		var out subscription
+		err := s.stripe.del(ctx, "/v1/subscriptions/"+url.PathEscape(x.id), form{"invoice_now": "true", "prorate": "false"}, &out)
+		if err != nil && !notFound(err) {
+			s.log.Error("billing: a deleted org's subscription could not be ended", "org", org, "subscription", x.id, "err", err)
+			failed = ErrStripe
+			continue
+		}
+		s.log.Warn("billing: ended the subscription of a deleted org, with a last invoice", "org", org, "subscription", x.id)
+		if _, err := s.sync(ctx, x.id, x.customer, ""); err != nil {
+			s.log.Warn("billing: an ended subscription not read again", "subscription", x.id, "err", err)
 		}
 	}
+	return failed
 }

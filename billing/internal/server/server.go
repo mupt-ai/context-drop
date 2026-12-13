@@ -97,6 +97,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+billing.WebhookPath, s.billing.Webhook)
 	mux.HandleFunc("GET /v1/entitlements/{org}", s.handleEntitlement)
 	mux.HandleFunc("POST /v1/usage", s.handleUsage)
+	mux.HandleFunc("POST /v1/orgs/deleted", s.handleOrgDeleted)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 }
 
@@ -361,5 +362,38 @@ func billingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "failed", "billing could not do that just now")
+	}
+}
+
+// handleOrgDeleted is Context Drop's server saying an org was deleted: billing sends its usage and ends
+// its subscriptions at once, each with a last invoice.
+func (s *Server) handleOrgDeleted(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Org     string    `json:"org"`
+		Created time.Time `json:"created"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "send {org, created}")
+		return
+	}
+	o := identity.Org{ID: in.Org, Created: in.Created}
+	if !o.Valid() {
+		writeError(w, http.StatusBadRequest, "bad_request", "name the org by its ID and when it was made")
+		return
+	}
+	switch err := s.billing.OrgDeleted(r.Context(), o.Key()); {
+	case errors.Is(err, billing.ErrOrgThere):
+		writeError(w, http.StatusConflict, "refused", err.Error())
+	case errors.Is(err, billing.ErrNotWired), errors.Is(err, identity.ErrNotWired):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the org's billing could not be ended just now; send it again")
+	default:
+		s.log.Info("billing: org deleted", "org", o.ID, "caller", caller)
+		writeJSON(w, http.StatusOK, map[string]string{"org": o.ID})
 	}
 }

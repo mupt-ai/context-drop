@@ -71,6 +71,9 @@ type Config struct {
 	// MeterEvent is the event name of the Stripe meter usage is sent to (sandbox_seconds). Empty sends
 	// nothing, as in tests of what does not report.
 	MeterEvent string
+	// AutomaticTax has Stripe Tax work out and charge tax at checkout and on every invoice, from the
+	// address the payer gives. The Stripe account must have Stripe Tax set up.
+	AutomaticTax bool
 	// API is Stripe's API origin; empty is https://api.stripe.com. Tests point it at a fake.
 	API string
 	// HTTP makes the calls to Stripe; nil is a client with a 20 second timeout.
@@ -157,6 +160,7 @@ type Service struct {
 	plans      map[string]string // price → plan
 	live       bool              // the key is a live one; events must be too
 	meterEvent string
+	tax        bool
 	exists     func(ctx context.Context, org string) (bool, error)
 	secret     []byte
 	now        func() time.Time
@@ -201,7 +205,7 @@ func New(d *db.DB, c Config) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{db: d, prices: map[string]string{}, plans: map[string]string{}, secret: []byte(c.WebhookSecret),
-		live: hasPrefix(c.SecretKey, "sk_live_", "rk_live_"), now: c.Now, log: c.Log, exists: c.OrgExists, meterEvent: c.MeterEvent}
+		live: hasPrefix(c.SecretKey, "sk_live_", "rk_live_"), now: c.Now, log: c.Log, exists: c.OrgExists, meterEvent: c.MeterEvent, tax: c.AutomaticTax}
 	for plan, price := range c.Prices {
 		s.prices[plan], s.plans[price] = price, plan
 	}

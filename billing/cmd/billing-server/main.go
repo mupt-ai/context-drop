@@ -36,6 +36,7 @@ Configuration is provided with environment variables, all required:
   BILLING_STRIPE_METER_EVENT   the event name of the Stripe meter usage is sent to (sandbox_seconds)
 Optional:
   BILLING_ADDR                 where to listen (default :8080)
+  BILLING_STRIPE_AUTOMATIC_TAX true to have Stripe Tax charge tax, which the Stripe account must have set up
 `
 
 func main() {
@@ -69,7 +70,7 @@ func run() error {
 	// Nothing vouches for Context Drop's people, orgs or services yet: refuse them all.
 	var who identity.Unwired
 	b, err := billing.New(d, billing.Config{SecretKey: env("BILLING_STRIPE_SECRET_KEY"), WebhookSecret: env("BILLING_STRIPE_WEBHOOK_SECRET"),
-		Prices: prices, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), Log: slog.Default(), OrgExists: server.OrgExists(who)})
+		Prices: prices, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), AutomaticTax: env("BILLING_STRIPE_AUTOMATIC_TAX") == "true", Log: slog.Default(), OrgExists: server.OrgExists(who)})
 	if err != nil {
 		return err
 	}

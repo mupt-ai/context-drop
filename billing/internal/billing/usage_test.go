@@ -261,3 +261,67 @@ func callsTo(r *rig, method string) []stripetest.Call {
 	}
 	return out
 }
+
+func TestADeletedOrgIsBilledAndEndedAtOnce(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.paid("acme", "sub_1", "price_team")
+	if err := r.s.RecordUsage(ctx, "acme", "hold_last", 700, r.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	// A deletion Context Drop does not confirm ends nothing.
+	if err := r.s.OrgDeleted(ctx, "acme"); !errors.Is(err, ErrOrgThere) {
+		t.Fatalf("an org still there: %v", err)
+	}
+	if n := len(callsTo(r, "DELETE")); n != 0 {
+		t.Fatalf("ended: %d", n)
+	}
+	r.orgs.remove("acme", true)
+	// Stripe failing leaves it to be sent again.
+	r.stripe.Fail(1)
+	if err := r.s.OrgDeleted(ctx, "acme"); err == nil {
+		t.Fatal("ended with Stripe failing")
+	}
+	if err := r.s.OrgDeleted(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	ends := callsTo(r, "DELETE")
+	if len(ends) != 1 || ends[0].Form["invoice_now"] != "true" {
+		t.Fatalf("ended: %+v", ends)
+	}
+	if ev := r.stripe.MeterEvents(); len(ev) != 1 || ev[0].Identifier != "hold_last" {
+		t.Fatalf("usage before the end: %+v", ev)
+	}
+	if st, _ := r.s.Status(ctx, "acme"); st.Subscribed {
+		t.Fatalf("after: %+v", st)
+	}
+	// Again changes nothing.
+	if err := r.s.OrgDeleted(ctx, "acme"); err != nil || len(callsTo(r, "DELETE")) != 1 {
+		t.Fatalf("again: %v", err)
+	}
+	r.s.exists = nil
+	if err := r.s.OrgDeleted(ctx, "acme"); !errors.Is(err, ErrNotWired) {
+		t.Fatalf("unwired: %v", err)
+	}
+}
+
+func TestTaxIsAskedForAtCheckoutWhenOn(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.stripe.Posts("/v1/checkout/sessions")[0].Form["automatic_tax[enabled]"]; ok {
+		t.Fatal("tax asked for while off")
+	}
+	r2 := newRig(t)
+	r2.s.tax = true
+	if _, err := r2.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	f := r2.stripe.Posts("/v1/checkout/sessions")[0].Form
+	for k, want := range map[string]string{"automatic_tax[enabled]": "true", "billing_address_collection": "required", "customer_update[address]": "auto"} {
+		if f[k] != want {
+			t.Fatalf("%s = %q", k, f[k])
+		}
+	}
+}
