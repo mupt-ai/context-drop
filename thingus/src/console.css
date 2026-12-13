@@ -44,7 +44,7 @@ textarea {
   border: 1px solid #40464a;
   background: #1c2023;
   min-height: 44px;
-  border-radius: 9px;
+  border-radius: 2px;
   padding: 10px 13px;
   font-weight: 450;
 }
@@ -63,7 +63,7 @@ textarea {
   color: #c9ced2;
   align-items: center;
   padding: 11px;
-  border-radius: 9px;
+  border-radius: 2px;
   font-weight: 515;
 }
 #links a:hover,
@@ -124,7 +124,7 @@ header {
   border: 0;
   color: var(--fg);
   background: var(--hover);
-  border-radius: 8px;
+  border-radius: 2px;
   padding: 9px 14px;
 }
 .refresh:hover {
@@ -136,14 +136,14 @@ header {
   font-size: 14px;
 }
 .page {
-  width: min(88%, 860px);
+  width: min(91%, 1020px);
   margin: auto;
-  padding: 50px 0 140px;
+  padding: 30px 0 88px;
   overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: start;
-  gap: 28px;
+  gap: 20px;
 }
 main:focus {
   outline: none;
@@ -166,13 +166,8 @@ p {
 }
 .banner {
   width: 100%;
-  padding: 35px 32px;
-  border-radius: 16px;
-  overflow: hidden;
-  background:
-    linear-gradient(90deg, #101722 0%, #101722d9 32%, #141a221a 90%),
-    linear-gradient(0deg, #1a153a55, #1a153a55),
-    url(hillside.webp) center 50% / cover;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
 }
 .banner p {
   color: var(--fg);
@@ -192,7 +187,7 @@ p {
 .callout {
   display: block;
   width: 100%;
-  border-radius: 12px;
+  border-radius: 2px;
   background: var(--shade);
   padding: 16px 22px;
   color: var(--mint);
@@ -216,7 +211,7 @@ section + details {
   background: var(--panel);
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 2px;
 }
 .list:empty,
 .message:empty {
@@ -229,7 +224,7 @@ section + details {
 .listing,
 .routes,
 .route {
-  padding: 18px 22px;
+  padding: 14px 18px;
 }
 .listing + .listing,
 .routes + .routes,
@@ -238,7 +233,7 @@ section + details {
 }
 .listing,
 .route {
-  border-radius: 10px;
+  border-radius: 2px;
 }
 .listing .identity,
 .listing .text {
@@ -274,7 +269,7 @@ section + details {
   width: 40px;
   height: 40px;
   flex: none;
-  border-radius: 12px;
+  border-radius: 2px;
   background: var(--shade);
   display: grid;
   place-items: center;
@@ -325,7 +320,7 @@ section + details {
   border: 1px solid #495058;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 2px;
   font: 15px Mono;
 }
 .done {
@@ -379,7 +374,7 @@ pre {
   margin: 0;
   max-width: 100%;
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 2px;
   padding: 15px;
 }
 summary {
@@ -450,7 +445,7 @@ details[open] summary {
     gap: 22px;
   }
   .banner {
-    padding: 22px;
+    padding-bottom: 16px;
   }
 }
 @media (max-width: 560px) {
@@ -498,9 +493,9 @@ details[open] summary {
 .guide {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 2px;
   background: var(--panel);
-  padding: 18px 22px;
+  padding: 14px 18px;
 }
 .guide > .cols,
 .guide > .form {
@@ -555,4 +550,64 @@ details[open] summary {
 .guide details {
   border-top: 1px solid var(--line);
   padding-top: 1rem;
+}
+
+.button,
+.manager .dc-manager :is(input, select, button) {
+  border-radius: 2px;
+}
+.page:has(.banner) {
+  width: min(92%, 1280px);
+}
+.routes > .route {
+  padding-inline: 0;
+}
+.routes > a:first-child {
+  display: block;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--mint);
+}
+.step {
+  width: 100%;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.page:has(.step) {
+  gap: 0;
+}
+.step section:not(.dc-manager) {
+  gap: 6px;
+}
+.page:has(.step) > .heading {
+  margin-bottom: 20px;
+}
+@media (min-width: 1150px) {
+  .page:has(.banner):has(section + section) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+  .page:has(.banner) > :not(section) {
+    grid-column: 1/-1;
+  }
+  .page:has(.banner) > section + section {
+    padding: 0;
+    border: 0;
+  }
+  .step section:not(.dc-manager) {
+    display: grid;
+    grid-template-columns: 1fr minmax(160px, 22%);
+    gap: 4px 22px;
+  }
+  .step section > p {
+    grid-column: 1;
+  }
+  .step section > a,
+  .step section > button {
+    grid-column: 2;
+    grid-row: 1/3;
+    align-self: center;
+    justify-self: end;
+  }
 }
