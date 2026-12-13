@@ -28,9 +28,12 @@ import (
 const DefaultPostHogHost = "https://us.i.posthog.com"
 
 const (
-	queueSize       = 256
-	sendTimeout     = 5 * time.Second
-	errorsPerMinute = 30
+	queueSize   = 256
+	sendTimeout = 5 * time.Second
+	// The server's own errors and the console's each have a budget a minute, so a flood of either
+	// can't crowd out the other.
+	serverErrorsPerMinute  = 30
+	consoleErrorsPerMinute = 10
 )
 
 // Config names where events and errors go. With neither a PostHog key nor a Sentry DSN, New returns
@@ -41,8 +44,8 @@ type Config struct {
 	SentryDSN   string
 	Environment string // Sentry's environment (default production)
 	Release     string // Sentry's release, such as the Cloud Run revision
-	// Salt keys the hashes that stand for people and orgs. Keep it secret and stable: a new salt
-	// makes everyone new.
+	// Salt keys the hashes that stand for people and orgs, and analytics needs one. Keep it secret
+	// and stable: a new salt makes everyone new.
 	Salt string
 	HTTP *http.Client
 	// Log takes the client's own failures, at warning level, which is never reported.
@@ -58,12 +61,18 @@ type Client struct {
 	http    *http.Client
 	log     *slog.Logger
 
-	mu     sync.Mutex
-	closed bool
-	queue  chan request
-	done   chan struct{}
+	mu      sync.Mutex
+	closed  bool
+	queue   chan request
+	done    chan struct{}
+	server  budget
+	console budget
+}
+
+// budget counts reports in the current minute.
+type budget struct {
 	window time.Time
-	inWin  int
+	n, max int
 }
 
 type request struct {
@@ -78,7 +87,8 @@ func New(cfg Config) (*Client, error) {
 	if cfg.PostHogKey == "" && cfg.SentryDSN == "" {
 		return nil, nil
 	}
-	c := &Client{cfg: cfg, http: cfg.HTTP, log: cfg.Log, queue: make(chan request, queueSize), done: make(chan struct{})}
+	c := &Client{cfg: cfg, http: cfg.HTTP, log: cfg.Log, queue: make(chan request, queueSize), done: make(chan struct{}),
+		server: budget{max: serverErrorsPerMinute}, console: budget{max: consoleErrorsPerMinute}}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: sendTimeout}
 	}
@@ -89,6 +99,10 @@ func New(cfg Config) (*Client, error) {
 		c.cfg.Environment = "production"
 	}
 	if cfg.PostHogKey != "" {
+		if cfg.Salt == "" {
+			// Without a secret of the server's own, an ID's hash could be matched by hashing guesses.
+			return nil, fmt.Errorf("CONTEXT_DROP_POSTHOG_KEY needs CONTEXT_DROP_TOKEN_KEY, the secret the IDs it sends are hashed with")
+		}
 		host := strings.TrimRight(strings.TrimSpace(cfg.PostHogHost), "/")
 		if host == "" {
 			host = DefaultPostHogHost
@@ -106,12 +120,7 @@ func New(cfg Config) (*Client, error) {
 		}
 		c.sentry = d
 	}
-	salt := cfg.Salt
-	if salt == "" {
-		// A server with no secret of its own still hashes, with something PostHog does not see.
-		salt = cfg.SentryDSN + "\x00" + cfg.PostHogKey + "\x00context-drop"
-	}
-	sum := sha256.Sum256([]byte("context-drop-telemetry:" + salt))
+	sum := sha256.Sum256([]byte("context-drop-telemetry:" + cfg.Salt))
 	c.salt = sum[:]
 	go c.run()
 	return c, nil
@@ -148,19 +157,23 @@ func (c *Client) enqueue(r request) {
 	}
 }
 
-// allowError counts one more error against the minute's budget, so a loop of failures can't flood
-// Sentry.
-func (c *Client) allowError() bool {
+// allowError counts one more error against its budget for the minute, so a loop of failures can't
+// flood Sentry: the console's against the console's, the server's against the server's.
+func (c *Client) allowError(console bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
-	if now.Sub(c.window) > time.Minute {
-		c.window, c.inWin = now, 0
+	b := &c.server
+	if console {
+		b = &c.console
 	}
-	if c.inWin >= errorsPerMinute {
+	now := time.Now()
+	if now.Sub(b.window) > time.Minute {
+		b.window, b.n = now, 0
+	}
+	if b.n >= b.max {
 		return false
 	}
-	c.inWin++
+	b.n++
 	return true
 }
 

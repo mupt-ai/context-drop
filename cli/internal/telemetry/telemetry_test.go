@@ -31,11 +31,12 @@ func TestTelemetryIsOffUnlessConfigured(t *testing.T) {
 		t.Fatal("a nil client says it sends")
 	}
 	for _, cfg := range []telemetry.Config{
-		{SentryDSN: "https://sentry.example.com/42"},      // no key
-		{SentryDSN: "https://key@sentry.example.com/"},    // no project
-		{SentryDSN: "key@sentry.example.com/42"},          // no scheme
-		{PostHogKey: "phc_x", PostHogHost: "us.posthog"},  // not a URL
-		{PostHogKey: "phc_x", PostHogHost: "ftp://x.com"}, // not HTTP
+		{SentryDSN: "https://sentry.example.com/42"},                 // no key
+		{SentryDSN: "https://key@sentry.example.com/"},               // no project
+		{SentryDSN: "key@sentry.example.com/42"},                     // no scheme
+		{PostHogKey: "phc_x", Salt: "s", PostHogHost: "us.posthog"},  // not a URL
+		{PostHogKey: "phc_x", Salt: "s", PostHogHost: "ftp://x.com"}, // not HTTP
+		{PostHogKey: "phc_x"},                                        // no secret to hash IDs with
 	} {
 		if _, err := telemetry.New(cfg); err == nil {
 			t.Errorf("New(%+v) took a bad address", cfg)
@@ -155,7 +156,8 @@ func TestOnlyAllowedFieldsLeaveTheServer(t *testing.T) {
 	}
 }
 
-// A loop of failures sends a minute's budget and no more.
+// A loop of failures sends a minute's budget and no more, and a flood of console errors leaves the
+// server's own budget alone.
 func TestErrorsAreLimitedPerMinute(t *testing.T) {
 	col := telemetrytest.New(t)
 	c, err := telemetry.New(telemetry.Config{SentryDSN: col.SentryDSN})
@@ -165,9 +167,17 @@ func TestErrorsAreLimitedPerMinute(t *testing.T) {
 	for range 40 {
 		c.ConsoleError([]byte(`{"type":"TypeError","message":"x is not a function"}`))
 	}
+	for range 40 {
+		c.Report(telemetry.Exception{Platform: "go", Logger: "slog", Type: "log", Value: "relay failed"})
+	}
 	c.Close(context.Background())
-	if errs, _ := col.Errors(); len(errs) != 30 {
-		t.Fatalf("Sentry got %d errors in a minute, want 30", len(errs))
+	errs, _ := col.Errors()
+	byPlatform := map[any]int{}
+	for _, e := range errs {
+		byPlatform[e["platform"]]++
+	}
+	if byPlatform["javascript"] != 10 || byPlatform["go"] != 30 {
+		t.Fatalf("Sentry got %v in a minute, want 10 console errors and 30 of the server's", byPlatform)
 	}
 	if c.Analytics() || len(col.Events()) != 0 {
 		t.Fatal("Sentry alone turned analytics on")

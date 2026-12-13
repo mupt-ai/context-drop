@@ -136,10 +136,11 @@ const sendTelemetry = (body) => fetch("/api/telemetry", {
 
 let viewSent = "";
 function trackView(view) {
-  if (!telemetry("views") || !(me.user || me.machine) || view === viewSent) return;
+  const on = org + "/" + view;
+  if (!telemetry("views") || !(me.user || me.machine) || on === viewSent) return;
   if (navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
-  viewSent = view;
-  sendTelemetry({ view });
+  viewSent = on;
+  sendTelemetry({ view, org });
 }
 
 // errorFrames are the calls of a stack in this page's own scripts: a function, a file, and a line.
@@ -161,7 +162,7 @@ let errorsSent = 0;
 function reportError(err) {
   // An error the server answered with, or a dropped connection, is not a fault in the page.
   if (!(err instanceof Error) || err.status || /fetch|network|load failed/i.test(err.message)) return;
-  if (!telemetry("errors") || errorsSent >= 5) return;
+  if (!telemetry("errors") || !(me.user || me.machine) || errorsSent >= 5) return;
   errorsSent++;
   sendTelemetry({ error: { type: err.name, message: String(err.message).slice(0, 300), frames: errorFrames(err.stack) } });
 }

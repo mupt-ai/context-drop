@@ -63,7 +63,7 @@ type Exception struct {
 
 // Report sends an error to Sentry, a few a minute at most.
 func (c *Client) Report(e Exception) {
-	if !c.Errors() || !c.allowError() {
+	if !c.Errors() || !c.allowError(e.Platform == "javascript") {
 		return
 	}
 	frames := make([]Frame, 0, len(e.Frames))

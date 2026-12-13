@@ -101,8 +101,8 @@ func (s *Server) webTelemetry() *webTelemetry {
 	return &webTelemetry{Views: s.Telemetry.Analytics(), Errors: s.Telemetry.Errors()}
 }
 
-// handleWebTelemetry takes the console's screen changes and its scripts' errors. It always answers
-// 204, sent or not, so the page has nothing to wait on or retry.
+// handleWebTelemetry takes the console's screen changes and its scripts' errors, from someone signed
+// in. It always answers 204, sent or not, so the page has nothing to wait on or retry.
 func (s *Server) handleWebTelemetry(w http.ResponseWriter, r *http.Request, c webCaller) {
 	defer w.WriteHeader(http.StatusNoContent)
 	if s.Telemetry == nil {
@@ -111,28 +111,30 @@ func (s *Server) handleWebTelemetry(w http.ResponseWriter, r *http.Request, c we
 	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))
 	var in struct {
 		View  string          `json:"view"`
+		Org   string          `json:"org"` // the org on screen, for a person
 		Error json.RawMessage `json:"error"`
 	}
 	if err != nil || json.Unmarshal(body, &in) != nil {
-		return
-	}
-	ip := s.client(r)
-	if len(in.Error) > 0 && s.Telemetry.Errors() && s.telemetry.allow("error:"+ip, errorsPerHour) {
-		s.Telemetry.ConsoleError(in.Error)
-	}
-	if in.View == "" || !slices.Contains(consoleViews, in.View) || !s.Telemetry.Analytics() || optedOut(r) {
 		return
 	}
 	var who, org string
 	switch {
 	case c.user != nil:
 		who = s.Telemetry.Pseudonym("person", c.user.ID)
+		if in.Org != "" && s.store.Role(in.Org, c.user.ID) != "" {
+			org = s.Telemetry.Pseudonym("org", in.Org)
+		}
 	case c.machine != "":
 		who, org = s.Telemetry.Pseudonym("machine", c.org+"/"+c.machine), s.Telemetry.Pseudonym("org", c.org)
 	default:
-		return // nobody signed in: there is no one to count
+		return // nobody signed in: there is no one to count, and nothing to trust
 	}
-	if s.telemetry.allow("view:"+ip, viewsPerHour) {
+	ip := s.client(r)
+	if len(in.Error) > 0 && s.Telemetry.Errors() && s.telemetry.allow("error:"+ip, errorsPerHour) {
+		s.Telemetry.ConsoleError(in.Error)
+	}
+	if in.View != "" && slices.Contains(consoleViews, in.View) && s.Telemetry.Analytics() && !optedOut(r) &&
+		s.telemetry.allow("view:"+ip, viewsPerHour) {
 		s.Telemetry.Capture("console_viewed", who, org, map[string]string{"view": in.View})
 	}
 }

@@ -9,14 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/telemetry"
 	"contextdrop.dev/context-drop/internal/telemetry/telemetrytest"
 )
 
-// A hosted server with PostHog and Sentry: an org is made, a machine joins and opens the console, and
-// the console sends its screens and an error. PostHog learns which of those happened, by hashed IDs
-// alone, and Sentry the error without the server's words; neither learns a name.
+// A hosted server with PostHog and Sentry: an org is made, a machine joins and opens the console, the
+// console sends its screens and an error, and a person makes an org and looks around. PostHog learns
+// which of those happened, by hashed IDs alone, and Sentry the error without the server's words;
+// neither learns a name, and nobody signed out is heard.
 func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 	col := telemetrytest.New(t)
 	tel, err := telemetry.New(telemetry.Config{PostHogKey: "phc_test", PostHogHost: col.PostHogHost, SentryDSN: col.SentryDSN, Salt: "salt"})
@@ -58,29 +60,54 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 	if resp, err := b.c.Do(req); err != nil || resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("telemetry with Sec-GPC: %v %v", resp, err)
 	}
-	newBrowser(t, o.srv.URL).call("POST", "telemetry", true, map[string]any{"view": "activity"}, nil)
+	anon := newBrowser(t, o.srv.URL)
+	anon.call("POST", "telemetry", true, map[string]any{"view": "activity"}, nil)
+	anon.call("POST", "telemetry", true, map[string]any{"error": map[string]any{"type": "TypeError", "message": "x is not a function"}}, nil)
+
 	o.stop()
+
+	// Where people sign in, a person's view is counted in the org on screen, when they are in it.
+	p := logintest.New()
+	t.Cleanup(p.Close)
+	people := startOrg(t, testStore(t), "contoso", func(s *Server) {
+		s.Telemetry = tel
+		s.Logins = []*Login{GitHubLogin(p.ClientID, p.ClientSecret, p.URL, p.URL+"/api")}
+	})
+	ada, _ := signInAs(t, people, p, ada)
+	if code := ada.call("POST", "orgs", true, map[string]string{"name": "fabrikam"}, nil); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+	ada.call("POST", "telemetry", true, map[string]any{"view": "people", "org": "fabrikam"}, nil)
+	ada.call("POST", "telemetry", true, map[string]any{"view": "agents", "org": "contoso"}, nil) // not hers
+	people.stop()
 	tel.Close(ctx)
 
-	if raw := col.Raw(); strings.Contains(raw, "northwind") || strings.Contains(raw, "alice") {
-		t.Fatalf("a name left the server:\n%s", raw)
+	for _, name := range []string{"northwind", "contoso", "fabrikam", "alice", "Ada", "1001"} {
+		if raw := col.Raw(); strings.Contains(raw, name) {
+			t.Fatalf("%q left the server:\n%s", name, raw)
+		}
 	}
-	org := tel.Pseudonym("org", "northwind")
+	orgs := map[any]string{}
+	for _, name := range []string{"northwind", "contoso", "fabrikam"} {
+		orgs[tel.Pseudonym("org", name)] = name
+	}
 	var got []string
 	for _, e := range col.Events() {
 		props := e["properties"].(map[string]any)
-		if props["org"] != org {
-			t.Errorf("event %v is not the org's", e)
-		}
 		line := e["event"].(string)
 		for _, k := range []string{"via", "provider", "view"} {
 			if v, ok := props[k]; ok {
 				line += " " + k + "=" + v.(string)
 			}
 		}
+		if org, ok := props["org"]; ok {
+			line += " in " + orgs[org]
+		}
 		got = append(got, line)
 	}
-	want := []string{"org_created via=admin", "machine_joined via=join token", "console_signed_in provider=machine", "console_viewed view=machines"}
+	want := []string{"org_created via=admin in northwind", "machine_joined via=join token in northwind", "console_signed_in provider=machine in northwind",
+		"console_viewed view=machines in northwind", "org_created via=admin in contoso", "org_created via=console in fabrikam",
+		"console_viewed view=people in fabrikam", "console_viewed view=agents"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PostHog got %q, want %q", got, want)
 	}

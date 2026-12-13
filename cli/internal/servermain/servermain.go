@@ -116,7 +116,8 @@ Configuration is provided with environment variables:
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
   CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens and a few activity-log
-                                     events, by hashed IDs only, as product analytics (unset: none are sent)
+                                     events, by IDs hashed with CONTEXT_DROP_TOKEN_KEY (which it needs), as
+                                     product analytics (unset: none are sent)
   CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
   CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
                                      console's script errors, scrubbed of data (unset: none are sent)
