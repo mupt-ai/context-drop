@@ -27,7 +27,7 @@ const (
 // Why a message's computer is refused, as the agent's model is told.
 var (
 	ErrNotPaid = errors.New("the org is not on the Team plan, which runs agents' computers on Context Drop's account: " +
-		"an owner subscribes on the console's Billing tab, or gives the agent the org's own E2B key with `cdrop agent edit NAME --e2b-key`")
+		"an owner subscribes the org to it, or gives the agent the org's own E2B key with `cdrop agent edit NAME --e2b-key`")
 	ErrUsedUp = errors.New("the org's computer time for this month is used up: an owner can raise its spending limit in the console")
 	ErrBusy   = fmt.Errorf("the org has %d computers running, as many as it may at once", MaxComputers)
 	ErrNoOrg  = errors.New("the server has no such org")
