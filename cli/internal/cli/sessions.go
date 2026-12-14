@@ -309,7 +309,7 @@ func newSendCommand() *cobra.Command {
 	var org orgFlags
 	cmd := &cobra.Command{
 		Use:   "send TARGET MESSAGE... | send --all [filters] MESSAGE...",
-		Short: "Send a message to an agent or a group of agents",
+		Short: "Send a message to an agent, a group of agents, or a person",
 		Long: "Deliver MESSAGE into a live session as if it were the next prompt. Use - as MESSAGE to read it from stdin.\n\n" +
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
 			"except the session running this command. With --wait, it waits for every reply and prints them in turn.\n\n" +
@@ -318,6 +318,8 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
+			"TARGET can also be a person: their address from `cdrop people` (person:NAME) reaches them over the first way\n" +
+			"the org's extensions reach them, or an extension's own target (#channel, @person, scheme:target) a place there.\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -631,7 +633,7 @@ func newAskCommand() *cobra.Command {
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("ask is for agents; use `cdrop send --wait` to ask %s", args[0])
+				return fmt.Errorf("ask is for agents; `cdrop send %s QUESTION` asks a person, and their answer comes back to the agent that sent it", args[0])
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {

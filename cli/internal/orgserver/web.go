@@ -894,6 +894,8 @@ type webState struct {
 	Trend []TrendPoint `json:"trend"`
 	// StartedBy maps each agent started from another machine to who started it (starters.go).
 	StartedBy map[string]Started `json:"started_by,omitempty"`
+	// Reach is how the org's extensions reach each person, by user ID (people.go).
+	Reach map[string][]pool.Reach `json:"reach,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -937,6 +939,9 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 			storeError(w, err)
 			return
 		}
+	}
+	if owned, err := s.store.MachineOwners(org); err == nil && len(people) > 0 {
+		out.Reach = s.reach(r.Context(), org, infos(people, owned))
 	}
 	s.syncOrgExtensions(org)
 	for _, b := range s.registry().All(org) {

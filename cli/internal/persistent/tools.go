@@ -86,7 +86,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	me := ch.session(org)
 
 	switch in.Tool {
-	case "list_agents", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
+	case "list_agents", "list_people", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
 		caller := e.toolCaller(org, ch)
 		switch in.Tool {
 		case "start_agent", "stop_agent", "send_keys":

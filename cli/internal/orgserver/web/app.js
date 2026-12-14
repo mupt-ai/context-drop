@@ -1659,7 +1659,7 @@ function renderPeople() {
   show("invite-people", !grantsOnly());
   // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
   // pointer or the keyboard.
-  const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people]);
+  const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people, state.reach, state.people.map((p) => personAgents(p).length)]);
   if (drawn !== peopleDrawn) {
     peopleDrawn = drawn;
     $("people-rows").replaceChildren(...state.people.map((p) =>
@@ -1668,13 +1668,34 @@ function renderPeople() {
           personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+            el("div", { class: "person-email clip", title: p.email }, p.email),
+            personFacts(p)))),
         roleCell(p),
         el("td", { class: "num acts" }, personAction(p)),
       )));
   }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
+}
+
+// A person's main agents on the org's machines, as the Agents page's people filter has them.
+const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
+
+// personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
+function personFacts(p) {
+  const ways = ((state.reach || {})[p.id] || []).map((r) => (r.title || r.via) + " " + (r.handle || r.target));
+  const n = personAgents(p).length;
+  const parts = [];
+  if (ways.length) parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
+  if (n) {
+    parts.push(el("button", { type: "button", class: "link-btn", onclick: () => {
+      clearAgentFilters();
+      location.hash = "#agents";
+      $("agents-person").value = p.id;
+      $("agents-person").dispatchEvent(new Event("change"));
+    } }, n + (n === 1 ? " Agent" : " Agents")));
+  }
+  return parts.length ? el("div", { class: "person-facts" }, ...parts) : null;
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner

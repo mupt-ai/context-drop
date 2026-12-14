@@ -231,8 +231,8 @@ func (c Client) do(ctx context.Context, client *http.Client, path string, in, ou
 }
 
 // List returns the org's agents that match sel.
-func (c Client) List(ctx context.Context, sel Selector) ([]Agent, error) {
-	var out []Agent
+func (c Client) List(ctx context.Context, sel Selector) ([]Listed, error) {
+	var out []Listed
 	return out, c.call(ctx, "list", sel, &out)
 }
 

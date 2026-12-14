@@ -611,7 +611,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(cmd.Context(), q)
 	if errors.Is(err, pool.ErrUnsupported) {
-		var shared []pool.Agent
+		var shared []pool.Listed
 		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
 			page = q.Page(pool.WithHere(shared, q.Selector, m.Machine, q.Here))
 		}
@@ -644,6 +644,10 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
+	if hasOwner {
+		header += "\tOWNER"
+	}
 	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
 	if hasStarter {
 		header += "\tSTARTED BY"
@@ -664,6 +668,13 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		}
 		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
 			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		if hasOwner {
+			owner := "-"
+			if a.Owner != nil {
+				owner = truncateRunes(a.Owner.Name, 30)
+			}
+			row += "\t" + owner
+		}
 		if hasStarter {
 			row += "\t" + a.StarterLabel()
 		}

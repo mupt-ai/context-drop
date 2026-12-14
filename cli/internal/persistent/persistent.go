@@ -308,6 +308,25 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 	return c.id(org), true, nil
 }
 
+// AgentOwners implements extensionapi.Keeper: a persistent agent is the person's who made it, whether it works
+// for them alone or for the whole org.
+func (e *Ext) AgentOwners(org string) map[string]string {
+	out := map[string]string{}
+	if !e.ready {
+		return out
+	}
+	st, err := e.all(org)
+	if err != nil {
+		return out
+	}
+	for _, c := range st.Agents {
+		if c.Owner != "" {
+			out[Machine(c.Name)] = c.Owner
+		}
+	}
+	return out
+}
+
 // MayReach implements extensionapi.Limiter: a persistent agent posts in and reads only the channels it was given
 // or someone invited its own bot to, the conversations people reached it in, and DMs with the people it may
 // message, and posts in the thread under a message its own bot overheard.
