@@ -423,9 +423,12 @@ func newSendCommand() *cobra.Command {
 				}
 			} else {
 				target, err := idx.Resolve(args[0])
-				if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(args[0]) && !wait && len(files) == 0 {
+				if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(args[0]) {
 					// A name no agent here has may be a person's, in an org.
 					if _, isJoined, _ := joined(); isJoined {
+						if wait || len(files) > 0 {
+							return fmt.Errorf("no agent here is called %q, and a person takes a message only, not --wait or --file (their answer comes back to the sending agent; use `cdrop upload` for a link)", args[0])
+						}
 						return sendToPeople(cmd, args[0], text, from)
 					}
 				}

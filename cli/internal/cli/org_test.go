@@ -183,6 +183,17 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
 		t.Fatal("ask took a person's target")
 	}
+	// A name no agent here has may be a person's: send takes it to the org, which knows who that is, and ask
+	// and send --wait say a person takes a message only.
+	if _, _, err := executeRoot(t, "send", "Avyay", "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme is called Avyay") {
+		t.Fatalf("send to a name: %v", err)
+	}
+	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question") {
+		t.Fatalf("ask a name: %v", err)
+	}
+	if _, _, err := executeRoot(t, "send", "--wait", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
+		t.Fatalf("send --wait to a name: %v", err)
+	}
 	// send --ask is its older spelling: it still works, and help no longer shows it.
 	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
 	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {

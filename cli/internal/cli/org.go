@@ -748,6 +748,14 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 }
 
 // localAsk answers a question about a session on this machine from its transcript, the same way.
+// notAnAgent is what ask says of a name no agent here has, which may be a person's: a person is asked with send.
+func notAnAgent(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+	}
+	return err
+}
+
 func localAsk(ctx context.Context, session, question, from string) (string, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
@@ -755,7 +763,7 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	}
 	s, err := idx.Resolve(session)
 	if err != nil {
-		return "", err
+		return "", notAnAgent(session, err)
 	}
 	opts := agents.SendOptions{From: from}
 	me, selfErr := agents.Self(ctx, env, idx, selfPID())
