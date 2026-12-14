@@ -47,7 +47,7 @@ var productEvents = map[string]productEvent{
 // consoleViews are the console's screens, as app.js names them: its pages, and the one-off screens of
 // someone signed in.
 var consoleViews = []string{"agents", "persistent", "messages", "machines", "people", "connections", "activity", "mods",
-	"org-settings", "settings", "create", "join", "device", "approve", "message"}
+	"org-settings", "billing", "settings", "create", "join", "device", "approve", "message"}
 
 // Each address may send the console's views and errors this often an hour.
 const (
