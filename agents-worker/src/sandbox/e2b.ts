@@ -15,8 +15,8 @@ const tagsOf = ({ org, agent }: Who) => ({ "context-drop-org": org, "context-dro
 // it is made.
 const known = new Map<string, string>();
 
-async function find(who: Who): Promise<string[]> {
-	const pages = Box.list({ apiKey: who.key, query: { metadata: tagsOf(who), state: ["running", "paused"] } });
+async function find(who: Who, state: ("running" | "paused")[] = ["running", "paused"]): Promise<string[]> {
+	const pages = Box.list({ apiKey: who.key, query: { metadata: tagsOf(who), state } });
 	const found: SandboxInfo[] = [];
 	while (pages.hasNext) found.push(...(await pages.nextItems()));
 	// The oldest is the one its files are on, should two ever have been made.
@@ -101,11 +101,11 @@ export const e2b: Provider = {
 		if (who.github) await prepareRepos(sandbox, box.sandboxId, who.github);
 		return sandbox;
 	},
-	// The one the agent uses: the one this instance last used, or else the oldest E2B lists. One that is gone, or
-	// paused already, is left as it is.
+	// Every one of the agent's that is running: those E2B lists as running, and the one this instance last used,
+	// which E2B may not list yet. One that is gone is left as it is.
 	pause: async (who) => {
-		const id = known.get(keyOf(who)) ?? (await find(who))[0];
-		if (id) await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || Promise.reject(error));
+		const ids = new Set([known.get(keyOf(who)), ...(await find(who, ["running"]))].filter((id): id is string => Boolean(id)));
+		for (const id of ids) await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || Promise.reject(error));
 	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {

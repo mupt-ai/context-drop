@@ -490,3 +490,27 @@ func TestAnOrgDeletedTakesItsLedgerWithIt(t *testing.T) {
 		}
 	})
 }
+
+// A change to part of a policy keeps the rest as it is when it is made, even one made a moment before.
+func TestAPolicyUpdateKeepsWhatItDoesNotChange(t *testing.T) {
+	stores(t, func(t *testing.T, s *Store, _ *clock) {
+		sandbox := func(p *Policy) { p.Enabled, p.SandboxSeconds, p.MaxSandboxes = true, 50, 2 }
+		if err := s.UpdatePolicy(ctx, "fresh", sandbox, "billing"); err != nil {
+			t.Fatal(err)
+		}
+		if p, _, _ := s.Policy(ctx, "fresh"); p != (Policy{Enabled: true, SandboxSeconds: 50, MaxSandboxes: 2}) {
+			t.Errorf("an org with no policy got %+v", p)
+		}
+		set(t, s, "acme", pilot)
+		set(t, s, "acme", Policy{Enabled: true, ModelMicros: 7, MaxCalls: 1, SandboxSeconds: 100, MaxSandboxes: 3})
+		if err := s.UpdatePolicy(ctx, "acme", sandbox, "billing"); err != nil {
+			t.Fatal(err)
+		}
+		if p, _, _ := s.Policy(ctx, "acme"); p != (Policy{Enabled: true, ModelMicros: 7, MaxCalls: 1, SandboxSeconds: 50, MaxSandboxes: 2}) {
+			t.Errorf("the operator's model limits were not kept: %+v", p)
+		}
+		if err := s.UpdatePolicy(ctx, "acme", func(p *Policy) { p.SandboxSeconds = -1 }, "billing"); err == nil {
+			t.Error("a change past a policy's bounds was taken")
+		}
+	})
+}

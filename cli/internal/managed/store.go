@@ -109,6 +109,36 @@ func (s *Store) SetPolicy(ctx context.Context, org string, p Policy, by string) 
 	})
 }
 
+// UpdatePolicy changes the org's policy as change says, for the operator named by, with its row locked
+// throughout, so a change made at the same moment by someone else is kept, not written over. An org with
+// no policy starts from none: everything off.
+func (s *Store) UpdatePolicy(ctx context.Context, org string, change func(*Policy), by string) error {
+	if org == "" {
+		return errors.New("a policy is for an org")
+	}
+	return s.db.InTx(ctx, func(tx *db.Tx) error {
+		// A row to lock, for an org that has none yet: two first changes then wait for each other too.
+		if _, err := tx.Exec(`INSERT INTO managed_policies VALUES (?, '{}', ?, ?) ON CONFLICT (org) DO NOTHING`,
+			org, by, s.now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		p, _, err := locked(tx, org)
+		if err != nil {
+			return err
+		}
+		change(&p)
+		if err := p.check(); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE managed_policies SET data = ?, by_whom = ?, at = ? WHERE org = ?`, string(raw), by, s.now().UTC().Format(time.RFC3339Nano), org)
+		return err
+	})
+}
+
 // locked reads the org's policy in tx and holds its row until tx ends. An org with no policy has no
 // ledger: found is false.
 func locked(tx *db.Tx, org string) (p Policy, found bool, err error) {
