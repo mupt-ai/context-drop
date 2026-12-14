@@ -338,6 +338,13 @@ type ServerConfig struct {
 	TailscaleFunnel bool
 	// TailscaleGrantsOnly takes orgs' people only from the tailnet's policy file.
 	TailscaleGrantsOnly bool
+	// PostHogKey turns on product analytics for the console and the activity log, sent to the PostHog
+	// project it is the key of, at PostHogHost. SentryDSN turns on error reports, from the server and
+	// the console, to that Sentry project, under SentryEnvironment. Unset, the server sends neither.
+	PostHogKey        string
+	PostHogHost       string
+	SentryDSN         string
+	SentryEnvironment string
 }
 
 // envBool reads a switch: true or 1 turns it on.
@@ -411,6 +418,11 @@ func LoadServerConfig() (ServerConfig, error) {
 		TailscaleDir:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_TAILSCALE_DIR")),
 		TailscaleFunnel:     envBool("CONTEXT_DROP_TAILSCALE_FUNNEL"),
 		TailscaleGrantsOnly: envBool("CONTEXT_DROP_TAILSCALE_GRANTS_ONLY"),
+
+		PostHogKey:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_POSTHOG_KEY")),
+		PostHogHost:       strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_POSTHOG_HOST")), "/"),
+		SentryDSN:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_SENTRY_DSN")),
+		SentryEnvironment: strings.TrimSpace(os.Getenv("CONTEXT_DROP_SENTRY_ENVIRONMENT")),
 	}
 	if cfg.Tailscale {
 		// The tailnet is where the server is reached: its address there is its base URL, found when
