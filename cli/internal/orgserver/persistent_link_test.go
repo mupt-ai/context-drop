@@ -66,6 +66,12 @@ func devicePlan() map[string]any {
 		"device": map[string]any{"name": "Mac mini", "online": true}}
 }
 
+// claudeOnDevice is a Claude plan kept on Ada's Mac mini: it serves only Claude Code, never a persistent agent.
+func claudeOnDevice() map[string]any {
+	return map[string]any{"id": "p3", "kind": "anthropic_claude_code", "title": "Claude", "kept_by": "device", "client": "claude_code",
+		"device": map[string]any{"name": "Mac mini", "online": false}}
+}
+
 // approve is the person approving at Dari: the code Dari sends back, for the challenge it was asked with.
 func (d *fakeDari) approve(code, challenge string) {
 	d.mu.Lock()
@@ -360,10 +366,17 @@ func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
 		t.Fatalf("the worker was given %d messages, want none", n)
 	}
 
-	// Back to serving, ops answers again, and what went wrong is no longer shown.
-	d.set(func(d *fakeDari) { d.plans, d.state, d.reason, d.down = []map[string]any{keptPlan()}, "", "", false })
+	// Back to serving, ops answers again, and what went wrong is no longer shown. A Claude plan kept on a computer
+	// that is off is no matter: it never serves ops, which thinks with the ChatGPT plan Dari keeps.
+	d.set(func(d *fakeDari) {
+		d.plans, d.state, d.reason, d.down = []map[string]any{keptPlan(), claudeOnDevice()}, "", "", false
+	})
 	say(t, l, "and now?")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	var listed struct{ Reconnect string }
+	if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &listed); code != http.StatusOK || listed.Reconnect != "" {
+		t.Fatalf("the models ops may think with beside a Claude plan on a computer: %d, reconnect %q", code, listed.Reconnect)
+	}
 }
 
 func TestDariLinkServesAPersonWithoutAutoroutingOnAModelOfTheirPlan(t *testing.T) {

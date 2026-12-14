@@ -283,7 +283,8 @@ type linkModel struct {
 // refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
 // would call a provider with, a plan kept on the person's computer, which stops serving whenever that computer
 // is off, or no plan that serves any app's requests. A key comes first whatever order Dari lists the plans in:
-// reconnecting leaves it shared, so the person is told to stop sharing it before anything else.
+// reconnecting leaves it shared, so the person is told to stop sharing it before anything else. A plan of one
+// client, such as Claude Code's, never serves the agent, so where it is kept is no matter.
 func (g linkGrant) refused() string {
 	serves, device := false, false
 	for _, p := range g.Plans {
@@ -483,8 +484,9 @@ func (g linkGrant) reconnect() string {
 	return ""
 }
 
-// onDevice reports whether a plan's sign-in is kept on the person's computer rather than by Dari.
-func (p linkPlan) onDevice() bool { return p.KeptBy == "device" || p.Device != nil }
+// onDevice reports whether a plan that serves the agent has its sign-in kept on the person's computer rather
+// than by Dari. A plan of one client serves the agent from nowhere, so it is never one.
+func (p linkPlan) onDevice() bool { return p.Client == "" && (p.KeptBy == "device" || p.Device != nil) }
 
 // deviceNames names the plans kept on the person's computer, and which computer: "ChatGPT (MacBook Pro)".
 func (g linkGrant) deviceNames() string {
