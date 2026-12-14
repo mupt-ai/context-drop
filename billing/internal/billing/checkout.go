@@ -254,6 +254,9 @@ func (s *Service) requestSession(ctx context.Context, a attempt) (session, error
 		"success_url": a.back,
 		"cancel_url":  a.back,
 	}
+	if fee, ok := s.fees[a.plan]; ok {
+		params["line_items[1][price]"], params["line_items[1][quantity]"] = fee, "1"
+	}
 	if s.tax {
 		// Stripe works out the tax from the address the payer gives, and keeps it on the customer.
 		params["automatic_tax[enabled]"] = "true"

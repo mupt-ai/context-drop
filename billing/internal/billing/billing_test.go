@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"contextdrop.dev/billing/internal/billing/stripetest"
 )
 
 func TestConfigIsCheckedWithoutSayingItsSecrets(t *testing.T) {
@@ -21,6 +23,9 @@ func TestConfigIsCheckedWithoutSayingItsSecrets(t *testing.T) {
 		"product ID":      {SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"team": "prod_x"}},
 		"bad plan":        {SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"Team Plan": "price_x"}},
 		"shared price":    {SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"a": "price_x", "b": "price_x"}},
+		"fee of no plan":  {SecretKey: testKey, WebhookSecret: testSecret, Prices: good.Prices, Fees: map[string]string{"pro": "price_fee"}},
+		"fee not a price": {SecretKey: testKey, WebhookSecret: testSecret, Prices: good.Prices, Fees: map[string]string{"team": "prod_fee"}},
+		"fee is a price":  {SecretKey: testKey, WebhookSecret: testSecret, Prices: good.Prices, Fees: map[string]string{"team": "price_team"}},
 	} {
 		_, err := New(d, c)
 		if err == nil {
@@ -33,11 +38,12 @@ func TestConfigIsCheckedWithoutSayingItsSecrets(t *testing.T) {
 	if _, err := New(d, good); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := ParsePrices(" team=price_a, pro = price_b ,"); err != nil || p["team"] != "price_a" || p["pro"] != "price_b" || len(p) != 2 {
-		t.Fatalf("ParsePrices = %v, %v", p, err)
+	p, fees, err := ParsePrices(" team=price_a + price_fee, pro = price_b ,")
+	if err != nil || p["team"] != "price_a" || p["pro"] != "price_b" || len(p) != 2 || fees["team"] != "price_fee" || len(fees) != 1 {
+		t.Fatalf("ParsePrices = %v, %v, %v", p, fees, err)
 	}
-	for _, bad := range []string{"team", "team=", "=price_a", "team=price_a,team=price_b"} {
-		if _, err := ParsePrices(bad); err == nil {
+	for _, bad := range []string{"team", "team=", "=price_a", "team=price_a,team=price_b", "team=price_a+", "team=+price_fee"} {
+		if _, _, err := ParsePrices(bad); err == nil {
 			t.Fatalf("ParsePrices(%q) accepted", bad)
 		}
 	}
@@ -84,6 +90,13 @@ func TestCheckoutSellsOnlyConfiguredPricesToTheOrgsOwnCustomer(t *testing.T) {
 	}
 	if _, ok := first["line_items[0][quantity]"]; ok {
 		t.Fatal("a quantity for a price billed by usage")
+	}
+	// pro has no fee; team's is bought once, beside its usage.
+	if _, ok := first["line_items[1][price]"]; ok {
+		t.Fatalf("a fee for a plan without one: %v", first)
+	}
+	if f := sessions[1].Form; f["line_items[0][price]"] != "price_team" || f["line_items[1][price]"] != "price_team_fee" || f["line_items[1][quantity]"] != "1" {
+		t.Fatalf("team's checkout: %v", f)
 	}
 	if sessions[1].Form["customer"] != "cus_1" || sessions[2].Form["customer"] != "cus_2" || sessions[2].Form["client_reference_id"] != "globex" {
 		t.Fatalf("an org's checkout used another's customer: %v / %v", sessions[1].Form, sessions[2].Form)
@@ -360,5 +373,67 @@ func TestStaticIsATestsEntitlements(t *testing.T) {
 	}
 	if got, _ := e.Entitlement(context.Background(), "globex"); got.Active {
 		t.Fatalf("globex: %+v", got)
+	}
+}
+
+func TestASubscriptionCountsOnlyPayingItsPlansFee(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	end := r.clock.now().Add(30 * 24 * time.Hour)
+	for _, c := range []struct {
+		org, price, fee string
+		counts          bool
+	}{
+		{"acme", "price_team", "price_team_fee", true},
+		{"globex", "price_team", "", false},             // team without its fee
+		{"initech", "price_team", "price_other", false}, // another fee
+		{"hooli", "price_pro", "", true},                // pro has none
+		{"umbrella", "price_pro", "price_team_fee", false},
+	} {
+		if _, err := r.s.Checkout(ctx, c.org, "pro", "https://console.test/"); err != nil {
+			t.Fatal(err)
+		}
+		cus, _ := r.s.customer(ctx, c.org)
+		r.stripe.SetPaying("sub_"+c.org, cus, "active", c.price, c.fee, end, nil)
+		if _, err := r.s.sync(ctx, "sub_"+c.org, cus, ""); err != nil {
+			t.Fatal(err)
+		}
+		if e := r.entitled(c.org); e.Active != c.counts {
+			t.Fatalf("%s on %s + %q: %+v", c.org, c.price, c.fee, e)
+		}
+	}
+	st, err := r.s.Status(ctx, "acme")
+	if err != nil || st.FeeCents != stripetest.FeeCents {
+		t.Fatalf("acme's status: %+v %v", st, err)
+	}
+}
+
+func TestASubscriptionSellingAnythingElseIsNotOneThisServerSold(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	end := r.clock.now().Add(30 * 24 * time.Hour)
+	items := func(m map[string]any) []any { return m["items"].(map[string]any)["data"].([]any) }
+	price := func(item any) map[string]any { return item.(map[string]any)["price"].(map[string]any) }
+	for name, edit := range map[string]func(map[string]any){
+		"two of the fee": func(m map[string]any) { items(m)[1].(map[string]any)["quantity"] = 2 },
+		"a yearly fee": func(m map[string]any) {
+			price(items(m)[1])["recurring"].(map[string]any)["interval"] = "year"
+		},
+		"two usage prices": func(m map[string]any) { m["items"].(map[string]any)["data"] = append(items(m), items(m)[0]) },
+		"two fees":         func(m map[string]any) { m["items"].(map[string]any)["data"] = append(items(m), items(m)[1]) },
+	} {
+		org := strings.ReplaceAll(name, " ", "-")
+		if _, err := r.s.Checkout(ctx, org, "team", "https://console.test/"); err != nil {
+			t.Fatal(err)
+		}
+		cus, _ := r.s.customer(ctx, org)
+		r.stripe.Set("sub_"+org, cus, "active", "price_team", end, nil)
+		r.stripe.Edit("sub_"+org, edit)
+		if _, err := r.s.sync(ctx, "sub_"+org, cus, ""); err != nil {
+			t.Fatal(err)
+		}
+		if e := r.entitled(org); e.Active {
+			t.Fatalf("%s: %+v", name, e)
+		}
 	}
 }

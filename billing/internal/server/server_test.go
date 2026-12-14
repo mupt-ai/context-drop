@@ -232,7 +232,7 @@ func TestAnOrgThatIsGoneOrRemadeHasNoBilling(t *testing.T) {
 		t.Fatalf("an unknown caller: %d", code)
 	}
 	code, e := l.entitlement(acme, "Bearer context-drop-server")
-	if code != http.StatusOK || e["active"] != true || e["plan"] != "team" || e["sandbox_seconds"] != float64(756000) {
+	if code != http.StatusOK || e["active"] != true || e["plan"] != "team" || e["sandbox_seconds"] != float64(1260000) {
 		t.Fatalf("acme's entitlement: %d %v", code, e)
 	}
 	// An org made later under the same ID is another org.

@@ -266,10 +266,13 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 		s.log.Warn("billing: subscription ignored: it names another customer or org", "subscription", id, "org", owner)
 		return false, nil
 	}
-	price, steps := x.price()
+	bought := x.sold()
+	price, steps := bought.price, bought.steps
 	if price != "" {
-		if _, ok := s.plans[price]; !ok {
+		if plan, ok := s.plans[price]; !ok {
 			s.log.Warn("billing: subscription is on a price this server does not offer", "subscription", id, "org", owner)
+		} else if bought.fee != s.fees[plan] {
+			s.log.Warn("billing: subscription does not pay its plan's fee", "subscription", id, "org", owner, "plan", plan)
 		}
 	} else {
 		s.log.Warn("billing: subscription is not one this server sold", "subscription", id, "org", owner)
@@ -297,8 +300,8 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 		switch {
 		case db.NoRows(err):
 			_, err = tx.Exec(`INSERT INTO billing_subscriptions (subscription, org, customer, status, price, period_start, period_end, cancel_at_period_end,
-				past_due_since, tiers, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price, x.periodStart(), x.periodEnd(),
-				cancel, pastDue, tiers, seq)
+				past_due_since, tiers, fee, fee_cents, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price,
+				x.periodStart(), x.periodEnd(), cancel, pastDue, tiers, bought.fee, bought.feeCents, seq)
 			if db.Duplicate(err) {
 				return errors.New("billing: subscription saved at the same moment; try again")
 			}
@@ -311,8 +314,8 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool
 			return nil // a read that started later is kept already
 		default:
 			_, err = tx.Exec(`UPDATE billing_subscriptions SET customer = ?, status = ?, price = ?, period_start = ?, period_end = ?, cancel_at_period_end = ?,
-				past_due_since = ?, tiers = ?, seq = ? WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodStart(), x.periodEnd(), cancel,
-				pastDue, tiers, seq, id)
+				past_due_since = ?, tiers = ?, fee = ?, fee_cents = ?, seq = ? WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodStart(),
+				x.periodEnd(), cancel, pastDue, tiers, bought.fee, bought.feeCents, seq, id)
 		}
 		if err == nil {
 			kept = true

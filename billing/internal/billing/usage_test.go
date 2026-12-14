@@ -10,7 +10,7 @@ import (
 	"contextdrop.dev/billing/internal/billing/stripetest"
 )
 
-// steps are the fake's prices': ten hours free, then $0.25 an hour, by the second.
+// steps are the fake's prices': 100 hours included, then $0.20 an hour, by the second.
 func steps() []tier {
 	free := int64(stripetest.FreeSeconds)
 	return []tier{{UpTo: &free, UnitAmountDecimal: "0"}, {UnitAmountDecimal: stripetest.CentsPerSecond}}
@@ -20,10 +20,10 @@ func TestALimitBuysSecondsAtThePricesSteps(t *testing.T) {
 	for _, c := range []struct {
 		cents, seconds int64
 	}{
-		{0, 36000},                  // the free hours only
-		{25, 36000 + 3600},          // an hour more
-		{DefaultLimitCents, 756000}, // $50: 210 hours in all
-		{MaxLimitCents, 36000 + 7200000},
+		{0, 360000},                  // the included hours only
+		{20, 360000 + 3600},          // an hour more
+		{DefaultLimitCents, 1260000}, // $50: 350 hours in all
+		{MaxLimitCents, 360000 + 9000000},
 	} {
 		if got := capSeconds(steps(), c.cents); got != c.seconds {
 			t.Fatalf("%d cents buys %d seconds, want %d", c.cents, got, c.seconds)
@@ -32,7 +32,7 @@ func TestALimitBuysSecondsAtThePricesSteps(t *testing.T) {
 	for _, c := range []struct {
 		seconds, cents int64
 	}{
-		{0, 0}, {36000, 0}, {36001, 1}, {36000 + 3600, 25}, {756000, DefaultLimitCents},
+		{0, 0}, {360000, 0}, {360001, 1}, {360000 + 3600, 20}, {1260000, DefaultLimitCents},
 	} {
 		if got := costCents(steps(), c.seconds); got != c.cents {
 			t.Fatalf("%d seconds cost %d cents, want %d", c.seconds, got, c.cents)
@@ -48,9 +48,17 @@ func TestAnOrgsLimitSetsTheSecondsItMayUse(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	r.paid("acme", "sub_1", "price_team")
+	// The $50 limit is the whole bill: $20 of it is the fee, and $30 buys 150 hours past the 100 included.
 	e := r.entitled("acme")
-	if e.SandboxSeconds != 756000 || e.From.IsZero() || !e.From.Before(e.Until) {
+	if e.SandboxSeconds != 900000 || e.From.IsZero() || !e.From.Before(e.Until) {
 		t.Fatalf("by default: %+v", e)
+	}
+	// A limit under the fee still has the included hours.
+	if err := r.s.SetLimit(ctx, "acme", 1000); err != nil {
+		t.Fatal(err)
+	}
+	if e := r.entitled("acme"); e.SandboxSeconds != stripetest.FreeSeconds {
+		t.Fatalf("with a limit under the fee: %+v", e)
 	}
 	if err := r.s.SetLimit(ctx, "acme", 0); err != nil {
 		t.Fatal(err)
@@ -153,12 +161,13 @@ func TestUsageIsSentToStripesMeterOnce(t *testing.T) {
 			t.Fatalf("usage %s sent under key %q", c.Form["identifier"], c.Header.Get("Idempotency-Key"))
 		}
 	}
-	// The status counts this period's time, and what it costs past the free hours.
+	// The status counts this period's time, and what it costs past the included hours, besides the fee.
 	if err := r.s.RecordUsage(ctx, "acme", "hold_c", stripetest.FreeSeconds, at); err != nil {
 		t.Fatal(err)
 	}
 	st, err := r.s.Status(ctx, "acme")
-	if err != nil || st.UsedSeconds != stripetest.FreeSeconds+1830 || st.FreeSeconds != stripetest.FreeSeconds || st.CostCents != 13 ||
+	if err != nil || st.UsedSeconds != stripetest.FreeSeconds+1830 || st.FreeSeconds != stripetest.FreeSeconds || st.CostCents != 11 ||
+		st.FeeCents != stripetest.FeeCents ||
 		st.LimitCents != DefaultLimitCents || st.MaxLimitCents != MaxLimitCents {
 		t.Fatalf("status: %+v %v", st, err)
 	}

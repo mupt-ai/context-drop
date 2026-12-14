@@ -446,7 +446,8 @@ func (s *Service) counted(ctx context.Context, x sub) (bool, error) {
 	if err := s.stripe.get(ctx, "/v1/subscriptions/"+url.PathEscape(x.id), &live); err != nil {
 		return false, err
 	}
-	if len(live.Items.Data) != 1 || live.Items.Data[0].Price.Recurring == nil || live.Items.Data[0].Price.Recurring.Meter == "" {
+	meter := live.meter()
+	if meter == "" {
 		return false, errors.New("the subscription is not on a meter")
 	}
 	q := url.Values{"customer": {x.customer}, "start_time": {strconv.FormatInt(start, 10)}, "end_time": {strconv.FormatInt(end, 10)}}
@@ -455,7 +456,7 @@ func (s *Service) counted(ctx context.Context, x sub) (bool, error) {
 			AggregatedValue float64 `json:"aggregated_value"`
 		} `json:"data"`
 	}
-	if err := s.stripe.get(ctx, "/v1/billing/meters/"+url.PathEscape(live.Items.Data[0].Price.Recurring.Meter)+"/event_summaries?"+q.Encode(), &sums); err != nil {
+	if err := s.stripe.get(ctx, "/v1/billing/meters/"+url.PathEscape(meter)+"/event_summaries?"+q.Encode(), &sums); err != nil {
 		return false, err
 	}
 	var total float64

@@ -33,7 +33,8 @@ Configuration is provided with environment variables, all required:
   BILLING_STRIPE_SECRET_KEY    a Stripe secret or restricted key
   BILLING_STRIPE_WEBHOOK_SECRET the signing secret of the webhook Stripe delivers to /v1/billing/stripe
   BILLING_STRIPE_PRICES        the prices orgs may buy, as plan=price_… pairs separated by commas; each is
-                               billed by the second of sandbox time, in graduated steps, on the meter below
+                               billed by the second of sandbox time, in graduated steps, on the meter below.
+                               plan=price_…+price_… also charges the second price, a flat monthly fee
   BILLING_STRIPE_METER_EVENT   the event name of the Stripe meter usage is sent to (sandbox_seconds)
 Optional:
   BILLING_ADDR                 where to listen (default :8080)
@@ -62,7 +63,7 @@ func run() error {
 			return fmt.Errorf("%s is not set\n\n%s", key, usage)
 		}
 	}
-	prices, err := billing.ParsePrices(env("BILLING_STRIPE_PRICES"))
+	prices, fees, err := billing.ParsePrices(env("BILLING_STRIPE_PRICES"))
 	if err != nil {
 		return fmt.Errorf("BILLING_STRIPE_PRICES: %w", err)
 	}
@@ -84,7 +85,7 @@ func run() error {
 		orgs, callers = cd, cd
 	}
 	b, err := billing.New(d, billing.Config{SecretKey: env("BILLING_STRIPE_SECRET_KEY"), WebhookSecret: env("BILLING_STRIPE_WEBHOOK_SECRET"),
-		Prices: prices, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), AutomaticTax: env("BILLING_STRIPE_AUTOMATIC_TAX") == "true", Log: slog.Default(), OrgExists: server.OrgExists(orgs)})
+		Prices: prices, Fees: fees, MeterEvent: env("BILLING_STRIPE_METER_EVENT"), AutomaticTax: env("BILLING_STRIPE_AUTOMATIC_TAX") == "true", Log: slog.Default(), OrgExists: server.OrgExists(orgs)})
 	if err != nil {
 		return err
 	}

@@ -1,11 +1,11 @@
 # Billing
 
-Context Drop's billing service. Orgs pay for the sandbox time their agents use on Context Drop's E2B account, by the second, billed monthly in arrears through Stripe: an owner adds a card through Stripe Checkout and manages it in Stripe's customer portal. Context Drop's server sends the time each sandbox used, and reads how much time each org may use.
+Context Drop's billing service. An org that wants its agents' computers on Context Drop's E2B account subscribes to the Team plan: a flat monthly fee, which includes some sandbox time, and the time past that by the second, billed monthly in arrears through Stripe. An org that doesn't subscribe brings its own E2B key instead. The owner subscribes through Stripe Checkout and manages the subscription in Stripe's customer portal: an owner adds a card through Stripe Checkout and manages it in Stripe's customer portal. Context Drop's server sends the time each sandbox used, and reads how much time each org may use.
 
 ## How usage is billed
 
-- **Price:** one Stripe price on a meter (`sandbox_seconds`), in graduated steps, for example the first 10 hours a month free and then $0.25 an hour. Billing periods are calendar months (UTC).
-- **Limit:** each org has a monthly spending limit, $50 by default, which an owner may set up to $500. Its entitlement gives the seconds that limit buys, free hours included, for Context Drop to hold sandboxes against.
+- **Price:** a plan is a flat monthly price, $20 for Team, plus one price on a meter (`sandbox_seconds`) in graduated steps: the first 100 hours a month are included, then $0.20 an hour. A subscription counts only if it pays both prices, each once. Billing periods are calendar months (UTC).
+- **Limit:** each org has a monthly spending limit on its whole bill, $50 by default, which an owner may set up to $500. The fee comes out of the limit first, and the rest pays for time past the included hours: by default $30, which buys 150 hours, for 250 in all. The entitlement gives those seconds for Context Drop to hold sandboxes against. The included hours are the org's even if the limit is under the fee.
 - **Usage:** Context Drop sends each settled hold's seconds to `POST /v1/usage` under the hold's ID. The service sends them to Stripe's meter every minute, under that ID as the meter event's identifier and the idempotency key, so each is counted once.
 - **Failed payments:** an org keeps its sandboxes for 7 days while Stripe retries, then loses them.
 - **Deleted orgs:** when Context Drop says an org was deleted (`POST /v1/orgs/deleted`), its usage is sent, and its subscription is ended with a last invoice as soon as Stripe's meter has counted that usage, usually within a couple of minutes. An invoice made before then would miss it, so the service checks the meter's event summaries every minute until they match what it sent. If that message never comes, the hourly reconcile does the same for an org that Context Drop has said is gone on two checks an hour apart.
@@ -36,7 +36,7 @@ It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothi
 
 ## Configuration
 
-`BILLING_DATABASE_URL`, `BILLING_CONSOLE_URL`, `BILLING_STRIPE_SECRET_KEY`, `BILLING_STRIPE_WEBHOOK_SECRET`, `BILLING_STRIPE_PRICES` (`plan=price_…,…`) and `BILLING_STRIPE_METER_EVENT` are all required. `BILLING_ADDR`, `BILLING_STRIPE_AUTOMATIC_TAX`, and the pair `BILLING_CONTEXT_DROP_URL` and `BILLING_SERVICE_TOKEN` are optional. Run `billing-server help` for details.
+`BILLING_DATABASE_URL`, `BILLING_CONSOLE_URL`, `BILLING_STRIPE_SECRET_KEY`, `BILLING_STRIPE_WEBHOOK_SECRET`, `BILLING_STRIPE_PRICES` (`plan=usage_price+fee_price,…`, for example `team=price_…+price_…`) and `BILLING_STRIPE_METER_EVENT` are all required. `BILLING_ADDR`, `BILLING_STRIPE_AUTOMATIC_TAX`, and the pair `BILLING_CONTEXT_DROP_URL` and `BILLING_SERVICE_TOKEN` are optional. Run `billing-server help` for details.
 
 ## Tests
 

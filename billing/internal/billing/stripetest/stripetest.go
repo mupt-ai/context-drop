@@ -49,6 +49,8 @@ type Fake struct {
 	// them; lag keeps it from counting new ones until Count.
 	counted int
 	lag     bool
+	// bundled is the flat monthly price each price's subscriptions also pay, when Set makes them.
+	bundled map[string]string
 }
 
 // MeterEvent is usage Stripe's meter took.
@@ -183,9 +185,12 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 				return 400, []byte(`{"error":{"type":"invalid_request_error","param":"expires_at"}}`)
 			}
 		}
-		// The fake's prices are metered, which a checkout gives no quantity.
+		// The first price is metered, which a checkout gives no quantity; a second is a flat fee, bought once.
 		if _, ok := c.Form["line_items[0][quantity]"]; ok {
 			return 400, []byte(`{"error":{"type":"invalid_request_error","param":"line_items[0][quantity]"}}`)
+		}
+		if _, ok := c.Form["line_items[1][price]"]; ok && c.Form["line_items[1][quantity]"] != "1" {
+			return 400, []byte(`{"error":{"type":"invalid_request_error","param":"line_items[1][quantity]"}}`)
 		}
 		id := "cs_test_" + strconv.Itoa(len(f.sessions)+1)
 		meta := map[string]string{}
@@ -196,7 +201,8 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 		}
 		f.sessions[id] = map[string]any{"id": id, "object": "checkout.session", "status": "open", "mode": c.Form["mode"],
 			"url": "https://checkout.stripe.test/c/pay/" + id, "customer": c.Form["customer"], "subscription": nil,
-			"client_reference_id": c.Form["client_reference_id"], "metadata": meta, "price": c.Form["line_items[0][price]"]}
+			"client_reference_id": c.Form["client_reference_id"], "metadata": meta, "price": c.Form["line_items[0][price]"],
+			"fee": c.Form["line_items[1][price]"]}
 		f.order = append(f.order, id)
 		return 200, jsonOf(f.sessions[id])
 	case r.Method == "POST" && strings.HasPrefix(path, "/v1/checkout/sessions/") && strings.HasSuffix(path, "/expire"):
@@ -348,10 +354,10 @@ func (f *Fake) pay(id, sub, status string, end time.Time) map[string]any {
 	f.mu.Lock()
 	cs := f.sessions[id]
 	cs["status"], cs["subscription"] = "complete", sub
-	customer, price := cs["customer"].(string), cs["price"].(string)
+	customer, price, fee := cs["customer"].(string), cs["price"].(string), cs["fee"].(string)
 	meta := map[string]string{"context_drop_org": cs["client_reference_id"].(string)}
 	f.mu.Unlock()
-	f.Set(sub, customer, status, price, end, meta)
+	f.SetPaying(sub, customer, status, price, fee, end, meta)
 	return f.Sessions()[indexOf(f.order, id)]
 }
 
@@ -404,29 +410,60 @@ func (f *Fake) Lose(n int) {
 	f.lose = n
 }
 
-// Set makes subscription id be customer's, in status, on one of price, paid until end.
-func (f *Fake) Set(id, customer, status, price string, end time.Time, meta map[string]string) {
+// Bundle makes the subscriptions Set puts on price also pay fee, a flat monthly price, as a checkout of
+// both would.
+func (f *Fake) Bundle(price, fee string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.bundled == nil {
+		f.bundled = map[string]string{}
+	}
+	f.bundled[price] = fee
+}
+
+// Set makes subscription id be customer's, in status, on one of price, and the fee Bundle gave price if
+// any, paid until end.
+func (f *Fake) Set(id, customer, status, price string, end time.Time, meta map[string]string) {
+	f.mu.Lock()
+	fee := f.bundled[price]
+	f.mu.Unlock()
+	f.SetPaying(id, customer, status, price, fee, end, meta)
+}
+
+// SetPaying is Set with the flat monthly price the subscription pays besides, FeeCents a month, or none
+// for "".
+func (f *Fake) SetPaying(id, customer, status, price, fee string, end time.Time, meta map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	items := []any{map[string]any{
+		"current_period_start": end.AddDate(0, -1, 0).Unix(), "current_period_end": end.Unix(),
+		"price": map[string]any{"id": price, "billing_scheme": "tiered", "tiers_mode": "graduated", "transform_quantity": nil,
+			"recurring": map[string]any{"usage_type": "metered", "meter": "mtr_test_sandbox", "interval": "month", "interval_count": 1},
+			"tiers": []any{
+				map[string]any{"up_to": FreeSeconds, "unit_amount_decimal": "0", "flat_amount": nil},
+				map[string]any{"up_to": nil, "unit_amount_decimal": CentsPerSecond, "flat_amount": nil},
+			}},
+	}}
+	if fee != "" {
+		items = append(items, map[string]any{
+			"current_period_start": end.AddDate(0, -1, 0).Unix(), "current_period_end": end.Unix(), "quantity": 1,
+			"price": map[string]any{"id": fee, "billing_scheme": "per_unit", "unit_amount": FeeCents, "currency": "usd", "transform_quantity": nil,
+				"recurring": map[string]any{"usage_type": "licensed", "interval": "month", "interval_count": 1}},
+		})
+	}
 	f.subs[id] = map[string]any{
 		"id": id, "object": "subscription", "customer": customer, "status": status, "livemode": false,
 		"cancel_at_period_end": false, "metadata": meta,
-		"items": map[string]any{"has_more": false, "data": []any{map[string]any{
-			"current_period_start": end.AddDate(0, -1, 0).Unix(), "current_period_end": end.Unix(),
-			"price": map[string]any{"id": price, "billing_scheme": "tiered", "tiers_mode": "graduated", "transform_quantity": nil,
-				"recurring": map[string]any{"usage_type": "metered", "meter": "mtr_test_sandbox"},
-				"tiers": []any{
-					map[string]any{"up_to": FreeSeconds, "unit_amount_decimal": "0", "flat_amount": nil},
-					map[string]any{"up_to": nil, "unit_amount_decimal": CentsPerSecond, "flat_amount": nil},
-				}},
-		}}},
+		"items": map[string]any{"has_more": false, "data": items},
 	}
 }
 
-// FreeSeconds and CentsPerSecond are the fake's prices' steps: ten hours free, then $0.25 an hour.
+// FeeCents, FreeSeconds and CentsPerSecond are the fake's prices: a $20 monthly fee, and sandbox time
+// with 100 hours included, then $0.20 an hour, by the second.
 const (
-	FreeSeconds    = 36000
-	CentsPerSecond = "0.006944444444"
+	FeeCents       = 2000
+	FreeSeconds    = 360000
+	CentsPerSecond = "0.005555555555"
 )
 
 // ForgetKeys forgets every idempotency key, as Stripe does after a day.

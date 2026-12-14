@@ -171,12 +171,17 @@ type subscription struct {
 		Data []struct {
 			CurrentPeriodStart int64 `json:"current_period_start"`
 			CurrentPeriodEnd   int64 `json:"current_period_end"`
+			Quantity           int64 `json:"quantity"`
 			Price              struct {
 				ID        string `json:"id"`
 				Recurring *struct {
 					UsageType string `json:"usage_type"`
 					Meter     string `json:"meter"`
+					Interval  string `json:"interval"`
+					Count     int64  `json:"interval_count"`
 				} `json:"recurring"`
+				Currency          string    `json:"currency"`
+				UnitAmount        *int64    `json:"unit_amount"`
 				BillingScheme     string    `json:"billing_scheme"`
 				TiersMode         string    `json:"tiers_mode"`
 				UnitAmountDecimal string    `json:"unit_amount_decimal"`
@@ -196,28 +201,68 @@ type tier struct {
 	FlatAmount        *int64 `json:"flat_amount"`
 }
 
-// price is the one configured price the subscription pays, by the second it is used, and the steps it is
-// charged at; or empty: a subscription with more items, or a price that is not billed by usage in steps
-// this server can read, is not one this server sold, and would charge what nobody here agreed to.
-func (x subscription) price() (string, []tier) {
-	if len(x.Items.Data) != 1 || x.Items.HasMore {
-		return "", nil
+// sold is what a subscription pays: the price it pays by the second it is used and the steps that price
+// charges, and the flat monthly price it pays besides, if any, and how much that is.
+type sold struct {
+	price    string
+	steps    []tier
+	fee      string
+	feeCents int64
+}
+
+// sold is what the subscription pays, or nothing: one price billed by usage in steps this server can
+// read, and at most one flat monthly price, once. A subscription with anything else is not one this
+// server sold, and would charge what nobody here agreed to.
+func (x subscription) sold() sold {
+	if x.Items.HasMore {
+		return sold{}
 	}
-	p := x.Items.Data[0].Price
-	if p.Recurring == nil || p.Recurring.UsageType != "metered" || p.Recurring.Meter == "" || p.TransformQuantity != nil {
-		return "", nil
+	var out sold
+	for _, item := range x.Items.Data {
+		p := item.Price
+		switch {
+		case p.Recurring != nil && p.Recurring.UsageType == "metered":
+			if out.price != "" || p.Recurring.Meter == "" || p.TransformQuantity != nil {
+				return sold{}
+			}
+			switch {
+			case p.BillingScheme == "tiered" && p.TiersMode == "graduated":
+				out.steps = p.Tiers
+			case p.BillingScheme == "per_unit" && p.UnitAmountDecimal != "":
+				out.steps = []tier{{UnitAmountDecimal: p.UnitAmountDecimal}}
+			}
+			if validTiers(out.steps) != nil {
+				return sold{}
+			}
+			out.price = p.ID
+		case p.Recurring != nil && p.Recurring.UsageType == "licensed" && p.Recurring.Interval == "month" && p.Recurring.Count == 1 &&
+			p.BillingScheme == "per_unit" && p.UnitAmount != nil && *p.UnitAmount >= 0 && p.TransformQuantity == nil && item.Quantity == 1:
+			if out.fee != "" {
+				return sold{}
+			}
+			out.fee, out.feeCents = p.ID, *p.UnitAmount
+		default:
+			return sold{}
+		}
 	}
-	var steps []tier
-	switch {
-	case p.BillingScheme == "tiered" && p.TiersMode == "graduated":
-		steps = p.Tiers
-	case p.BillingScheme == "per_unit" && p.UnitAmountDecimal != "":
-		steps = []tier{{UnitAmountDecimal: p.UnitAmountDecimal}}
+	if out.price == "" {
+		return sold{}
 	}
-	if validTiers(steps) != nil {
-		return "", nil
+	return out
+}
+
+// meter is the meter of the subscription's one price billed by usage, or "" if it has none or several.
+func (x subscription) meter() string {
+	meter := ""
+	for _, item := range x.Items.Data {
+		if r := item.Price.Recurring; r != nil && r.UsageType == "metered" {
+			if meter != "" || r.Meter == "" {
+				return ""
+			}
+			meter = r.Meter
+		}
 	}
-	return p.ID, steps
+	return meter
 }
 
 func (x subscription) periodEnd() int64 {

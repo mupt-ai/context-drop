@@ -68,6 +68,10 @@ type Config struct {
 	// Prices are the prices orgs may buy, by plan name (sandbox: price_…), each billed by usage on the
 	// meter MeterEvent names. A subscription on any other price does not count.
 	Prices map[string]string
+	// Fees are flat monthly prices (team: price_…) that a plan's subscription pays besides its usage, one
+	// of each, by plan. A subscription to a plan with a fee that does not pay it does not count. A plan
+	// with none is billed by usage alone.
+	Fees map[string]string
 	// MeterEvent is the event name of the Stripe meter usage is sent to (sandbox_seconds). Empty sends
 	// nothing, as in tests of what does not report.
 	MeterEvent string
@@ -118,6 +122,18 @@ func (c Config) check() error {
 		}
 		seen[price] = plan
 	}
+	for plan, fee := range c.Fees {
+		if _, ok := c.Prices[plan]; !ok {
+			return fmt.Errorf("fee %s is for plan %s, which has no price", fee, plan)
+		}
+		if !strings.HasPrefix(fee, "price_") || strings.ContainsAny(fee, " ,=/?&#+") {
+			return fmt.Errorf("plan %s: fee %q is not a Stripe price ID (price_…)", plan, fee)
+		}
+		if other, ok := seen[fee]; ok {
+			return fmt.Errorf("plans %s and %s name the same price", other, plan)
+		}
+		seen[fee] = plan
+	}
 	return nil
 }
 
@@ -130,25 +146,30 @@ func hasPrefix(s string, prefixes ...string) bool {
 	return false
 }
 
-// ParsePrices reads the prices orgs may buy, as plan=price_… pairs separated by commas.
-func ParsePrices(s string) (map[string]string, error) {
-	out := map[string]string{}
+// ParsePrices reads the prices orgs may buy, as plan=price_… pairs separated by commas, and the flat
+// monthly fee of each plan that has one, after its usage price: plan=price_…+price_….
+func ParsePrices(s string) (prices, fees map[string]string, err error) {
+	prices, fees = map[string]string{}, map[string]string{}
 	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue
 		}
 		plan, price, ok := strings.Cut(pair, "=")
-		plan, price = strings.TrimSpace(plan), strings.TrimSpace(price)
-		if !ok || plan == "" || price == "" {
-			return nil, fmt.Errorf("%q is not plan=price_…", pair)
+		price, fee, hasFee := strings.Cut(price, "+")
+		plan, price, fee = strings.TrimSpace(plan), strings.TrimSpace(price), strings.TrimSpace(fee)
+		if !ok || plan == "" || price == "" || hasFee && fee == "" {
+			return nil, nil, fmt.Errorf("%q is not plan=price_… or plan=price_…+price_…", pair)
 		}
-		if _, dup := out[plan]; dup {
-			return nil, fmt.Errorf("plan %s is named twice", plan)
+		if _, dup := prices[plan]; dup {
+			return nil, nil, fmt.Errorf("plan %s is named twice", plan)
 		}
-		out[plan] = price
+		prices[plan] = price
+		if hasFee {
+			fees[plan] = fee
+		}
 	}
-	return out, nil
+	return prices, fees, nil
 }
 
 // Service is billing on a server: the orgs' Stripe customers and subscriptions, kept in the server's
@@ -158,6 +179,7 @@ type Service struct {
 	stripe     *stripe
 	prices     map[string]string // plan → price
 	plans      map[string]string // price → plan
+	fees       map[string]string // plan → its flat monthly price, if it has one
 	live       bool              // the key is a live one; events must be too
 	meterEvent string
 	tax        bool
@@ -184,6 +206,8 @@ CREATE TABLE IF NOT EXISTS billing_subscriptions (
 	cancel_at_period_end INTEGER NOT NULL,
 	past_due_since BIGINT NOT NULL,
 	tiers TEXT NOT NULL,
+	fee TEXT NOT NULL,
+	fee_cents BIGINT NOT NULL,
 	seq BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS billing_reads (
@@ -204,10 +228,13 @@ func New(d *db.DB, c Config) (*Service, error) {
 	if err := d.Migrate(schema + ";" + checkoutSchema + ";" + usageSchema); err != nil {
 		return nil, err
 	}
-	s := &Service{db: d, prices: map[string]string{}, plans: map[string]string{}, secret: []byte(c.WebhookSecret),
+	s := &Service{db: d, prices: map[string]string{}, plans: map[string]string{}, fees: map[string]string{}, secret: []byte(c.WebhookSecret),
 		live: hasPrefix(c.SecretKey, "sk_live_", "rk_live_"), now: c.Now, log: c.Log, exists: c.OrgExists, meterEvent: c.MeterEvent, tax: c.AutomaticTax}
 	for plan, price := range c.Prices {
 		s.prices[plan], s.plans[price] = price, plan
+	}
+	for plan, fee := range c.Fees {
+		s.fees[plan] = fee
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -236,14 +263,17 @@ type sub struct {
 	cancelAtEnd                      bool
 	pastDueSince                     int64
 	tiers                            []tier
+	fee                              string // the flat monthly price it pays besides usage, if any
+	feeCents                         int64
 	seq                              int64
 }
 
 // paid reports whether a subscription counts for its org at now, and the plan it pays: while it is
-// active, or a payment of it has failed for less than PaymentGrace while Stripe tries again.
+// active, or a payment of it has failed for less than PaymentGrace while Stripe tries again. It must pay
+// its plan's fee, if the plan has one, and no other.
 func (s *Service) paid(x sub, now time.Time) (string, bool) {
 	plan, ok := s.plans[x.price]
-	if !ok || x.tiers == nil {
+	if !ok || x.tiers == nil || x.fee != s.fees[plan] {
 		return "", false
 	}
 	switch {
@@ -263,11 +293,12 @@ func (s *Service) Entitlement(ctx context.Context, org string) (Entitlement, err
 	}
 	var e Entitlement
 	var steps []tier
+	var fee int64
 	now := s.now()
 	for _, x := range subs {
 		if plan, ok := s.paid(x, now); ok && (!e.Active || time.Unix(x.periodEnd, 0).After(e.Until)) {
 			e = Entitlement{Active: true, Plan: plan, Until: time.Unix(x.periodEnd, 0).UTC(), From: time.Unix(x.periodStart, 0).UTC()}
-			steps = x.tiers
+			steps, fee = x.tiers, x.feeCents
 		}
 	}
 	if e.Active {
@@ -275,14 +306,16 @@ func (s *Service) Entitlement(ctx context.Context, org string) (Entitlement, err
 		if err != nil {
 			return Entitlement{}, err
 		}
-		e.SandboxSeconds = capSeconds(steps, limit)
+		// The limit is the whole bill, so the fee comes out of it first. The time the fee includes is the
+		// org's whatever the limit.
+		e.SandboxSeconds = capSeconds(steps, max(0, limit-fee))
 	}
 	return e, nil
 }
 
 func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT subscription, org, customer, status, price, period_start, period_end, cancel_at_period_end,
-		past_due_since, tiers, seq FROM billing_subscriptions WHERE org = ? ORDER BY subscription`, org)
+		past_due_since, tiers, fee, fee_cents, seq FROM billing_subscriptions WHERE org = ? ORDER BY subscription`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +325,7 @@ func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
 		var x sub
 		var cancel int
 		var tiers string
-		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodStart, &x.periodEnd, &cancel, &x.pastDueSince, &tiers, &x.seq); err != nil {
+		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodStart, &x.periodEnd, &cancel, &x.pastDueSince, &tiers, &x.fee, &x.feeCents, &x.seq); err != nil {
 			return nil, err
 		}
 		x.cancelAtEnd = cancel != 0
@@ -320,12 +353,14 @@ type Status struct {
 	// Customer is set once the org has a billing account, which the portal opens.
 	Customer bool     `json:"customer"`
 	Plans    []string `json:"plans"`
-	// LimitCents is the most the org spends in a billing period, and MaxLimitCents the most an owner
-	// may set it to.
+	// LimitCents is the most the org spends in a billing period, its fee included, and MaxLimitCents the
+	// most an owner may set it to.
 	LimitCents    int64 `json:"limit_cents"`
 	MaxLimitCents int64 `json:"max_limit_cents"`
-	// UsedSeconds is the sandbox time used this billing period, as this service has it; FreeSeconds what
-	// the price gives free; CostCents what the used time costs so far, an estimate until Stripe's invoice.
+	// FeeCents is the plan's flat monthly fee. UsedSeconds is the sandbox time used this billing period,
+	// as this service has it; FreeSeconds what the plan includes; CostCents what the used time costs past
+	// that so far, an estimate until Stripe's invoice.
+	FeeCents    int64 `json:"fee_cents"`
 	UsedSeconds int64 `json:"used_seconds"`
 	FreeSeconds int64 `json:"free_seconds"`
 	CostCents   int64 `json:"cost_cents"`
@@ -357,7 +392,7 @@ func (s *Service) Status(ctx context.Context, org string) (Status, error) {
 		if st.UsedSeconds, err = s.used(ctx, org, cur.periodStart); err != nil {
 			return Status{}, err
 		}
-		st.FreeSeconds, st.CostCents = freeSeconds(cur.tiers), costCents(cur.tiers, st.UsedSeconds)
+		st.FeeCents, st.FreeSeconds, st.CostCents = cur.feeCents, freeSeconds(cur.tiers), costCents(cur.tiers, st.UsedSeconds)
 	}
 	a, found, err := s.attemptOf(ctx, org)
 	if err != nil {
