@@ -27,6 +27,9 @@
     const h = s / 3600;
     return h < 10 && h % 1 ? h.toFixed(1) : String(Math.floor(h));
   };
+  // Billing months are calendar months in UTC, so their dates are shown in UTC: a period that ends at
+  // midnight on the 1st is not shown as the evening before.
+  const utcDay = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" });
   const dollars = (c) => "$" + (c / 100).toFixed(2);
   const wholeDollars = (c) => "$" + (c % 100 ? (c / 100).toFixed(2) : String(c / 100));
 
@@ -93,7 +96,7 @@
     let chip = el("span", { class: "bill-chip ok" }, "Active");
     if (st.state === "past_due") chip = el("span", { class: "bill-chip warn" }, "Payment Failed");
     else if (st.state !== "active") chip = el("span", { class: "bill-chip warn" }, sentence(st.state.replace(/_/g, " ")));
-    else if (st.cancel_at_period_end) chip = el("span", { class: "bill-chip warn" }, "Ends " + day(st.until));
+    else if (st.cancel_at_period_end) chip = el("span", { class: "bill-chip warn" }, "Ends " + utcDay(st.until));
     return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
       el("div", { class: "plan-top" },
         el("div", { class: "plan-name" }, el("h2", {}, "Team"), chip),
@@ -111,7 +114,7 @@
     return el("section", { class: "settings-card", "aria-labelledby": "billing-month" },
       el("div", { class: "plan-top" },
         el("h2", { id: "billing-month" }, "This Month"),
-        st.until ? el("span", { class: "faint" }, "Renews " + day(st.until)) : null),
+        st.until ? el("span", { class: "faint" }, "Renews " + utcDay(st.until)) : null),
       el("div", { class: "usage" },
         el("div", { class: "usage-line" },
           el("span", {}, el("strong", {}, hours(used)), " of " + hours(st.free_seconds) + " included hours"),
