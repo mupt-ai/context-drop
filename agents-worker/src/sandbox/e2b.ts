@@ -102,10 +102,19 @@ export const e2b: Provider = {
 		return sandbox;
 	},
 	// Every one of the agent's that is running: those E2B lists as running, and the one this instance last used,
-	// which E2B may not list yet. One that is gone is left as it is.
+	// which E2B may not list yet. One that is gone, or paused already, is left as it is. Each is tried whatever
+	// became of the others, and the one this instance used even when E2B cannot be listed.
 	pause: async (who) => {
-		const ids = new Set([known.get(keyOf(who)), ...(await find(who, ["running"]))].filter((id): id is string => Boolean(id)));
-		for (const id of ids) await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || Promise.reject(error));
+		const failed: string[] = [];
+		const listed = await find(who, ["running"]).catch((error) => {
+			failed.push(`not listed: ${messageOf(error)}`);
+			return [];
+		});
+		const ids = new Set([known.get(keyOf(who)), ...listed].filter((id): id is string => Boolean(id)));
+		for (const id of ids) {
+			await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || failed.push(`${id}: ${messageOf(error)}`));
+		}
+		if (failed.length) throw new Error(`not paused: ${failed.join("; ")}`);
 	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {
