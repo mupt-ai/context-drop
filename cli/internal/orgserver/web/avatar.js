@@ -629,6 +629,7 @@ function orgMark(node, id, photo) {
 function renderOrgSettings() {
   const owner = !!state && state.role === "owner";
   show("nav-org-settings", owner);
+  show("nav-billing", !!state && !!state.billing);
   if (!owner) return;
   orgMark($("org-photo-mark"), state.org, state.org_photo);
   $("org-name-text").textContent = state.org_name || state.org;
