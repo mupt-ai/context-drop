@@ -100,6 +100,9 @@ type Server struct {
 	BillingURL   string
 	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
 	OrgDeleted   func(org string)
+	// Tasks run beside the extensions while Run does, and Run waits for them to return once it is told
+	// to stop.
+	Tasks []func(ctx context.Context)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
@@ -184,6 +187,9 @@ func (s *Server) Run(ctx context.Context) {
 		if b, ok := e.(extensionapi.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
+	}
+	for _, task := range s.Tasks {
+		background.Go(func() { task(ctx) })
 	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()

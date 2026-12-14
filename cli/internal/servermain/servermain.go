@@ -482,7 +482,8 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
 	s.OrgDeleting = computers.OrgDeleting
 	s.OrgDeleted = func(string) { computers.Kick() }
-	go computers.Run(ctx)
+	// The sender runs with the org server, so it stops, and is waited for, when the server is told to.
+	s.Tasks = append(s.Tasks, computers.Run)
 	slog.Info("persistent agents' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
 	return nil
 }
