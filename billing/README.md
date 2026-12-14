@@ -32,7 +32,7 @@ It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothi
 - **`Orgs`**: whether an org is still there. An org is named by its ID and when it was made (`identity.Org`), because Context Drop's org IDs are names that are free again after a deletion.
 - **`Callers`**: which first-party service is reading entitlements or sending usage.
 
-`identity.ContextDrop` provides `Orgs` and `Callers`. Context Drop's server and this service share a secret (`BILLING_SERVICE_TOKEN` here, `CONTEXT_DROP_BILLING_TOKEN` there). Context Drop sends it on every call, and this service sends it when it asks `GET <BILLING_CONTEXT_DROP_URL>/v1/billing/orgs/{org}?created=`. `Assertions` is still `identity.Unwired`, so every owner request is refused and no checkout is started until the console signs owner assertions.
+`identity.ContextDrop` provides all three. Context Drop's server and this service share a secret (`BILLING_SERVICE_TOKEN` here, `CONTEXT_DROP_BILLING_TOKEN` there). Context Drop sends it on every call, and this service sends it when it asks `GET <BILLING_CONTEXT_DROP_URL>/v1/billing/orgs/{org}?created=`. Owner assertions are signed with a key drawn from that secret (HMAC-SHA256 of `context-drop billing owner assertion v1`), so the secret itself never signs: `v1.` + base64url JSON `{aud: "billing", user, org, created, nonce, exp}` + `.` + base64url HMAC-SHA256 of everything before the last dot.
 
 ## Configuration
 
