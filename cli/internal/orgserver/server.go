@@ -93,9 +93,11 @@ type Server struct {
 	// Loopback is the address this server answers itself at, for the processes extensions run.
 	Loopback string
 	// BillingToken is the secret this server and the billing service share, for a server that bills orgs
-	// for what it pays for; empty, billing has no way in. OrgDeleting, set, runs in the transaction that
-	// deletes an org, with when the org was made, and OrgDeleted after it.
+	// for what it pays for; empty, billing has no way in. BillingURL is the billing service, where the
+	// console sends an org's owners. OrgDeleting, set, runs in the transaction that deletes an org, with
+	// when the org was made, and OrgDeleted after it.
 	BillingToken string
+	BillingURL   string
 	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
 	OrgDeleted   func(org string)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
@@ -281,6 +283,7 @@ func (s *Server) dropStale() {
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
 	mux.HandleFunc("GET /v1/billing/orgs/{org}", s.handleBillingOrg)
+	mux.HandleFunc("POST /api/billing/assertion", s.webAPI(person, s.handleWebBillingAssertion))
 	mux.HandleFunc("POST /v1/orgs/{org}/join-token", s.handleRotateToken)
 	mux.HandleFunc("POST /v1/join", s.handleJoin)
 	mux.HandleFunc("POST /v1/signup", s.handleSignup)

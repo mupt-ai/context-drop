@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -214,5 +215,67 @@ func TestAnOrgIsNotDeletedWhenBillingsStepFails(t *testing.T) {
 	}
 	if _, found, _ := l.server.store.OrgCreated("lab"); !found {
 		t.Fatal("the org is gone")
+	}
+}
+
+func TestOnlyAnOwnerIsVouchedForToBilling(t *testing.T) {
+	l := newLab(t)
+	var st webState
+	// Without the billing service, there is no billing to manage.
+	if code := l.ada.call("POST", "billing/assertion?org=lab", true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("with no billing service: %d", code)
+	}
+	if l.ada.call("GET", "state?org=lab", true, nil, &st); st.Billing {
+		t.Fatal("billing offered with no billing service")
+	}
+	l.server.BillingToken, l.server.BillingURL = "shared", "https://billing.test/"
+	var got struct{ Assertion, URL string }
+	if code := l.ada.call("POST", "billing/assertion?org=lab", true, nil, &got); code != http.StatusOK || got.URL != "https://billing.test" {
+		t.Fatalf("the owner: %d %+v", code, got)
+	}
+	// It says who, which org (by when it was made), once, briefly, and for billing alone.
+	body, sig, _ := strings.Cut(strings.TrimPrefix(got.Assertion, "v1."), ".")
+	raw, _ := base64.RawURLEncoding.DecodeString(body)
+	var a assertion
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatal(err)
+	}
+	created, _, _ := l.server.store.OrgCreated("lab")
+	left := time.Until(time.Unix(a.Expires, 0))
+	if a.Audience != "billing" || a.Org != "lab" || a.Created != created.UTC().Format(time.RFC3339Nano) || a.User == "" || len(a.Nonce) != 32 ||
+		left <= 0 || left > assertionLife {
+		t.Fatalf("assertion: %+v", a)
+	}
+	if again, _ := signAssertion("shared", a); again != got.Assertion || sig == "" {
+		t.Fatal("not signed as billing checks")
+	}
+	if l.ada.call("GET", "state?org=lab", true, nil, &st); !st.Billing {
+		t.Fatal("billing not offered to the owner")
+	}
+	// A member is not vouched for, nor offered it.
+	if code := l.bob.call("POST", "billing/assertion?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("a member: %d", code)
+	}
+	if st = (webState{}); l.bob.call("GET", "state?org=lab", true, nil, &st) != http.StatusOK || st.Billing {
+		t.Fatal("billing offered to a member")
+	}
+	// The console's page may call the billing service, and nothing else new.
+	resp, err := l.ada.c.Get(l.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self' https://billing.test;") || !strings.Contains(csp, "form-action 'none'") {
+		t.Fatalf("policy: %s", csp)
+	}
+}
+
+// TestAnOwnerAssertionIsSignedAsBillingChecksIt signs the statement billing's own test checks
+// (billing/internal/identity), to the same string, so the two can't drift apart.
+func TestAnOwnerAssertionIsSignedAsBillingChecksIt(t *testing.T) {
+	got, err := signAssertion("shared", assertion{Audience: "billing", User: "usr_ada", Org: "acme", Created: "2026-03-01T09:30:00.123456789Z", Nonce: "n1", Expires: 1797200000})
+	want := "v1.eyJhdWQiOiJiaWxsaW5nIiwidXNlciI6InVzcl9hZGEiLCJvcmciOiJhY21lIiwiY3JlYXRlZCI6IjIwMjYtMDMtMDFUMDk6MzA6MDAuMTIzNDU2Nzg5WiIsIm5vbmNlIjoibjEiLCJleHAiOjE3OTcyMDAwMDB9.nKG5wUKQLiy5kNuI78Su6bUg1wbqG8T22fViw_D4pPQ"
+	if err != nil || got != want {
+		t.Fatalf("signed %s, %v", got, err)
 	}
 }
