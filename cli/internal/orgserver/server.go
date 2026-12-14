@@ -1253,7 +1253,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	if to != "" {
 		if !pool.IsPeopleTarget(to) {
 			// Anything but an extension's own target names a person, who is reached over the first of the ways
-			// the org's extensions reach them.
+			// the org's extensions reach them. Looking a name up says who is in the org, so a mod needs list
+			// for it, as it does to list people.
+			if !allowed(w, c, "list") {
+				return
+			}
 			target, perr := s.personTarget(r.Context(), c.org, c.machine, to)
 			if perr != nil {
 				writeError(w, statusFor(perr), perr.Code, perr.Message)

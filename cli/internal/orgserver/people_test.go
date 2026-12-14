@@ -2,11 +2,16 @@ package orgserver
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -104,6 +109,65 @@ func TestPeopleOwnAgentsAndAreReachedByAddress(t *testing.T) {
 		t.Fatalf("send to Bob: %v", err)
 	}
 	if got := ext.sends(); got != "chat:ada.l the deploy needs your approval" {
+		t.Fatalf("sent = %q", got)
+	}
+}
+
+// A mod looks a person's name up only with list, as it lists people only with it: without it, a send to a
+// name is refused before anything about the org's people is said, even with the extension's capability.
+func TestAModNeedsListToSendToAPersonByName(t *testing.T) {
+	ext := &reachExt{fakeExt: newFakeExt("chat", "TeamChat"), reaches: map[string]string{"ada@example.com": "ada.l"}}
+	l := newLab(t, ext)
+	ctx := context.Background()
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	waitFor(t, "the machine to join", func() bool { _, err := laptop.List(ctx, pool.Selector{}); return err == nil })
+	// The mod as the mods service keeps it may use both; each call's grant says what that call may.
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/orgs/lab/mods":
+			_, _ = w.Write([]byte(`[{"name":"pager","description":"Pages","can":["chat","list"],"author":"laptop"}]`))
+		case "/v1/orgs/lab/mods/pager":
+			_, _ = w.Write([]byte(`{"mod":{"name":"pager","description":"Pages","can":["chat","list"],"author":"laptop"},"source":"src"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(fakeMods.Close)
+	const secret = "test-secret"
+	l.server.ModsSecret = secret
+	l.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: secret, APIBase: l.srv.URL}
+	if err := l.server.store.BeatModInstance("inst-1", false); err != nil {
+		t.Fatal(err)
+	}
+	send := func(call string, can map[string]bool, to string) (int, string) {
+		tok, err := mods.SignGrant(secret, mods.Grant{CallID: call, InstanceID: "inst-1", Org: "lab", Mod: "pager", Can: can}, time.Now().Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.srv.URL+"/v1/lab/send", strings.NewReader(`{"to":"`+to+`","text":"page"}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	for _, to := range []string{"Ada", "carol"} {
+		status, body := send("call-1", map[string]bool{"chat": true}, to)
+		if status != http.StatusForbidden || !strings.Contains(body, `\"list\"`) || strings.Contains(body, "example.com") || strings.Contains(body, "Ada") {
+			t.Fatalf("send to %s without list = %d %s", to, status, body)
+		}
+	}
+	if got := ext.sends(); got != "" {
+		t.Fatalf("sent without list: %q", got)
+	}
+	if status, body := send("call-2", map[string]bool{"chat": true, "list": true}, "Ada"); status != http.StatusOK {
+		t.Fatalf("send to Ada with list = %d %s", status, body)
+	}
+	if got := ext.sends(); got != "chat:ada.l page" {
 		t.Fatalf("sent = %q", got)
 	}
 }
