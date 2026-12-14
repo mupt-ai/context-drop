@@ -238,13 +238,13 @@ func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
 }
 
 // A key is one app's: it reads only its own conversations, and the agent's answer to it reaches no other
-// app or conversation, whatever the message asks. While the agent answers an app, message_app is its only
-// tool, whatever the worker calls.
+// app or conversation, whatever the message asks. While the agent answers an app whose key was made before keys
+// had the agent's tools, message_app is its only tool, whatever the worker calls.
 func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
-	a := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-a").Key)
-	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b").Key)
+	a := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-a")).Key)
+	b := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-b")).Key)
 
 	_, sa := a.send("shared", "r1", "secret for a")
 	a.done("shared", sa.Message)
@@ -334,7 +334,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	ask, done := asking(t, desk.Client, func(c pool.Client) error {
 		return c.Post(ctx, "agents/keys/create", map[string]any{"name": "ops", "label": "ops-app"}, nil)
 	})
-	if !strings.HasPrefix(ask.why, "making or revoking a persistent agent's API key needs approval") {
+	if !strings.HasPrefix(ask.why, "making a persistent agent's API key, which has the agent's tools, or revoking one, needs approval") {
 		t.Fatalf("the CLI is shown %+v", ask)
 	}
 	decide(l.ada, ask, false)

@@ -77,7 +77,7 @@ func (c change) phrase() string {
 	case actAgentRemove:
 		return "removing a persistent agent"
 	case actAgentKey:
-		return "making or revoking a persistent agent's API key"
+		return "making a persistent agent's API key, which has the agent's tools, or revoking one,"
 	case actExtensionAdd:
 		return "adding extension " + c.subject
 	case actExtensionRemove:
