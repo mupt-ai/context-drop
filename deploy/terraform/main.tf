@@ -5,12 +5,22 @@
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
 # Google, the persistent agents' model and E2B keys, Dari Link, the persistent agents' worker, the mods
-# service, and PostHog and Sentry are on only when their secrets exist.
+# service, the billing service, and PostHog and Sentry are on only when their secrets exist.
 
 locals {
   worker_token_secret = "context-drop-agents-worker-token"
   mods_secret         = "context-drop-mods-secret"
   mods_db_secret      = "context-drop-mods-db"
+
+  # The billing service's secrets: the variable each fills to the secret's ID. The first is the one it
+  # shares with the org server, which has it as CONTEXT_DROP_BILLING_TOKEN.
+  billing_token_secret = "context-drop-billing-token"
+  billing_secrets = {
+    BILLING_SERVICE_TOKEN         = local.billing_token_secret
+    BILLING_DATABASE_URL          = "context-drop-billing-db"
+    BILLING_STRIPE_SECRET_KEY     = "context-drop-billing-stripe-key"
+    BILLING_STRIPE_WEBHOOK_SECRET = "context-drop-billing-stripe-webhook-secret"
+  }
 
   # The secrets that are always given: the database and the admin token. Each is a variable's name to a
   # secret's ID.
@@ -200,6 +210,11 @@ locals {
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
   # The mods service is deployed once its image is given and both its shared secret and its DB DSN secret exist.
   mods = var.mods_image != "" && contains(local.existing_secrets, local.mods_secret) && contains(local.existing_secrets, local.mods_db_secret)
+  # The billing service is deployed once its image and the prices it sells are given and all its secrets
+  # exist. With it, the server runs persistent agents' computers on its own E2B account only for orgs on a
+  # plan; without it, for every org (or for none, without context-drop-e2b-key).
+  billing     = var.billing_image != "" && var.billing_stripe_prices != "" && alltrue([for id in values(local.billing_secrets) : contains(local.existing_secrets, id)])
+  billing_url = var.billing_url != "" ? var.billing_url : (local.billing ? module.billing[0].url : "")
 
   peak_database_connections = (
     2 * var.max_instances * (var.database_conns + 1)
@@ -217,12 +232,13 @@ module "public" {
   cloudsql_instance = google_sql_database_instance.main.connection_name
   public            = true
   max_instances     = var.max_instances
-  secrets           = local.secrets
+  secrets           = merge(local.secrets, local.billing ? { CONTEXT_DROP_BILLING_TOKEN = local.billing_token_secret } : {})
   env = merge(
     local.env,
     { CONTEXT_DROP_DATABASE_CONNS = tostring(var.database_conns) },
     local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {},
     local.mods ? { CONTEXT_DROP_MODS_URL = module.mods[0].url } : {},
+    local.billing ? { CONTEXT_DROP_BILLING_URL = local.billing_url } : {},
   )
 
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
@@ -268,6 +284,34 @@ module "mods" {
   max_instances             = var.mods_max_instances
   concurrency               = var.mods_concurrency
   memory                    = var.mods_memory
+
+  depends_on = [google_project_service.apis]
+}
+
+# Billing for persistent agents' computers on the server's E2B account, through Stripe. Its own service,
+# identity and database: it reads none of the org server's secrets or data, and asks the org server, with
+# the secret the two share, whether an org is still there.
+module "billing" {
+  count  = local.billing ? 1 : 0
+  source = "./modules/billing"
+
+  project                   = var.project
+  name                      = var.billing_service_name
+  location                  = var.region
+  image                     = var.billing_image
+  secrets                   = local.billing_secrets
+  max_instances             = var.billing_max_instances
+  database_tier             = var.billing_database_tier
+  database_version          = var.database_version
+  database_password         = var.billing_database_password
+  database_password_version = var.billing_database_password_version
+  env = merge({
+    BILLING_CONSOLE_URL        = var.console_url != "" ? var.console_url : var.base_url
+    BILLING_CONTEXT_DROP_URL   = var.base_url
+    BILLING_STRIPE_PRICES      = var.billing_stripe_prices
+    BILLING_STRIPE_METER_EVENT = var.billing_stripe_meter_event
+    BILLING_DATABASE_CONNS     = "4"
+  }, var.billing_automatic_tax ? { BILLING_STRIPE_AUTOMATIC_TAX = "true" } : {})
 
   depends_on = [google_project_service.apis]
 }

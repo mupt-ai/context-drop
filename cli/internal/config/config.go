@@ -317,6 +317,11 @@ type ServerConfig struct {
 	// template they are made from; empty is E2B's base image.
 	E2BKey      string
 	E2BTemplate string
+	// BillingURL is the billing service (the billing/ module), for a server that bills orgs for the computers
+	// it pays for, and BillingToken the secret the two share. With them, a persistent agent's computer on the
+	// server's E2B account runs only for an org that pays for it, and the org is billed for its time.
+	BillingURL   string
+	BillingToken string
 	// DariLinkClientID and DariLinkClientSecret are the server's app at Dari Link, a confidential client
 	// registered with the redirect URI BaseURL/v1/agents/dari-link. With them, a persistent agent can think
 	// with a person's own plans through Dari Link.
@@ -386,6 +391,8 @@ func LoadServerConfig() (ServerConfig, error) {
 		AgentsBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_BASE_URL")),
 		E2BKey:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
 		E2BTemplate:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
+		BillingURL:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_URL")),
+		BillingToken:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_TOKEN")),
 
 		DariLinkClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_ID")),
 		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),

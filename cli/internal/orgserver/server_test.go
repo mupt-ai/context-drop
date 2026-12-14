@@ -549,3 +549,27 @@ func TestSnapshotCopiesTheDatabaseWhenItChanged(t *testing.T) {
 		t.Fatal("the copy lost the org")
 	}
 }
+
+// A task runs while the server does, is told when the server is told to stop, and the server waits for it.
+func TestATaskStopsWithTheServerAndIsWaitedFor(t *testing.T) {
+	started, finished := make(chan struct{}), make(chan struct{})
+	o := startOrg(t, testStore(t), "acme", func(s *Server) {
+		s.Tasks = append(s.Tasks, func(ctx context.Context) {
+			close(started)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond) // putting away what it was doing
+			close(finished)
+		})
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the task did not start")
+	}
+	o.stop()
+	select {
+	case <-finished:
+	default:
+		t.Fatal("the server stopped before its task had")
+	}
+}

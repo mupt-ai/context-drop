@@ -49,7 +49,9 @@
 .pa-bot-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; object-fit: cover; background: hsl(var(--muted)); color: hsl(var(--faint)); }
 .pa-bot-row { min-height: 56px; }
 .pa-bot-row .pa-bot { margin-right: auto; }
-.pa-bot-acts { display: inline-flex; align-items: center; gap: 8px; }
+.pa-bot-acts, .pa-acts { display: inline-flex; align-items: center; gap: 8px; }
+/* A count beside a link in a card's head, as the Keys card's "2 of 20" and Docs, as far apart as a link and a button. */
+.pa-card-head .pa-acts { gap: 16px; }
 .pa-none { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
 .pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* What went wrong on a card, and the foot that saves it. */

@@ -155,6 +155,21 @@ func TestUntilContextDropIsWiredEverythingIsRefused(t *testing.T) {
 	}
 }
 
+// A deploy checks /health on Cloud Run, which keeps /healthz for itself, before anything is wired.
+func TestHealthAnswersBeforeAnythingIsWired(t *testing.T) {
+	l := newLab(t, false)
+	for _, path := range []string{"/health", "/healthz"} {
+		resp, err := http.Get(l.url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
+	}
+}
+
 func TestAnOwnerAssertionIsCheckedAndTakenOnce(t *testing.T) {
 	l := newLab(t, true)
 	for name, a := range map[string]string{

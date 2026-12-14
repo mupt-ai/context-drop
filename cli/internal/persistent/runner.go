@@ -206,7 +206,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	token := r.token
 	r.mu.Unlock()
 	tctx, cancel := context.WithTimeout(ctx, r.e.turnTimeout())
-	failed, err := r.turn(tctx, j, token)
+	failed, err := r.turn(tctx, j, token, tries)
 	cancel()
 	switch {
 	case ctx.Err() != nil:

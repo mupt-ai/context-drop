@@ -98,7 +98,10 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/entitlements/{org}", s.handleEntitlement)
 	mux.HandleFunc("POST /v1/usage", s.handleUsage)
 	mux.HandleFunc("POST /v1/orgs/deleted", s.handleOrgDeleted)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	// Cloud Run's front end keeps some paths that end in z for itself, so /health is the one a deploy checks.
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux.HandleFunc("GET /health", ok)
+	mux.HandleFunc("GET /healthz", ok)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
