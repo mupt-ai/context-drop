@@ -9,6 +9,7 @@
   let waits = 0; // how many more times to look for a checkout's subscription
   let shown = false; // whether the page is on screen
   let seq = 0; // the latest read or change: an older answer is dropped
+  let leaving = false; // on the way to one of Stripe's pages: its buttons stay pressed, whatever redraws
 
   // call posts to the billing service as the org's owner.
   async function call(route, body) {
@@ -78,21 +79,30 @@
   }
 
   // go sends the owner to one of Stripe's pages.
-  function go(route, button) {
+  function go(route) {
     return async () => {
-      button.disabled = true;
+      if (leaving) return;
+      leaving = true;
+      pressed();
       try {
         location.assign((await call(route, route === "checkout" ? { plan: "team" } : {})).url);
       } catch (e) {
-        button.disabled = false;
+        leaving = false;
+        pressed();
         drawError(e.message);
       }
     };
   }
 
+  // pressed shows the buttons that go to Stripe as pressed while the page is on its way there.
+  function pressed() {
+    for (const b of $("billing-body").querySelectorAll("[data-stripe]")) b.disabled = leaving;
+  }
+
   function offer(st) {
-    const btn = el("button", { type: "button", class: "btn primary" }, st.checkout_plan ? "Continue to Checkout" : "Subscribe");
-    btn.addEventListener("click", go("checkout", btn));
+    const btn = el("button", { type: "button", class: "btn primary", "data-stripe": "" }, st.checkout_plan ? "Continue to Checkout" : "Subscribe");
+    btn.disabled = leaving;
+    btn.addEventListener("click", go("checkout"));
     return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
       el("div", { class: "plan-top" },
         el("h2", {}, "Team"),
@@ -105,8 +115,9 @@
   }
 
   function subscribed(st) {
-    const btn = el("button", { type: "button", class: "btn outline sm" }, "Manage in Stripe", icon("out"));
-    btn.addEventListener("click", go("portal", btn));
+    const btn = el("button", { type: "button", class: "btn outline sm", "data-stripe": "" }, "Manage in Stripe", icon("out"));
+    btn.disabled = leaving;
+    btn.addEventListener("click", go("portal"));
     let chip = el("span", { class: "bill-chip ok" }, "Active");
     if (st.state === "past_due") chip = el("span", { class: "bill-chip warn" }, "Payment Failed");
     else if (st.state !== "active") chip = el("span", { class: "bill-chip warn" }, sentence(st.state.replace(/_/g, " ")));
@@ -142,7 +153,7 @@
   }
 
   function limit(st) {
-    const input = el("input", { class: "input", id: "billing-limit", type: "number", min: "0", max: String(st.max_limit_cents / 100), step: "1", inputmode: "numeric", value: String(st.limit_cents / 100) });
+    const input = el("input", { class: "input", id: "billing-limit", type: "number", min: "0", max: String(st.max_limit_cents / 100), step: "1", inputmode: "numeric", required: "", value: String(st.limit_cents / 100) });
     const err = el("div", { class: "notice error", role: "alert", hidden: "" });
     const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Changes");
     const form = el("form", { class: "limit-form" },
@@ -152,10 +163,16 @@
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       err.hidden = true;
+      const dollarsGiven = input.value.trim() === "" ? NaN : Number(input.value);
+      if (!Number.isFinite(dollarsGiven) || dollarsGiven < 0) {
+        err.textContent = "Enter a limit in dollars.";
+        err.hidden = false;
+        return;
+      }
       save.disabled = true;
       const mine = ++seq;
       try {
-        const st = await call("limit", { limit_cents: Math.round(Number(input.value) * 100) });
+        const st = await call("limit", { limit_cents: Math.round(dollarsGiven * 100) });
         if (mine !== seq) return;
         status = st;
         draw();
@@ -190,7 +207,9 @@
   // Back from Stripe with the browser's Back button, the page comes back as it was left, its button
   // pressed: read the billing again, which draws it afresh.
   addEventListener("pageshow", (ev) => {
-    if (ev.persisted && shown) load();
+    if (!ev.persisted) return;
+    leaving = false;
+    if (shown) load();
   });
 
   billingHooks.reset = () => { status = null; loaded = ""; shown = false; seq++; };
