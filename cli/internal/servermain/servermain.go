@@ -435,7 +435,7 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 		return fmt.Errorf("billing: %w", err)
 	}
 	agents.Computers = computers
-	s.BillingToken = cfg.BillingToken
+	s.BillingToken, s.BillingURL = cfg.BillingToken, cfg.BillingURL
 	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
 	s.OrgDeleting = computers.OrgDeleting
 	s.OrgDeleted = func(string) { computers.Kick() }

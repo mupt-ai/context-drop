@@ -1,0 +1,160 @@
+"use strict";
+
+// The Billing page: an owner subscribes the org to the Team plan, sees this month's use, sets the
+// spending limit, and opens Stripe's portal for the card, invoices and cancelling. Each call to the
+// billing service carries a fresh statement, from this server, that the viewer owns the org.
+(() => {
+  let status = null; // the org's billing, as the billing service last said
+  let loaded = ""; // the org it is for
+  let waits = 0; // how many more times to look for a checkout's subscription
+
+  // call posts to the billing service as the org's owner.
+  async function call(route, body) {
+    const a = await api("POST", inOrg("billing/assertion"));
+    const res = await fetch(a.url + "/v1/owner/" + route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ assertion: a.assertion }, body || {})),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data.error && data.error.message) || "Billing could not do that just now; try again.");
+    return data;
+  }
+
+  const hours = (s) => {
+    const h = s / 3600;
+    return h < 10 && h % 1 ? h.toFixed(1) : String(Math.floor(h));
+  };
+  const dollars = (c) => "$" + (c / 100).toFixed(2);
+  const wholeDollars = (c) => "$" + (c % 100 ? (c / 100).toFixed(2) : String(c / 100));
+
+  async function load() {
+    const want = org;
+    try {
+      const st = await call("status");
+      if (want !== org) return;
+      status = st;
+      loaded = want;
+      draw();
+      // Back from Stripe's checkout, the subscription arrives with Stripe's word, in a moment.
+      if (!st.subscribed && st.checkout_plan && waits > 0 && page() === "billing") {
+        waits--;
+        setTimeout(load, 3000);
+      }
+    } catch (e) {
+      if (want === org) drawError(e.message);
+    }
+  }
+
+  function drawError(message) {
+    $("billing-body").replaceChildren(el("div", { class: "notice error", role: "alert" }, message));
+  }
+
+  function draw() {
+    const st = status;
+    const body = $("billing-body");
+    body.replaceChildren(st.subscribed ? subscribed(st) : offer(st));
+    if (st.subscribed) body.append(month(st), limit(st));
+  }
+
+  // go sends the owner to one of Stripe's pages.
+  function go(route, button) {
+    return async () => {
+      button.disabled = true;
+      try {
+        location.assign((await call(route, route === "checkout" ? { plan: "team" } : {})).url);
+      } catch (e) {
+        button.disabled = false;
+        drawError(e.message);
+      }
+    };
+  }
+
+  function offer(st) {
+    const btn = el("button", { type: "button", class: "btn primary" }, st.checkout_plan ? "Continue to Checkout" : "Subscribe");
+    btn.addEventListener("click", go("checkout", btn));
+    return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
+      el("div", { class: "plan-top" },
+        el("h2", {}, "Team"),
+        el("p", { class: "plan-price" }, el("span", { class: "plan-amount" }, "$20"), el("span", { class: "plan-per" }, "/ month"))),
+      el("ul", { class: "plan-points" },
+        el("li", {}, icon("check"), "100 hours of agent computers each month"),
+        el("li", {}, icon("check"), "$0.20 an hour past that, billed by the second"),
+        el("li", {}, icon("check"), "A monthly spending limit you set")),
+      btn);
+  }
+
+  function subscribed(st) {
+    const btn = el("button", { type: "button", class: "btn outline sm" }, "Manage in Stripe", icon("out"));
+    btn.addEventListener("click", go("portal", btn));
+    let chip = el("span", { class: "chip ok" }, "Active");
+    if (st.state === "past_due") chip = el("span", { class: "chip warn" }, "Payment Failed");
+    else if (st.state !== "active") chip = el("span", { class: "chip warn" }, sentence(st.state.replace(/_/g, " ")));
+    else if (st.cancel_at_period_end) chip = el("span", { class: "chip warn" }, "Ends " + day(st.until));
+    return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
+      el("div", { class: "plan-top" },
+        el("div", { class: "plan-name" }, el("h2", {}, "Team"), chip),
+        btn));
+  }
+
+  function month(st) {
+    const free = st.free_seconds || 1;
+    const used = st.used_seconds;
+    const pct = Math.min(100, (used / free) * 100);
+    const past = Math.max(0, used - st.free_seconds);
+    return el("section", { class: "settings-card", "aria-labelledby": "billing-month" },
+      el("div", { class: "plan-top" },
+        el("h2", { id: "billing-month" }, "This Month"),
+        st.until ? el("span", { class: "faint" }, "Renews " + day(st.until)) : null),
+      el("div", { class: "usage" },
+        el("div", { class: "usage-line" },
+          el("span", {}, el("strong", {}, hours(used)), " of " + hours(st.free_seconds) + " included hours"),
+          past ? el("span", { class: "faint" }, hours(past) + " hours more") : null),
+        el("div", { class: "usage-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(pct)) },
+          el("span", { style: "width:" + pct.toFixed(1) + "%" }))),
+      el("dl", { class: "bill" },
+        el("div", {}, el("dt", {}, "Team"), el("dd", {}, dollars(st.fee_cents))),
+        el("div", {}, el("dt", {}, "Hours past included"), el("dd", {}, dollars(st.cost_cents))),
+        el("div", { class: "bill-total" }, el("dt", {}, "So far"), el("dd", {}, dollars(st.fee_cents + st.cost_cents)))));
+  }
+
+  function limit(st) {
+    const input = el("input", { class: "input", id: "billing-limit", type: "number", min: "0", max: String(st.max_limit_cents / 100), step: "1", inputmode: "numeric", value: String(st.limit_cents / 100) });
+    const err = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Changes");
+    const form = el("form", { class: "limit-form" },
+      el("label", { class: "sr-only", for: "billing-limit" }, "Monthly spending limit in dollars"),
+      el("div", { class: "money" }, el("span", { "aria-hidden": "true" }, "$"), input),
+      save);
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      err.hidden = true;
+      save.disabled = true;
+      try {
+        status = await call("limit", { limit_cents: Math.round(Number(input.value) * 100) });
+        draw();
+      } catch (e) {
+        err.textContent = e.message;
+        err.hidden = false;
+      } finally {
+        save.disabled = false;
+      }
+    });
+    return el("section", { class: "settings-card", "aria-labelledby": "billing-limit-title" },
+      el("div", { class: "heading" },
+        el("h2", { id: "billing-limit-title" }, "Monthly Spending Limit"),
+        el("span", { class: "help" },
+          el("button", { type: "button", "aria-label": "About the spending limit", "aria-describedby": "tip-billing-limit" }, icon("help")),
+          el("span", { class: "tip", role: "tooltip", id: "tip-billing-limit" },
+            "The most the org's bill can come to in a month, the " + wholeDollars(st.fee_cents) + " plan included. Agents' computers stop starting once it is reached. Up to " + wholeDollars(st.max_limit_cents) + "."))),
+      form, err);
+  }
+
+  billingHooks.page = (on) => {
+    if (!on) return;
+    waits = 10;
+    if (loaded !== org) $("billing-body").replaceChildren();
+    load();
+  };
+  billingHooks.reset = () => { status = null; loaded = ""; };
+})();

@@ -1,0 +1,27 @@
+/* The Billing page (billing.js). */
+.plan-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.plan-name { display: flex; align-items: center; gap: 10px; }
+.plan-price { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+.plan-amount { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+.plan-per { color: hsl(var(--muted-foreground)); }
+.plan-points { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; color: hsl(var(--muted-foreground)); }
+.plan-points li { display: flex; align-items: center; gap: 8px; }
+.plan-points .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
+.chip { display: inline-flex; align-items: center; padding: 1px 8px; border: 1px solid hsl(var(--border)); border-radius: 999px; font-size: 12px; line-height: 18px; }
+.chip.ok { color: hsl(var(--brand)); border-color: hsl(var(--brand) / .35); }
+.chip.warn { color: hsl(var(--warning)); border-color: hsl(var(--warning) / .35); }
+.usage { display: grid; gap: 8px; }
+.usage-line { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: hsl(var(--muted-foreground)); }
+.usage-line strong { color: hsl(var(--foreground)); font-weight: 600; }
+.usage-bar { height: 6px; border-radius: 999px; background: hsl(var(--accent)); overflow: hidden; }
+.usage-bar span { display: block; height: 100%; border-radius: inherit; background: hsl(var(--brand)); }
+.bill { display: grid; gap: 6px; margin: 0; }
+.bill div { display: flex; justify-content: space-between; gap: 12px; }
+.bill dt { color: hsl(var(--muted-foreground)); }
+.bill dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bill .bill-total { padding-top: 8px; border-top: 1px solid hsl(var(--border)); font-weight: 600; }
+.bill .bill-total dt { color: hsl(var(--foreground)); }
+.limit-form { display: flex; align-items: center; gap: 8px; }
+.money { position: relative; width: 140px; }
+.money > span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: hsl(var(--faint)); pointer-events: none; }
+.money .input { padding-left: 24px; font-variant-numeric: tabular-nums; }

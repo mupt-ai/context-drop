@@ -117,6 +117,8 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /avatar.css", s.webFile("web/avatar.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /persistent.js", s.webFile("web/persistent.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /persistent.css", s.webFile("web/persistent.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /billing.js", s.webFile("web/billing.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /billing.css", s.webFile("web/billing.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
@@ -240,6 +242,10 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 			return
 		}
 		webHeaders(w)
+		if o := s.billingOrigin(); o != "" && name == "web/index.html" {
+			// The console's billing page reads and changes the org's billing at the billing service.
+			w.Header().Set("Content-Security-Policy", contentPolicy(o))
+		}
 		if name == "web/mod-highlight.js" {
 			// Only the isolated TypeScript lexer needs WebAssembly, never the console page.
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
@@ -903,6 +909,8 @@ type webState struct {
 	Trend []TrendPoint `json:"trend"`
 	// StartedBy maps each agent started from another machine to who started it (starters.go).
 	StartedBy map[string]Started `json:"started_by,omitempty"`
+	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
+	Billing bool `json:"billing,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -931,7 +939,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
+		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != ""}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
 		storeError(w, err)
 		return

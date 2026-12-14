@@ -105,7 +105,7 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -113,6 +113,10 @@ const chatHooks = { render() {}, page() {}, reset() {} };
 
 // The Persistent Agents page lives in persistent.js, which fills these in the same way.
 const persistentHooks = { render() {}, reset() {} };
+
+// The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
+// session ends.
+const billingHooks = { page() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -152,6 +156,7 @@ function page() {
   if ((p === "people" || p === "settings") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
   if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
+  if (p === "billing" && (!state || !state.billing)) return "agents";
   if (p === "mods" && !me.user) return "agents";
   return PAGES[p] ? p : "agents";
 }
@@ -169,6 +174,7 @@ function showPage() {
   // Messages fills the window and scrolls inside itself.
   $("content").classList.toggle("fill", p === "messages");
   if (state) chatHooks.page(p === "messages");
+  if (state) billingHooks.page(p === "billing");
 }
 
 function fail(message) {
@@ -2415,6 +2421,7 @@ function signedOut(why) {
   open.clear();
   chatHooks.reset();
   persistentHooks.reset();
+  billingHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
