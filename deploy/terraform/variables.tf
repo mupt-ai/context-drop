@@ -188,3 +188,65 @@ variable "console_url" {
   type        = string
   default     = ""
 }
+
+variable "billing_image" {
+  description = "The billing service image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/billing:TAG. Empty leaves billing off."
+  type        = string
+  default     = ""
+}
+
+variable "billing_service_name" {
+  description = "The Cloud Run service that runs billing, and its Cloud SQL instance."
+  type        = string
+  default     = "context-drop-billing"
+}
+
+variable "billing_url" {
+  description = "The billing service's public origin (for example https://billing.contextdrop.dev), once a domain is mapped to it. Empty uses its run.app address."
+  type        = string
+  default     = ""
+}
+
+variable "billing_stripe_prices" {
+  description = "The Stripe prices billing sells, as plan=usage_price+fee_price (for example team=price_…+price_…). They belong to the Stripe account of context-drop-billing-stripe-key. Empty leaves billing off."
+  type        = string
+  default     = ""
+}
+
+variable "billing_stripe_meter_event" {
+  description = "The event name of the Stripe meter sandbox time is sent to."
+  type        = string
+  default     = "sandbox_seconds"
+}
+
+variable "billing_automatic_tax" {
+  description = "Whether Stripe Tax charges tax on billing's checkouts and invoices. The Stripe account must have Stripe Tax set up."
+  type        = bool
+  default     = false
+}
+
+variable "billing_max_instances" {
+  description = "The most billing instances it runs."
+  type        = number
+  default     = 2
+}
+
+variable "billing_database_tier" {
+  description = "The machine type of billing's own Cloud SQL instance."
+  type        = string
+  default     = "db-f1-micro"
+}
+
+variable "billing_database_password" {
+  description = "Write-only password for billing's Postgres role. Set with billing_database_password_version on the first apply; never stored in state."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "billing_database_password_version" {
+  description = "Paired with billing_database_password on the first apply (leave unset on routine deploys so a release's plan shows no change)."
+  type        = number
+  default     = null
+}

@@ -46,3 +46,7 @@ jobs:
         run: go test -race -count=1 ./internal/...
         env:
           BILLING_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
+
+      # The image a release deploys.
+      - name: Image
+        run: docker build -t billing .

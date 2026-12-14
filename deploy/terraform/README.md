@@ -2,8 +2,8 @@
 
 Everything Context Drop runs on in Google Cloud, except what holds secrets or points a domain:
 
-- the public Cloud Run service (web, Slack, daemons), the persistent agents' worker (pi-durable), and the mods service (Deno)
-- the Cloud SQL (Postgres) instance (with a separate database and role for mods), the drops bucket, the image repository, and each service's service account
+- the public Cloud Run service (web, Slack, daemons), the persistent agents' worker (pi-durable), the mods service (Deno), and the billing service
+- the Cloud SQL (Postgres) instance (with a separate database and role for mods), billing's own Cloud SQL instance, the drops bucket, the image repository, and each service's service account
 
 Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domain mappings, and the GitHub deploy identity.
 
@@ -52,6 +52,7 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
 | `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/persistent-agents.mdx) for persistent agents: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
 | `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens and a few activity-log events to, by hashed IDs only (see [the server guide](../../docs/server.mdx#telemetry)) |
+| `context-drop-billing-token`, `-billing-db`, `-billing-stripe-key`, `-billing-stripe-webhook-secret` | [billing](#billing): the secret the server and the billing service share, billing's Postgres DSN, its Stripe secret key, and its webhook's signing secret. With these, `billing_image` and `billing_stripe_prices`, the billing service is deployed and the server runs computers on its E2B account only for orgs on a plan |
 | `context-drop-sentry-dsn` | error reports: the Sentry DSN the server sends its panics, its logged errors, and the console's script errors to, scrubbed of data |
 
 ```sh
@@ -60,7 +61,7 @@ printf %s "$VALUE" | gcloud secrets create context-drop-e2b-key --project PROJEC
 
 ## Deploying
 
-A release does it (`.github/workflows/deploy.yml`): it builds all three images (`server`, `mods`, `agents-worker`), plans with `-var image=… -var mods_image=… -var worker_image=…`, and applies that plan. By hand:
+A release does it (`.github/workflows/deploy.yml`): it builds all four images (`server`, `mods`, `agents-worker`, `billing`), plans with `-var image=… -var mods_image=… -var worker_image=… -var billing_image=…` and billing's settings from the repository's variables, and applies that plan. By hand:
 
 ```sh
 terraform plan \
@@ -110,6 +111,45 @@ REVOKE ALL ON DATABASE context_drop FROM PUBLIC;
 ```
 
 If an existing deployment already has mod tables in the core database, run a one-time copy into the `mods` database with `CONTEXT_DROP_MODS_MIGRATE_FROM` before switching the server over (before revoking core DB access, or using an operator credential).
+
+## Billing
+
+The billing service (`billing/`) runs persistent agents' computers on the server's E2B account through Stripe: the Team plan, checkout and the customer portal on the console's Billing page, the spending limit, and usage sent to Stripe's meter. It is a Cloud Run service of its own (`context-drop-billing`), public because owners' browsers call it from the console and Stripe sends its webhook there, with its own identity that reads only billing's four secrets, and its own Cloud SQL instance of the same name. One instance always runs: every minute it sends usage to Stripe and ends deleted orgs' subscriptions.
+
+It is deployed once `billing_image` and `billing_stripe_prices` are given and its four secrets exist. A release passes the repository's variables `BILLING_STRIPE_PRICES` (`team=USAGE_PRICE+FEE_PRICE`), `BILLING_URL` (its public origin once a domain is mapped; unset, the run.app address) and `BILLING_STRIPE_AUTOMATIC_TAX` (`true` once the Stripe account has Stripe Tax set up). Until then billing is off, and the server runs computers on its E2B account for every org that has none of its own.
+
+Turning it on changes who gets those computers: from the next deploy, only orgs on the Team plan, and every other org gives its agents its own E2B key (`cdrop agent edit NAME --e2b-key`). The prices and keys say which Stripe account it charges, so test-mode ones charge nobody, and also let anyone subscribe with a test card.
+
+The first time, by hand:
+
+```sh
+# 1. Stripe (Developers → Webhooks): an endpoint at https://BILLING_HOST/v1/billing/stripe for the
+#    checkout.session.*, customer.subscription.* and invoice.* events billing reads (the switch in
+#    billing/internal/billing/webhook.go). Its signing secret goes in step 2.
+# 2. The secrets.
+BILLING_DB_PASS=$(openssl rand -hex 24)
+printf %s "postgres://billing:${BILLING_DB_PASS}@/billing?host=/cloudsql/PROJECT:REGION:context-drop-billing" \
+  | gcloud secrets create context-drop-billing-db --project PROJECT --data-file=-
+printf %s "$(openssl rand -hex 32)" | gcloud secrets create context-drop-billing-token --project PROJECT --data-file=-
+gcloud secrets create context-drop-billing-stripe-key --project PROJECT --data-file=-             # paste sk_…, then Ctrl-D
+gcloud secrets create context-drop-billing-stripe-webhook-secret --project PROJECT --data-file=-  # paste whsec_…, then Ctrl-D
+# 3. The prices, and the address once a domain is mapped.
+gh variable set BILLING_STRIPE_PRICES --body "team=price_USAGE+price_FEE"
+gh variable set BILLING_URL --body https://BILLING_HOST
+# 4. The first plan makes the instance, the database and its role, the identity and the service.
+TF_VAR_billing_database_password="$BILLING_DB_PASS" TF_VAR_billing_database_password_version=1 terraform plan \
+  -var project=PROJECT -var bucket=BUCKET -var base_url=https://contextdrop.example.com \
+  -var console_url=https://console.contextdrop.example.com \
+  -var image=IMAGE -var mods_image=MODS_IMAGE -var worker_image=WORKER_IMAGE \
+  -var billing_image=REGION-docker.pkg.dev/PROJECT/context-drop/billing:TAG \
+  -var billing_url=https://BILLING_HOST -var "billing_stripe_prices=team=price_USAGE+price_FEE" \
+  -out plan
+terraform apply plan
+# 5. The domain.
+gcloud beta run domain-mappings create --service context-drop-billing --domain BILLING_HOST --region REGION
+```
+
+Releases after that pass neither password variable and change only the service. To rotate the password, `gcloud sql users set-password billing --instance context-drop-billing` and add a version to `context-drop-billing-db`. To change Stripe accounts (test mode to live), add new versions to the key and webhook secrets, set `BILLING_STRIPE_PRICES` to that account's prices, and deploy.
 
 ## Cloud SQL connection budget
 
