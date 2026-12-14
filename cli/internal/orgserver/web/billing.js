@@ -205,11 +205,14 @@
     load();
   };
   // Back from Stripe with the browser's Back button, the page comes back as it was left, its button
-  // pressed: read the billing again, which draws it afresh.
+  // pressed: read the billing again, which draws it afresh, and look for a checkout paid meanwhile for as
+  // long as on coming onto the page.
   addEventListener("pageshow", (ev) => {
     if (!ev.persisted) return;
     leaving = false;
-    if (shown) load();
+    if (!shown) return;
+    waits = 10;
+    load();
   });
 
   billingHooks.reset = () => { status = null; loaded = ""; shown = false; seq++; };
