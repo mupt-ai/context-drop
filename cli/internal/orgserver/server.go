@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -91,6 +92,17 @@ type Server struct {
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
 	// Loopback is the address this server answers itself at, for the processes extensions run.
 	Loopback string
+	// BillingToken is the secret this server and the billing service share, for a server that bills orgs
+	// for what it pays for; empty, billing has no way in. BillingURL is the billing service, where the
+	// console sends an org's owners. OrgDeleting, set, runs in the transaction that deletes an org, with
+	// when the org was made, and OrgDeleted after it.
+	BillingToken string
+	BillingURL   string
+	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
+	OrgDeleted   func(org string)
+	// Tasks run beside the extensions while Run does, and Run waits for them to return once it is told
+	// to stop.
+	Tasks []func(ctx context.Context)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
@@ -175,6 +187,9 @@ func (s *Server) Run(ctx context.Context) {
 		if b, ok := e.(extensionapi.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
+	}
+	for _, task := range s.Tasks {
+		background.Go(func() { task(ctx) })
 	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
@@ -273,6 +288,8 @@ func (s *Server) dropStale() {
 // be read is left off, and logged.
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
+	mux.HandleFunc("GET /v1/billing/orgs/{org}", s.handleBillingOrg)
+	mux.HandleFunc("POST /api/billing/assertion", s.webAPI(person, s.handleWebBillingAssertion))
 	mux.HandleFunc("POST /v1/orgs/{org}/join-token", s.handleRotateToken)
 	mux.HandleFunc("POST /v1/join", s.handleJoin)
 	mux.HandleFunc("POST /v1/signup", s.handleSignup)

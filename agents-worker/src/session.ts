@@ -106,11 +106,32 @@ function registryFor(req: TurnRequest, signal?: AbortSignal) {
 }
 
 // computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
-const computerOf = ({ computer: c, org, agent }: TurnRequest) => (c ? sandbox.env({ org, agent, ...c }) : undefined);
+const computerOf = ({ computer: c, org, agent }: TurnRequest, use: sandbox.Use) => (c ? sandbox.env({ org, agent, ...c }, use) : undefined);
 
-// turn gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
+/** Ran is how a message ended: why the model could not answer, when it could not, and for a computer the org is
+ * billed for, the seconds it ran. */
+export interface Ran {
+	failed: string;
+	computer_seconds?: number;
+}
+
+// turn gives an agent one message and waits for the end of it.
+export async function turn(req: TurnRequest, signal?: AbortSignal): Promise<Ran> {
+	const use: sandbox.Use = {};
+	const c = req.computer;
+	try {
+		const failed = await run(req, use, signal);
+		return c?.metered ? { failed, computer_seconds: await sandbox.done({ org: req.org, agent: req.agent, ...c }, use) } : { failed };
+	} catch (error) {
+		// Paused all the same: the server, told nothing of its time, counts the most it allowed.
+		if (c?.metered) await sandbox.done({ org: req.org, agent: req.agent, ...c }, use);
+		throw error;
+	}
+}
+
+// run gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
 // could not.
-export function turn(req: TurnRequest, signal?: AbortSignal): Promise<string> {
+function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<string> {
 	return exclusive(`${req.org}\0${req.agent}`, async () => {
 		const file = join(dirOf(req.org, req.agent), "turn.sqlite");
 		const log = logClient(req);
@@ -121,7 +142,7 @@ export function turn(req: TurnRequest, signal?: AbortSignal): Promise<string> {
 			const models = openModels(req.model, req.key);
 			harness = await durable.Harness.open(
 				await SqliteStorage.open(wrapped.storage),
-				{ ...options, models, registry: registryFor(req, signal), env: () => computerOf(req) },
+				{ ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) },
 				ctx,
 			);
 			const model = selection(req.model);

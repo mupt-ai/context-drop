@@ -276,6 +276,65 @@ test("an agent with a computer is given pi-durable's own tools, the ones the ser
 	forget("acme-pc", "ops");
 });
 
+test("a computer the org is billed for is paused after each message, which says how long it ran", async (t) => {
+	const { useProvider } = await import("../src/sandbox/index.ts");
+	const { e2b } = await import("../src/sandbox/e2b.ts");
+	const events: string[] = [];
+	useProvider({
+		home: "/home/user",
+		check: async () => {},
+		kill: async () => {},
+		pause: async (who) => void events.push(`pause ${who.org}`),
+		open: async (who) => {
+			events.push(`open ${who.org}`);
+			if (who.org === "acme-down") throw new Error("E2B is down");
+			return {
+				read: async () => new Uint8Array(),
+				write: async () => {},
+				exists: async () => true,
+				info: async (path) => ({ name: path, path, kind: "file", size: 0 }),
+				run: async (_command, o) => {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					o.onOutput?.("hi\n", "stdout");
+					return 0;
+				},
+			};
+		},
+	});
+	t.after(() => useProvider(e2b));
+	const org = await orgServer({});
+	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }, { say: "nothing to run" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const tools = [{ name: "bash" }];
+	const metered = { key: "e2b_server", metered: true };
+
+	const used = await post("/v1/turn", request(org, model, { org: "acme-bill", tools, computer: metered }));
+	assert.equal(used.body.failed, "", JSON.stringify(used.body));
+	assert.equal(used.body.computer_seconds, 1, "a message that used its computer for a moment ran it for one second");
+	assert.deepEqual(events, ["open acme-bill", "pause acme-bill"]);
+
+	// One that never opens its computer leaves it as it is, and ran it for none.
+	const idle = await post("/v1/turn", request(org, model, { org: "acme-bill", id: "job-2", tools, computer: metered }));
+	assert.equal(idle.body.computer_seconds, 0);
+	assert.equal(events.length, 2);
+
+	// One whose computer failed to start is billed for none, and paused all the same: it may have started.
+	const down = await post("/v1/turn", request(org, model, { org: "acme-down", id: "job-4", tools, computer: metered }));
+	assert.equal(down.body.failed, "", JSON.stringify(down.body));
+	assert.equal(down.body.computer_seconds, 0);
+	assert.deepEqual(events.slice(2), ["open acme-down", "pause acme-down"]);
+	events.splice(2);
+
+	// An org's own E2B account is neither paused nor timed.
+	const own = await post("/v1/turn", request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "e2b_theirs" } }));
+	assert.equal(own.body.failed, "", JSON.stringify(own.body));
+	assert.equal(own.body.computer_seconds, undefined);
+	assert.deepEqual(events.slice(2), ["open acme-own"]);
+	forget("acme-bill", "ops");
+	forget("acme-down", "ops");
+	forget("acme-own", "ops");
+});
+
 // With E2B_API_KEY set, an agent's computer is a real E2B sandbox. Run by hand: CI has no key.
 test("an agent's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
 	const org = await orgServer({});

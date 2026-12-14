@@ -48,6 +48,8 @@ export interface Provider {
 	 * it must stay up for what is about to run on it. Any instance of the worker must get the same one.
 	 */
 	open(who: Who, aliveMs: number): Promise<Sandbox>;
+	/** Pauses an agent's sandbox, its files and memory kept, so it costs nothing until it is opened again. */
+	pause(who: Who): Promise<void>;
 	/** Throws an agent's sandbox away, files and all. */
 	kill(who: Who): Promise<void>;
 	/** Tries a key with the account it is for; it throws when the provider will not take it. */

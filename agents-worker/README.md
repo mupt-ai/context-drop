@@ -14,6 +14,8 @@ GET  /health
 
 Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORKER_TOKEN`; the worker refuses to start without one.
 
+When the server bills the org for a computer on its own E2B account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
+
 ```sh
 npm ci
 AGENTS_WORKER_TOKEN=secret node src/server.ts     # listens on $PORT, default 8080

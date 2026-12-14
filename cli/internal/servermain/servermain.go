@@ -18,6 +18,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/api"
+	"contextdrop.dev/context-drop/internal/billing"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/llm"
@@ -115,6 +116,9 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
+  CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
+                                     pay for them, and are billed by the second
+  CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
   CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens and a few activity-log
                                      events, by IDs hashed with CONTEXT_DROP_TOKEN_KEY (which it needs), as
                                      product analytics (unset: none are sent)
@@ -441,7 +445,11 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	s.Extensions = append(s.Extensions, built...)
 	s.Loopback = loopback(cfg.Addr)
-	s.Extensions = append(s.Extensions, newAgents(cfg))
+	agents := newAgents(cfg)
+	if err := bill(ctx, cfg, st, s, agents); err != nil {
+		return nil, stopMods, err
+	}
+	s.Extensions = append(s.Extensions, agents)
 	return s, stopMods, nil
 }
 
@@ -454,6 +462,30 @@ func newAgents(cfg config.ServerConfig) *persistent.Ext {
 	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
 		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
 		Link:    persistent.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
+}
+
+// bill has the server bill orgs for persistent agents' computers on its E2B account, when it has a billing
+// service: each message holds its computer time against what the org paid for, and the time is sent on.
+func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *persistent.Ext) error {
+	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
+		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
+	}
+	if cfg.BillingURL == "" {
+		return nil
+	}
+	computers, err := billing.New(st.DB(), &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, st.OrgCreated, slog.Default())
+	if err != nil {
+		return fmt.Errorf("billing: %w", err)
+	}
+	agents.Computers = computers
+	s.BillingToken, s.BillingURL = cfg.BillingToken, cfg.BillingURL
+	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
+	s.OrgDeleting = computers.OrgDeleting
+	s.OrgDeleted = func(string) { computers.Kick() }
+	// The sender runs with the org server, so it stops, and is waited for, when the server is told to.
+	s.Tasks = append(s.Tasks, computers.Run)
+	slog.Info("persistent agents' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
+	return nil
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

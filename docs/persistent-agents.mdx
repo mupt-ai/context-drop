@@ -250,6 +250,7 @@ To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secr
 | `CONTEXT_DROP_AGENTS_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
 | `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for persistent agents' computers, for persistent agents with no key of their own. |
 | `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
+| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | The billing service and its shared secret. With them, a computer on the server's E2B account runs only for an org that pays for it: each message's computer time is held against what the org paid for this month, the computer is paused when the message ends, and the org is billed for the seconds it ran. A computer on the org's own E2B key is not billed. |
 
 A persistent agent is on the org's network while a server hosts it, so a server that has a worker set keeps its persistent agents up. On Cloud Run the server's CPU is always allocated for this. It works the same on a [tailnet](/server#on-a-tailnet): a persistent agent's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service next to the server.
 

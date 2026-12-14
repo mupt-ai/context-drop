@@ -39,6 +39,16 @@ const Name = "agents"
 // address it by: agent-<name>. Its full ID, the machine and its session, is that one agent's alone.
 func Machine(name string) string { return pool.AgentPrefix + name }
 
+// Computers counts the time persistent agents' computers on the server's E2B account run. Each message
+// that may use one holds its time under an ID of its own first; Hold's error, which the agent's model is
+// told, says why it may not. Once the message ends, the hold is settled at the seconds the computer ran,
+// or charged in full when that is not known.
+type Computers interface {
+	Hold(ctx context.Context, org, id string) error
+	Settle(ctx context.Context, org, id string, seconds int64) error
+	Charge(ctx context.Context, org, id string) error
+}
+
 // Ext runs the persistent agents of every org.
 type Ext struct {
 	// Default is the model for persistent agents whose org brings no key of its own, and Key its key. Without a
@@ -48,6 +58,10 @@ type Ext struct {
 	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key; empty
 	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
 	E2BKey, E2BTemplate string
+	// Computers, set, counts the time computers on the server's E2B account run, for a server that bills
+	// orgs for it: each message holds its time first, and is refused its computer when the org may not
+	// have it. Nil, those computers are free to the org.
+	Computers Computers
 	// Worker is the address of the persistent agents' worker, which runs their conversations on pi-durable (see
 	// worker.go), and WorkerToken the secret it takes calls with. Without one, this server runs no persistent agents.
 	Worker, WorkerToken string
