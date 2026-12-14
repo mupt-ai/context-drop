@@ -206,7 +206,6 @@
 .pa-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
 .pa-picture-note > span { flex: 1 1 auto; }
 .pa-key-label { font-weight: 550; }
-.pa-key-tools { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: hsl(var(--muted-foreground)); white-space: nowrap; cursor: pointer; }
 .pa-made { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-stack .pa-card > .copy { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-key { flex-wrap: nowrap; }

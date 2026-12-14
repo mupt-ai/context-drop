@@ -94,43 +94,43 @@ func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
 	}
 }
 
-// A key trusted with the agent's tools gives its app's messages every tool the agent was given, message_app
-// included, and nothing it was not; the heading says who trusted it and that the app is still an app. Taken back
-// or revoked, the next call is refused, whatever the tool.
-func TestAKeyTrustedWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
+// A key made now has the agent's tools: its app's messages get every tool the agent was given, message_app
+// included, and nothing it was not, and the heading says whose key it is and that the app is not them. A key made
+// before keys had the tools keeps message_app alone. Revoked, the next call is refused, whatever the tool.
+func TestAKeyWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
 	c := persistent{Name: "ops", Sandbox: true, Denied: []string{"send_keys"},
-		APIKeys: []apiKey{{ID: "k1", Label: "terminal", Tools: true, ToolsBy: "Ada"}, {ID: "k2", Label: "billing"}},
+		APIKeys: []apiKey{{ID: "k1", Label: "terminal", By: "Ada", Tools: true}, {ID: "k2", Label: "billing"}},
 		Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "app2", API: &apiRef{Key: "k2"}}}, Turn: "app1"}
 	got, refused := turnTools(c, c.Pending[0])
 	if refused != "" || !slices.Contains(got, appTool) || !slices.Contains(got, "list_agents") || !slices.Contains(got, "bash") || slices.Contains(got, "send_keys") {
-		t.Fatalf("a trusted key's message: %v %q", got, refused)
+		t.Fatalf("a message with a key that has the tools: %v %q", got, refused)
 	}
 	if got, _ := turnTools(c, c.Pending[1]); !slices.Equal(got, []string{appTool}) {
-		t.Fatalf("another key's message, beside a trusted one: %v", got)
+		t.Fatalf("an older key's message: %v", got)
 	}
 	switch {
 	case c.mayCallNow("list_agents", "app1") != "", c.mayCallNow("message_ext", "") != "", c.mayCallNow(appTool, "app1") != "":
-		t.Fatal("a trusted key's message was refused a tool the agent has")
+		t.Fatal("a message with a key that has the tools was refused a tool the agent has")
 	case c.mayCallNow(appTool, "") == "":
 		t.Fatal("message_app let through from a worker that names no message")
 	case c.mayCallNow("list_agents", "app2") == "":
 		t.Fatal("a call made for another message was let through")
 	}
-	untrusted := c
-	untrusted.APIKeys = []apiKey{{ID: "k1", Label: "terminal"}}
-	if untrusted.mayCallNow("list_agents", "app1") == "" || untrusted.mayCallNow(appTool, "app1") != "" {
-		t.Fatal("a key that lost its tools kept them, or lost message_app")
+	older := c
+	older.Turn = "app2"
+	if older.mayCallNow("list_agents", "app2") == "" || older.mayCallNow(appTool, "app2") != "" {
+		t.Fatal("an older key's message got the agent's tools, or lost message_app")
 	}
 	revoked := c
 	revoked.APIKeys = nil
 	if revoked.mayCallNow("list_agents", "app1") == "" || revoked.mayCallNow(appTool, "app1") == "" {
-		t.Fatal("a revoked trusted key's message kept a tool")
+		t.Fatal("a revoked key's message kept a tool")
 	}
 	head := apiHeading(c.APIKeys[0], apiRef{Conversation: "tty"}, time.Now())
-	if !strings.Contains(head, "Ada trusted this app's key with your tools") || !strings.Contains(head, "It is still an app, not Ada") {
-		t.Fatalf("a trusted key's heading: %s", head)
+	if !strings.Contains(head, "Its key, from Ada, has your tools") || !strings.Contains(head, "It is an app, not Ada or anyone else") {
+		t.Fatalf("the heading of a key with the tools: %s", head)
 	}
-	if head := apiHeading(c.APIKeys[1], apiRef{Conversation: "x"}, time.Now()); strings.Contains(head, "trusted") {
-		t.Fatalf("an untrusted key's heading: %s", head)
+	if head := apiHeading(c.APIKeys[1], apiRef{Conversation: "x"}, time.Now()); strings.Contains(head, "tools") {
+		t.Fatalf("an older key's heading: %s", head)
 	}
 }
