@@ -18,7 +18,8 @@ import (
 
 // An API key lets one app message one persistent agent (see api.go). It is made and revoked by whoever changes
 // the persistent agent: its person, or for the org's, a machine with an owner's approval. Its secret is shown
-// once, when it is made; the server keeps only a hash of it.
+// once, when it is made; the server keeps only a hash of it. A key made now has the agent's tools; one made before
+// keys had them keeps message_app alone, and is never upgraded: a new key replaces it.
 
 // KeyInfo is an API key as it is listed: never its secret.
 type KeyInfo struct {
@@ -26,6 +27,8 @@ type KeyInfo struct {
 	Label string    `json:"label"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
+	// Tools is whether its app's messages have the agent's tools: every key made now, and none made before.
+	Tools bool `json:"tools"`
 	// Key is the key itself, only in the answer to making it.
 	Key string `json:"key,omitempty"`
 }
@@ -33,7 +36,7 @@ type KeyInfo struct {
 var keyLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
 
 func keyInfo(k apiKey) KeyInfo {
-	return KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At}
+	return KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At, Tools: k.Tools}
 }
 
 // keyTarget is the persistent agent a key call names; when there is none, it has answered.
@@ -92,7 +95,7 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 // makeKey makes cur an API key labelled label, for by, and answers with it: the one time its secret is shown.
 func (e *Ext) makeKey(w http.ResponseWriter, r *http.Request, org string, cur persistent, label, by string) {
 	secret := newSecret()
-	k := apiKey{ID: newID(), Label: label, Hash: keyHash(secret), By: by, At: time.Now().UTC()}
+	k := apiKey{ID: newID(), Label: label, Hash: keyHash(secret), By: by, At: time.Now().UTC(), Tools: true}
 	full, taken := false, false
 	err := e.update(org, cur.Name, func(p *persistent) error {
 		if full = len(p.APIKeys) >= maxKeys; full {
@@ -271,7 +274,9 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 		Use:   "key",
 		Short: "Make, list, and revoke the API keys apps message a persistent agent with",
 		Long: "An API key lets one app message one persistent agent over the API and read its answers (see the docs' Agent API page).\n" +
-			"While the agent answers an app, message_app, which answers that app, is its only tool.\n" +
+			"The agent works on an app's message with the tools it was given, as on a Slack message, and answers it with message_app:\n" +
+			"whoever holds the key can have the agent do anything you gave it. A key made before keys had the agent's tools answers\n" +
+			"with message_app alone until you replace it with a new one.\n" +
 			"Its conversation is one memory, shared by everyone who messages it: give a key only to an app you would trust with what\n" +
 			"the agent knows. A key is shown once; keep it on a server, never in a browser or an app people download.",
 	}
@@ -290,6 +295,7 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Made API key %s (%s) for persistent agent %s. It is shown this once; keep it on a server.\n", k.Label, k.ID, args[0])
+			fmt.Fprintf(cmd.ErrOrStderr(), "Its app's messages have %s's tools: whoever holds it can have %s do anything you gave it.\n", args[0], args[0])
 			fmt.Fprintf(cmd.ErrOrStderr(), "Apps send to %s/v1/%s/agents/%s/api/messages\n", strings.TrimRight(m.Server, "/"), m.Org, args[0])
 			fmt.Fprintln(cmd.OutOrStdout(), k.Key)
 			return nil
@@ -323,7 +329,11 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 				return nil
 			}
 			for _, k := range res.Keys {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"))
+				old := ""
+				if !k.Tools {
+					old = "  reply only: replace it for the agent's tools"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s%s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"), old)
 			}
 			return nil
 		},

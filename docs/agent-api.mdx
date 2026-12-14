@@ -4,7 +4,7 @@ description: "Your own apps message a persistent agent over HTTP, and read its a
 icon: "code"
 ---
 
-An app of yours can message a [persistent agent](/persistent-agents) and read what it answers, from its server. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them. It does nothing else.
+An app of yours can message a [persistent agent](/persistent-agents) and read what it answers, as you do on Slack. The agent works on what the app asks with the tools you gave it, and answers with `message_app` where Slack would get a Slack message. So any interface you build, such as a terminal app or a bridge from another messaging app, works with the agent the way Slack does. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them.
 
 ```sh
 cdrop agent key create ops --label billing-app     # prints the key once
@@ -20,10 +20,17 @@ A personal agent's keys are its person's to make and revoke. The org's agent's k
 
 A key is for a server: keep it in your app's secrets, next to its other API keys. Never put it in a web page, a mobile app, or anything people download. The API sends no CORS headers, so browsers refuse to call it.
 
-While the agent answers an app's message, it has:
+While the agent works on an app's message, it has:
 
 - **`message_app`, which answers that app in that conversation.** The server knows which app and conversation the message came from. The agent does not name them, so nothing an app writes can send an answer to another app or conversation, and `message_app` does nothing while the agent works on any other message.
-- **No other tool.** While it answers an app, `message_app` is the only tool its model is offered, its computer's included, and the server refuses any other call. The agent answers from what it knows; an app's message never makes it read, message, or start anything in the org. A key gives nothing the agent was not given, and taking `message_app` away (`--deny message_app`) leaves the agent unable to answer apps at all.
+- **Every other tool it was given, and nothing more.** The server checks each call as it does for a Slack message: the agent's machines, the people it reaches, start approvals, repositories, and the tools taken away (`--deny`). A key gives nothing the agent was not given, and taking `message_app` away leaves the agent unable to answer apps at all.
+- **Not anyone's identity.** The message opens with the app's name and whose key it is, and the agent is told the app is not that person, or anyone else. It never speaks as the app on Slack or anywhere else; its Slack tools post as the agent, as always.
+
+Whoever holds a key can have the agent do anything you gave it. Treat a key like a password to your own account.
+
+**Revoking a key** stops it at once: the next call of a message in progress is refused, and the message is stopped, since the agent's computer is reached without the server.
+
+**Keys made before keys had the agent's tools** keep the old behavior, and are never upgraded: while the agent answers one, `message_app` is its only tool, and it answers from what it knows. `cdrop agent key list` and the console show such a key as reply only. To give that app the tools, make it a new key and revoke the old one.
 
 What it does not give:
 
@@ -97,4 +104,4 @@ Any `429` or `503` is safe to send again with the same `request_id`, as below.
 
 The API is on the org's server, at the same address machines use. On a server only a tailnet reaches (see [the server](/server)), your app reaches it from the tailnet too.
 
-A server you run yourself needs [its worker](/persistent-agents#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses every call it makes while the agent answers an app, `message_app` included: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.
+A server you run yourself needs [its worker](/persistent-agents#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses its `message_app` calls (and, for a key made before keys had the agent's tools, every call) while the agent answers an app: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.

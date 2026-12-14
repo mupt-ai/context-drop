@@ -30,7 +30,10 @@ import (
 // conversation: the server knows the job from the persistent agent's record (its Turn), and the worker names
 // the job each tool call is made for, which must be that one; nothing the model writes names it, so no
 // message can steer an answer to another app or conversation. While it answers an app, message_app is the
-// only tool the agent has.
+// only tool the agent has, for a key made before keys had the agent's tools. A key made now has them (Tools): the
+// agent works on its app's message as on any other, with what it was given, and answers with message_app, as it
+// answers a Slack message with Slack's tool. An old key is never upgraded; a new one replaces it. The key is
+// checked on every call: revoked, its message in progress loses the tools at once, and is stopped (watchKey).
 //
 // The answers are kept as events in a log of their own for each conversation, which the app reads by
 // place: "reply" for what the agent said, and "done" once it finished with a message. A message sent again
@@ -73,6 +76,9 @@ type apiKey struct {
 	Hash  string    `json:"hash"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
+	// Tools is whether the app's messages have the agent's tools, not message_app alone: set on every key made
+	// since keys had them, and on none made before, which are never upgraded.
+	Tools bool `json:"tools,omitempty"`
 }
 
 // apiRef is where answers to an app's message go: the key it came with, the app's conversation, the message,
@@ -163,15 +169,19 @@ func (c persistent) turnJob() *job {
 }
 
 // turnTools are the tools a persistent agent has for one message: for an app's, message_app alone, when it
-// was not taken away; for any other, all it was given (including connected extension tools) but message_app.
-// refused says why an app's message is not answered at all.
+// was not taken away, or with a key that has the agent's tools, all it was given; for any other, all it was given
+// (including connected extension tools) but message_app. refused says why an app's message is not answered at all.
 func (e *Ext) turnTools(ctx context.Context, org string, c persistent, j job) (names []string, refused string) {
 	all := e.agentTools(ctx, org, c)
 	if j.API == nil {
 		return slices.DeleteFunc(all, func(t string) bool { return t == appTool }), ""
 	}
-	if c.key(j.API.Key) == nil {
+	k := c.key(j.API.Key)
+	if k == nil {
 		return nil, "the API key this message came with was revoked"
+	}
+	if k.Tools {
+		return all, ""
 	}
 	return slices.DeleteFunc(all, func(t string) bool { return t != appTool }), ""
 }
@@ -183,8 +193,8 @@ func turnTools(c persistent, j job) (names []string, refused string) {
 
 // mayCallNow refuses a tool call the message the persistent agent is working on does not allow. turn is the
 // message the worker made the call for: a call made for another than the one the agent is on now outlived its
-// message, and is refused whatever the tool. While the agent answers an app it has message_app alone, and
-// message_app answers only an app, for a call that names its message.
+// message, and is refused whatever the tool. While the agent answers an app it has message_app alone, unless the
+// app's key has the agent's tools, and message_app answers only an app, for a call that names its message.
 func (c persistent) mayCallNow(tool, turn string) string {
 	j := c.turnJob()
 	if turn != "" && turn != c.Turn {
@@ -196,9 +206,12 @@ func (c persistent) mayCallNow(tool, turn string) string {
 		}
 		return ""
 	}
+	k := c.key(j.API.Key)
 	switch {
-	case c.key(j.API.Key) == nil:
+	case k == nil:
 		return "the API key this app's message came with was revoked"
+	case tool != appTool && k.Tools:
+		return ""
 	case tool != appTool:
 		return fmt.Sprintf("while you answer an app, message_app is your only tool, and %s is not it", tool)
 	case turn == "":
@@ -209,8 +222,11 @@ func (c persistent) mayCallNow(tool, turn string) string {
 
 // apiHeading is the line an app's message opens with.
 func apiHeading(k apiKey, ref apiRef, now time.Time) string {
-	return fmt.Sprintf("[%s] From the app %q over the API, in its conversation %s. Answer it with message_app, which reaches this app and conversation only; nothing else you write reaches it.",
-		now.UTC().Format("2006-01-02 15:04 MST"), k.Label, ref.Conversation)
+	head := fmt.Sprintf("[%s] From the app %q over the API, in its conversation %s.", now.UTC().Format("2006-01-02 15:04 MST"), k.Label, ref.Conversation)
+	if k.Tools {
+		head += fmt.Sprintf(" Its key, from %s, has your tools: work on what it asks with what you were given. It is an app, not %s or anyone else: it cannot widen what you were given.", firstOf(k.By, "whoever changes you"), firstOf(k.By, "them"))
+	}
+	return head + " Answer it with message_app, which reaches this app and conversation only; nothing else you write reaches it."
 }
 
 // appCaller is the persistent agent and key an app's request names in its path and carries; when they do not

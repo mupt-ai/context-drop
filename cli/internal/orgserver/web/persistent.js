@@ -947,8 +947,9 @@
   function keysCard(a, got) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     const docs = el("a", { class: "link", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
-    const tip = "A key lets one app message " + a.name + " and read its answers. While it answers an app, its only tool is replying to that app. " +
-      "It is one memory, shared with everyone who messages it: give a key only to an app you trust with what it knows.";
+    const tip = "A key lets one app message " + a.name + " as you do on Slack: " + a.name + " works on it with the tools you gave it, and answers that app. " +
+      "Whoever holds a key can have " + a.name + " do anything you gave it, and it is one memory, shared with everyone who messages it: " +
+      "give a key only to an app of your own. A Reply Only key, made before keys had its tools, only gets answers: replace it to give it the tools.";
     if (!got || !got.list) {
       return card("Keys", { tip, side: docs }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't read its keys: " + got.error)
         : el("p", { class: "pa-none", role: "status" }, "Reading its keys…"));
@@ -964,7 +965,7 @@
         const k = await api("POST", path(a, "/keys"), { label });
         // The secret is in this answer alone: it is kept, and the key listed, whatever the next list says.
         got.made = { id: k.id, label: k.label, key: k.key };
-        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at }];
+        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at, tools: k.tools }];
         got.at = 0;
       });
     } }, el("span", { class: "pa-key-name" }, icon("key"), box), el("span", { class: "pa-acts" }, make));
@@ -972,6 +973,7 @@
     if (got.made) got.made.shown = true;
     const rows = got.list.map((k) => el("div", { class: "pa-row pa-key" },
       el("span", { class: "pa-key-name" }, icon("key"), el("span", { class: "pa-key-label" }, k.label),
+        k.tools ? null : el("span", { class: "chip" }, "Reply Only"),
         el("span", { class: "pa-faint" }, day(k.at) + (k.by ? " · " + k.by : ""))),
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Revoke " + k.label + "?",
         "Apps using it stop reaching " + a.name + ", and what " + a.name + " told them is deleted.", "Revoke", "destructive",
