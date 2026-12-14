@@ -308,6 +308,10 @@ func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
 		{"it shares a plan kept on a computer", func(d *fakeDari) {
 			d.plans, d.state, d.reason = []map[string]any{keptPlan(), devicePlan()}, "", ""
 		}, "shares Grok (Mac mini) kept on your computer", "device"},
+		// With a key shared too, the key is what it says, and Reconnect, which would leave the key shared, isn't offered.
+		{"it shares a plan kept on a computer and an API key", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{devicePlan(), {"kind": "api_key", "title": "OpenRouter", "client": nil}}, "", ""
+		}, "now shares an API key", ""},
 		// Dari stopped keeping the plan where it was, or the provider ended the sign-in Dari kept: it is signed in again.
 		{"Dari moved the plan", func(d *fakeDari) {
 			p := keptPlan()
@@ -580,6 +584,8 @@ func TestDariLinkTakesOnlyPlansThatServeAPersistentAgent(t *testing.T) {
 	}{
 		{"an API key", []map[string]any{keptPlan(), {"kind": "api_key", "title": "OpenRouter", "client": nil}}, "keys"},
 		{"a plan kept on a computer", []map[string]any{keptPlan(), devicePlan()}, "device"},
+		// The key is what it is refused for, whichever Dari lists first: reconnecting would leave it shared.
+		{"a plan kept on a computer, then an API key", []map[string]any{devicePlan(), {"kind": "api_key", "title": "OpenRouter", "client": nil}}, "keys"},
 		{"only a Claude plan", []map[string]any{{"kind": "anthropic_claude_code", "title": "Claude", "client": "claude_code"}}, "noplans"},
 		{"nothing", []map[string]any{}, "noplans"},
 	} {

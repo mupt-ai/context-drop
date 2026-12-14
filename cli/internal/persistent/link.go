@@ -282,19 +282,21 @@ type linkModel struct {
 
 // refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
 // would call a provider with, a plan kept on the person's computer, which stops serving whenever that computer
-// is off, or no plan that serves any app's requests.
+// is off, or no plan that serves any app's requests. A key comes first whatever order Dari lists the plans in:
+// reconnecting leaves it shared, so the person is told to stop sharing it before anything else.
 func (g linkGrant) refused() string {
-	serves := false
+	serves, device := false, false
 	for _, p := range g.Plans {
 		if p.Kind == "api_key" {
 			return linkKeys
 		}
-		if p.onDevice() {
-			return linkDevice
-		}
+		device = device || p.onDevice()
 		serves = serves || p.Client == ""
 	}
-	if !serves {
+	switch {
+	case device:
+		return linkDevice
+	case !serves:
 		return linkNoPlans
 	}
 	return ""
