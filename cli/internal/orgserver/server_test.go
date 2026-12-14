@@ -202,10 +202,18 @@ func newOrgOn(t *testing.T, store *Store, exts ...extensionapi.Extension) *org {
 // builtOn is newOrgOn for a server of a named build, as a deploy starts beside the ones it replaces.
 func builtOn(t *testing.T, store *Store, build string, exts ...extensionapi.Extension) *org {
 	t.Helper()
+	return startOrg(t, store, "acme", func(s *Server) {
+		s.Build = build
+		s.Extensions = exts
+	})
+}
+
+// startOrg serves the org named from a store, on a server setup has finished before it takes a call.
+func startOrg(t *testing.T, store *Store, name string, setup func(*Server)) *org {
+	t.Helper()
 	s := New(store, "admin-secret", nil)
-	s.Build = build
 	s.CallTimeout = 5 * time.Second
-	s.Extensions = exts
+	setup(s)
 	mux := http.NewServeMux()
 	s.Register(mux)
 	o := &org{t: t, server: s, srv: httptest.NewServer(mux)}
@@ -228,7 +236,7 @@ func builtOn(t *testing.T, store *Store, build string, exts ...extensionapi.Exte
 	if len(store.Orgs()) > 0 { // a second server on a shared store: the org exists
 		return o
 	}
-	body, _ := json.Marshal(map[string]string{"name": "acme"})
+	body, _ := json.Marshal(map[string]string{"name": name})
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/orgs", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer admin-secret")
 	resp, err := http.DefaultClient.Do(req)

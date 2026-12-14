@@ -96,9 +96,12 @@ type Server struct {
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
 	// DefaultChatKept); zero or less keeps none.
 	ChatKept time.Duration
-	signups  limiter
-	devices  limiter
-	clients  limiter
+	// Telemetry takes product events and the console's errors; nil sends none.
+	Telemetry Telemetry
+	signups   limiter
+	devices   limiter
+	clients   limiter
+	telemetry limiter
 
 	mu         sync.Mutex
 	machines   map[key]*machine // the connections this server holds, and the machines it hosts
