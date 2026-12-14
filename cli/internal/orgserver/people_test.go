@@ -119,3 +119,37 @@ func TestAddressesNeverShareAHandle(t *testing.T) {
 		t.Fatalf("addresses = %+v", got)
 	}
 }
+
+// An address is only ever its own person's, whoever else's name it is too; a bare name goes by the kind of
+// name that names someone first, and one that names several is refused.
+func TestAnAddressIsNeverAnotherPersonsName(t *testing.T) {
+	people := []pool.Person{
+		{ID: "u_1", Address: "person:s", Name: "Sam", Email: "s@acme.dev", You: true},
+		{ID: "u_2", Address: "person:sam", Name: "Sam Okafor", Email: "sam@acme.dev"},
+		{ID: "u_3", Address: "person:jo", Name: "Jo Park", Email: "jo@acme.dev"},
+		{ID: "u_4", Address: "person:jp", Name: "Jo Price", Email: "jp@acme.dev"},
+	}
+	for name, want := range map[string]string{
+		"person:sam": "u_2", "sam": "u_2", "Sam Okafor": "u_2", "person:s": "u_1", "me": "u_1", "s@acme.dev": "u_1", "person:u_3": "u_3", "jo": "u_3",
+	} {
+		if p, err := findPerson("acme", people, name); err != nil || p.ID != want {
+			t.Errorf("%q = %s, %v; want %s", name, p.ID, err, want)
+		}
+	}
+	for name, want := range map[string]string{"person:me": "not_found", "person:Sam Okafor": "not_found", "Jo Price": "", "price": "not_found"} {
+		_, err := findPerson("acme", people, name)
+		if code(err) != want && !(want == "" && err == nil) {
+			t.Errorf("%q: %v, want %q", name, err, want)
+		}
+	}
+	// A first name two people share names neither.
+	people[3].Name = "Jo"
+	people[2].Address = "person:park"
+	if _, err := findPerson("acme", people[2:], "jo"); err != nil {
+		t.Errorf("full name Jo: %v", err)
+	}
+	people[3].Name = "Jo Price"
+	if _, err := findPerson("acme", people[2:], "jo"); code(err) != "bad_request" {
+		t.Errorf("shared first name: %v", err)
+	}
+}

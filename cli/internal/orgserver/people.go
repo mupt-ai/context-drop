@@ -215,35 +215,47 @@ func (s *Server) reach(ctx context.Context, org string, people []extensionapi.Pe
 	return out
 }
 
-// findPerson returns the person name stands for among people: an address (person:HANDLE), a handle, a user
-// ID, an email, a name, a first name only one of them has, or "me" for the asker's person.
+// findPerson returns the person name stands for among people. An address (person:HANDLE) is only ever the
+// person whose address it is. Anything else is tried as each kind of name in turn, across everyone, and the
+// first kind that names someone decides: "me" for the asker's person, a handle or user ID, an email, a full
+// name, then a first name. A kind that names more than one person is refused rather than guessed at.
 func findPerson(org string, people []pool.Person, name string) (pool.Person, error) {
-	want := strings.ToLower(strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(name), pool.PersonPrefix)), " "))
+	name = strings.TrimSpace(name)
+	want := strings.ToLower(strings.Join(strings.Fields(strings.TrimPrefix(name, pool.PersonPrefix)), " "))
 	if want == "" {
 		return pool.Person{}, pool.Errorf("bad_request", "name a person: person:HANDLE, an email, or a name; people lists them")
 	}
-	var firsts []pool.Person
-	for _, p := range people {
-		handle := strings.ToLower(strings.TrimPrefix(p.Address, pool.PersonPrefix))
-		full := strings.ToLower(strings.Join(strings.Fields(p.Name), " "))
-		switch {
-		case want == "me" && p.You, want == handle, want == strings.ToLower(p.ID), want == strings.ToLower(p.Email), want == full:
-			return p, nil
+	handle := func(p pool.Person) string { return strings.ToLower(strings.TrimPrefix(p.Address, pool.PersonPrefix)) }
+	full := func(p pool.Person) string { return strings.ToLower(strings.Join(strings.Fields(p.Name), " ")) }
+	kinds := []func(pool.Person) bool{
+		func(p pool.Person) bool { return want == handle(p) || want == strings.ToLower(p.ID) },
+	}
+	if !pool.IsPersonAddress(name) {
+		kinds = append([]func(pool.Person) bool{func(p pool.Person) bool { return want == "me" && p.You }}, kinds...)
+		kinds = append(kinds,
+			func(p pool.Person) bool { return want == strings.ToLower(p.Email) },
+			func(p pool.Person) bool { return want == full(p) },
+			func(p pool.Person) bool { first, _, _ := strings.Cut(full(p), " "); return want == first })
+	}
+	for _, named := range kinds {
+		var found []pool.Person
+		for _, p := range people {
+			if named(p) {
+				found = append(found, p)
+			}
 		}
-		if first, _, _ := strings.Cut(full, " "); first == want {
-			firsts = append(firsts, p)
+		switch {
+		case len(found) == 1:
+			return found[0], nil
+		case len(found) > 1:
+			var addrs []string
+			for _, p := range found {
+				addrs = append(addrs, p.Address)
+			}
+			return pool.Person{}, pool.Errorf("bad_request", "%d people in %s go by %s: %s", len(found), org, name, strings.Join(addrs, ", "))
 		}
 	}
-	switch {
-	case len(firsts) == 1:
-		return firsts[0], nil
-	case len(firsts) > 1:
-		var addrs []string
-		for _, p := range firsts {
-			addrs = append(addrs, p.Address)
-		}
-		return pool.Person{}, pool.Errorf("bad_request", "%d people in %s are called %s: %s", len(firsts), org, name, strings.Join(addrs, ", "))
-	case want == "me":
+	if want == "me" && !pool.IsPersonAddress(name) {
 		return pool.Person{}, pool.Errorf("not_found", "nobody in %s added this machine", org)
 	}
 	return pool.Person{}, pool.Errorf("not_found", "nobody in %s is %s; people lists who is", org, name)
