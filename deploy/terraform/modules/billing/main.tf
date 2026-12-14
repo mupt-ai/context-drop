@@ -24,6 +24,8 @@ resource "google_sql_database_instance" "this" {
   deletion_protection = true
 
   settings {
+    # Postgres 16 and later default to Enterprise Plus, which has no shared-core tiers such as db-f1-micro.
+    edition                     = "ENTERPRISE"
     tier                        = var.database_tier
     deletion_protection_enabled = true
 
