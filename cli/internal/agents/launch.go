@@ -279,6 +279,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	dir := canonicalDir(opts.Dir)
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
+	confirmed := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -311,12 +312,14 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			lastScreen = screen
 		}
 		waiting := firstRunScreen(screen)
-		if waiting == ScreenTrust && opts.Trust && keys < maxTrustKeys {
+		if waiting == ScreenTrust && opts.Trust && !confirmed && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
 				if err := mux.press(ctx, env, res.Location, key); err != nil {
 					return res, fmt.Errorf("accept the trust prompt: %w", err)
 				}
 				keys++
+				// A slow redraw must not send a second Enter into the next menu.
+				confirmed = key == "enter"
 				continue
 			}
 		}

@@ -45,8 +45,9 @@ func newStartCommand() *cobra.Command {
 			"  tmux   the session \"context-drop\", which is made when there is none\n" +
 			"  herdr  herdr's active workspace, or a workspace \"context-drop\", which is made when herdr has none\n\n" +
 			"If the agent stops at a folder-trust or first-run screen, start says so and keeps waiting until --timeout\n" +
-			"so you can answer it. --trust answers a folder-trust prompt by choosing to trust the folder.\n\n" +
-			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
+			"so you can inspect the pane. Use --trust for a workspace your user explicitly requested. It accepts\n" +
+			"only folder trust, never login or permission changes. Verify the prompt with cdrop read ID.\n\n" +
+			"--command replaces configured launch commands and flags. It is the command line that starts the agent instead of its bare\n" +
 			"executable; {agent} becomes the agent name, so launch_command = \"wrapper {agent}\" runs `wrapper claude`,\n" +
 			"`wrapper codex`, and so on. An agent's own entry under [launch_commands] comes before it\n" +
 			"(codex = \"codex --yolo\"). The agent kind still decides how the session is found.\n\n" +
@@ -160,7 +161,7 @@ func newStartCommand() *cobra.Command {
 				if res.Registered {
 					started = res.Session.ID
 				}
-				msg := fmt.Sprintf("started %s in %s, but it is %s", started, where, screenAdvice(screen, trust))
+				msg := fmt.Sprintf("started %s in %s, but it is %s (%s)", started, where, screenAdvice(screen, trust), res.Status)
 				if prompt != "" && !atLaunch {
 					return fmt.Errorf("%s; the prompt was not sent", msg)
 				}
@@ -179,7 +180,7 @@ func newStartCommand() *cobra.Command {
 				return nil
 			}
 			if !res.Registered {
-				msg := fmt.Sprintf("started %s in %s, but it has not appeared in `cdrop list` after %s", kind, where, timeout)
+				msg := fmt.Sprintf("started %s in %s, but it has not appeared in `cdrop list` after %s (%s)", kind, where, timeout, res.Status)
 				if prompt == "" && agents.PromptAtLaunch(kind, agentArgs) {
 					msg += "; " + harnessNames[kind] + " creates its session when it gets its first message, so pass --prompt, or type one in the pane"
 				}
@@ -516,11 +517,11 @@ func waitForPrompt(cmd *cobra.Command, s agents.Session, prompt string, since ti
 func screenAdvice(screen string, trust bool) string {
 	if screen == agents.ScreenTrust {
 		if trust {
-			return "waiting at a folder-trust prompt that --trust could not answer; answer it in the pane"
+			return "waiting at a folder-trust prompt that --trust could not safely answer. Show the user the pane"
 		}
-		return "waiting at a folder-trust prompt; answer it in the pane, or pass --trust"
+		return "waiting at a folder-trust prompt. Inspect the pane and confirm only folder trust for a workspace the user requested"
 	}
-	return "waiting at a first-run " + screen + " screen (such as login); finish it in the pane"
+	return "waiting at a first-run " + screen + " screen (such as login or permissions). Ask the user to finish it in the pane"
 }
 
 func firstNonEmptyString(values ...string) string {
