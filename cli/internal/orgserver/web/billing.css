@@ -25,3 +25,4 @@
 .money { position: relative; width: 140px; }
 .money > span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: hsl(var(--faint)); pointer-events: none; }
 .money .input { padding-left: 24px; font-variant-numeric: tabular-nums; }
+.billing-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
