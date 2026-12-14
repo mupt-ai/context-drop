@@ -104,12 +104,9 @@ func (c *Computers) Hold(ctx context.Context, org, id string) error {
 	}
 	// The org's ledger takes its limits from what it paid for, as it is now. A model policy the operator
 	// set stays as it is.
-	p, _, err := c.Ledger.Policy(ctx, org)
-	if err != nil {
-		return err
-	}
-	p.Enabled, p.SandboxSeconds, p.MaxSandboxes = true, min(max(e.SandboxSeconds, 0), managed.MaxSeconds), MaxComputers
-	if err := c.Ledger.SetPolicy(ctx, org, p, "billing"); err != nil {
+	if err := c.Ledger.UpdatePolicy(ctx, org, func(p *managed.Policy) {
+		p.Enabled, p.SandboxSeconds, p.MaxSandboxes = true, min(max(e.SandboxSeconds, 0), managed.MaxSeconds), MaxComputers
+	}, "billing"); err != nil {
 		return err
 	}
 	if _, err := c.db.ExecContext(ctx, `INSERT INTO computer_holds VALUES (?, ?, ?, ?) ON CONFLICT (org, id) DO NOTHING`,
