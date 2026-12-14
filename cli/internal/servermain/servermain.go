@@ -28,6 +28,7 @@ import (
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
+	"contextdrop.dev/context-drop/internal/telemetry"
 )
 
 var exit = os.Exit
@@ -118,6 +119,13 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
                                      pay for them, and are billed by the second
   CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
+  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens and a few activity-log
+                                     events, by IDs hashed with CONTEXT_DROP_TOKEN_KEY (which it needs), as
+                                     product analytics (unset: none are sent)
+  CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
+  CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
+                                     console's script errors, scrubbed of data (unset: none are sent)
+  CONTEXT_DROP_SENTRY_ENVIRONMENT    the Sentry environment they are reported under (default production)
 `
 
 func wantsHelp(args []string) bool {
@@ -148,6 +156,15 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 			return fmt.Errorf("the tailnet gives its devices no HTTPS names: turn on MagicDNS and HTTPS certificates in its DNS settings (https://tailscale.com/s/https)")
 		}
 	}
+	tel, err := newTelemetry(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		tel.Close(sctx)
+		cancel()
+	}()
 	store, err := newStore(ctx, cfg)
 	if err != nil {
 		return err
@@ -164,6 +181,10 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		}
 	}()
 	httpServer := newHTTPServer(cfg, store, orgs)
+	if tel != nil {
+		orgs.Telemetry = tel
+		httpServer.Handler = tel.Recover(httpServer.Handler)
+	}
 	var onTailnet []listening
 	if node != nil {
 		if onTailnet, err = listenOnTailnet(node, cfg, httpServer.Handler, orgs); err != nil {
@@ -190,6 +211,28 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		slog.Warn("stopped before the org server had put everything away")
 	}
 	return err
+}
+
+// newTelemetry is where the server sends product events and errors, when its environment names
+// PostHog or Sentry; nil otherwise, which sends nothing. With Sentry, every error the server logs is
+// reported too.
+func newTelemetry(cfg config.ServerConfig) (*telemetry.Client, error) {
+	tel, err := telemetry.New(telemetry.Config{
+		PostHogKey:  cfg.PostHogKey,
+		PostHogHost: cfg.PostHogHost,
+		SentryDSN:   cfg.SentryDSN,
+		Environment: cfg.SentryEnvironment,
+		Release:     os.Getenv("K_REVISION"),
+		Salt:        cfg.TokenKey,
+	})
+	if err != nil || tel == nil {
+		return nil, err
+	}
+	if tel.Errors() {
+		slog.SetDefault(slog.New(tel.Handler(slog.NewTextHandler(os.Stderr, nil))))
+	}
+	slog.Info("telemetry is on", "analytics", tel.Analytics(), "errors", tel.Errors())
+	return tel, nil
 }
 
 // listening is a listener the server serves beside its main one, and what it serves there.

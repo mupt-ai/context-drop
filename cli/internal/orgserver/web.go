@@ -124,6 +124,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
 	mux.HandleFunc("GET /install.sh", handleInstallScript)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
+	mux.HandleFunc("POST /api/telemetry", s.webAPI(anyone, s.handleWebTelemetry))
 	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
 	mux.HandleFunc("DELETE /api/session", s.webAPI(signedIn, s.handleWebSignOut))
 	mux.HandleFunc("GET /api/state", s.webAPI(signedIn, s.handleWebState))
@@ -459,10 +460,13 @@ type webMe struct {
 	Machine string `json:"machine,omitempty"`
 	// Orgs are the orgs the session can open.
 	Orgs []OrgRole `json:"orgs"`
+	// Telemetry is what the console may send the server for product analytics and error reports;
+	// absent, it sends nothing.
+	Telemetry *webTelemetry `json:"telemetry,omitempty"`
 }
 
 func (s *Server) handleWebMe(w http.ResponseWriter, r *http.Request, c webCaller) {
-	me := webMe{Logins: []string{}, Tailnet: s.Tailnet, GrantsOnly: s.Tailnet && s.GrantsOnly, User: c.user, Machine: c.machine, Orgs: []OrgRole{}}
+	me := webMe{Logins: []string{}, Tailnet: s.Tailnet, GrantsOnly: s.Tailnet && s.GrantsOnly, User: c.user, Machine: c.machine, Orgs: []OrgRole{}, Telemetry: s.webTelemetry()}
 	for _, l := range s.Logins {
 		me.Logins = append(me.Logins, l.Name)
 	}
