@@ -373,9 +373,9 @@ var orgTools = []map[string]any{
 			"text":         prop("string", "the whole message"),
 			"wait_seconds": prop("number", fmt.Sprintf("how long to wait for the reply (default %d, at most %d; 0 returns as soon as it is delivered)", int(sendWait.Seconds()), int(sendWaitMax.Seconds())))}, "id", "text")},
 	{"name": "list_people", "title": "List People", "annotations": reads,
-		"description": "List the people in the org: each one's address (person:HANDLE), name, role, how a message reaches them (such as a Slack DM), and the agents they own. An agent belongs to whoever added its machine, whoever it was started for, or for a persistent agent, whoever made it.",
+		"description": "List the people in the org: each one's name, email, role, how a message reaches them (such as a Slack DM), and the agents they own. An agent belongs to whoever added its machine, whoever it was started for, or for a persistent agent, whoever made it.",
 		"inputSchema": object(map[string]any{
-			"person": prop("string", "only this person: their address, email, or name (me for whoever you work for)")})},
+			"person": prop("string", "only this person, by name or email (me for whoever you work for)")})},
 	{"name": "agent_messages", "title": "Messages Between Agents", "annotations": reads,
 		"description": "What the org's agents said to each other: their latest messages and questions, oldest first, or the ones that match a search.",
 		"inputSchema": object(map[string]any{
@@ -956,7 +956,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 			row.Owner = owner(a)
 		}
 		if row.Owner != nil {
-			parts = append(parts, "owner "+row.Owner.Name+" ("+row.Owner.Address+")")
+			parts = append(parts, "owner "+row.Owner.Name)
 		}
 		if label := row.StarterLabel(); label != "" {
 			parts = append(parts, "started by "+label)

@@ -5,32 +5,35 @@ import (
 	"strings"
 )
 
-// People are as much a part of an org as its agents. Each has an address, person:HANDLE, that send takes as
-// it takes an agent's ID, and the org's extensions say how a message to it reaches them (a Slack DM, say):
-// the server routes it over the first of their ways. The agents a person owns are the ones on the machines
-// they added, the ones started for them from elsewhere, and the persistent agents they made.
+// People are as much a part of an org as its agents. A person is a name, which send takes as it takes an
+// agent's ID, and the org's extensions say how a message to them reaches them (a Slack DM, say): the server
+// routes it over the first of their ways. The agents a person owns are the ones on the machines they added,
+// the ones started for them from elsewhere, and the persistent agents they made.
 
-// PersonPrefix begins a person's address: person:avyay.
-const PersonPrefix = "person:"
-
-// IsPersonAddress reports whether a send target is a person's address.
-func IsPersonAddress(t string) bool { return strings.HasPrefix(t, PersonPrefix) }
+// MayBePerson reports whether a send target could be a person's name or email: it is no agent's ID, no
+// session's (nor shaped like one), and no place an extension knows. A name that is also an agent's on the sending machine reaches
+// the agent.
+func MayBePerson(t string) bool {
+	t = strings.TrimSpace(t)
+	// A slash is a machine's and its session's, whether or not the ID is well formed.
+	return t != "" && !IsPeopleTarget(t) && !IsAgentAddress(t) && !ValidSessionID(t) && !strings.Contains(t, "/")
+}
 
 // Person is someone in the org, as `cdrop people` shows them.
 type Person struct {
 	ID string `json:"id"`
-	// Address is what send takes to reach them, over whichever way reaches them first: person:HANDLE.
-	Address string `json:"address"`
-	Name    string `json:"name"`
-	Email   string `json:"email,omitempty"`
-	Role    string `json:"role,omitempty"`
+	// Name is what they are called, and what send takes to reach them; their email names them when two
+	// people share a name.
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
+	Role  string `json:"role,omitempty"`
 	// You is set for the person who added the machine that asked.
 	You bool `json:"you,omitempty"`
 	// Machines are the machines they added to the org.
 	Machines []string `json:"machines"`
 	// Agents are the main agents that are theirs, persistent agents among them.
 	Agents []Owned `json:"agents"`
-	// Reach is the ways a message reaches them, the one a send to Address takes first.
+	// Reach is the ways a message reaches them, the one a send to them takes first.
 	Reach []Reach `json:"reach"`
 }
 
@@ -56,12 +59,12 @@ type Owned struct {
 
 // Owner is the person an agent belongs to, as a list of agents names them.
 type Owner struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
 }
 
-// PeopleRequest asks for the org's people, or with Person for the one it names: by address, handle, user
-// ID, email, or name, or "me" for whoever added the asking machine.
+// PeopleRequest asks for the org's people, or with Person for the one it names: by name, first name, email,
+// or user ID, or "me" for whoever added the asking machine.
 type PeopleRequest struct {
 	Person string `json:"person,omitempty"`
 }

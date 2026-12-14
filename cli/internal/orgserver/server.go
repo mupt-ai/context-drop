@@ -1231,11 +1231,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	addressed := to // what the sender named, a person's address or the place itself
+	addressed := to // what the sender named: a person, or a place an extension knows
 	var ext extensionapi.Binding
 	if to != "" {
-		if pool.IsPersonAddress(to) {
-			// A person is reached over the first of the ways the org's extensions reach them.
+		if !pool.IsPeopleTarget(to) {
+			// Anything but an extension's own target names a person, who is reached over the first of the ways
+			// the org's extensions reach them.
 			target, perr := s.personTarget(r.Context(), c.org, c.machine, to)
 			if perr != nil {
 				writeError(w, statusFor(perr), perr.Code, perr.Message)

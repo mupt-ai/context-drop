@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -283,8 +284,8 @@ func newReplyCommand() *cobra.Command {
 			"can let agents run it without asking: `cdrop setup agents` allows it.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("reply is for people (#channel, @person, or scheme:target); use `cdrop send` for %s", args[0])
+			if !pool.IsPeopleTarget(args[0]) && !pool.MayBePerson(args[0]) {
+				return fmt.Errorf("reply is for people (a person's name, #channel, @person, or scheme:target); use `cdrop send` for %s", args[0])
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {
@@ -318,8 +319,9 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
-			"TARGET can also be a person: their address from `cdrop people` (person:NAME) reaches them over the first way\n" +
-			"the org's extensions reach them, or an extension's own target (#channel, @person, scheme:target) a place there.\n\n" +
+			"TARGET can also be a person: their name from `cdrop people` (their email when two share a name) reaches\n" +
+			"them over the first way the org's extensions reach them, when no agent here has that name; an extension's\n" +
+			"own target (#channel, @person, scheme:target) reaches a place there.\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -421,6 +423,12 @@ func newSendCommand() *cobra.Command {
 				}
 			} else {
 				target, err := idx.Resolve(args[0])
+				if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(args[0]) && !wait && len(files) == 0 {
+					// A name no agent here has may be a person's, in an org.
+					if _, isJoined, _ := joined(); isJoined {
+						return sendToPeople(cmd, args[0], text, from)
+					}
+				}
 				if err != nil {
 					return err
 				}
@@ -633,7 +641,7 @@ func newAskCommand() *cobra.Command {
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("ask is for agents; `cdrop send %s QUESTION` asks a person, and their answer comes back to the agent that sent it", args[0])
+				return fmt.Errorf("ask is for agents; `cdrop send NAME QUESTION` asks a person, and their answer comes back to the agent that sent it")
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {
