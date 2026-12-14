@@ -50,6 +50,9 @@ const (
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
 	actAgentKey    = "agents.key"
+	// actAgentKeyTools gives an API key the persistent agent's tools, or takes them back: asked for as itself, so
+	// an owner never approves it as a plain key.
+	actAgentKeyTools = "agents.key.tools"
 	// Adding or removing a remote extension for the org.
 	actExtensionAdd    = "extension.add"
 	actExtensionRemove = "extension.remove"
@@ -78,6 +81,8 @@ func (c change) phrase() string {
 		return "removing a persistent agent"
 	case actAgentKey:
 		return "making or revoking a persistent agent's API key"
+	case actAgentKeyTools:
+		return "trusting a persistent agent's API key with the agent's tools, or taking that back,"
 	case actExtensionAdd:
 		return "adding extension " + c.subject
 	case actExtensionRemove:

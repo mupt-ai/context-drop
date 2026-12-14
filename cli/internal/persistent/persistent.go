@@ -138,6 +138,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/keys/create", h.Authed(e.handleKeyCreate))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/list", h.Authed(e.handleKeyList))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/revoke", h.Authed(e.handleKeyRevoke))
+	mux.HandleFunc("POST /v1/{org}/agents/keys/tools", h.Authed(e.handleKeyTools))
 	// Apps call these with an API key of the persistent agent's, not a machine's credential (see api.go).
 	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
 	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)

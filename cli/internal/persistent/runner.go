@@ -114,6 +114,39 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
+// errKeyWithdrawn stops an app's message whose key was trusted with the agent's tools when it began, and was
+// revoked or lost that trust since.
+var errKeyWithdrawn = errors.New("the API key was revoked or lost the agent's tools")
+
+// watchKey stops an app's message, by withdraw, once its key is revoked or no longer trusted with the agent's
+// tools, until ctx ends. A tool call through the server is refused then anyway (mayCallNow), but the agent's
+// computer the worker reaches itself, so a message that began with its tools is stopped rather than left to use
+// them. A message whose key had no tools when it began has only message_app, which checks the key itself.
+func (r *runner) watchKey(ctx context.Context, ref apiRef, withdraw context.CancelCauseFunc) {
+	if c, err := r.get(); err != nil || c.key(ref.Key) == nil || !c.key(ref.Key).Tools {
+		return
+	}
+	every := min(r.e.every(), 2*time.Second)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+		c, err := r.get()
+		if errors.Is(err, errNoAgent) {
+			return // the agent itself is gone: the runner stops
+		}
+		if err != nil {
+			continue // not knowing is no reason to stop it
+		}
+		if k := c.key(ref.Key); k == nil || !k.Tools {
+			withdraw(errKeyWithdrawn)
+			return
+		}
+	}
+}
+
 // serve works through the persistent agent's messages while this server hosts it.
 func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	log := r.log()
@@ -205,14 +238,22 @@ func (r *runner) work(ctx context.Context, j job) {
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
-	tctx, cancel := context.WithTimeout(ctx, r.e.turnTimeout())
+	wctx, withdraw := context.WithCancelCause(ctx)
+	tctx, cancel := context.WithTimeout(wctx, r.e.turnTimeout())
+	if j.API != nil {
+		go r.watchKey(tctx, *j.API, withdraw)
+	}
 	failed, err := r.turn(tctx, j, token, tries)
 	cancel()
+	withdraw(nil)
 	switch {
 	case ctx.Err() != nil:
 		// The server is stopping, or lost the persistent agent. The turn is left as it is: the log holds how far it
 		// got, and the next server carries on from there.
 		return
+	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
+		log.Info("persistent agent: an app's message was stopped: its key was revoked or lost the agent's tools")
+		r.finish(ctx, j, "the API key this message came with was revoked or no longer has the agent's tools, so the message was stopped")
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("persistent agent: a message ran too long and was stopped", "after", r.e.turnTimeout())
 		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")

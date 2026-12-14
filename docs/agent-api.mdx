@@ -10,9 +10,11 @@ An app of yours can message a [persistent agent](/persistent-agents) and read wh
 cdrop agent key create ops --label billing-app     # prints the key once
 cdrop agent key list ops
 cdrop agent key revoke ops billing-app             # by label or ID: it stops working at once
+cdrop agent key create ops --label my-terminal --tools   # a client of your own: see below
+cdrop agent key tools ops my-terminal off          # take its tools back; on gives them
 ```
 
-In the console, the agent's **API** tab does the same: it lists its keys, makes one, and revokes one, with the two calls an app makes.
+In the console, the agent's **API** tab does the same: it lists its keys, makes one (**Has Its Tools** gives it the agent's tools), gives or takes a key's tools, and revokes one, with the two calls an app makes.
 
 A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `agent edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
 
@@ -24,6 +26,20 @@ While the agent answers an app's message, it has:
 
 - **`message_app`, which answers that app in that conversation.** The server knows which app and conversation the message came from. The agent does not name them, so nothing an app writes can send an answer to another app or conversation, and `message_app` does nothing while the agent works on any other message.
 - **No other tool.** While it answers an app, `message_app` is the only tool its model is offered, its computer's included, and the server refuses any other call. The agent answers from what it knows; an app's message never makes it read, message, or start anything in the org. A key gives nothing the agent was not given, and taking `message_app` away (`--deny message_app`) leaves the agent unable to answer apps at all.
+
+That is every key, unless you trust it with the agent's tools, as below.
+
+## A client of your own
+
+A key trusted with the agent's tools is for an interface you build for yourself, such as a terminal app or a bridge from a messaging app: it asks the agent for work as you do on Slack. While the agent works on its message, it has every tool it was given, and answers with `message_app`, as it answers a Slack message with Slack's tool. Build any interface that way: send messages, read the events.
+
+- **Only by choice, one key at a time.** A key has no tools unless you give them: `--tools` when you make it, `cdrop agent key tools NAME KEY on` later, or **Has Its Tools** and **Give Tools** in the console, which asks you to confirm. Existing keys keep `message_app` alone.
+- **Whoever changes the agent chooses.** A personal agent's person, from a machine they added; for the org's agent, an owner. From a terminal, an owner approves it as trusting a key with the agent's tools, never as a plain key.
+- **Nothing more than the agent has.** Its tools are the ones the agent was given, checked by the server on every call as for any message: its machines, the people it reaches, start approvals, repositories, and what was taken away. The message opens with the app's name and who trusted its key; it is an app, not that person, and can't widen what the agent was given.
+- **Taken back at once.** `key tools NAME KEY off`, or revoking the key, refuses the next call of a message in progress. A message that began with the tools is stopped, since the agent's computer is reached without the server: its `done` has an `error` that says why.
+- **Answers go to that key's conversation alone,** as for any key. Other keys, trusted or not, read none of it.
+
+Whoever holds such a key can have the agent do anything you gave it. Keep it as you would a password to your own account, on a machine of yours.
 
 What it does not give:
 

@@ -108,7 +108,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `send_keys(id, key)` | Presses one control key in a shared coding agent's terminal on a machine that lets the persistent agent start agents |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
-| `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api); it has this tool only once it has an API key |
+| `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api); it has this tool only once it has an API key, and a key trusted with its tools gives it the rest of them too |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
 
@@ -179,7 +179,7 @@ cdrop agent edit NAME [flags]
 cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
 cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
-cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
+cdrop agent key create NAME --label APP [--tools] | list NAME | revoke NAME KEY | tools NAME KEY on|off  # API keys for your apps (see Agent API)
 cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
 

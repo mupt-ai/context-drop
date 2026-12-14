@@ -116,6 +116,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
 	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
+	mux.HandleFunc("PUT /api/agents/{name}/keys/{id}/tools", h.Web(e.handleWebKeyTools))
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for

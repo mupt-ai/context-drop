@@ -946,8 +946,11 @@
   function keysCard(a, got) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     const docs = el("a", { class: "link", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
-    const tip = "A key lets one app message " + a.name + " and read its answers. While it answers an app, its only tool is replying to that app. " +
-      "It is one memory, shared with everyone who messages it: give a key only to an app you trust with what it knows.";
+    const tip = "A key lets one app message " + a.name + " and read its answers. While it answers an app, its only tool is replying to that app, " +
+      "unless the key has its tools. It is one memory, shared with everyone who messages it: give a key only to an app you trust with what it knows.";
+    // Giving a key the agent's tools is asked for on its own, and says what it does.
+    const toolsWarning = "Whoever holds this key can have " + a.name + " do anything you gave it: run its tools, message people and agents, " +
+      "and start agents where it may. Give it only to a client of your own, such as a terminal app.";
     if (!got || !got.list) {
       return card("Keys", { tip, side: docs }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't read its keys: " + got.error)
         : el("p", { class: "pa-none", role: "status" }, "Reading its keys…"));
@@ -955,26 +958,42 @@
     const box = text("Label", "billing-app");
     box.maxLength = 40;
     const make = el("button", { type: "submit", class: "btn primary sm" }, "Make Key");
+    const withTools = el("input", { type: "checkbox", class: "pa-box", "aria-label": "Has Its Tools" });
     const adding = el("form", { class: "pa-row pa-key", onsubmit: (e) => {
       e.preventDefault();
       const label = box.value.trim();
       if (!label) return box.focus();
-      change(make, error, async () => {
-        const k = await api("POST", path(a, "/keys"), { label });
+      const tools = withTools.checked;
+      const doMake = () => change(make, error, async () => {
+        const k = await api("POST", path(a, "/keys"), { label, tools });
         // The secret is in this answer alone: it is kept, and the key listed, whatever the next list says.
         got.made = { id: k.id, label: k.label, key: k.key };
-        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at }];
+        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at, tools: k.tools }];
         got.at = 0;
       });
-    } }, el("span", { class: "pa-key-name" }, icon("key"), box), el("span", { class: "pa-acts" }, make));
+      if (!tools) return doMake();
+      confirmDo("Give " + label + " " + a.name + "'s Tools?", toolsWarning, "Make Key", "destructive", async () => {}, doMake);
+    } }, el("span", { class: "pa-key-name" }, icon("key"), box),
+      el("span", { class: "pa-acts" }, el("label", { class: "pa-key-tools" }, withTools, "Has Its Tools"), make));
     const made = got.made ? el("div", { class: "pa-made" }, copyRow(got.made.key, got.made.label + " · Shown Once")) : null;
     if (got.made) got.made.shown = true;
+    const setTools = (k, tools) => api("PUT", path(a, "/keys/" + encodeURIComponent(k.id) + "/tools"), { tools });
+    const reload = () => { got.at = 0; load(); };
     const rows = got.list.map((k) => el("div", { class: "pa-row pa-key" },
       el("span", { class: "pa-key-name" }, icon("key"), el("span", { class: "pa-key-label" }, k.label),
+        k.tools ? el("span", { class: "chip" }, "Has Its Tools") : null,
         el("span", { class: "pa-faint" }, day(k.at) + (k.by ? " · " + k.by : ""))),
-      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Revoke " + k.label + "?",
-        "Apps using it stop reaching " + a.name + ", and what " + a.name + " told them is deleted.", "Revoke", "destructive",
-        () => api("DELETE", path(a, "/keys/" + encodeURIComponent(k.id))), () => { got.at = 0; if (got.made && got.made.id === k.id) got.made = null; load(); }) }, "Revoke")));
+      el("span", { class: "pa-acts" },
+        k.tools
+          ? el("button", { type: "button", class: "btn outline sm", onclick: (e) => working(e.currentTarget, async () => {
+            try { await setTools(k, false); } catch (err) { said(error, err.message); return; }
+            reload();
+          }) }, "Take Tools")
+          : el("button", { type: "button", class: "btn outline sm", onclick: () => confirmDo("Give " + k.label + " " + a.name + "'s Tools?", toolsWarning,
+            "Give Tools", "destructive", () => setTools(k, true), reload) }, "Give Tools"),
+        el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Revoke " + k.label + "?",
+          "Apps using it stop reaching " + a.name + ", and what " + a.name + " told them is deleted.", "Revoke", "destructive",
+          () => api("DELETE", path(a, "/keys/" + encodeURIComponent(k.id))), () => { got.at = 0; if (got.made && got.made.id === k.id) got.made = null; load(); }) }, "Revoke"))));
     return card("Keys", { tip, side: el("span", { class: "pa-acts" }, el("span", { class: "pa-count" }, got.list.length + " of 20"), docs) },
       made, ...rows, got.list.length < 20 ? adding : null, error);
   }
