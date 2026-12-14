@@ -72,6 +72,7 @@
     cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
     expired: "That approval expired or was used already. Connect with Dari again.",
     keys: "That connection shares API keys. A persistent agent uses only the plans you share through Dari: connect again and share only plans.",
+    device: "That connection shares a plan kept on your computer, so the agent would stop whenever it is off. Connect again and connect the plan for Dari to keep.",
     noplans: "That connection shares no plan a persistent agent can use. Connect again and share a ChatGPT, Grok, OpenCode Go or Vercel plan.",
     forbidden: "You can no longer change this agent.",
     failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
@@ -348,7 +349,8 @@
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
     // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
     // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't. linkEnded is
-    // why only Reconnect serves it again, as Dari says: a plan's sign-in ended ("sign_in") or it shares no plan ("no_plan").
+    // why only Reconnect serves it again, as Dari says: it shares a plan kept on the person's computer ("device"), a plan's
+    // sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
     let linkChoices = null, linkWhy = "", linkEnded = "";
     if (connected) {
@@ -370,12 +372,12 @@
           // The connection's state sits by the label. Reconnect is there only once Dari says nothing else serves it:
           // it signs the plans in again, and Dari ends the old connection.
           const again = linkEnded ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect") : null;
-          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded ? "Sign-In Ended" : "Connected");
+          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded === "device" ? "Kept On Your Computer" : linkEnded ? "Sign-In Ended" : "Connected");
           out.push(el("div", { class: "pa-row" },
             el("span", { class: "pa-label" }, "Shared Plans",
               help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
             el("div", { class: "pa-value" }, el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
-          // Why the last message got no answer, such as the computer with the plans being offline.
+          // Why the last message got no answer, such as a plan at its usage limit.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
           if (linkChoices && linkChoices.length) {
             out.push(el("div", { class: "pa-model-head" }, el("span", {}, "Model"), el("span", { class: "pa-plan" }, "Plan")));
