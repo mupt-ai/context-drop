@@ -2,8 +2,9 @@ package persistent
 
 // Dari Link lets a persistent agent think with a person's own subscriptions, such as a ChatGPT plan, through
 // Dari's router. Dari keeps each plan's sign-in, sealed, and serves the agent with it at any hour (keep
-// "dari"); where Dari has stopped keeping a kind of plan, the plan stays on the person's computer and serves
-// only while Dari runs there (keep "device"). Context Drop never holds a sign-in. The server is an app at
+// "dari"). A plan kept on the person's computer serves only while that computer is on, which an agent that is
+// always on can't rely on, so a grant that shares one is refused like one that shares a key. Context Drop never
+// holds a sign-in. The server is an app at
 // Dari Link, a confidential OAuth client with PKCE. A person
 // who may change the agent clicks Connect with Dari Link in the console, approves at Dari, and the server
 // trades the code for the grant's refresh token, which it keeps sealed on the agent. For each message it
@@ -53,11 +54,12 @@ const linkCallback = "/v1/agents/dari-link"
 const linkTTL = 10 * time.Minute
 
 // linkPlans are the kinds of plan Dari offers a person connecting a persistent agent: those that serve any
-// app's requests, as the agent's are. linkKeep is where Dari keeps each one's sign-in, in order: with Dari,
-// so the agent is served while the person's computer is off, or else on that computer.
+// app's requests, as the agent's are. linkKeep is where Dari keeps each one's sign-in: with Dari, so the
+// agent is served while the person's computer is off. Asked for nothing else, Dari's approval page offers no
+// plan kept on a computer, and connects a new one to be kept by Dari.
 const (
 	linkPlans = "openai_codex xai_grok opencode_go vercel_token_pass"
-	linkKeep  = "dari device"
+	linkKeep  = "dari"
 )
 
 // DariLink is the server's app at Dari Link. Without a client ID and secret, persistent agents can't use it.
@@ -133,6 +135,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, name, sta
 // What FinishItem tells the dashboard of a grant it would not take.
 const (
 	linkKeys    = "keys"    // the grant shares API keys
+	linkDevice  = "device"  // the grant shares a plan kept on the person's computer
 	linkNoPlans = "noplans" // the grant shares no plan that serves the agent
 )
 
@@ -210,26 +213,10 @@ type linkGrant struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	// State is "ready", or "unavailable" for Reason, until AvailableAt when that is known.
-	State       string `json:"state"`
-	Reason      string `json:"reason"`
-	AvailableAt string `json:"available_at"`
-	Plans       []struct {
-		Kind  string `json:"kind"`
-		Title string `json:"title"`
-		// Client is the one client a plan serves, such as claude_code; empty for one that serves any app.
-		Client string `json:"client"`
-		// Models are the ones it serves: for a plan of one client, only that client.
-		Models []linkModel `json:"models"`
-		// Reason is why this plan can't serve now. NeedsReconnect is set when the provider ended the
-		// sign-in Dari keeps.
-		Reason         string `json:"reason"`
-		NeedsReconnect bool   `json:"needs_reconnect"`
-		// Device is the person's computer a plan kept there is on.
-		Device *struct {
-			Name   string `json:"name"`
-			Online bool   `json:"online"`
-		} `json:"device"`
-	} `json:"plans"`
+	State       string     `json:"state"`
+	Reason      string     `json:"reason"`
+	AvailableAt string     `json:"available_at"`
+	Plans       []linkPlan `json:"plans"`
 	// Models are what the grant serves any app now. Routes is whether dari/routing is one of them: it is not
 	// for a person without Dari's Autorouting plan whose plans serve several models. Dari always says;
 	// absent, it routes.
@@ -239,6 +226,26 @@ type linkGrant struct {
 	// request (context_length_exceeded). Zero where Dari doesn't say.
 	RoutingContextWindow int          `json:"routing_context_window"`
 	Routers              []linkRouter `json:"routers"`
+}
+
+// linkPlan is a plan a grant shares.
+type linkPlan struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// KeptBy is who keeps the plan's sign-in: "dari", "app", or "device" for the person's computer.
+	KeptBy string `json:"kept_by"`
+	// Client is the one client a plan serves, such as claude_code; empty for one that serves any app.
+	Client string `json:"client"`
+	// Models are the ones it serves: for a plan of one client, only that client.
+	Models []linkModel `json:"models"`
+	// Reason is why this plan can't serve now. NeedsReconnect is set when the provider ended the
+	// sign-in Dari keeps.
+	Reason         string `json:"reason"`
+	NeedsReconnect bool   `json:"needs_reconnect"`
+	// Device is the person's computer a plan kept there is on.
+	Device *struct {
+		Name string `json:"name"`
+	} `json:"device"`
 }
 
 // A named router is a separate endpoint, not a model on the default router.
@@ -274,12 +281,16 @@ type linkModel struct {
 }
 
 // refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
-// would call a provider with, or no plan that serves any app's requests.
+// would call a provider with, a plan kept on the person's computer, which stops serving whenever that computer
+// is off, or no plan that serves any app's requests.
 func (g linkGrant) refused() string {
 	serves := false
 	for _, p := range g.Plans {
 		if p.Kind == "api_key" {
 			return linkKeys
+		}
+		if p.onDevice() {
+			return linkDevice
 		}
 		serves = serves || p.Client == ""
 	}
@@ -431,15 +442,6 @@ func (g linkGrant) unavailable() string {
 		until = " until " + t.UTC().Format("Jan 2 15:04 MST")
 	}
 	switch g.Reason {
-	case "link_device_offline":
-		var names []string
-		for _, p := range g.Plans {
-			if p.Device != nil && !p.Device.Online && !slices.Contains(names, p.Device.Name) {
-				names = append(names, p.Device.Name)
-			}
-		}
-		which := firstOf(strings.Join(names, " and "), "The computer with the plans you shared")
-		return which + " is offline. Open Dari on it, then send the message again."
 	case "subscription_exhausted":
 		return "Dari: the plans you shared are at their usage limits" + until + "."
 	case "grant_budget_exhausted":
@@ -457,10 +459,14 @@ func (g linkGrant) unavailable() string {
 // was, or the provider ended the sign-in Dari kept.
 func signedOut(reason string) bool { return reason == "plan_moved" || reason == "credentials_missing" }
 
-// reconnect is why only reconnecting serves the grant again, as the console says beside Reconnect: "sign_in"
-// where Dari says a plan the grant shares must be signed in again, "no_plan" where the connection shares no plan
-// now, and empty otherwise. A plan or the person at a limit, or the plans' computer being offline, is neither.
+// reconnect is why only reconnecting serves the grant again, as the console says beside Reconnect: "device"
+// where it shares a plan kept on the person's computer, "sign_in" where Dari says a plan the grant shares must be
+// signed in again, "no_plan" where the connection shares no plan now, and empty otherwise. A plan or the person
+// at a limit is none of them.
 func (g linkGrant) reconnect() string {
+	if g.refused() == linkDevice {
+		return "device"
+	}
 	if g.State == "unavailable" && g.Reason == "model_not_granted" {
 		return "no_plan"
 	}
@@ -473,6 +479,27 @@ func (g linkGrant) reconnect() string {
 		}
 	}
 	return ""
+}
+
+// onDevice reports whether a plan's sign-in is kept on the person's computer rather than by Dari.
+func (p linkPlan) onDevice() bool { return p.KeptBy == "device" || p.Device != nil }
+
+// deviceNames names the plans kept on the person's computer, and which computer: "ChatGPT (MacBook Pro)".
+func (g linkGrant) deviceNames() string {
+	var names []string
+	for _, p := range g.Plans {
+		if !p.onDevice() {
+			continue
+		}
+		name := firstOf(p.Title, "a plan")
+		if p.Device != nil && p.Device.Name != "" {
+			name += " (" + p.Device.Name + ")"
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return firstOf(strings.Join(names, " and "), "a plan")
 }
 
 // planTitles names the plans that need signing in again.
@@ -581,6 +608,8 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (Model, 
 	switch g.refused() {
 	case linkKeys:
 		return Model{}, "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
+	case linkDevice:
+		return Model{}, "", fmt.Errorf("Dari: this agent's connection shares %s kept on your computer, so it can't answer while that computer is off. Reconnect on the persistent agent's Model tab and connect the plan again for Dari to keep", g.deviceNames())
 	case linkNoPlans:
 		return Model{}, "", errors.New("Dari: this agent's connection shares no plan it can use now, such as a ChatGPT plan. Share one at link.dari.dev")
 	}

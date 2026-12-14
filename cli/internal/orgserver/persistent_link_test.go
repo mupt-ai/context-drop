@@ -60,10 +60,10 @@ func keptPlan() map[string]any {
 	return map[string]any{"id": "p1", "kind": "openai_codex", "title": "ChatGPT", "kept_by": "dari", "client": nil, "state": "ready"}
 }
 
-// devicePlan is a plan on Ada's Mac mini, as where Dari no longer keeps that kind of plan.
-func devicePlan(online bool) map[string]any {
+// devicePlan is a Grok plan kept on Ada's Mac mini: it serves only while that computer is on.
+func devicePlan() map[string]any {
 	return map[string]any{"id": "p2", "kind": "xai_grok", "title": "Grok", "kept_by": "device", "client": nil,
-		"device": map[string]any{"name": "Mac mini", "online": online}}
+		"device": map[string]any{"name": "Mac mini", "online": true}}
 }
 
 // approve is the person approving at Dari: the code Dari sends back, for the challenge it was asked with.
@@ -231,9 +231,9 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || !strings.HasPrefix(q.Get("state"), connectState) {
 		t.Fatalf("Connect with Dari Link: %d %s, want Dari's approval page with PKCE", code, at)
 	}
-	// Dari keeps the plans' sign-ins, or else they stay on the person's computer; it offers only plans that serve
-	// any app, so no Claude or Muse plan, and no API key.
-	if q.Get("keep") != "dari device" || q.Get("plans") != "openai_codex xai_grok opencode_go vercel_token_pass" {
+	// Dari keeps the plans' sign-ins, never the person's computer; it offers only plans that serve any app, so no
+	// Claude or Muse plan, and no API key.
+	if q.Get("keep") != "dari" || q.Get("plans") != "openai_codex xai_grok opencode_go vercel_token_pass" {
 		t.Fatalf("Connect with Dari Link asks Dari to keep %q and offer %q", q.Get("keep"), q.Get("plans"))
 	}
 	d.approve("c1", q.Get("code_challenge"))
@@ -296,18 +296,18 @@ func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
 	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
 	}
-	// reconnect is why the console offers Reconnect, where only reconnecting serves the grant: never for a limit or an
-	// offline computer.
+	// reconnect is why the console offers Reconnect, where only reconnecting serves the grant: never for a limit.
 	for _, c := range []struct {
 		name      string
 		set       func(d *fakeDari)
 		want      string
 		reconnect string
 	}{
-		// A plan left on a computer, as where Dari no longer keeps its kind, serves only while it is on.
-		{"its computer is offline", func(d *fakeDari) {
-			d.plans, d.state, d.reason = []map[string]any{devicePlan(false)}, "unavailable", "link_device_offline"
-		}, "Mac mini is offline", ""},
+		// A plan added at Dari on a computer, not kept by Dari, would stop whenever that computer is off: it is
+		// connected again for Dari to keep, even while the computer is on.
+		{"it shares a plan kept on a computer", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{keptPlan(), devicePlan()}, "", ""
+		}, "shares Grok (Mac mini) kept on your computer", "device"},
 		// Dari stopped keeping the plan where it was, or the provider ended the sign-in Dari kept: it is signed in again.
 		{"Dari moved the plan", func(d *fakeDari) {
 			p := keptPlan()
@@ -394,7 +394,7 @@ func TestDariLinkServesAPersonWithoutAutoroutingOnAModelOfTheirPlan(t *testing.T
 func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.T) {
 	l, d, w := linkLab(t)
 	gpt, mini, grok := "dari/model/openai/gpt-5.5", "dari/model/openai/gpt-5.5-mini", "dari/model/xai/grok-4.7"
-	chatgpt, grokPlan := keptPlan(), devicePlan(true)
+	chatgpt, grokPlan := keptPlan(), map[string]any{"id": "p2", "kind": "xai_grok", "title": "Grok", "kept_by": "dari", "client": nil}
 	chatgpt["models"] = []map[string]any{{"id": gpt, "name": "GPT-5.5"}, {"id": mini, "name": "GPT-5.5 Mini"}}
 	grokPlan["models"] = []map[string]any{{"id": grok, "name": "Grok 4.7"}}
 	d.set(func(d *fakeDari) { d.plans, d.models = []map[string]any{chatgpt, grokPlan}, []string{gpt, mini, grok} })
@@ -579,6 +579,7 @@ func TestDariLinkTakesOnlyPlansThatServeAPersistentAgent(t *testing.T) {
 		want  string
 	}{
 		{"an API key", []map[string]any{keptPlan(), {"kind": "api_key", "title": "OpenRouter", "client": nil}}, "keys"},
+		{"a plan kept on a computer", []map[string]any{keptPlan(), devicePlan()}, "device"},
 		{"only a Claude plan", []map[string]any{{"kind": "anthropic_claude_code", "title": "Claude", "client": "claude_code"}}, "noplans"},
 		{"nothing", []map[string]any{}, "noplans"},
 	} {
