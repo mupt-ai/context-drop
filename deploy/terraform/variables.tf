@@ -226,9 +226,9 @@ variable "billing_automatic_tax" {
 }
 
 variable "billing_max_instances" {
-  description = "The most billing instances it runs."
+  description = "The most billing instances it runs. One is plenty for its traffic, and keeps its minute's work (usage to Stripe, deleted orgs' last invoices) on one instance outside a deploy."
   type        = number
-  default     = 2
+  default     = 1
 }
 
 variable "billing_database_tier" {
