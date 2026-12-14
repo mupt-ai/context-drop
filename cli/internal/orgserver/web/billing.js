@@ -7,6 +7,8 @@
   let status = null; // the org's billing, as the billing service last said
   let loaded = ""; // the org it is for
   let waits = 0; // how many more times to look for a checkout's subscription
+  let shown = false; // whether the page is on screen
+  let seq = 0; // the latest read or change: an older answer is dropped
 
   // call posts to the billing service as the org's owner.
   async function call(route, body) {
@@ -30,19 +32,20 @@
 
   async function load() {
     const want = org;
+    const mine = ++seq;
     try {
       const st = await call("status");
-      if (want !== org) return;
+      if (want !== org || mine !== seq) return;
       status = st;
       loaded = want;
       draw();
       // Back from Stripe's checkout, the subscription arrives with Stripe's word, in a moment.
-      if (!st.subscribed && st.checkout_plan && waits > 0 && page() === "billing") {
+      if (!st.subscribed && st.checkout_plan && waits > 0 && shown) {
         waits--;
         setTimeout(load, 3000);
       }
     } catch (e) {
-      if (want === org) drawError(e.message);
+      if (want === org && mine === seq) drawError(e.message);
     }
   }
 
@@ -87,10 +90,10 @@
   function subscribed(st) {
     const btn = el("button", { type: "button", class: "btn outline sm" }, "Manage in Stripe", icon("out"));
     btn.addEventListener("click", go("portal", btn));
-    let chip = el("span", { class: "chip ok" }, "Active");
-    if (st.state === "past_due") chip = el("span", { class: "chip warn" }, "Payment Failed");
-    else if (st.state !== "active") chip = el("span", { class: "chip warn" }, sentence(st.state.replace(/_/g, " ")));
-    else if (st.cancel_at_period_end) chip = el("span", { class: "chip warn" }, "Ends " + day(st.until));
+    let chip = el("span", { class: "bill-chip ok" }, "Active");
+    if (st.state === "past_due") chip = el("span", { class: "bill-chip warn" }, "Payment Failed");
+    else if (st.state !== "active") chip = el("span", { class: "bill-chip warn" }, sentence(st.state.replace(/_/g, " ")));
+    else if (st.cancel_at_period_end) chip = el("span", { class: "bill-chip warn" }, "Ends " + day(st.until));
     return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
       el("div", { class: "plan-top" },
         el("div", { class: "plan-name" }, el("h2", {}, "Team"), chip),
@@ -102,6 +105,9 @@
     const used = st.used_seconds;
     const pct = Math.min(100, (used / free) * 100);
     const past = Math.max(0, used - st.free_seconds);
+    // Set through the style object: the console's policy refuses style attributes.
+    const fill = el("span", {});
+    fill.style.width = pct.toFixed(1) + "%";
     return el("section", { class: "settings-card", "aria-labelledby": "billing-month" },
       el("div", { class: "plan-top" },
         el("h2", { id: "billing-month" }, "This Month"),
@@ -110,8 +116,7 @@
         el("div", { class: "usage-line" },
           el("span", {}, el("strong", {}, hours(used)), " of " + hours(st.free_seconds) + " included hours"),
           past ? el("span", { class: "faint" }, hours(past) + " hours more") : null),
-        el("div", { class: "usage-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(pct)) },
-          el("span", { style: "width:" + pct.toFixed(1) + "%" }))),
+        el("div", { class: "usage-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(pct)) }, fill)),
       el("dl", { class: "bill" },
         el("div", {}, el("dt", {}, "Team"), el("dd", {}, dollars(st.fee_cents))),
         el("div", {}, el("dt", {}, "Hours past included"), el("dd", {}, dollars(st.cost_cents))),
@@ -130,8 +135,11 @@
       ev.preventDefault();
       err.hidden = true;
       save.disabled = true;
+      const mine = ++seq;
       try {
-        status = await call("limit", { limit_cents: Math.round(Number(input.value) * 100) });
+        const st = await call("limit", { limit_cents: Math.round(Number(input.value) * 100) });
+        if (mine !== seq) return;
+        status = st;
         draw();
       } catch (e) {
         err.textContent = e.message;
@@ -150,11 +158,16 @@
       form, err);
   }
 
+  // page runs whenever the console redraws: only coming onto the page reads the billing again.
   billingHooks.page = (on) => {
-    if (!on) return;
+    if (!on || shown) {
+      shown = on;
+      return;
+    }
+    shown = true;
     waits = 10;
     if (loaded !== org) $("billing-body").replaceChildren();
     load();
   };
-  billingHooks.reset = () => { status = null; loaded = ""; };
+  billingHooks.reset = () => { status = null; loaded = ""; shown = false; seq++; };
 })();

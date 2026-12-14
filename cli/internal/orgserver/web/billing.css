@@ -7,9 +7,9 @@
 .plan-points { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; color: hsl(var(--muted-foreground)); }
 .plan-points li { display: flex; align-items: center; gap: 8px; }
 .plan-points .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
-.chip { display: inline-flex; align-items: center; padding: 1px 8px; border: 1px solid hsl(var(--border)); border-radius: 999px; font-size: 12px; line-height: 18px; }
-.chip.ok { color: hsl(var(--brand)); border-color: hsl(var(--brand) / .35); }
-.chip.warn { color: hsl(var(--warning)); border-color: hsl(var(--warning) / .35); }
+.bill-chip { display: inline-flex; align-items: center; padding: 1px 8px; border: 1px solid hsl(var(--border)); border-radius: 999px; font-size: 12px; line-height: 18px; }
+.bill-chip.ok { color: hsl(var(--brand)); border-color: hsl(var(--brand) / .35); }
+.bill-chip.warn { color: hsl(var(--warning)); border-color: hsl(var(--warning) / .35); }
 .usage { display: grid; gap: 8px; }
 .usage-line { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: hsl(var(--muted-foreground)); }
 .usage-line strong { color: hsl(var(--foreground)); font-weight: 600; }
