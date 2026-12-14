@@ -261,11 +261,11 @@ func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error)
 	var out SendResponse
 	err := c.call(ctx, "send", req, &out)
 	// A server from before people takes only a place an extension knows, and says no extension sends to the
-	// name itself. A newer one looks the name up first, so it names the place it found, if any.
+	// person's ID itself. A newer one looks the ID up first, so it names the place it found, if any.
 	var perr *Error
 	if errors.As(err, &perr) && perr.Code == "unsupported" && req.To != "" && !IsPeopleTarget(req.To) &&
 		strings.Contains(perr.Message, fmt.Sprintf("%q", req.To)) {
-		return out, &Error{Code: "unsupported", Message: fmt.Sprintf("the org's server is too old to send to a person by name (%q): update it, or send to a place its extensions know, such as @their-handle", req.To)}
+		return out, &Error{Code: "unsupported", Message: fmt.Sprintf("the org's server is too old to send to a person (%q): update it, or send to a place its extensions know, such as @their-handle", req.To)}
 	}
 	return out, err
 }

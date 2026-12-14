@@ -15,7 +15,7 @@ import (
 // added, the ones started for them from another machine (starters.go), and the persistent agents they made,
 // which the extension that keeps those knows (an extensionapi.Keeper). They are reached through the org's
 // extensions, which each say how they reach whom (an extensionapi.Contacter): a message to a person, by their
-// name, goes over the first way that reaches them. The core knows no extension by name.
+// ID, goes over the first way that reaches them. The core knows no extension by name.
 
 // MachineOwners maps each machine someone added to an org to their user ID.
 func (s *Store) MachineOwners(org string) (map[string]string, error) {
@@ -79,7 +79,7 @@ func (s *Server) ownerOf(org string) func(a pool.Agent) *pool.Owner {
 	}
 	named := map[string]pool.Owner{}
 	for _, p := range people {
-		named[p.ID] = pool.Owner{Name: p.Name, Email: p.Email}
+		named[p.ID] = pool.Owner{ID: p.ID, Name: p.Name, Email: p.Email}
 	}
 	return func(a pool.Agent) *pool.Owner {
 		if o, ok := named[who(a)]; ok {
@@ -191,7 +191,7 @@ func findPerson(org string, people []pool.Person, name string) (pool.Person, err
 	name = strings.TrimSpace(name)
 	want := strings.ToLower(strings.Join(strings.Fields(name), " "))
 	if want == "" {
-		return pool.Person{}, pool.Errorf("bad_request", "name a person, by their name or email; people lists them")
+		return pool.Person{}, pool.Errorf("bad_request", "name a person, by their ID, name or email; people lists them")
 	}
 	full := func(p pool.Person) string { return strings.ToLower(strings.Join(strings.Fields(p.Name), " ")) }
 	kinds := []func(pool.Person) bool{
@@ -214,9 +214,9 @@ func findPerson(org string, people []pool.Person, name string) (pool.Person, err
 		case len(found) > 1:
 			var who []string
 			for _, p := range found {
-				who = append(who, p.Name+" <"+p.Email+">")
+				who = append(who, p.ID+" ("+p.Name+" <"+p.Email+">)")
 			}
-			return pool.Person{}, pool.Errorf("bad_request", "%d people in %s are called %s: %s; name one by their email", len(found), org, name, strings.Join(who, ", "))
+			return pool.Person{}, pool.Errorf("bad_request", "%d people in %s are called %s: %s; name one by their ID", len(found), org, name, strings.Join(who, ", "))
 		}
 	}
 	if want == "me" {
@@ -251,16 +251,22 @@ func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request, c caller) 
 	writeJSON(w, http.StatusOK, people)
 }
 
-// personTarget is where a message to a person goes: the first of the ways the org reaches them.
-func (s *Server) personTarget(ctx context.Context, org, asker, name string) (string, *pool.Error) {
+// personTarget is where a message to a person goes: the first of the ways the org reaches them. A person is
+// named by their ID, exactly, and only someone in this org: a name is never guessed at, since names change and
+// are shared, and an ID nobody here has is refused.
+func (s *Server) personTarget(ctx context.Context, org, asker, id string) (string, *pool.Error) {
+	if !pool.IsPersonID(id) {
+		return "", pool.Errorf("bad_request", "%q is no agent's ID or place an extension knows; a person is sent to by their ID, like u_1a2b3c, which people lists", id)
+	}
 	people, err := s.people(ctx, org, asker)
 	if err != nil {
 		return "", pool.AsError(err)
 	}
-	p, err := findPerson(org, people, name)
-	if err != nil {
-		return "", pool.AsError(err)
+	i := slices.IndexFunc(people, func(p pool.Person) bool { return p.ID == id })
+	if i < 0 {
+		return "", pool.Errorf("not_found", "nobody in %s has the ID %s; people lists who is", org, id)
 	}
+	p := people[i]
 	if len(p.Reach) == 0 {
 		return "", pool.Errorf("not_found", "nothing connected to %s reaches %s yet: people are reached through the org's extensions, such as by linking an account there", org, p.Name)
 	}
@@ -273,7 +279,7 @@ func peopleText(org string, people []pool.Person) string {
 		return "Nobody in " + org + " has an account here, so there are only its machines and their agents."
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d people in %s. Each line: name (send takes it) · email · role · how a message reaches them · the agents they own.\n", len(people), org)
+	fmt.Fprintf(&b, "%d people in %s. Each line: ID (send takes it) · name · email · role · how a message reaches them · the agents they own.\n", len(people), org)
 	for _, p := range people {
 		reach := "not reachable yet"
 		if len(p.Reach) > 0 {
@@ -291,7 +297,7 @@ func peopleText(org string, people []pool.Person) string {
 		if len(agents) > 0 {
 			owns = "owns " + strings.Join(agents, ", ")
 		}
-		fmt.Fprintf(&b, "\n%s · %s · %s · %s · %s", p.Name, p.Email, p.Role, reach, owns)
+		fmt.Fprintf(&b, "\n%s · %s · %s · %s · %s · %s", p.ID, p.Name, p.Email, p.Role, reach, owns)
 	}
 	return b.String()
 }

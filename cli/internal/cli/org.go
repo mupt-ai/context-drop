@@ -672,6 +672,9 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			owner := "-"
 			if a.Owner != nil {
 				owner = truncateRunes(a.Owner.Name, 30)
+				if a.Owner.ID != "" {
+					owner += " (" + a.Owner.ID + ")"
+				}
 			}
 			row += "\t" + owner
 		}
@@ -748,10 +751,20 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 }
 
 // localAsk answers a question about a session on this machine from its transcript, the same way.
-// notAnAgent is what ask says of a name no agent here has, which may be a person's: a person is asked with send.
+// notAnAgent is what ask says of a target no agent here has, which may be meant for a person: a person is asked
+// with send, by their ID.
 func notAnAgent(target string, err error) error {
 	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
-		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question by their ID from `cdrop people`: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+	}
+	return err
+}
+
+// notAPersonID is what send says of a target no agent here has that is no person's ID either, such as a name: a
+// person is reached by their ID only, so a name is never guessed at.
+func notAPersonID(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. A person is reached by their ID, like u_1a2b3c, never by their name: `cdrop people` lists them", target)
 	}
 	return err
 }

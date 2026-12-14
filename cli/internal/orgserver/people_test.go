@@ -46,8 +46,8 @@ func (e *reachExt) Send(_ context.Context, _ extensionapi.Caller, target, text, 
 	return extensionapi.SendResult{ID: target, Delivered: true}, nil
 }
 
-// People are listed beside agents: each with their name, the machines they added, the agents on them, and
-// how the org's extensions reach them; a message to a person, by name, goes the way that reaches them.
+// People are listed beside agents: each with their ID and name, the machines they added, the agents on them,
+// and how the org's extensions reach them; a message to a person, by their ID, goes the way that reaches them.
 func TestPeopleOwnAgentsAndAreReachedByAddress(t *testing.T) {
 	ext := &reachExt{fakeExt: newFakeExt("chat", "TeamChat"), reaches: map[string]string{"ada@example.com": "ada.l"}}
 	l := newLab(t, ext)
@@ -80,7 +80,7 @@ func TestPeopleOwnAgentsAndAreReachedByAddress(t *testing.T) {
 	}
 	for _, row := range list {
 		want := map[string]string{"laptop": "Ada Lovelace", "bobbox": "Bob"}[row.Machine]
-		if row.Owner == nil || row.Owner.Name != want {
+		if row.Owner == nil || row.Owner.Name != want || !pool.IsPersonID(row.Owner.ID) {
 			t.Fatalf("%s's owner = %+v, want %s", row.ID, row.Owner, want)
 		}
 	}
@@ -96,16 +96,16 @@ func TestPeopleOwnAgentsAndAreReachedByAddress(t *testing.T) {
 		t.Fatalf("nobody's name: %v", err)
 	}
 
-	// A message to a person goes the way that reaches them, and says it went to them.
-	res, err := laptop.Send(ctx, pool.SendRequest{To: "Ada", Text: "the deploy needs your approval"})
-	if err != nil || len(res.Results) != 1 || res.Results[0].ID != "Ada" || !res.Results[0].Delivered {
+	// A message to a person, by their ID, goes the way that reaches them, and says it went to them.
+	res, err := laptop.Send(ctx, pool.SendRequest{To: a.ID, Text: "the deploy needs your approval"})
+	if err != nil || len(res.Results) != 1 || res.Results[0].ID != a.ID || !res.Results[0].Delivered {
 		t.Fatalf("send to Ada = %+v, %v", res, err)
 	}
 	if got := ext.sends(); got != "chat:ada.l the deploy needs your approval" {
 		t.Fatalf("sent = %q", got)
 	}
 	// Someone nothing reaches is told of, and nothing is sent.
-	if _, err := laptop.Send(ctx, pool.SendRequest{To: "Bob", Text: "hello"}); code(err) != "not_found" || !strings.Contains(err.Error(), "Bob") {
+	if _, err := laptop.Send(ctx, pool.SendRequest{To: b.ID, Text: "hello"}); code(err) != "not_found" || !strings.Contains(err.Error(), "Bob") {
 		t.Fatalf("send to Bob: %v", err)
 	}
 	if got := ext.sends(); got != "chat:ada.l the deploy needs your approval" {
@@ -113,9 +113,9 @@ func TestPeopleOwnAgentsAndAreReachedByAddress(t *testing.T) {
 	}
 }
 
-// A mod looks a person's name up only with list, as it lists people only with it: without it, a send to a
-// name is refused before anything about the org's people is said, even with the extension's capability.
-func TestAModNeedsListToSendToAPersonByName(t *testing.T) {
+// A mod looks a person up only with list, as it lists people only with it: without it, a send to a person is
+// refused before anything about the org's people is said, even with the extension's capability.
+func TestAModNeedsListToSendToAPerson(t *testing.T) {
 	ext := &reachExt{fakeExt: newFakeExt("chat", "TeamChat"), reaches: map[string]string{"ada@example.com": "ada.l"}}
 	l := newLab(t, ext)
 	ctx := context.Background()
@@ -155,20 +155,71 @@ func TestAModNeedsListToSendToAPersonByName(t *testing.T) {
 		body, _ := io.ReadAll(res.Body)
 		return res.StatusCode, string(body)
 	}
-	for _, to := range []string{"Ada", "carol"} {
+	adaID := l.ada.me().User.ID
+	for _, to := range []string{adaID, "u_000000000000000000000000", "Ada"} {
 		status, body := send("call-1", map[string]bool{"chat": true}, to)
-		if status != http.StatusForbidden || !strings.Contains(body, `\"list\"`) || strings.Contains(body, "example.com") || strings.Contains(body, "Ada") {
+		if status != http.StatusForbidden || !strings.Contains(body, `\"list\"`) || strings.Contains(body, "example.com") || strings.Contains(body, "Lovelace") {
 			t.Fatalf("send to %s without list = %d %s", to, status, body)
 		}
 	}
 	if got := ext.sends(); got != "" {
 		t.Fatalf("sent without list: %q", got)
 	}
-	if status, body := send("call-2", map[string]bool{"chat": true, "list": true}, "Ada"); status != http.StatusOK {
+	if status, body := send("call-2", map[string]bool{"chat": true, "list": true}, adaID); status != http.StatusOK {
 		t.Fatalf("send to Ada with list = %d %s", status, body)
 	}
 	if got := ext.sends(); got != "chat:ada.l page" {
 		t.Fatalf("sent = %q", got)
+	}
+}
+
+// A person is sent to by their ID, exactly, and only someone in the sender's org: never by a name, which can be
+// shared or changed; an ID nobody in the org has, another org's person's included, is refused, and nothing is
+// sent. Two people who share a name, or one who is renamed, are each reached by their own ID.
+func TestAPersonIsSentToByTheirIDOnly(t *testing.T) {
+	ext := &reachExt{fakeExt: newFakeExt("chat", "TeamChat"), reaches: map[string]string{"ada@example.com": "ada.l", "bob@example.com": "bob.b", "mallory@example.com": "mal"}}
+	l := newLab(t, ext)
+	ctx := context.Background()
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	waitFor(t, "the machine to join", func() bool { _, err := laptop.List(ctx, pool.Selector{}); return err == nil })
+	adaID, bobID := l.ada.me().User.ID, l.bob.me().User.ID
+	// Mallory is in another org only.
+	m, malloryUser := signInAs(t, l.org, l.p, mallory)
+	if code := m.call("POST", "orgs", true, map[string]string{"name": "elsewhere"}, nil); code != http.StatusCreated {
+		t.Fatalf("create elsewhere: %d", code)
+	}
+	// Bob is renamed to Ada's name: the two now share it.
+	if _, err := l.server.store.db.Exec(`UPDATE users SET name = ? WHERE id = ?`, "Ada Lovelace", bobID); err != nil {
+		t.Fatal(err)
+	}
+	send := func(to string) error {
+		_, err := laptop.Send(ctx, pool.SendRequest{To: to, Text: "hi " + to})
+		return err
+	}
+	for _, id := range []string{adaID, bobID} {
+		if err := send(id); err != nil {
+			t.Fatalf("send to %s: %v", id, err)
+		}
+	}
+	if got, want := ext.sends(), "chat:ada.l hi "+adaID+"|chat:bob.b hi "+bobID; got != want {
+		t.Fatalf("sent = %q, want %q", got, want)
+	}
+	for to, want := range map[string]string{
+		"Ada Lovelace": "bad_request", "ada": "bad_request", "ada@example.com": "bad_request", "me": "bad_request", // names, never guessed at
+		malloryUser.ID:               "not_found",   // another org's person
+		"u_000000000000000000000000": "not_found",   // nobody's
+		strings.ToUpper(adaID):       "bad_request", // an ID is exact
+	} {
+		if err := send(to); code(err) != want || strings.Contains(err.Error(), "bob@example.com") {
+			t.Errorf("send to %q: %v, want %s", to, err, want)
+		}
+	}
+	if got := ext.sends(); strings.Count(got, "|") != 1 {
+		t.Fatalf("something more was sent: %q", got)
+	}
+	// Looking people up by the shared name is refused with each one's ID, to send by.
+	if _, err := laptop.People(ctx, pool.PeopleRequest{Person: "Ada Lovelace"}); code(err) != "bad_request" || !strings.Contains(err.Error(), adaID) || !strings.Contains(err.Error(), bobID) {
+		t.Fatalf("people Ada Lovelace: %v", err)
 	}
 }
 

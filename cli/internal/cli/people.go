@@ -17,13 +17,14 @@ func newPeopleCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "people [PERSON]",
 		Short: "List the org's people, how to reach them, and the agents they own",
-		Long: "List the people in this machine's org: each one's name, email, role, how a message reaches them, and\n" +
-			"how many agents they own. PERSON shows one of them, by name, first name, or email (me for whoever added\n" +
+		Long: "List the people in this machine's org: each one's ID, name, email, role, how a message reaches them, and\n" +
+			"how many agents they own. PERSON shows one of them, by ID, name, first name, or email (me for whoever added\n" +
 			"this machine), with the machines they added and each agent of theirs.\n\n" +
-			"`cdrop send NAME MESSAGE` reaches a person, as it reaches an agent by its ID: the message goes over the\n" +
-			"first way the org's extensions reach them (a Slack DM, say), and what they answer comes back to the agent\n" +
-			"that sent it. Two people with one name are named by their email. A person owns the agents on the machines\n" +
-			"they added, the ones started for them from another machine, and the persistent agents they made.",
+			"`cdrop send ID MESSAGE` reaches a person by their ID (like u_1a2b3c), as it reaches an agent by its ID: the\n" +
+			"message goes over the first way the org's extensions reach them (a Slack DM, say), and what they answer comes\n" +
+			"back to the agent that sent it. A name is never taken for a person, since names change and are shared. A\n" +
+			"person owns the agents on the machines they added, the ones started for them from another machine, and the\n" +
+			"persistent agents they made.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()
@@ -69,13 +70,13 @@ func printPeople(w io.Writer, org string, people []pool.Person) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tEMAIL\tROLE\tREACH\tAGENTS")
+	fmt.Fprintln(tw, "ID\tNAME\tEMAIL\tROLE\tREACH\tAGENTS")
 	for _, p := range people {
 		name := p.Name
 		if p.You {
 			name += " (you)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\n", truncateRunes(name, 40), firstNonEmptyString(p.Email, "-"), firstNonEmptyString(p.Role, "-"), reachText(p.Reach, 1), len(p.Agents))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", p.ID, truncateRunes(name, 40), firstNonEmptyString(p.Email, "-"), firstNonEmptyString(p.Role, "-"), reachText(p.Reach, 1), len(p.Agents))
 	}
 	return tw.Flush()
 }
@@ -89,6 +90,7 @@ func printPerson(w io.Writer, p pool.Person) error {
 		head += ", you"
 	}
 	fmt.Fprintln(w, head)
+	fmt.Fprintln(w, "ID:       "+p.ID)
 	if p.Email != "" {
 		fmt.Fprintln(w, "Email:    "+p.Email)
 	}
@@ -96,7 +98,7 @@ func printPerson(w io.Writer, p pool.Person) error {
 	if len(p.Reach) == 0 {
 		fmt.Fprintln(w, "Reach:    nothing connected to the org reaches them yet")
 	} else {
-		fmt.Fprintf(w, "Reach:    %s (`cdrop send %q` goes the first way)\n", reachText(p.Reach, 0), p.Name)
+		fmt.Fprintf(w, "Reach:    %s (`cdrop send %s` goes the first way)\n", reachText(p.Reach, 0), p.ID)
 	}
 	if len(p.Agents) == 0 {
 		fmt.Fprintln(w, "Agents:   none running")

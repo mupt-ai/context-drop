@@ -130,9 +130,9 @@ type SendRequest struct {
 	From   string   `json:"from,omitempty"`
 	// Agent is the sending agent's session on the calling machine, if an agent sends.
 	Agent string `json:"agent,omitempty"`
-	// To sends to people through one of the org's extensions instead of to agents: a person by their name or
-	// email, which the server routes over the first way an extension reaches them, or a place an extension
-	// knows, such as "#channel", "@person", or "scheme:target". Replies to the sending agent's message come back
+	// To sends to people through one of the org's extensions instead of to agents: a person by their ID (u_…),
+	// which the server routes over the first way an extension reaches them, or a place an extension knows, such
+	// as "#channel", "@person", or "scheme:target". Replies to the sending agent's message come back
 	// to it as prompts.
 	To string `json:"to,omitempty"`
 }

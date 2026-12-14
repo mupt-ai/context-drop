@@ -5,14 +5,14 @@ import (
 	"strings"
 )
 
-// People are as much a part of an org as its agents. A person is a name, which send takes as it takes an
-// agent's ID, and the org's extensions say how a message to them reaches them (a Slack DM, say): the server
-// routes it over the first of their ways. The agents a person owns are the ones on the machines they added,
+// People are as much a part of an org as its agents. A person is their ID (u_…), which send takes as it takes
+// an agent's ID; their name may change or be shared, so it is never taken for them. The org's extensions say how
+// a message to them reaches them (a Slack DM, say): the server routes it over the first of their ways. The agents a person owns are the ones on the machines they added,
 // the ones started for them from elsewhere, and the persistent agents they made.
 
-// MayBePerson reports whether a send target could be a person's name or email: it is no agent's ID, no
-// session's (nor shaped like one), and no place an extension knows. A name that is also an agent's on the sending machine reaches
-// the agent.
+// MayBePerson reports whether a send target could be meant for a person (their ID, or a name or email, which
+// is refused with a pointer to their ID): it is no agent's ID, no session's (nor shaped like one), and no place
+// an extension knows. A target that is also an agent's on the sending machine reaches the agent.
 func MayBePerson(t string) bool {
 	t = strings.TrimSpace(t)
 	// A slash is a machine's and its session's, whether or not the ID is well formed.
@@ -21,9 +21,9 @@ func MayBePerson(t string) bool {
 
 // Person is someone in the org, as `cdrop people` shows them.
 type Person struct {
+	// ID is who they are, for good: what send and reply take to reach them.
 	ID string `json:"id"`
-	// Name is what they are called, and what send takes to reach them; their email names them when two
-	// people share a name.
+	// Name is what they are called now, which `cdrop people` also finds them by.
 	Name  string `json:"name"`
 	Email string `json:"email,omitempty"`
 	Role  string `json:"role,omitempty"`
@@ -59,6 +59,7 @@ type Owned struct {
 
 // Owner is the person an agent belongs to, as a list of agents names them.
 type Owner struct {
+	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email,omitempty"`
 }

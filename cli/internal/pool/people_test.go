@@ -23,9 +23,9 @@ func TestOnlyWhatNamesNoAgentOrPlaceMayBeAPerson(t *testing.T) {
 	}
 }
 
-// A server from before people answers a send to a name as a place no extension knows; the client says the
+// A server from before people answers a send to a person's ID as a place no extension knows; the client says the
 // server is too old instead. A place no extension knows is still told as the server says it.
-func TestASendByNameToAnOldServerSaysItIsTooOld(t *testing.T) {
+func TestASendToAPersonOnAnOldServerSaysItIsTooOld(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in SendRequest
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -34,10 +34,10 @@ func TestASendByNameToAnOldServerSaysItIsTooOld(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := Client{Membership: Membership{Org: "lab", Server: srv.URL}}
-	_, err := c.Send(context.Background(), SendRequest{To: "Ada", Text: "hi"})
+	_, err := c.Send(context.Background(), SendRequest{To: "u_1a2b3c", Text: "hi"})
 	var perr *Error
 	if !errors.As(err, &perr) || perr.Code != "unsupported" || !strings.Contains(perr.Message, "too old") {
-		t.Fatalf("send to Ada = %v", err)
+		t.Fatalf("send to u_1a2b3c = %v", err)
 	}
 	_, err = c.Send(context.Background(), SendRequest{To: "#deploys", Text: "hi"})
 	if !errors.As(err, &perr) || strings.Contains(perr.Message, "too old") {

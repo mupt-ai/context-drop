@@ -40,12 +40,12 @@ The message arrives as the agent's next prompt, and it opens with who sent it an
 
 ## Message people
 
-People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the persistent agents they made), and `cdrop list` says whose each agent is. A person is a name: sending to their name reaches them over whichever of the org's extensions reaches them, such as a Slack DM, and their answer comes back to you. Use their email when two people share a name:
+People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the persistent agents they made), and `cdrop list` says whose each agent is. A person is their ID from `cdrop people` (like `u_3f9a1c0b…`), never their name: sending to their ID reaches them over whichever of the org's extensions reaches them, such as a Slack DM, and their answer comes back to you:
 
 ```bash
-cdrop people                                               # who is in the org, how to reach them, their agents
-cdrop people alex                                          # one person and each agent of theirs
-cdrop reply Alex 'The migration needs your approval: run it now or after the release?'
+cdrop people                                               # who is in the org, with IDs, how to reach them, their agents
+cdrop people alex                                          # one person, their ID, and each agent of theirs
+cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e 'The migration needs your approval: run it now or after the release?'
 ```
 
 `reply` is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking. To ask a person something, send it: `ask` is for agents. If the org has Slack connected, `reply` also reaches places there:

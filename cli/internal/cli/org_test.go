@@ -183,16 +183,22 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
 		t.Fatal("ask took a person's target")
 	}
-	// A name no agent here has may be a person's: send takes it to the org, which knows who that is, and ask
-	// and send --wait say a person takes a message only.
-	if _, _, err := executeRoot(t, "send", "Avyay", "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme is called Avyay") {
-		t.Fatalf("send to a name: %v", err)
+	// A person's ID no agent here has goes to the org, which knows whose it is; a name is never taken for a
+	// person, and ask and send --wait say a person takes a message only.
+	const nobody = "u_000000000000000000000000"
+	if _, _, err := executeRoot(t, "send", nobody, "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
+		t.Fatalf("send to an ID: %v", err)
 	}
-	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question") {
+	for _, args := range [][]string{{"send", "Avyay", "the plan is ready"}, {"reply", "Avyay", "the plan is ready"}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "never by their name") {
+			t.Fatalf("%s to a name: %v", args[0], err)
+		}
+	}
+	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by their ID") {
 		t.Fatalf("ask a name: %v", err)
 	}
-	if _, _, err := executeRoot(t, "send", "--wait", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
-		t.Fatalf("send --wait to a name: %v", err)
+	if _, _, err := executeRoot(t, "send", "--wait", nobody, "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
+		t.Fatalf("send --wait to a person: %v", err)
 	}
 	// send --ask is its older spelling: it still works, and help no longer shows it.
 	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")

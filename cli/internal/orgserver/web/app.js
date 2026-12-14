@@ -1681,7 +1681,8 @@ function renderPeople() {
           personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-            el("div", { class: "person-email clip", title: p.email }, p.email),
+            // Their ID is what send and reply take, so it copies with a press.
+            el("div", { class: "person-email" }, el("span", { class: "clip", title: p.email }, p.email), copyCell("person " + p.id, p.id, p.id, "person-id")),
             el("div", { class: "person-facts", "data-person": p.id, hidden: "" })))),
         roleCell(p),
         el("td", { class: "num acts" }, personAction(p)),
