@@ -568,6 +568,14 @@ func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
 	if got, want := contacts(), "u_alex @U0000ALX Alex true"; got != want {
 		t.Fatalf("restricted contacts = %q, want %q", got, want)
 	}
+	// Someone who links another account from their machines is reached at the one linked last.
+	time.Sleep(10 * time.Millisecond)
+	if err := c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000BOB"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
+		t.Fatalf("contacts after a second link = %q, want %q", got, want)
+	}
 }
 
 func TestSigningInFromAnotherWorkspaceDoesNotLink(t *testing.T) {
