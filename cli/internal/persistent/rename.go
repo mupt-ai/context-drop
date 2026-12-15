@@ -112,6 +112,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		if other := st.named(next); other != nil && other != p {
 			return errTaken
 		}
+		delete(st.Retired, next)
 		if len(p.Names) == 0 {
 			p.Names = []string{p.Name}
 		}

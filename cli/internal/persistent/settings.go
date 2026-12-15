@@ -455,6 +455,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 				o.Front = false
 			}
 		}
+		delete(st.Retired, in.Name)
 		st.Agents[in.Name] = draft
 		return nil
 	})
@@ -569,6 +570,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
+		draft.Names = ch.Names // A rename may have committed during the model checks.
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done

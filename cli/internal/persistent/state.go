@@ -33,7 +33,9 @@ type Model struct {
 
 // orgState is what the extension saves for an org: its persistent agents, by name.
 type orgState struct {
-	Agents map[string]*persistent `json:"agents,omitempty"`
+	// Only for revoking local grants after removal. Never used to route or authorize.
+	Retired map[string]string      `json:"retired,omitempty"`
+	Agents  map[string]*persistent `json:"agents,omitempty"`
 }
 
 // Who a persistent agent may message among people, and who may message it.

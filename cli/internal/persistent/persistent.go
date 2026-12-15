@@ -557,6 +557,7 @@ type Status struct {
 
 // List is what `persistent agent list` returns.
 type List struct {
+	RetiredID string `json:"retired_id,omitempty"` // Only for start-here --off by a former alias.
 	// ServerModel is whether it has a model for
 	// orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
 	ServerModel   bool     `json:"server_model"`
@@ -590,12 +591,12 @@ func (e *Ext) status(org string, c persistent) Status {
 	return out
 }
 
-func (e *Ext) list(org string) (List, error) {
+func (e *Ext) list(org, revoke string) (List, error) {
 	st, err := e.all(org)
 	if err != nil {
 		return List{}, err
 	}
-	out := List{ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	out := List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
 	for _, c := range st.Agents {
 		out.Agents = append(out.Agents, e.status(org, *c))
 	}
@@ -603,11 +604,17 @@ func (e *Ext) list(org string) (List, error) {
 	return out, nil
 }
 
-func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensionapi.Caller) {
+func (e *Ext) handleList(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
-	out, err := e.list(c.Org)
+	var in struct {
+		Revoke string `json:"revoke"`
+	}
+	if r.ContentLength != 0 && !extensionapi.Decode(w, r, &in) {
+		return
+	}
+	out, err := e.list(c.Org, in.Revoke)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
@@ -639,6 +646,15 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 	err = e.change(org, func(st *orgState) error {
 		if gone = st.Agents[name]; gone == nil {
 			return errNoChange
+		}
+		for _, alias := range gone.Names {
+			if alias == name {
+				continue
+			}
+			if st.Retired == nil {
+				st.Retired = map[string]string{}
+			}
+			st.Retired[alias] = gone.id(org)
 		}
 		delete(st.Agents, name)
 		return nil

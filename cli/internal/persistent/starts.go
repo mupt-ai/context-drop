@@ -248,13 +248,26 @@ func (h here) let(st Status, dirs []string) (string, error) {
 // drop takes every agent called name off this machine's list, by its machine or by the full ID of any made
 // under the name, with their folders, and says what came of it: what else the list says may still let it in.
 // person is whom a personal agent works for.
-func (h here) drop(name, person string) (string, error) {
+func (h here) drop(name, person, retiredID string) (string, error) {
 	if h.env.LetStart == nil || h.env.SetStartFolders == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
 	}
 	listed, _ := h.list()
 	changed := false
-	for _, w := range append(slices.DeleteFunc(slices.Clone(listed), func(w string) bool { return !names(w, name) }), pool.StartMachine(Machine(name))) {
+	targets := []string{pool.StartMachine(Machine(name))}
+	for _, w := range listed {
+		if names(w, name) {
+			targets = append(targets, w)
+		}
+	}
+	if retiredID != "" {
+		// Another agent may now run on that machine. Never remove its full-ID grant.
+		targets = append(targets, retiredID)
+		if machine, _, ok := pool.SplitID(retiredID); ok {
+			targets = append(targets, pool.StartMachine(machine))
+		}
+	}
+	for _, w := range targets {
 		did, err := h.env.LetStart(w, false)
 		if err != nil {
 			return "", err
@@ -296,7 +309,7 @@ func (h here) forget(name string) string {
 	if !installed || !slices.ContainsFunc(who, func(w string) bool { return names(w, name) }) {
 		return ""
 	}
-	if _, err := h.drop(name, ""); err != nil {
+	if _, err := h.drop(name, "", ""); err != nil {
 		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop agent start-here %s --off`.", h.machine, name, err, name)
 	}
 	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
@@ -363,7 +376,11 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 				return fmt.Errorf("use one of --args, --no-args, and --off")
 			}
 			var l List
-			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
+			query := map[string]string{}
+			if off {
+				query["revoke"] = name
+			}
+			if err := c.Post(cmd.Context(), "agents/list", query, &l); err != nil {
 				return err
 			}
 			h := hereOf(cmd.Context(), env, c)
@@ -374,7 +391,7 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 					who = person(l.Agents[i])
 					name = l.Agents[i].original()
 				}
-				said, err := h.drop(name, who)
+				said, err := h.drop(name, who, l.RetiredID)
 				if err != nil {
 					return err
 				}

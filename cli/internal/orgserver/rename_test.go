@@ -71,6 +71,10 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	var list persistent.List
+	if err := o.c.Post(ctx, "agents/list", map[string]string{"revoke": "triage"}, &list); err != nil || list.RetiredID != id {
+		t.Fatalf("revocation target: %q %v", list.RetiredID, err)
+	}
 	if _, err := o.c.Read(ctx, "agent-triage", pool.ReadOptions{}); code(err) != "not_found" {
 		t.Fatal(err)
 	}
