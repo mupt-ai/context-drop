@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -441,5 +442,77 @@ func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 	}
 	if a := put(persistent.Settings{KeySaved: true, Model: persistent.Model{Provider: "openai"}}); a.KeyFrom != "Ada Lovelace" || a.Model.Provider != "openai" || a.Model.Model == "" || a.Model.Model == "claude-opus-5-5" {
 		t.Fatalf("own on the saved OpenAI key: %+v from %q, want Ada's key and the model it was saved with", a.Model, a.KeyFrom)
+	}
+}
+
+// What a person saved is theirs while they are in the org. Once they leave it serves nothing, and it is deleted
+// with the next change to anyone's credentials, their agents' computers with it. Back in the org they save
+// again, and their agents are on it: a key to the account their computers are in keeps them.
+func TestAPersonWhoLeavesTakesTheirSavedCredentials(t *testing.T) {
+	ext := newAgents(t, "")
+	ext.E2BKey = ""
+	worker := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	killed := func() []string {
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		return slices.Clone(worker.killed)
+	}
+	save := func(b *browser, in persistent.SaveCredentials) int {
+		return b.call("PUT", "agent-credentials?org=lab", true, in, nil)
+	}
+	rejoin := func() {
+		t.Helper()
+		var link struct {
+			URL string `json:"url"`
+		}
+		l.ada.call("POST", "people/invite?org=lab", true, nil, &link)
+		if code := l.bob.call("POST", "join/"+path.Base(link.URL), true, nil, nil); code != http.StatusOK {
+			t.Fatalf("Bob joining again: %d", code)
+		}
+	}
+	if code := save(l.bob, persistent.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusOK {
+		t.Fatalf("Bob saving his keys: %d", code)
+	}
+	if code := l.bob.call("POST", "agents?org=lab", true, persistent.Settings{Name: "bobs", Personal: true}, nil); code != http.StatusCreated {
+		t.Fatalf("Bob making bobs: %d", code)
+	}
+
+	// Gone, his keys serve nothing, though nothing has deleted them yet; back, he has none saved.
+	if code := l.bob.call("POST", "leave?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("Bob leaving: %d", code)
+	}
+	if a := consoleAgents(t, l.ada)["bobs"]; a.OwnKey {
+		t.Fatalf("bobs once Bob left has a key, from %q", a.KeyFrom)
+	}
+	rejoin()
+	if mine := credentials(t, l.bob, ""); mine.Mine == nil || len(*mine.Mine) != 0 {
+		t.Fatalf("Bob's credentials once back: %+v, want none", mine.Mine)
+	}
+	// Saving again puts bobs back on his keys. Another key to the same E2B account keeps its computer.
+	if code := save(l.bob, persistent.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key-rotated"}); code != http.StatusOK {
+		t.Fatalf("Bob saving his keys again: %d", code)
+	}
+	if a := consoleAgents(t, l.bob)["bobs"]; !a.OwnKey || a.KeyFrom != "Bob" || a.E2BFrom != "Bob" || len(killed()) != 0 {
+		t.Fatalf("bobs once Bob saved again: own=%v from %q and %q, thrown away %v", a.OwnKey, a.KeyFrom, a.E2BFrom, killed())
+	}
+
+	// Gone again, the next change to anyone's credentials deletes his, and bobs's computer with them.
+	if code := l.bob.call("POST", "leave?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("Bob leaving again: %d", code)
+	}
+	if code := save(l.ada, persistent.SaveCredentials{Org: true, Key: "sk-ant-right"}); code != http.StatusOK {
+		t.Fatalf("Ada saving the org's key: %d", code)
+	}
+	if got := killed(); len(got) != 1 || !strings.HasSuffix(got[0], " in e2b-bob-key-rotated") {
+		t.Fatalf("thrown away %v, want bobs's computer in Bob's account", got)
+	}
+	// A key to another account, saved once he is back, has nothing left to throw away.
+	rejoin()
+	if code := save(l.bob, persistent.SaveCredentials{E2BKey: "e2b-else-key"}); code != http.StatusOK {
+		t.Fatalf("Bob saving another E2B key: %d", code)
+	}
+	if got := killed(); len(got) != 1 {
+		t.Fatalf("thrown away %v, want nothing more", got)
 	}
 }

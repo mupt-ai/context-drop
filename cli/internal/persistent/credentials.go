@@ -107,8 +107,11 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	// ended are the credentials that went with whoever left: their grants are ended at Dari, and the computers
 	// of the agents on their E2B keys thrown away, while there is a key to do it with.
 	ended := map[string]*creds{}
+	// now is the E2B key whose credentials come to have, sealed.
+	now := ""
 	err := e.change(org, func(st *orgState) error {
 		clear(ended)
+		now = ""
 		for id, cr := range st.Creds {
 			if id == CredsOrg {
 				continue
@@ -133,6 +136,7 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 		if err := fn(cr); err != nil {
 			return err
 		}
+		now = cr.E2B
 		if cr.empty() {
 			delete(st.Creds, whose)
 		}
@@ -141,7 +145,18 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	if err == nil {
 		for id, cr := range ended {
 			e.revokeSealedLink(cr.Link)
-			e.dropComputers(org, id, cr.E2B, "")
+			// Someone back in the org saving a key again has their agents on it: their computers are kept when
+			// it is a key to the account they are in.
+			onNow := ""
+			if id == whose && now != "" {
+				key, err := e.host.Unseal(now)
+				if err != nil {
+					e.host.Log().Warn("persistent agents: computers on a saved E2B key were not thrown away", "org", org, "whose", id, "err", err)
+					continue
+				}
+				onNow = key
+			}
+			e.dropComputers(org, id, cr.E2B, onNow)
 		}
 		e.forget(org)
 	}

@@ -892,9 +892,11 @@
       // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
       // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
       // and any other starts on the model the key was saved with.
-      if (onSaved && !a.key_from) {
+      // So is one whose saved key is gone, as when the person it was left the org.
+      if (onSaved && (!a.key_from || !a.own_key)) {
         const body = { key_saved: true, provider: onSaved.kind };
-        if (a.own_key && onSaved.kind === a.provider) Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
+        // A connection with Dari serves its own models: the server keeps the agent's where it serves it.
+        if (a.own_key && onSaved.kind === a.provider && onSaved.kind !== "dari-link") Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
         const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
         fields.key.after(use);
       }

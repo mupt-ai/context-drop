@@ -120,9 +120,19 @@ export const e2b: Provider = {
 	kill: async (who, unless) => {
 		const key = keyOf(who);
 		const ids = new Set([known.get(key), ...(await find(who))].filter((id): id is string => Boolean(id)));
-		// A key that lists the same sandbox is another key to the same account. When that can't be asked, nothing
-		// is thrown away: a sandbox left behind can be killed later, and one killed wrongly can't be had back.
-		if (unless && ids.size && (await find({ ...who, key: unless })).some((id) => ids.has(id))) return;
+		// A key that E2B answers for one of them with is another key to the same account. Each is asked for by its
+		// ID, which finds one E2B does not list yet. When E2B can't say, nothing is thrown away: a sandbox left behind
+		// can be killed later, and one killed wrongly can't be had back.
+		for (const id of unless ? ids : []) {
+			const reached = await Box.getInfo(id, { apiKey: unless }).then(
+				() => true,
+				(error) => {
+					if (error instanceof NotFoundError) return false;
+					throw new Error(`not thrown away: ${id}: ${messageOf(error)}`);
+				},
+			);
+			if (reached) return;
+		}
 		const failed: string[] = [];
 		for (const id of ids) {
 			// One that is already gone is thrown away: E2B goes on listing a killed sandbox for a few seconds.
