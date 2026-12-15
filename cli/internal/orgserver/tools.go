@@ -1049,7 +1049,11 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("the message is empty")
 	}
-	if c.persistent() != "" && pool.IsAgentMachine(machine) {
+	if self := c.persistent(); self != "" && pool.IsAgentMachine(machine) {
+		// A short alias may have resolved to the sender's own machine.
+		if machine == self {
+			return "", fmt.Errorf("that is you")
+		}
 		// One persistent agent's message to another: it hears the answer as a message of its own, and reads
 		// nothing of the other's transcript, not even where it ends.
 		_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: text, From: c.from(), ReplyTo: c.ReplyTo,

@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/persistent"
@@ -57,6 +58,10 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	said(t, o.c, id, "still here")
+	tell(t, o.c, id, "tell agent-triage: loop")
+	if got := said(t, o.c, id, "tool message_agent:"); !strings.Contains(got, "that is you") {
+		t.Fatalf("message to own alias: %s", got)
+	}
 	if err := rename("dispatch", "ops"); err != nil {
 		t.Fatal(err)
 	}
