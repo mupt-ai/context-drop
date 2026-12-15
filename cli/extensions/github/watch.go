@@ -23,9 +23,16 @@ type prWatch struct {
 	Agent, Repo, Ref, Node string
 	PR                     int
 	Since                  time.Time
+	Installation           int64
+	Head, Base             string
+	Green                  bool
+	Next, Lease            time.Time
 }
 
-type subscriptions struct{ Watches []prWatch }
+type subscriptions struct {
+	Watches []prWatch
+	Recent  []string
+}
 
 func (e *Ext) followUp(ctx context.Context, org string, w *prWatch, text string) error {
 	h, ok := e.host.(extensionapi.FollowUps)
@@ -38,14 +45,14 @@ func (e *Ext) followUp(ctx context.Context, org string, w *prWatch, text string)
 // Read only structured status, never PR text or check output.
 const watchQuery = `query WatchPR($owner:String!, $repo:String!, $pr:Int!) {
  repository(owner:$owner,name:$repo){nameWithOwner pullRequest(number:$pr){
-  id state headRefOid mergeStateStatus mergeable
+  id state baseRefName headRefOid mergeStateStatus mergeable
   commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
  }}
 }`
 
 type watchStatus struct {
-	ID, State, HeadRefOid, MergeStateStatus, Mergeable string
-	Commits                                            struct {
+	ID, State, BaseRefName, HeadRefOid, MergeStateStatus, Mergeable string
+	Commits                                                         struct {
 		Nodes []struct {
 			Commit struct {
 				Oid               string
@@ -62,7 +69,7 @@ func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus,
 		return watchStatus{}, errWatchEnded
 	}
 	i, err := e.load(org)
-	if err != nil || (w.Node != "" && !i.Since.Equal(w.Since)) {
+	if err != nil || (w.Node != "" && !i.Since.Equal(w.Since)) || (w.Installation != 0 && w.Installation != i.ID) {
 		return watchStatus{}, errWatchEnded
 	}
 	var data struct {
@@ -96,10 +103,10 @@ func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus,
 	}
 	// The connection or either grant could have changed during GitHub I/O.
 	cur, err := e.load(org)
-	if err != nil || !cur.Since.Equal(i.Since) || e.followUp(ctx, org, w, "") != nil {
+	if err != nil || cur.ID != i.ID || !cur.Since.Equal(i.Since) || e.followUp(ctx, org, w, "") != nil {
 		return watchStatus{}, errWatchEnded
 	}
-	w.Node, w.Since = p.ID, i.Since
+	w.Node, w.Since, w.Installation = p.ID, i.Since, i.ID
 	return p, nil
 }
 
@@ -120,8 +127,13 @@ func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.Ra
 		return "", err
 	}
 	w := prWatch{Agent: c.ReplyTo, Repo: repo, PR: in.PR, Ref: c.FollowUpRef}
-	if _, err := e.observe(ctx, c.Org, &w); err != nil {
+	p, err := e.observe(ctx, c.Org, &w)
+	if err != nil {
 		return "", err
+	}
+	w.Head, w.Base, w.Green = p.HeadRefOid, p.BaseRefName, p.green()
+	if w.Installation != 0 && e.WebhookSecret != "" && p.issue() == "" {
+		w.Next = time.Now().Add(15 * time.Minute)
 	}
 	var st subscriptions
 	err = e.host.Update(ctx, watchStore, c.Org, &st, func() error {
@@ -144,13 +156,23 @@ func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.Ra
 }
 
 func (e *Ext) Run(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Minute)
+	defer ticker.Stop()
+	e.scan(ctx)
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Minute):
-			e.scan(ctx)
+		case <-ticker.C:
+		case <-e.wake:
+			// Coalesce check bursts and let the rollup settle before reading.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
 		}
+		e.scan(ctx)
 	}
 }
 
@@ -172,31 +194,73 @@ func (e *Ext) scan(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			e.poll(ctx, org, w)
+			if w.due(time.Now()) {
+				e.poll(ctx, org, w)
+			}
 		}
 	}
 }
 
-func (e *Ext) poll(ctx context.Context, org string, w prWatch) {
-	p, err := e.observe(ctx, org, &w)
-	reason := p.issue()
-	if ctx.Err() != nil || (err == nil && reason == "" && p.State != "MERGED") {
-		return
+func (w prWatch) due(now time.Time) bool {
+	if !w.Lease.IsZero() {
+		return !w.Lease.After(now)
 	}
-	// Consume only this subscription generation. A second replica or a
-	// refreshed subscription must not cause a second delivery.
+	return !w.Next.After(now)
+}
+
+// Lease the generation before GitHub I/O. A hint arriving during the read
+// brings Next forward again, without allowing concurrent reads.
+func (e *Ext) poll(ctx context.Context, org string, w prWatch) {
 	var st subscriptions
 	claimed := false
-	if updateErr := e.host.Update(ctx, watchStore, org, &st, func() error {
-		for i, cur := range st.Watches {
-			if cur.Ref == w.Ref {
-				st.Watches = slices.Delete(st.Watches, i, i+1)
-				claimed = true
-				break
+	if err := e.host.Update(ctx, watchStore, org, &st, func() error {
+		for i := range st.Watches {
+			cur := &st.Watches[i]
+			now := time.Now()
+			if cur.Ref != w.Ref || !cur.due(now) {
+				continue
 			}
+			cur.Lease = now.Add(90 * time.Second)
+			cur.Next = now.Add(110 * time.Second) // allow for jitter between two-minute ticks
+			if cur.Installation != 0 && e.WebhookSecret != "" {
+				cur.Next = now.Add(15 * time.Minute)
+			}
+			w = *cur
+			claimed = true
+			break
 		}
 		return nil
-	}); updateErr != nil || !claimed || err != nil {
+	}); err != nil || !claimed {
+		return
+	}
+	p, err := e.observe(ctx, org, &w)
+	if ctx.Err() != nil {
+		return
+	}
+	reason := p.issue()
+	if reason == "" && p.green() && (!w.Green || w.Head != p.HeadRefOid) {
+		reason = "head checks turned green"
+	}
+	notify := err == nil && (reason != "" || p.State == "MERGED")
+	var latest subscriptions
+	consumed := false
+	if updateErr := e.host.Update(ctx, watchStore, org, &latest, func() error {
+		for i := range latest.Watches {
+			cur := &latest.Watches[i]
+			if cur.Ref != w.Ref || !cur.Lease.Equal(w.Lease) {
+				continue
+			}
+			if err != nil || notify {
+				latest.Watches = slices.Delete(latest.Watches, i, i+1)
+				consumed = true
+				break
+			}
+			cur.Lease = time.Time{}
+			cur.Head, cur.Base, cur.Green, cur.Installation = p.HeadRefOid, p.BaseRefName, p.green(), w.Installation
+			break
+		}
+		return nil
+	}); updateErr != nil || !consumed || !notify {
 		return
 	}
 	text := fmt.Sprintf("GitHub %s#%d: %s. Recheck your previous ready report. This is not approval to merge or deploy.", w.Repo, w.PR, reason)
@@ -222,4 +286,12 @@ func (p watchStatus) issue() string {
 		}
 	}
 	return ""
+}
+
+func (p watchStatus) green() bool {
+	if len(p.Commits.Nodes) != 1 || p.HeadRefOid == "" {
+		return false
+	}
+	c := p.Commits.Nodes[0].Commit
+	return c.Oid == p.HeadRefOid && c.StatusCheckRollup.State == "SUCCESS"
 }

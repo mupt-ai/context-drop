@@ -26,7 +26,7 @@
         "group": "Extensions",
         "pages": [
           "extensions",
-          { "group": "Connect", "expanded": true, "pages": ["slack", "linear", "github"] },
+          { "group": "Connect", "expanded": true, "pages": ["slack", "linear", "github", "sentry"] },
           { "group": "Build your own", "pages": ["extensions/go", "extensions/remote", "extensions/manifest", "extensions/protocol"] }
         ]
       },

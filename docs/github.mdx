@@ -29,9 +29,17 @@ For PR details, request a `view` and pass the returned `cursor` to continue that
 
 ### Follow a ready PR
 
-When reporting a PR ready, a persistent agent can call `github_watch_pr` with `repo` and `pr`. Reading a PR never subscribes anyone. The GitHub extension checks active watches about every two minutes. It tries **one** private message to the subscribing session on the first observed merge, merge conflict, behind-base status or failed head check rollup. Subscribe again after fixing the issue.
+Call `github_watch_pr` with `repo` and `pr` from a persistent session that can read the PR. Reading alone never subscribes. The first observed merge, conflict, behind-base status, failed head rollup or transition to green (including success on a new head) sends **one** private notification. An already-green head does not immediately notify. Subscribe again after an alert.
 
-Watches are stored per org (limit 32) and survive worker rotation and server restarts with the same store and token key. Only GitHub’s `MERGED` state reports a merge. Closing without merging ends the watch silently, as do a connection change, polling error, agent replacement or loss of watch, PR read or repository access. Servers may poll concurrently but only one consumes a subscription before attempting delivery. A crash after that point can lose the alert; there is no retry. Missing check visibility and changes between polls can hide failures. A watch is not a merge gate.
+### Optional GitHub App webhooks
+
+Keep the same App and OAuth callback. Generate a separate high-entropy webhook secret. Set `CONTEXT_DROP_GITHUB_WEBHOOK_SECRET` on every server replica and set the matching secret and `https://YOUR-SERVER/v1/github/webhook` on the App. Enable Pull requests, Push, Check run, Check suite, Workflow run and Status events (including Commit statuses read; approve permission changes on existing installations). No webhook is created by the tool.
+
+The server [authenticates the raw body](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) and matches installation, repository and PR number, head SHA or base branch. Events only schedule a fresh GitHub read. Bursts coalesce; the last 128 matching body hashes per org suppress replays. Older replays can prompt another read, never supply status or message text.
+
+PAT and unconfigured connections still poll about every two minutes. With hooks enabled, allow roughly 15–17 minutes for reconciliation if delivery is missed, a payload exceeds 2 MiB, checks aren't visible to the App or GitHub hasn't recomputed mergeability. Intermediate states may be missed. A watch is not a merge gate.
+
+Watches (32 per org) survive restart with the same database and token key. Closing without merging, connection changes, read errors, session replacement or loss of either tool or repository access end the watch silently. Replicas lease reads and consume a subscription before delivery. A crash or delivery failure after consumption can lose the message.
 
 ### Enable a write tool
 
@@ -76,7 +84,7 @@ The App or PAT needs Issues write for issue changes and comments, Pull requests 
 
 ### Self-host a GitHub App
 
-GitHub is compiled into `context-drop-managed` (`cli/cmd/context-drop-managed`, or any custom server build blank-importing `contextdrop.dev/context-drop/extensions/github`). Register an App with read access to repository **Contents**, **Issues**, **Pull requests**, **Checks** and **Actions**, and organization **Members** read access to verify an installing org owner. Enable **Request user authorization (OAuth) during installation**. Set the callback URL to `https://YOUR-SERVER/v1/github/oauth`. Webhook delivery is unnecessary.
+GitHub is compiled into `context-drop-managed` (`cli/cmd/context-drop-managed`, or any custom server build blank-importing `contextdrop.dev/context-drop/extensions/github`). Register an App with read access to repository **Contents**, **Issues**, **Pull requests**, **Checks** and **Actions**, and organization **Members** read access to verify an installing org owner. Enable **Request user authorization (OAuth) during installation**. Set the callback URL to `https://YOUR-SERVER/v1/github/oauth`. OAuth works without webhooks.
 
 Provide the server's token-sealing key and these server environment variables:
 

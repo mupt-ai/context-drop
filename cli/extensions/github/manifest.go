@@ -37,7 +37,7 @@ func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Exten
 		}
 		return nil, nil
 	}
-	return &Ext{App: app}, nil
+	return &Ext{App: app, WebhookSecret: strings.TrimSpace(cfg.Env("CONTEXT_DROP_GITHUB_WEBHOOK_SECRET"))}, nil
 }
 
 // ModTypes declares TypeScript definitions exposed to mods under "@contextdrop/ext/github".
@@ -106,6 +106,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 			{Name: "github:write", Description: "Bounded write operations on attached GitHub repositories", Methods: Writes, RequiresOwner: true},
 		},
 		Webhooks: []extensionapi.WebhookSpec{
+			{Path: "/v1/github/webhook", Methods: []string{"POST"}, Public: true, Description: "Signed GitHub App PR watch hints"},
 			{Path: "/v1/github/oauth", Methods: []string{"GET"}, Public: true, Description: "GitHub App installation OAuth callback"},
 		},
 		Commands: []extensionapi.CommandSpec{
@@ -158,7 +159,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
+				Name: watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "Watch once for checks turning green, a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
 				Audience:    []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, RequiresRepos: true,
 			},

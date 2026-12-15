@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
 )
@@ -16,6 +18,7 @@ const subscriber = "agent-ops/pi-12345678"
 
 type watchHost struct {
 	memoryHost
+	mu              sync.Mutex
 	st              subscriptions
 	deny            string
 	replacement     bool
@@ -24,10 +27,14 @@ type watchHost struct {
 }
 
 func (h *watchHost) Each(_ string, fn func(string, json.RawMessage) error) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	raw, _ := json.Marshal(h.st)
 	return fn("acme", raw)
 }
 func (h *watchHost) Update(_ context.Context, _, _ string, v any, fn func() error) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	st := v.(*subscriptions)
 	*st = h.st
 	if err := fn(); err != nil {
@@ -90,6 +97,9 @@ func TestWatchPR(t *testing.T) {
 	}
 	check := func(n int, reason string) {
 		t.Helper()
+		for i := range h.st.Watches {
+			h.st.Watches[i].Next = time.Time{}
+		}
 		e.scan(ctx)
 		if n > 0 && len(h.st.Watches) != 0 {
 			t.Fatal("watch not removed")
@@ -146,4 +156,14 @@ func TestWatchPR(t *testing.T) {
 	if len(h.messages) != 4 {
 		t.Fatal("duplicate notification from stale replica")
 	}
+}
+
+func (h *watchHost) Get(name, org string, v any) (bool, error) {
+	if name != watchStore {
+		return h.memoryHost.Get(name, org, v)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	*v.(*subscriptions) = h.st
+	return true, nil
 }

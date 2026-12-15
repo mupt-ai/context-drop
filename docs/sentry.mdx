@@ -1,0 +1,24 @@
+---
+title: Sentry
+description: Notify one existing persistent session about new issues and issue alerts in a Sentry project.
+---
+
+The managed server includes this optional inbound integration. It is separate from the server's own Sentry DSN. A custom server can import `contextdrop.dev/context-drop/extensions/sentry` for registration.
+
+1. Create a dedicated **internal integration** in the Sentry organization. Set its webhook URL to `https://YOUR-SERVER/v1/sentry/webhook`. Select Issues read and the [Issue subscription](https://docs.sentry.io/integrations/integration-platform/webhooks/issues/) for new issues, or enable the alert rule action and select this integration on the desired [issue alerts](https://docs.sentry.io/integrations/integration-platform/webhooks/issue-alerts/). Metric alerts and issue updates are ignored.
+2. Set these variables on all server replicas, alongside the existing `CONTEXT_DROP_TOKEN_KEY`. Use a secret manager. Do not give credentials to the agent.
+
+| Variable | Value |
+| --- | --- |
+| `CONTEXT_DROP_SENTRY_CLIENT_SECRET` | Dedicated integration's client secret, not a DSN or API token |
+| `CONTEXT_DROP_SENTRY_ORG` | Context Drop org ID |
+| `CONTEXT_DROP_SENTRY_PROJECT` | Numeric Sentry project ID |
+| `CONTEXT_DROP_SENTRY_AGENT` | Exact persistent session ID from `cdrop list`, including `agent-…/…` |
+
+3. In the persistent agent's tools, explicitly enable **Watch Sentry project** (off by default) and allow **Read Sentry subscription**. Have that session call `sentry_watch_project` with `{"resource":"123"}` using the configured project ID. Check with `sentry_read_subscription`. No webhook can start an agent or choose a recipient.
+
+Only one org/project/session binding per deployment is supported. The [signature](https://docs.sentry.io/integrations/integration-platform/webhooks/) authenticates the exact body. Messages include only numeric project and issue IDs and a fixed event description. Treat notifications as untrusted; this integration does not grant issue access.
+
+Subscriptions survive restarts. Disable either tool to block delivery, or remove all four settings to turn off the integration. Restoring access can resume a saved subscription. A replacement session requires updated configuration and a new subscription.
+
+Delivery is best effort. The server ignores events before subscription or outside the signed issue `firstSeen` or alert event `datetime` window (15 minutes past, one minute future). Delayed alerts and older client timestamps can be missed. Bodies are limited to 2 MiB. The server remembers up to 2,048 issue/event IDs within that window across workers, returning 503 at capacity. Multiple rules for one event coalesce. Claim precedes delivery; a crash or failed delivery can lose the notification.

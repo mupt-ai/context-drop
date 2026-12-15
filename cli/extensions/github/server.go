@@ -19,7 +19,9 @@ import (
 const Name = "github"
 
 type Ext struct {
-	App App
+	App           App
+	WebhookSecret string `json:"-"`
+	wake          chan struct{}
 	// API overrides GitHub's REST API base URL (empty means https://api.github.com).
 	API string
 	// AgentScope checks current repository grants and, on direct calls, the named tool.
@@ -46,6 +48,9 @@ func (e *Ext) Send(context.Context, extensionapi.Caller, string, string, string,
 func (e *Ext) Public(m *http.ServeMux) {
 	if e.host != nil {
 		m.HandleFunc("GET /v1/github/oauth", e.callback)
+		if e.WebhookSecret != "" {
+			m.HandleFunc("POST /v1/github/webhook", e.webhook)
+		}
 	}
 }
 func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
@@ -53,6 +58,7 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 		return err
 	}
 	e.host = h
+	e.wake = make(chan struct{}, 1)
 	e.tokens = make(map[tokenKey]cachedToken)
 	if e.base == "" {
 		if e.API != "" {

@@ -63,6 +63,14 @@ locals {
     # console. Unset, the server sends neither.
     posthog = { CONTEXT_DROP_POSTHOG_KEY = "context-drop-posthog-key" }
     sentry  = { CONTEXT_DROP_SENTRY_DSN = "context-drop-sentry-dsn" }
+    # Inbound notifications are independent of OAuth and outbound error reporting.
+    github_hooks = { CONTEXT_DROP_GITHUB_WEBHOOK_SECRET = "context-drop-github-webhook-secret" }
+    sentry_hooks = {
+      CONTEXT_DROP_SENTRY_CLIENT_SECRET = "context-drop-sentry-client-secret"
+      CONTEXT_DROP_SENTRY_ORG           = "context-drop-sentry-org"
+      CONTEXT_DROP_SENTRY_AGENT         = "context-drop-sentry-agent"
+      CONTEXT_DROP_SENTRY_PROJECT       = "context-drop-sentry-project"
+    }
     # The server's app at Dari Link, for persistent agents that think with a person's own plans.
     dari_link = {
       CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
