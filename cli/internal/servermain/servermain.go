@@ -21,6 +21,7 @@ import (
 	"contextdrop.dev/context-drop/internal/billing"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/inbox"
 	"contextdrop.dev/context-drop/internal/llm"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
@@ -441,9 +442,12 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		s.ExtensionsOff = len(extensionapi.Registered()) > 0
+		s.Extensions = append(s.Extensions, &inbox.Ext{})
 		return s, stopMods, nil
 	}
 	s.Extensions = append(s.Extensions, built...)
+	// People are reached over the API too, after the ways the org connected.
+	s.Extensions = append(s.Extensions, &inbox.Ext{})
 	s.Loopback = loopback(cfg.Addr)
 	agents := newAgents(cfg)
 	if err := bill(ctx, cfg, st, s, agents); err != nil {

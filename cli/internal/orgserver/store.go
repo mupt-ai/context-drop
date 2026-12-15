@@ -158,6 +158,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
 	{"machines", "allow_start", "TEXT NOT NULL DEFAULT ''"},
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
+	{"org_members", "prefer", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},

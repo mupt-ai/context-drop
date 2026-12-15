@@ -270,7 +270,7 @@ func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
 		{map[string]bool{working.ID: true, blocked.ID: true}, "2 subagents in acme (1 working, 1 blocked)."},
 		{nil, "1 agent in acme (0 working, 0 blocked)."},
 	} {
-		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members})
+		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, nil)
 		if !strings.HasPrefix(text, tc.header) {
 			t.Errorf("want header %q, got %q", tc.header, text)
 		}

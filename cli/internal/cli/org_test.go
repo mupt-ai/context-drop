@@ -183,6 +183,40 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
 		t.Fatal("ask took a person's target")
 	}
+	// A person's ID no agent here has goes to the org, which knows whose it is; a name is never taken for a
+	// person, and ask and send --wait say a person takes a message only.
+	const nobody = "u_000000000000000000000000"
+	if _, _, err := executeRoot(t, "send", nobody, "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
+		t.Fatalf("send to an ID: %v", err)
+	}
+	for _, args := range [][]string{{"send", "Avyay", "the plan is ready"}, {"reply", "Avyay", "the plan is ready"}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "never by their name") {
+			t.Fatalf("%s to a name: %v", args[0], err)
+		}
+	}
+	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by their ID") {
+		t.Fatalf("ask a name: %v", err)
+	}
+	if _, _, err := executeRoot(t, "send", "--wait", nobody, "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
+		t.Fatalf("send --wait to a person: %v", err)
+	}
+	// Choosing how a person is reached goes to the org, which knows who added this machine (here nobody); a WAY
+	// and --clear together, or neither, are refused before asking.
+	if _, _, err := executeRoot(t, "people", "prefer", "me", "slack"); err == nil || !strings.Contains(err.Error(), "nobody in acme added laptop") {
+		t.Fatalf("people prefer from a machine nobody added: %v", err)
+	}
+	for _, args := range [][]string{{"people", "prefer", "me"}, {"people", "prefer", "me", "slack", "--clear"}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "or --clear") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	// A server without people's API keys says it is too old for them; a key is made with a label only.
+	if _, _, err := executeRoot(t, "people", "key", "list"); err == nil || !strings.Contains(err.Error(), "too old for people's API keys") {
+		t.Fatalf("people key list on a server without them: %v", err)
+	}
+	if _, _, err := executeRoot(t, "people", "key", "create"); err == nil || !strings.Contains(err.Error(), "label") {
+		t.Fatalf("people key create without a label: %v", err)
+	}
 	// send --ask is its older spelling: it still works, and help no longer shows it.
 	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
 	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {

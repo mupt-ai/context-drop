@@ -309,8 +309,12 @@ const machineOwner = (name) => {
   return m && m.added_by_id ? { id: m.added_by_id, name: m.added_by } : null;
 };
 const startedBy = (id) => (state.started_by || {})[id];
-const agentPerson = (a) =>
-  (startedBy(a.id) || (a.root && startedBy(a.root)) || {}).person || (machineOwner(agentMachine(a)) || {}).id;
+// An agent started with `cdrop start` is its starter's, or nobody's when the start names nobody, as the
+// server has it (owners in people.go); any other is its machine's owner's.
+const agentPerson = (a) => {
+  const start = startedBy(a.id) || (a.root && startedBy(a.root));
+  return start ? start.person || "" : (machineOwner(agentMachine(a)) || {}).id;
+};
 // startedFrom is the agent (an org ID) or the machine (a bare name) that started this one with
 // `cdrop start`, and startedHere the agents this one started on other machines.
 const startedFrom = (a) => (startedBy(a.id) || {}).from || "";
@@ -1658,29 +1662,87 @@ async function revokeInvite(invite, button) {
 }
 
 let peopleDrawn = ""; // the people rows on screen, as the state they were drawn from
+let factsDrawn = ""; // and the reach and agents shown in them
 function renderPeople() {
   show("nav-people", !!me.user);
   show("nav-mods", !!me.user);
   if (!me.user) return;
   show("invite-people", !grantsOnly());
-  // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
-  // pointer or the keyboard.
+  // The rows are rebuilt only when the people change, so a refresh doesn't take a button or an open role
+  // select out from under a pointer or the keyboard. Where a person is reached and their agents change
+  // more often, and are filled in place.
   const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people]);
   if (drawn !== peopleDrawn) {
     peopleDrawn = drawn;
+    factsDrawn = "";
     $("people-rows").replaceChildren(...state.people.map((p) =>
       el("tr", {},
         el("td", { class: "person-td" }, el("div", { class: "person-cell" },
           personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+            // Their ID is what send and reply take, so it copies with a press.
+            el("div", { class: "person-email" }, el("span", { class: "clip", title: p.email }, p.email), copyCell("person " + p.id, p.id, p.id, "person-id")),
+            el("div", { class: "person-facts", "data-person": p.id, hidden: "" })))),
         roleCell(p),
         el("td", { class: "num acts" }, personAction(p)),
       )));
   }
+  const facts = JSON.stringify([state.reach, state.people.map((p) => personAgents(p).length)]);
+  if (facts !== factsDrawn) {
+    factsDrawn = facts;
+    for (const div of $("people-rows").querySelectorAll(".person-facts")) {
+      const p = state.people.find((p) => p.id === div.dataset.person);
+      const parts = p ? personFacts(p) : [];
+      div.replaceChildren(...parts);
+      div.hidden = !parts.length;
+    }
+  }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
+}
+
+// A person's main agents on the org's machines, as the Agents page's people filter has them.
+const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
+
+// personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
+// Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
+function personFacts(p) {
+  const reach = (state.reach || {})[p.id] || [];
+  const ways = reach.map((r) => (r.title || r.via) + " " + (r.handle || r.target));
+  const n = personAgents(p).length;
+  const parts = [];
+  if (reach.length > 1 && (p.id === me.user.id || state.role === "owner")) {
+    const pick = el("select", { "aria-label": p.id === me.user.id ? "Reach You First By" : "Reach " + p.name + " First By", onchange: () => preferWay(p, pick) },
+      reach.map((r, i) => el("option", { value: r.via }, ways[i])));
+    pick.value = reach[0].via;
+    const box = el("div", { class: "select sm person-way" }, pick, icon("down"));
+    pageSelect(pick);
+    parts.push(box);
+  } else if (ways.length) {
+    parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
+  }
+  if (n) {
+    parts.push(el("button", { type: "button", class: "link-btn", onclick: () => {
+      clearAgentFilters();
+      location.hash = "#agents";
+      $("agents-person").value = p.id;
+      $("agents-person").dispatchEvent(new Event("change"));
+    } }, n + (n === 1 ? " Agent" : " Agents")));
+  }
+  return parts;
+}
+
+// preferWay makes the way pick shows the one a message to p goes first.
+async function preferWay(p, pick) {
+  const via = pick.value;
+  try {
+    await api("POST", inOrg("people/" + encodeURIComponent(p.id) + "/prefer"), { via });
+  } catch (e) {
+    pick.value = ((state.reach || {})[p.id] || [])[0]?.via || "";
+    return fail("Couldn't change how " + (p.id === me.user.id ? "you are" : p.name + " is") + " reached: " + e.message);
+  }
+  refresh();
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner

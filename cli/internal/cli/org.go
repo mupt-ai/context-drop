@@ -611,7 +611,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(cmd.Context(), q)
 	if errors.Is(err, pool.ErrUnsupported) {
-		var shared []pool.Agent
+		var shared []pool.Listed
 		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
 			page = q.Page(pool.WithHere(shared, q.Selector, m.Machine, q.Here))
 		}
@@ -644,6 +644,10 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
+	if hasOwner {
+		header += "\tOWNER"
+	}
 	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
 	if hasStarter {
 		header += "\tSTARTED BY"
@@ -664,6 +668,16 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		}
 		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
 			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		if hasOwner {
+			owner := "-"
+			if a.Owner != nil {
+				owner = truncateRunes(a.Owner.Name, 30)
+				if a.Owner.ID != "" {
+					owner += " (" + a.Owner.ID + ")"
+				}
+			}
+			row += "\t" + owner
+		}
 		if hasStarter {
 			row += "\t" + a.StarterLabel()
 		}
@@ -737,6 +751,24 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 }
 
 // localAsk answers a question about a session on this machine from its transcript, the same way.
+// notAnAgent is what ask says of a target no agent here has, which may be meant for a person: a person is asked
+// with send, by their ID.
+func notAnAgent(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question by their ID from `cdrop people`: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+	}
+	return err
+}
+
+// notAPersonID is what send says of a target no agent here has that is no person's ID either, such as a name: a
+// person is reached by their ID only, so a name is never guessed at.
+func notAPersonID(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. A person is reached by their ID, like u_1a2b3c, never by their name: `cdrop people` lists them", target)
+	}
+	return err
+}
+
 func localAsk(ctx context.Context, session, question, from string) (string, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
@@ -744,7 +776,7 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	}
 	s, err := idx.Resolve(session)
 	if err != nil {
-		return "", err
+		return "", notAnAgent(session, err)
 	}
 	opts := agents.SendOptions{From: from}
 	me, selfErr := agents.Self(ctx, env, idx, selfPID())

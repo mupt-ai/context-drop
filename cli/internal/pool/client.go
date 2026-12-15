@@ -231,8 +231,8 @@ func (c Client) do(ctx context.Context, client *http.Client, path string, in, ou
 }
 
 // List returns the org's agents that match sel.
-func (c Client) List(ctx context.Context, sel Selector) ([]Agent, error) {
-	var out []Agent
+func (c Client) List(ctx context.Context, sel Selector) ([]Listed, error) {
+	var out []Listed
 	return out, c.call(ctx, "list", sel, &out)
 }
 
@@ -259,7 +259,15 @@ func (c Client) Read(ctx context.Context, id string, opts ReadOptions) (ReadResu
 // Send delivers a message to the selected agents.
 func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error) {
 	var out SendResponse
-	return out, c.call(ctx, "send", req, &out)
+	err := c.call(ctx, "send", req, &out)
+	// A server from before people takes only a place an extension knows, and says no extension sends to the
+	// person's ID itself. A newer one looks the ID up first, so it names the place it found, if any.
+	var perr *Error
+	if errors.As(err, &perr) && perr.Code == "unsupported" && req.To != "" && !IsPeopleTarget(req.To) &&
+		strings.Contains(perr.Message, fmt.Sprintf("%q", req.To)) {
+		return out, &Error{Code: "unsupported", Message: fmt.Sprintf("the org's server is too old to send to a person (%q): update it, or send to a place its extensions know, such as @their-handle", req.To)}
+	}
+	return out, err
 }
 
 // Peek reads the screen of an agent on a joined machine.

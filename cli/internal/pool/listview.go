@@ -142,6 +142,8 @@ type Listed struct {
 	HereOnly bool `json:"here_only,omitempty"`
 	// StartedBy is the direct starter recorded by the org: a full agent ID or a machine.
 	StartedBy string `json:"started_by,omitempty"`
+	// Owner is the person the agent belongs to; nil when it is nobody's, or the server is too old to say.
+	Owner *Owner `json:"owner,omitempty"`
 }
 
 // StarterLabel is the address of the direct starter as shown in a list.
@@ -156,14 +158,14 @@ func (a Listed) StarterLabel() string {
 // WithHere is the org's agents that sel selects, with the sessions the machine named here found on
 // itself (mine) among them: those the org does not have, and those it has as offline. The server knows
 // only what each machine's daemon shares, and an agent works beside the rest of its machine's sessions
-// whether the org sees them or not.
-func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
+// whether the org sees them or not. What the org said of an agent (who started it, whose it is) stays with it.
+func WithHere(org []Listed, sel Selector, here string, mine []Agent) []Listed {
 	var list []Listed
 	at := map[string]int{}
 	for _, a := range org {
-		if sel.Matches(a) {
+		if sel.Matches(a.Agent) {
 			at[a.ID] = len(list)
-			list = append(list, Listed{Agent: a})
+			list = append(list, a)
 		}
 	}
 	for _, a := range mine {
@@ -173,10 +175,19 @@ func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
 		if i, ok := at[a.ID]; !ok {
 			list = append(list, Listed{Agent: a, HereOnly: true})
 		} else if list[i].Status == StatusOffline {
-			list[i] = Listed{Agent: a, HereOnly: true}
+			list[i] = Listed{Agent: a, HereOnly: true, StartedBy: list[i].StartedBy, Owner: list[i].Owner}
 		}
 	}
 	return list
+}
+
+// Listing is agents as a list has them, before the org says anything more of them.
+func Listing(agents []Agent) []Listed {
+	out := make([]Listed, len(agents))
+	for i, a := range agents {
+		out[i] = Listed{Agent: a}
+	}
+	return out
 }
 
 // ListQuery asks for the agents `cdrop list` shows. The server answers it so that a large org sends

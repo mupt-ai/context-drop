@@ -300,6 +300,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
 	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
+	mux.HandleFunc("POST /v1/{org}/people", s.authed(s.handlePeople))
+	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
@@ -769,10 +771,12 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &sel) {
 		return
 	}
-	out := []pool.Agent{}
+	// Each agent says whose it is; a CLI from before people reads the agent alone.
+	out := []pool.Listed{}
+	owner := s.ownerOf(c.org)
 	for _, a := range s.agents(c.org) {
 		if sel.Matches(a) {
-			out = append(out, a)
+			out = append(out, pool.Listed{Agent: a, Owner: owner(a)})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -800,13 +804,14 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		storeError(w, err)
 		return
 	}
-	rows := pool.WithHere(snapshot, q.Selector, c.machine, q.Here)
+	rows := pool.WithHere(pool.Listing(snapshot), q.Selector, c.machine, q.Here)
+	owner := s.ownerOf(c.org)
 	kept := rows[:0]
 	for _, row := range rows {
 		if f.members != nil && !f.members[row.ID] {
 			continue
 		}
-		row.StartedBy = f.direct[row.ID]
+		row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
 		kept = append(kept, row)
 	}
 	page := q.Page(kept)
@@ -1244,8 +1249,23 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
+	addressed := to // what the sender named: a person, or a place an extension knows
 	var ext extensionapi.Binding
 	if to != "" {
+		if !pool.IsPeopleTarget(to) {
+			// Anything but an extension's own target names a person by their ID, who is reached over the first
+			// of the ways the org's extensions reach them. Looking an ID up says who is in the org, so a mod
+			// needs list for it, as it does to list people.
+			if !allowed(w, c, "list") {
+				return
+			}
+			target, perr := s.personTarget(r.Context(), c.org, c.machine, to)
+			if perr != nil {
+				writeError(w, statusFor(perr), perr.Code, perr.Message)
+				return
+			}
+			to = target
+		}
 		s.syncOrgExtensions(c.org)
 		var ok bool
 		if ext, ok = s.registry().Owns(c.org, to); !ok {
@@ -1284,10 +1304,14 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		res, perr := ext.Send(r.Context(), c.ext(), to, in.Text, from, replyTo)
-		s.recordMessage(r, c.org, c.actor(replyTo), to, "send", perr)
+		s.recordMessage(r, c.org, c.actor(replyTo), addressed, "send", perr)
 		if perr != nil {
 			writeError(w, statusFor(perr), perr.Code, perr.Message)
 			return
+		}
+		if addressed != to {
+			res.ID = addressed
+			res.Via = firstOf(res.Via, ext.Manifest().Name)
 		}
 		writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{res}})
 		return

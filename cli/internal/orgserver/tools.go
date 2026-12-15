@@ -349,7 +349,7 @@ const agentID = "agent ID from list_agents, like laptop/cc-1a2b3c4d or agent-ops
 
 var orgTools = []map[string]any{
 	{"name": "list_agents", "title": "List Agents", "annotations": reads,
-		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, its folder, its name, and who started it when known. Start here.",
+		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, its folder, its name, the person who owns it, and who started it when known. Start here.",
 		"inputSchema": object(map[string]any{
 			"started_by": prop("string", "only descendants of this agent ID, current agent-NAME, or machine name (me for the calling persistent agent)"),
 			"machine":    prop("string", "only agents on this machine"),
@@ -372,6 +372,10 @@ var orgTools = []map[string]any{
 			"id":           prop("string", agentID),
 			"text":         prop("string", "the whole message"),
 			"wait_seconds": prop("number", fmt.Sprintf("how long to wait for the reply (default %d, at most %d; 0 returns as soon as it is delivered)", int(sendWait.Seconds()), int(sendWaitMax.Seconds())))}, "id", "text")},
+	{"name": "list_people", "title": "List People", "annotations": reads,
+		"description": "List the people in the org: each one's ID, name, email, role, how a message reaches them (such as a Slack DM), and the agents they own. An agent belongs to whoever added its machine, whoever it was started for, or for a persistent agent, whoever made it.",
+		"inputSchema": object(map[string]any{
+			"person": prop("string", "only this person, by ID, name or email (me for whoever you work for)")})},
 	{"name": "agent_messages", "title": "Messages Between Agents", "annotations": reads,
 		"description": "What the org's agents said to each other: their latest messages and questions, oldest first, or the ones that match a search.",
 		"inputSchema": object(map[string]any{
@@ -437,8 +441,32 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err != nil {
 			return "", nil, err
 		}
-		text, shown := listAgents(c.Org, snapshot, in.Selector, reads, f)
+		text, shown := listAgents(c.Org, snapshot, in.Selector, reads, f, s.ownerOf(c.Org))
 		return text, map[string]any{"agents": shown}, nil
+	case "list_people":
+		var in pool.PeopleRequest
+		_ = json.Unmarshal(args, &in)
+		people, err := s.people(ctx, c.Org, c.Machine)
+		if err != nil {
+			return "", nil, err
+		}
+		// You is whoever the caller works for now, and for a machine's caller, whoever added it.
+		me := c.requester()
+		for i := range people {
+			if me != "" {
+				people[i].You = people[i].ID == me
+			}
+			// The agents a caller may not read are not told of, even as someone's.
+			people[i].Agents = slices.DeleteFunc(people[i].Agents, func(a pool.Owned) bool { return !reads(strings.Split(a.ID, "/")[0]) })
+		}
+		if in.Person != "" {
+			p, err := findPerson(c.Org, people, in.Person)
+			if err != nil {
+				return "", nil, err
+			}
+			people = []pool.Person{p}
+		}
+		return peopleText(c.Org, people), map[string]any{"people": people}, nil
 	case "list_machines":
 		if c.persistent() == "" {
 			return "", nil, fmt.Errorf("only a persistent agent can list its machines")
@@ -892,7 +920,7 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 // listAgents says what is running in an org, a line for each agent, the most recently active first
 // and each main agent followed by the agents it started. Only agents on machines reads admits are
 // listed. It also returns the agents it listed.
-func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet) (string, []pool.Listed) {
+func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet, owner func(pool.Agent) *pool.Owner) (string, []pool.Listed) {
 	var lines []string
 	shown := []pool.Listed{}
 	type counts struct{ total, working, blocked int }
@@ -924,6 +952,12 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 			}
 		}
 		row := pool.Listed{Agent: a, StartedBy: f.direct[a.ID]}
+		if owner != nil {
+			row.Owner = owner(a)
+		}
+		if row.Owner != nil {
+			parts = append(parts, "owner "+row.Owner.Name+" ("+row.Owner.ID+")")
+		}
 		if label := row.StarterLabel(); label != "" {
 			parts = append(parts, "started by "+label)
 		}
@@ -947,7 +981,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 	if summary.total != 1 {
 		noun += "s"
 	}
-	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
+	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · owner (the person it belongs to, and their ID) · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
 }
 
 func firstOf(values ...string) string {

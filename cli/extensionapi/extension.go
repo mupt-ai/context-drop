@@ -209,6 +209,42 @@ type Addresser interface {
 	Address(org, address string) (id string, ok bool, err *Error)
 }
 
+// Keeper is an extension that keeps agents of its own and knows the person each belongs to, as a persistent
+// agent belongs to the person who made it.
+type Keeper interface {
+	// AgentOwners maps the machine of each of the extension's agents in org (agent-ops) to its person's user
+	// ID. An agent that is nobody's is left out.
+	AgentOwners(org string) map[string]string
+}
+
+// Contacter is an extension people in an org are reached through: it knows, of the org's people, the send
+// target (one it Owns) that reaches each of them there.
+type Contacter interface {
+	// Contacts returns a Contact for each of people the extension reaches, in their order; someone it does
+	// not reach is left out.
+	Contacts(ctx context.Context, org string, people []PersonInfo) []Contact
+}
+
+// PersonInfo is a person in an org, as an extension is told of them to say how it reaches them.
+type PersonInfo struct {
+	UserID string
+	Name   string
+	Email  string
+	// Machines are the machines they added to the org.
+	Machines []string
+}
+
+// Contact is how an extension reaches one person.
+type Contact struct {
+	UserID string `json:"user_id"`
+	// Target is the send target that reaches them, like @U0123ABCD, and Handle what they are called there.
+	Target string `json:"target"`
+	Handle string `json:"handle,omitempty"`
+	// Linked is set when the person linked their account there themselves, so what they answer reaches the
+	// agent whatever the org's rules for people nobody linked.
+	Linked bool `json:"linked"`
+}
+
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing
 // them, when it looks relevant to what they were told to do.
 type Overhearer interface {

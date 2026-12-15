@@ -35,9 +35,13 @@ var (
 // toolDefs are the core tools a persistent agent may have, by name.
 var toolDefs = map[string]toolSpec{
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
-		"blocked, offline), when it was last active, its folder, its name, and who started it when known.",
+		"blocked, offline), when it was last active, its folder, its name, the person who owns it, and who started it when known.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it"),
 			"started_by": text("Only descendants of me, a current persistent agent name (agent-NAME), an exact agent ID, or a machine name")})},
+	"list_people": {Name: "list_people", Description: "List the people in the org: each one's ID, name, email, role, how a message reaches them " +
+		"(such as a Slack DM), and the agents on the machines you were given that they own. An agent belongs to whoever added its machine, whoever it was started for, " +
+		"or for a persistent agent, whoever made it.",
+		Schema: object(nil, map[string]any{"person": text("Only this person, by ID, name or email (me for the person you are working for now)")})},
 	"list_machines": {Name: "list_machines", Description: "List the machines you were given: who owns each, and which are owned by the person you are working for now, whether they are online, how many shared agents are running, " +
 		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"peek_pane": {Name: "peek_pane", Description: "Read the last lines of a coding agent's terminal to see a startup error or an interactive prompt.",
@@ -98,7 +102,7 @@ var toolDefs = map[string]toolSpec{
 
 // safeToRepeat are the core tools that change nothing, so a call cut off by a restart is made again.
 // Extension tools declare their own Safe flag in their Manifest.
-var safeToRepeat = []string{"list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "list_mods"}
+var safeToRepeat = []string{"list_agents", "list_people", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 

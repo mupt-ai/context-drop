@@ -536,6 +536,48 @@ func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
 	}
 }
 
+// Slack reaches a person by the account they linked from one of their machines, else by their email, unless
+// the org lets only linked people reach its agents.
+func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
+	o, _, _, c, ext := slackOrgExt(t)
+	state := connectLink(t, c)
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state)); code != http.StatusOK {
+		t.Fatalf("callback %d: %s", code, page)
+	}
+	people := []extensionapi.PersonInfo{
+		{UserID: "u_alex", Email: "alex@acme.dev", Machines: []string{"devbox", "laptop"}},
+		{UserID: "u_sam", Email: "sam@acme.dev", Machines: []string{"sambox"}},
+		{UserID: "u_kim"},
+	}
+	contacts := func() string {
+		var out []string
+		for _, c := range ext.Contacts(context.Background(), "acme", people) {
+			out = append(out, fmt.Sprintf("%s %s %s %v", c.UserID, c.Target, c.Handle, c.Linked))
+		}
+		return strings.Join(out, "|")
+	}
+	if got, want := contacts(), "u_alex @U0000ALX Alex true|u_sam @sam@acme.dev sam@acme.dev false"; got != want {
+		t.Fatalf("contacts = %q, want %q", got, want)
+	}
+	for _, c := range ext.Contacts(context.Background(), "acme", people) {
+		if !ext.Owns(c.Target) {
+			t.Fatalf("%s is not a target Slack owns", c.Target)
+		}
+	}
+	restrict(t, c)
+	if got, want := contacts(), "u_alex @U0000ALX Alex true"; got != want {
+		t.Fatalf("restricted contacts = %q, want %q", got, want)
+	}
+	// Someone who links another account from their machines is reached at the one linked last.
+	time.Sleep(10 * time.Millisecond)
+	if err := c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000BOB"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
+		t.Fatalf("contacts after a second link = %q, want %q", got, want)
+	}
+}
+
 func TestSigningInFromAnotherWorkspaceDoesNotLink(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
 	state := connectLink(t, c)

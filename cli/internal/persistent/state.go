@@ -259,7 +259,7 @@ func (e *Ext) forgetSession(org string, c persistent) error {
 
 // Tools are the core tools a persistent agent can do, by the names its model calls them.
 // Extension tools are added dynamically from the org server's extension registry.
-var Tools = []string{"list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
+var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent", "message_agent", "ask_agent",
 	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
