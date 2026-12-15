@@ -53,6 +53,7 @@ type Movable interface {
 // components such as persistent agents.
 type CoreHost interface {
 	extensionapi.Host
+	extensionapi.IdentitySource
 	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine

@@ -156,7 +156,8 @@ type AgentSource struct {
 
 // App is one app of an agent's own.
 type App struct {
-	Name string `json:"name"`
+	IdentityWarning string `json:"identity_warning,omitempty"`
+	Name            string `json:"name"`
 	// Installed is set once the app is in the org's workspace. Until then InstallURL is where a person
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`

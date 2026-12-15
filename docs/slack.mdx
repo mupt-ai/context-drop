@@ -190,7 +190,7 @@ cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the
 cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
 cdrop slack bots create --persistent ops                   # for a persistent agent
 cdrop slack bots list
-cdrop slack bots rename Maya Ada
+cdrop slack bots rename Maya Ada                         # standalone or session bot only
 cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session
 cdrop slack bots archive Ada                               # keep the app, stop delivering
 cdrop slack bots delete Ada                                # delete it and its app from Slack
@@ -200,7 +200,11 @@ A mention of the bot, a DM to it, or a reply in a thread it is in (a person's or
 
 ### App icons
 
-An owner gives the org's app, or a persistent agent's bot, a picture with **Change Icon**: on the console's Slack page for the org's app, and on the agent's Messaging tab for its bot, in its bot's menu. The picture is cropped to a square in the browser, sent as a PNG or JPEG of 512 to 1024 pixels a side, and passed on to Slack (`apps.icon.set`) with the org's configuration token; the server does not keep it. Slack documents that method for a user token rather than a configuration token, and refuses it for an app the token's owner can't edit, such as one the org brought: the console then says so, with a link to change the icon by hand on the app's page in Slack (**Basic Information → Display Information → App icon**), which works for any of the org's apps, a bot for an agent session included. A manifest has no icon, so nothing else sets one. The shared app's icon is the server's, not the org's.
+An owner changes the org’s own app with **Connections → Slack → Change Icon**. This does not affect agents’ bots.
+
+A persistent agent’s bot uses the agent’s name (35 characters at most) and picture. This applies to existing bots and to a standalone bot linked with `cdrop slack bots restart Maya --persistent ops`. Use `cdrop agent rename ops dispatch` or change the picture on the agent’s page. Removing the picture replaces it with initials.
+
+The server updates the app and bot display names in the manifest and uploads a square picture with `apps.icon.set`. Slack can refuse the configuration token or rate-limit an update. The console and `cdrop slack bots list` show pending changes while the server retries. Messages sent as the bot use its Slack profile; this does not rewrite past messages or change the org’s app.
 
 ## Linking yourself
 

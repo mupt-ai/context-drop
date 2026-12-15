@@ -101,6 +101,10 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		bad(w, "choose a different name")
 		return
 	}
+	if err := e.host.CheckName(org, cur.id(org), next); err != nil {
+		bad(w, "%s", err)
+		return
+	}
 	if !allowed(next) {
 		return
 	}
@@ -129,7 +133,11 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 	default:
 		e.forget(org)
 		e.host.Changed(r, org, by, "persistent agent "+in.Name+" renamed to "+next)
-		extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"name": next, "agent": cur.id(org)})
+		out := map[string]string{"name": next, "agent": cur.id(org)}
+		if err := e.host.SyncIdentity(r.Context(), org, cur.id(org)); err != nil {
+			out["warning"] = err.Error()
+		}
+		extensionapi.WriteJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -143,12 +151,28 @@ func renameCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct{ Name string }
+			var out struct{ Name, Warning string }
 			if err := c.Post(cmd.Context(), "agents/rename", renameRequest{Name: args[0], NewName: args[1]}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s. Message it at %s.\n", args[0], out.Name, Machine(out.Name))
+			if out.Warning != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), out.Warning)
+			}
 			return nil
 		},
 	}
+}
+
+// AgentProfile resolves only an exact live instance, never a reusable alias.
+func (e *Ext) AgentProfile(org, id string) (string, string, error) {
+	machine, _, _ := pool.SplitID(id)
+	p, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if err != nil {
+		return "", "", err
+	}
+	if p.id(org) != id {
+		return "", "", errNoAgent
+	}
+	return p.preferred(), instance(p), nil
 }

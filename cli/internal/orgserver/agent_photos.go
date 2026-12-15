@@ -99,9 +99,16 @@ func (s *Store) agentPhoto(org, agent, instance string) (photo, bool, error) {
 
 // agentPhotoVersion is the version of a persistent agent's picture, or empty when it has none.
 func (s *Store) agentPhotoVersion(org, agent, instance string) string {
-	var v string
-	_ = s.db.QueryRow(`SELECT version FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance).Scan(&v)
+	v, _ := s.photoVersionForAgent(org, agent, instance)
 	return v
+}
+func (s *Store) photoVersionForAgent(org, agent, instance string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT version FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance).Scan(&v)
+	if db.NoRows(err) {
+		return "", nil
+	}
+	return v, err
 }
 
 // agentPhotoURL is where the console finds a persistent agent's picture. The version makes a changed

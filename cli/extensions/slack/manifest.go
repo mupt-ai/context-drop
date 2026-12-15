@@ -321,7 +321,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 					Name:  "create",
 					Use:   "create [NAME]",
 					Short: "Make a bot for an agent (default: the agent running this) and install it",
-					Args:  []extensionapi.ArgSpec{{Name: "name", Required: false, Description: "bot's name in Slack"}},
+					Args:  []extensionapi.ArgSpec{{Name: "name", Required: false, Description: "standalone bots only; omit for persistent agents"}},
 					Flags: botsCreateFlags,
 				},
 				{
@@ -341,7 +341,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 				{
 					Name:  "rename",
 					Use:   "rename NAME NEW",
-					Short: "Rename a bot in Slack",
+					Short: "Rename a standalone bot in Slack",
 					Args: []extensionapi.ArgSpec{
 						{Name: "name", Required: true, Description: "current bot name"},
 						{Name: "new", Required: true, Description: "new bot name"},

@@ -94,6 +94,9 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extens
 		agentChanged(w, cur.Name)
 		return
 	}
+	if err := e.host.SyncIdentity(r.Context(), c.Org, cur.id(c.Org)); err != nil {
+		e.host.Log().Warn("agent picture sync pending", "org", c.Org, "agent", cur.Name, "err", err)
+	}
 	e.host.Changed(r, c.Org, c.Name, "persistent agent "+cur.Name+"'s picture")
 	e.webAnswer(w, r, c, cur.Name)
 }
@@ -107,6 +110,9 @@ func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c ext
 	if err := e.host.RemoveAgentPhoto(c.Org, cur.Name, instance(cur)); err != nil {
 		photoError(w, err)
 		return
+	}
+	if err := e.host.SyncIdentity(r.Context(), c.Org, cur.id(c.Org)); err != nil {
+		e.host.Log().Warn("agent picture sync pending", "org", c.Org, "agent", cur.Name, "err", err)
 	}
 	e.host.Changed(r, c.Org, c.Name, "persistent agent "+cur.Name+"'s picture")
 	e.webAnswer(w, r, c, cur.Name)

@@ -923,6 +923,9 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			case v.Outdated:
 				state = "approve again: cdrop slack bots install " + v.Name
 			}
+			if v.IdentityWarning != "" {
+				state += "; " + v.IdentityWarning
+			}
 			rows = append(rows, []string{v.Name, v.AppID, orNone(v.Agent), state})
 		}
 		steps = append(steps, extensionapi.CommandStep{
@@ -957,11 +960,11 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			}
 		} else {
 			persistentName := strings.TrimSpace(flagString(req.Flags, "persistent"))
-			name := persistentName
+			name := ""
 			if len(req.Args) >= 1 {
 				name = req.Args[0]
 			}
-			if name == "" {
+			if name == "" && persistentName == "" && !pool.IsAgentMachine(flagString(req.Flags, "agent")) {
 				return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
 			}
 			in = BotsRequest{
@@ -1027,10 +1030,11 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				Open:  !noOpen,
 			})
 		}
-		steps = append(steps, extensionapi.CommandStep{
-			Kind: extensionapi.StepText,
-			Text: fmt.Sprintf("Give it a picture at %s → Display Information → App icon", v.SettingsURL),
-		})
+		if v.IdentityWarning != "" {
+			steps = append(steps, extensionapi.CommandStep{Kind: extensionapi.StepText, Text: v.IdentityWarning})
+		} else if v.SettingsURL != "" {
+			steps = append(steps, extensionapi.CommandStep{Kind: extensionapi.StepText, Text: fmt.Sprintf("Give it a picture at %s → Display Information → App icon", v.SettingsURL)})
+		}
 		return extensionapi.CommandResponse{Steps: steps, Done: true}, nil
 
 	case "install":

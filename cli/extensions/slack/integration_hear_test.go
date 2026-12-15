@@ -164,7 +164,7 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: agent}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Persistent: agent}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -522,9 +522,7 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	}
 }
 
-// The model is told what people call an agent where it heard: its bot's name, when that is not the
-// agent's own, so a message to the bot by name is not taken for one to someone else. Through the org's
-// app there is no other name.
+// A linked bot has no independent handle.
 func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 	o := newStaffed(t, true)
 	var mu sync.Mutex
@@ -548,20 +546,20 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Persistent: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
-	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "deploy watcher, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ops, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "is the deploy done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(2)})
 	waitFor(t, "both messages weighed", func() bool {
-		_, a := heard("deploy watcher, is the rollout done")
+		_, a := heard("ops, is the rollout done")
 		_, b := heard("is the deploy done")
 		return a && b
 	})
-	if l, _ := heard("deploy watcher, is the rollout done"); l.Name != "ops" || l.Handle != "Deploy Watcher" {
-		t.Fatalf("weighed for %+v, want ops, called Deploy Watcher by its bot", l)
+	if l, _ := heard("ops, is the rollout done"); l.Name != "ops" || l.Handle != "" {
+		t.Fatalf("weighed for %+v, want ops, with no other name", l)
 	}
 	if l, _ := heard("is the deploy done"); l.Name != "watch" || l.Handle != "" {
 		t.Fatalf("weighed for %+v through the org's app, want watch, with no other name", l)

@@ -423,6 +423,10 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
+	if err := e.host.CheckName(org, "", in.Name); err != nil {
+		bad(w, "%s", err)
+		return false
+	}
 	draft := &persistent{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
 	if err := e.apply(org, draft, in, true); err != nil {
 		refused(w, err)
@@ -490,12 +494,12 @@ func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) []Statu
 			e.host.Log().Warn("persistent agent: its app was not made", "org", org, "agent", name, "source", s.Kind, "err", err)
 			continue
 		}
-		if !app.Installed && app.InstallURL != "" {
+		if (!app.Installed && app.InstallURL != "") || app.IdentityWarning != "" {
 			pending = append(pending, StatusApp{
 				Kind:       s.Kind,
 				Title:      firstOf(s.Title, s.Kind),
 				Name:       firstOf(app.Name, name),
-				InstallURL: app.InstallURL,
+				InstallURL: app.InstallURL, IdentityWarning: app.IdentityWarning,
 			})
 		}
 	}

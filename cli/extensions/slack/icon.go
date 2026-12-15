@@ -104,19 +104,25 @@ var iconRefusals = []string{
 // goes to Slack and is not kept. An error with the code "refused" means Slack would not take it from the
 // server: the icon is changed on the app's page in Slack instead.
 func (e *Ext) SetIcon(ctx context.Context, org, app string, raw []byte) error {
+	if b, err := e.botNamed(org, app); err == nil && b.AppID == app && !pool.IsPersistentID(b.Agent) {
+		release, err := e.lockProfile(org, b)
+		if err != nil {
+			return err
+		}
+		defer release()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 40*time.Second)
+		defer cancel()
+	}
 	return e.setIcon(ctx, org, app, raw, func(st state) bool {
-		return (st.App != nil && st.App.AppID == app) || slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
+		return (st.App != nil && st.App.AppID == app) || slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app && !pool.IsPersistentID(b.Agent) })
 	}, fmt.Sprintf("%s has no Slack app %s of its own", org, app))
 }
 
-// SetAgentIcon implements extensions.AgentIconer: it gives one agent's own bot a new icon. The bot must
-// be agent's now, and not archived, both when it is asked and again just before Slack is: a bot given to
-// another agent meanwhile, or an app the org brought that was let go and brought again for another, is
-// refused. Slack's call itself holds no lock, so a bot given to another agent while Slack is changing its
-// icon still gets the picture it was sent.
-func (e *Ext) SetAgentIcon(ctx context.Context, org, agent, app string, raw []byte) error {
+// The sync worker holds the bot lease. Check ownership again before upload.
+func (e *Ext) setAgentIcon(ctx context.Context, org, agent, app string, raw []byte) error {
 	return e.setIcon(ctx, org, app, raw, func(st state) bool {
-		return slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app && b.Agent == agent && !b.Archived })
+		return slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app && b.Agent == agent })
 	}, fmt.Sprintf("%s has no Slack bot %s of its own", agent, app))
 }
 

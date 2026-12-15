@@ -3,6 +3,7 @@ package slack_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"net/http"
@@ -212,80 +213,69 @@ func TestAPersistentAgentIsNotToldTheOrgsStyle(t *testing.T) {
 	}
 }
 
-func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
-	l, _, fs, laptop, _ := staffedLab(t)
-	orgApp := slackWithBots(t, l, "ops", "bob")
+func TestLinkedBotTracksAgentIdentity(t *testing.T) {
+	l, ext, fs, laptop, _ := staffedLab(t)
+	slackWithBots(t, l, "ops", "bob")
+	bot := func(name string) extensionapi.App { return consoleAgents(t, l.Ada)[name].Sources[0].Apps[0] }
+	id := bot("ops").ID
 	made := len(fs.called("apps.icon.set"))
-	at := func(b *browser, name string) string { return "?org=lab&at=" + url.QueryEscape(madeAt(t, b, name)) }
-	botOf := func(name string) string { return consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].ID }
-	opsBot, bobBot := botOf("ops"), botOf("bob")
-	give := func(b *browser, agent, app string) (int, string) {
-		t.Helper()
-		return b.Send("POST", "agents/"+agent+"/photo/slack/"+app+at(b, agent), nil)
-	}
-
-	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound || !strings.Contains(body, "no picture") {
-		t.Fatalf("ops's bot before ops has a picture: %d %s", code, body)
-	}
-	if code, body := l.Ada.Send("PUT", "agents/ops/photo"+at(l.Ada, "ops"), picture(t, "png", 300, 200, color.RGBA{G: 200, A: 255})); code != http.StatusOK {
-		t.Fatalf("ops's picture: %d %s", code, body)
-	}
-	if code, body := l.Bob.Send("PUT", "agents/bob/photo"+at(l.Bob, "bob"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
-		t.Fatalf("bob's picture: %d %s", code, body)
-	}
-
-	for _, c := range []struct {
-		what       string
-		who        *browser
-		agent, app string
-		code       int
-	}{
-		{"a member, his own agent's bot", l.Bob, "bob", bobBot, http.StatusForbidden},
-		{"another agent's bot", l.Ada, "ops", bobBot, http.StatusNotFound},
-		{"the org's own app", l.Ada, "ops", orgApp, http.StatusNotFound},
-		{"an app the org does not have", l.Ada, "ops", "A9999999", http.StatusNotFound},
-	} {
-		if code, body := give(c.who, c.agent, c.app); code != c.code {
-			t.Errorf("%s: %d %s, want %d", c.what, code, body, c.code)
+	for name, who := range map[string]*browser{"ops": l.Ada, "bob": l.Bob} {
+		if code, body := who.Send("PUT", "agents/"+name+"/photo?org=lab&at="+url.QueryEscape(madeAt(t, who, name)), picture(t, "png", 300, 200, color.White)); code != 200 {
+			t.Fatal(code, body)
+		}
+		calls := fs.called("apps.icon.set")
+		last := calls[len(calls)-1]
+		f, _ := last["file"].(fakeFile)
+		img, _, err := image.DecodeConfig(bytes.NewReader(f.Data))
+		if err != nil || img.Width != 512 || last["app_id"] != bot(name).ID {
+			t.Fatal("wrong photo target or dimensions", err)
 		}
 	}
-	if code, body := l.Ada.Send("POST", "agents/ops/photo/slack/"+opsBot+"?org=lab&at=2001-01-01T00:00:00Z", nil); code != http.StatusConflict {
-		t.Fatalf("a page drawn before ops was made again: %d %s", code, body)
+	rename := func(name string) int {
+		return l.Ada.Call("POST", "agents/ops/rename?org=lab", true, map[string]string{"new_name": name}, nil)
 	}
-	if n := len(fs.called("apps.icon.set")) - made; n != 0 {
-		t.Fatalf("Slack was asked %d times, want nothing refused here to reach it", n)
+	if rename(strings.Repeat("a", 36)) != 400 || bot("ops").Name != "ops" {
+		t.Fatal("accepted long name")
 	}
-
 	fs.mu.Lock()
+	fs.stuck = true
+	fs.mu.Unlock()
+	if rename("dispatch") != 200 || bot("dispatch").IdentityWarning == "" {
+		t.Fatal("manifest failure not reported")
+	}
+	fs.mu.Lock()
+	fs.stuck = false
 	fs.iconError = "ratelimited"
 	fs.mu.Unlock()
-	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusServiceUnavailable || !strings.Contains(body, "try again") {
-		t.Fatalf("Slack busy: %d %s, want it said to try again", code, body)
+	if code, body := l.Ada.Send("DELETE", "agents/dispatch/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.Ada, "dispatch")), nil); code != 200 || bot("dispatch").IdentityWarning == "" {
+		t.Fatal(code, body)
 	}
 	fs.mu.Lock()
 	fs.iconError = ""
 	fs.mu.Unlock()
-	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusOK {
-		t.Fatalf("asking again: %d %s", code, body)
-	}
-	calls := fs.called("apps.icon.set")[made:]
-	if len(calls) != 2 {
-		t.Fatalf("Slack was asked %d times, want twice", len(calls))
-	}
-	f, _ := calls[1]["file"].(fakeFile)
-	img, format, err := image.DecodeConfig(bytes.NewReader(f.Data))
-	if calls[1]["app_id"] != opsBot || err != nil || format != "png" || img.Width != 512 || img.Height != 512 || f.Type != "image/png" {
-		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
-	}
-
-	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Persistent: "bob"}, nil); err != nil {
+	updates := fs.called("apps.manifest.update")
+	last := updates[len(updates)-1]
+	var manifest map[string]any
+	if err := json.Unmarshal([]byte(last["manifest"].(string)), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
-		t.Fatalf("a bot given to another agent: %d %s, want it refused", code, body)
+	if last["app_id"] != id || manifest["display_information"].(map[string]any)["name"] != "dispatch" || manifest["features"].(map[string]any)["bot_user"].(map[string]any)["display_name"] != "dispatch" {
+		t.Fatal(last)
 	}
-	if n := len(fs.called("apps.icon.set")) - made; n != 2 {
-		t.Fatalf("Slack was asked %d times, want the bot now Bob's agent's left alone", n)
+	for _, b := range bots(t, laptop.Client, slack.BotsRequest{Op: "list"}).Bots {
+		if b.AppID == id {
+			if err := ext.SyncIdentity(context.Background(), "lab", b.Agent); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	calls := fs.called("apps.icon.set")[made:]
+	if len(calls) != 4 || calls[3]["app_id"] != id || len(fs.called("apps.manifest.update")) != len(updates) || bot("dispatch").IdentityWarning != "" || bot("dispatch").ID != id {
+		t.Fatal("retry did not converge", len(calls))
+	}
+	img, _, err := image.Decode(bytes.NewReader(calls[3]["file"].(fakeFile).Data))
+	if err != nil || img.Bounds().Dx() != 512 || img.At(0, 0) == color.White {
+		t.Fatal("expected initials after removal", err)
 	}
 }
 
@@ -325,46 +315,26 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatalf("bob has ops's bot: %+v", s)
 	}
 	ctx := context.Background()
-	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
-		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Persistent: agent}, nil); err != nil {
-			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
+	for _, in := range []slack.BotsRequest{{Op: "create", Name: "Scout", Persistent: "bob"}, {Op: "rename", Name: "ops", NewName: "Deployer"}} {
+		if err := laptop.Post(ctx, "slack/bots", in, nil); err == nil {
+			t.Fatal("accepted override", in)
 		}
 	}
-	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil); code != http.StatusNotFound {
-		t.Fatalf("removing bob's bot from ops's page: %d, want it refused", code)
+	scout := bots(t, laptop.Client, slack.BotsRequest{Op: "create", Name: "Scout"}).Bots[0]
+	bots(t, laptop.Client, slack.BotsRequest{Op: "restart", Name: "Scout", Persistent: "bob"})
+	if app := slackOf(consoleAgents(t, l.Ada)["bob"]).Apps[0]; app.ID != scout.AppID || app.Name != "bob" || app.IdentityWarning != "" {
+		t.Fatal(app)
 	}
-	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/ops?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing the bot ops: %d", code)
+	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+scout.AppID+"?org=lab", true, nil, nil); code != 404 {
+		t.Fatal(code)
 	}
-	if s := slackOf(consoleAgents(t, l.Ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
-		t.Fatalf("after removing the bot ops, the agent has %+v, want Deployer left", s.Apps)
+	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+s.Apps[0].ID+"?org=lab", true, nil, nil); code != 200 {
+		t.Fatal(code)
 	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 1 {
-		t.Fatalf("Slack was asked to delete %d apps, want the one bot", len(gone))
+	if len(fs.called("apps.manifest.delete")) != 1 || len(slackOf(consoleAgents(t, l.Ada)["ops"]).Apps) != 0 {
+		t.Fatal("wrong deletion")
 	}
-	var botsRes slack.BotsResult
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "list"}, &botsRes); err != nil {
-		t.Fatal(err)
-	}
-	deployer := botsRes.Bots[slices.IndexFunc(botsRes.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Persistent: "ops"}, nil); err != nil {
-		t.Fatalf("making ops a bot named %s: %v", deployer, err)
-	}
-	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing the bot named %s: %d", deployer, code)
-	}
-	if s := slackOf(consoleAgents(t, l.Ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
-		t.Fatalf("after removing the bot named %s, the agent has %+v, want Deployer left", deployer, s.Apps)
-	}
-	if code := l.Ada.Call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing ops: %d", code)
-	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 3 {
-		t.Fatalf("Slack was asked to delete %d apps, want the three bots ops had", len(gone))
-	}
-	if s := slackOf(consoleAgents(t, l.Ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
-		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)
-	}
+
 }
 
 func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
@@ -453,5 +423,29 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	}
 	if got := apps("scout"); len(got) != 0 {
 		t.Fatalf("scout's bots: %+v, want none: Slack made it none", got)
+	}
+}
+
+func TestLinkedBotRejectsLongNamesBeforeChanges(t *testing.T) {
+	o := staffedOrg(t)
+	long := strings.Repeat("a", 36)
+	id := o.create(t, o.c, persistent.Settings{Name: long})
+	ctx := context.Background()
+	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	old := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Scout"}).Bots[0]
+	made := len(o.slack.called("apps.manifest.create"))
+	for _, in := range []slack.BotsRequest{{Op: "create", Persistent: long}, {Op: "restart", Name: "Scout", Agent: id}} {
+		if err := o.c.Post(ctx, "slack/bots", in, nil); err == nil || !strings.Contains(err.Error(), "35 characters") {
+			t.Fatalf("%s: %v", in.Op, err)
+		}
+	}
+	if err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: long + "b"}, nil); err == nil || !strings.Contains(err.Error(), "35 characters") {
+		t.Fatal(err)
+	}
+	all := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots
+	if len(o.slack.called("apps.manifest.create")) != made || len(all) != 1 || all[0].Agent != old.Agent || all[0].Name != "Scout" {
+		t.Fatal(all)
 	}
 }
