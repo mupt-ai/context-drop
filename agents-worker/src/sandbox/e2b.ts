@@ -111,6 +111,8 @@ export const e2b: Provider = {
 	// became of the others, and the one this instance used even when E2B cannot be listed.
 	pause: async (who) => {
 		const failed: string[] = [];
+		const active = known.get(keyOf(who));
+		let stopped = false;
 		const listed = await find(who, ["running"]).catch((error) => {
 			failed.push(`not listed: ${messageOf(error)}`);
 			return [];
@@ -120,9 +122,10 @@ export const e2b: Provider = {
 			const paused = await Box.pause(id, { apiKey: who.key }).catch((error) => {
 				if (!(error instanceof NotFoundError)) failed.push(`${id}: ${messageOf(error)}`);
 			});
-			if (who.prepaid && !paused) failed.push("could not confirm running interval");
+			if (id === active) stopped = paused === true;
 		}
 		if (failed.length) throw new Error(`not paused: ${failed.join("; ")}`);
+		return stopped;
 	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {

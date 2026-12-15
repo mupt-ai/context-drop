@@ -273,13 +273,21 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 			bad(w, "confirm who may spend org credits")
 			return Model{}, "", false
 		}
-		if !in.ownerApproved || !in.Spend || in.E2BKey != "" || key != "" || !e.PrepaidAvailable(r.Context()) || model != (Model{Provider: prepaid}) {
+		if !in.ownerApproved || !in.Spend || in.E2BKey != "" || key != "" || model != (Model{Provider: prepaid}) {
 			bad(w, "only an org owner can authorize prepaid credits with a managed computer")
+			return Model{}, "", false
+		}
+		if !e.PrepaidReady(r.Context(), org) {
+			bad(w, "prepaid inference or the managed computer is unavailable")
 			return Model{}, "", false
 		}
 		return Model{Provider: prepaid, Model: prepaidModel}, "", true
 	}
 	if was.Provider == prepaid && model == (Model{}) && key == "" {
+		if was.Personal && (in.People == PeopleOrg || len(in.Machines) > 0 && !slices.Equal(in.Machines, []string{"mine"}) || len(in.Channels) > 0 && !slices.Equal(in.Channels, []string{None})) {
+			bad(w, "make a shared prepaid agent to allow others to spend org credits")
+			return Model{}, "", false
+		}
 		if in.E2BKey != "" {
 			bad(w, "prepaid agents use the managed computer")
 			return Model{}, "", false

@@ -492,11 +492,7 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 		}
 		if agents.Worker != "" && agents.E2BKey != "" {
 			s.InferenceComputer = func(ctx context.Context, org string) string {
-				if agents.PrepaidAvailable(ctx) {
-					_, proof, err := agents.Prepaid(org, "", "probe", "probe", "m"+strings.Repeat("0", 40))
-					if err != nil || agents.PrepaidComputer(ctx, proof, "check", nil) != nil {
-						return "setup"
-					}
+				if agents.PrepaidReady(ctx, org) {
 					return "managed"
 				}
 				return "setup"

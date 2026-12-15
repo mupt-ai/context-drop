@@ -101,7 +101,7 @@ func TestPrepaid(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(i.init(ctx))
+	must(i.init())
 	balance := func(want int64) {
 		t.Helper()
 		got, err := i.Balance(ctx, org)
@@ -193,8 +193,11 @@ func TestPrepaid(t *testing.T) {
 			}
 		}
 	})
-	if calls.Load() != 1 || success.Load() != 1 {
+	if calls.Load() != 1 || success.Load() < 1 {
 		t.Fatalf("dispatch %d success %d", calls.Load(), success.Load())
+	}
+	if chat("hello").Code != 200 || calls.Load() != 1 {
+		t.Fatal("lost response did not replay without another charge")
 	}
 	pending = true
 	if chat("second").Code == 200 {
@@ -215,7 +218,7 @@ func TestPrepaid(t *testing.T) {
 		}
 	})
 	balance(10000000 - 40 - 1000)
-	if chat("after pause").Code == 200 {
+	if chat("hello").Code == 200 || chat("after pause").Code == 200 {
 		t.Fatal("spent on closed turn")
 	}
 	spent, err := i.Spending(ctx, org)
@@ -237,7 +240,7 @@ func TestPrepaidSharedLastFunds(t *testing.T) {
 	i := Inference{db: dbtest.Open(t)}
 	org := identity.Org{ID: "o", Created: time.Now()}
 	g := grant{Org: org.Key(), Hire: "a", Hold: "m1"}
-	if err := i.init(ctx); err != nil {
+	if err := i.init(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := i.db.Exec(`INSERT INTO inference_wallets VALUES(?,?)`, org.Key(), computerCost(2400)*2+holdMicros); err != nil {
@@ -288,7 +291,7 @@ func TestPrepaidUnresolved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(i.init(ctx))
+	must(i.init())
 	exec := func(q string, args ...any) { _, err := i.db.Exec(q, args...); must(err) }
 	exec(`INSERT INTO inference_wallets VALUES(?,?)`, org.Key(), 1000000)
 	must(i.reserve(ctx, org, g, g.Hold, "computer"))
@@ -312,7 +315,7 @@ func TestPrepaidUnresolved(t *testing.T) {
 	exec(`UPDATE inference_calls SET opened=opened-7200`)
 	must(i.reconcile(ctx))
 	cost := int64(1)
-	if i.settle(ctx, org, g.Hold, &cost) == nil {
+	if i.settle(ctx, org, g.Hold, &cost, "") == nil {
 		t.Fatal("late settlement replaced waiver")
 	}
 	got, err := i.Balance(ctx, org)
@@ -320,4 +323,39 @@ func TestPrepaidUnresolved(t *testing.T) {
 	if got != 1000000 {
 		t.Fatal(got)
 	}
+}
+
+// A refund can race ahead of the paid event. A subsequent delivery can't
+// undo that refund or turn an already disputed payment back into credit.
+func TestPrepaidReversalBeforeCheckoutDelivery(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now()
+	org := identity.Org{ID: "late", Created: now}
+	var event []byte
+	c := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) { return response(event) })}
+	i := Inference{db: dbtest.Open(t), stripe: newStripe("", testKey, c), secret: testSecret}
+	if err := i.init(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := i.db.Exec(`INSERT INTO inference_checkouts(session,org) VALUES(?,?)`, "cs_late", org.Key()); err != nil {
+		t.Fatal(err)
+	}
+	deliver := func(b []byte, want int64) {
+		t.Helper()
+		event = b
+		if err := i.Webhook(ctx, event, sign(testSecret, now, event), now); err != nil {
+			t.Fatal(err)
+		}
+		got, err := i.Balance(ctx, org)
+		if err != nil || got != want {
+			t.Fatalf("balance %d, want %d: %v", got, want, err)
+		}
+	}
+	refund := ev("evt_refund", "charge.refunded", map[string]any{"id": "ch", "payment_intent": "pi_late", "amount_refunded": 300})
+	paid := ev("evt_late", "checkout.session.completed", map[string]any{"id": "cs_late", "payment_intent": "pi_late", "mode": "payment", "currency": "usd", "payment_status": "paid", "amount_total": 1000})
+	deliver(refund, 0)
+	deliver(paid, 7000000)
+	deliver(refund, 7000000)
+	deliver(ev("evt_dispute", "charge.dispute.created", map[string]any{"id": "dp", "payment_intent": "pi_late"}), 0)
+	deliver(paid, 0)
 }

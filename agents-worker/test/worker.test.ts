@@ -453,6 +453,13 @@ test("prepaid create and resume expire at E2B without a worker or a usage report
 	await assert.rejects(e2b.open(who, 1, Date.now() - 1), /expired/);
 	assert.deepEqual(opts.map((o) => o.timeoutMs), [1200000, 1200000]);
 	assert.equal(opts[0].lifecycle.onTimeout, "pause");
+	const { done } = await import("../src/sandbox/index.ts");
+	const use = { tried: true, since: Date.now() - 2000, deadline: Date.now() - 1 };
+	let running = true;
+	t.mock.method(Sandbox, "pause", async () => running);
+	assert.ok((await done(who, { ...use }))! >= 2);
+	running = false;
+	assert.equal(await done(who, { ...use }), 0);
 });
 
 test("prepaid hires use the configured relay and return zero computer seconds without a tool", async (t) => {

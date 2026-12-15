@@ -287,7 +287,21 @@ func TestPrepaidAuthorization(t *testing.T) {
 	a.Prepaid = func(org, owner, hire, job, hold string) (persistent.Model, string, error) {
 		return persistent.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna"}, "synthetic", nil
 	}
-	a.PrepaidComputer = func(context.Context, string, string, *int64) error { return nil }
+	team, prepaid := &meter{}, &meter{}
+	a.Computers = team
+	a.PrepaidComputer = func(ctx context.Context, grant, action string, seconds *int64) error {
+		switch action {
+		case "hold":
+			return prepaid.Hold(ctx, "lab", grant)
+		case "settle":
+			return prepaid.Settle(ctx, "lab", grant, *seconds)
+		case "check":
+			return nil
+		default:
+			t.Errorf("unexpected action %s", action)
+			return nil
+		}
+	}
 	a.E2BKey = ""
 	if a.PrepaidAvailable(t.Context()) {
 		t.Fatal("offered checkout without a managed computer")
@@ -312,6 +326,11 @@ func TestPrepaidAuthorization(t *testing.T) {
 	if n := makeAgent(l.ada, "shared", false, true, true); n != 201 {
 		t.Fatal(n)
 	}
+	for _, change := range []map[string]any{{"people": "org"}, {"machines": []string{"*"}}, {"channels": []string{"*"}}} {
+		if n := l.ada.call("PUT", "agents/private?org=lab", true, change, nil); n < 400 {
+			t.Fatal("widened private prepaid access", change)
+		}
+	}
 	mine := consoleAgents(t, l.ada)["private"]
 	if !mine.Personal || mine.Provider != "cdrop-prepaid" || !mine.CanMessage {
 		t.Fatal(mine)
@@ -322,5 +341,15 @@ func TestPrepaidAuthorization(t *testing.T) {
 	}
 	if n := l.bob.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "spend"}, nil); n < 400 {
 		t.Fatal(n)
+	}
+	if n := l.ada.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "run: make"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "prepaid turn settled", func() bool { _, s, _ := prepaid.state(); return len(s) == 1 })
+	if h, s, c := prepaid.state(); len(h) != 1 || s[h[0]] != meteredSeconds || len(c) > 0 {
+		t.Fatalf("prepaid %v %v %v", h, s, c)
+	}
+	if h, s, c := team.state(); len(h)+len(s)+len(c) != 0 {
+		t.Fatal("also billed Team")
 	}
 }

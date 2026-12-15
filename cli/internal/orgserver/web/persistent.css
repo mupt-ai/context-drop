@@ -219,3 +219,4 @@
   .pa-table .pa-name { white-space: normal; }
   .pa-table { table-layout: fixed; width: 100%; min-width: 0; }
 }
+.pa-funding-fields:not([hidden]) { display: contents; }

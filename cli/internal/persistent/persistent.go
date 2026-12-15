@@ -755,3 +755,13 @@ func (e *Ext) PrepaidAvailable(ctx context.Context) bool {
 	err := e.worker(ctx, "computer/check", map[string]string{"key": e.E2BKey}, &result)
 	return err == nil && result.Prepaid && result.Failed == ""
 }
+
+// PrepaidReady verifies both the worker and the path to the prepaid ledger.
+// The probe cannot be used to open a hold or dispatch a model call.
+func (e *Ext) PrepaidReady(ctx context.Context, org string) bool {
+	if !e.PrepaidAvailable(ctx) {
+		return false
+	}
+	_, proof, err := e.Prepaid(org, "", "probe", "probe", "m"+strings.Repeat("0", 40))
+	return err == nil && e.PrepaidComputer(ctx, proof, "check", nil) == nil
+}

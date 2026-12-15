@@ -51,12 +51,21 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 // of the pause. A message that never tried to open it ran it for none. One whose opens all failed is paused all the
 // same, as an open can start the sandbox and fail after, and is billed for none. A pause that fails is logged, and
 // the sandbox pauses by itself once it sits idle; the org is billed only up to here.
-export async function done(who: Who, use: Use): Promise<number> {
+export async function done(who: Who, use: Use): Promise<number | undefined> {
 	use.closed = true;
 	if (!use.tried) return 0;
 	if (who.prepaid) {
-		await exclusive(keyOf(who), () => provider.pause(who));
-		if (use.since === undefined || !use.deadline || Date.now() >= use.deadline) throw new Error("uncertain prepaid computer interval");
+		// The deadline limits opens, not settlement. Never fail an already
+		// completed answer or retry its tools because accounting is unknown.
+		try {
+			const paused = await exclusive(keyOf(who), () => provider.pause(who));
+			// No verifiable end time if E2B had already paused it. Absorb it.
+			if (paused === false) return 0;
+			if (use.since === undefined) return undefined;
+		} catch {
+			// The sandbox's own timeout still applies. Reconcile the hold.
+			return undefined;
+		}
 	} else await exclusive(keyOf(who), () => provider.pause(who)).catch((error) =>
 		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `a computer was not paused: ${messageOf(error)}`, org: who.org })}\n`),
 	);

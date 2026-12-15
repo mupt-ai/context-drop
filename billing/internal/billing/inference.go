@@ -33,24 +33,17 @@ const microsPerCent = 10000
 
 var errInference = errors.New("inference payment or spend not authorized")
 
-func (i *Inference) init(ctx context.Context) error {
-	return i.db.InTx(ctx, func(tx *db.Tx) error {
-		for _, ddl := range []string{
-			`CREATE TABLE IF NOT EXISTS inference_account (singleton INTEGER PRIMARY KEY,account TEXT NOT NULL,live INTEGER NOT NULL)`,
-			`CREATE TABLE IF NOT EXISTS inference_wallets (org TEXT PRIMARY KEY, available BIGINT NOT NULL)`,
-			`CREATE TABLE IF NOT EXISTS inference_checkouts (session TEXT PRIMARY KEY, org TEXT NOT NULL, intent TEXT UNIQUE)`,
-			// Reversal can precede the paid event. Keep a tombstone even then.
-			`CREATE TABLE IF NOT EXISTS inference_payments (intent TEXT PRIMARY KEY, org TEXT, reversed BIGINT NOT NULL DEFAULT 0)`,
-			`CREATE TABLE IF NOT EXISTS inference_calls (operation TEXT PRIMARY KEY, org TEXT NOT NULL, hire TEXT NOT NULL, kind TEXT NOT NULL, opened BIGINT NOT NULL, ceiling BIGINT NOT NULL, cost BIGINT, checked BIGINT NOT NULL DEFAULT 0)`,
-			`CREATE INDEX IF NOT EXISTS inference_open ON inference_calls(checked,operation) WHERE cost IS NULL`,
-			`CREATE INDEX IF NOT EXISTS inference_usage ON inference_calls(org)`,
-		} {
-			if _, err := tx.Exec(ddl); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+// Use the same migration lock as Team: multiple replicas start at once.
+func (i *Inference) init() error {
+	return i.db.Migrate(`CREATE TABLE IF NOT EXISTS inference_account (singleton INTEGER PRIMARY KEY,account TEXT NOT NULL,live INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS inference_wallets (org TEXT PRIMARY KEY, available BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS inference_checkouts (session TEXT PRIMARY KEY, org TEXT NOT NULL, intent TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS inference_payments (intent TEXT PRIMARY KEY, org TEXT, reversed BIGINT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS inference_calls (operation TEXT PRIMARY KEY, org TEXT NOT NULL, hire TEXT NOT NULL, kind TEXT NOT NULL, opened BIGINT NOT NULL, ceiling BIGINT NOT NULL, cost BIGINT, checked BIGINT NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS inference_open ON inference_calls(checked,operation) WHERE cost IS NULL;
+CREATE INDEX IF NOT EXISTS inference_usage ON inference_calls(org);
+CREATE TABLE IF NOT EXISTS inference_replies (operation TEXT PRIMARY KEY, expires BIGINT NOT NULL, sealed TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS inference_expiry ON inference_replies(expires);`)
 }
 
 // checkout is called after owner verification. Bind the org before returning
@@ -223,7 +216,7 @@ func (i *Inference) reserve(ctx context.Context, org identity.Org, g grant, oper
 
 // Only an authoritative, final all-attempt receipt may release a hold.
 // EOF, timeout, disconnect and missing usage are not zero-cost receipts.
-func (i *Inference) settle(ctx context.Context, org identity.Org, operation string, cost *int64) error {
+func (i *Inference) settle(ctx context.Context, org identity.Org, operation string, cost *int64, sealed string) error {
 	if cost == nil || *cost < 0 {
 		return errInference
 	}
@@ -235,6 +228,14 @@ func (i *Inference) settle(ctx context.Context, org identity.Org, operation stri
 		}
 		if *cost > ceiling || paid.Valid && paid.Int64 != *cost {
 			return errInference
+		}
+		// The reconciler can observe the receipt before dispatch returns.
+		// Accept its matching completion even if we already settled.
+		if sealed != "" {
+			_, err := tx.Exec(`INSERT INTO inference_replies(operation,expires,sealed) VALUES(?,?,?) ON CONFLICT DO NOTHING`, operation, time.Now().Add(30*time.Minute).Unix(), sealed)
+			if err != nil {
+				return err
+			}
 		}
 		if paid.Valid {
 			return nil
@@ -257,7 +258,7 @@ func NewInference(ctx context.Context, d *db.DB, orgs identity.Orgs, account, ke
 	if err := i.stripe.get(ctx, "/v1/account", &a); err != nil || a.ID != account {
 		return nil, errInference
 	}
-	if err := i.init(ctx); err != nil {
+	if err := i.init(); err != nil {
 		return nil, err
 	}
 	mode := 0
@@ -292,12 +293,13 @@ func (i *Inference) Computer(ctx context.Context, token, action string, seconds 
 	if err != nil {
 		return err
 	}
-	switch action {
-	case "check":
-		if g.Hire != "probe" || seconds != nil {
+	if g.Hire == "probe" {
+		if action != "check" || seconds != nil || !i.Ready(ctx) {
 			return errInference
 		}
 		return nil
+	}
+	switch action {
 	case "hold":
 		if seconds != nil || !i.Ready(ctx) {
 			return errInference
@@ -308,7 +310,7 @@ func (i *Inference) Computer(ctx context.Context, token, action string, seconds 
 			return errInference
 		}
 		cost := computerCost(*seconds)
-		return i.settle(ctx, org, g.Hold, &cost)
+		return i.settle(ctx, org, g.Hold, &cost, "")
 	}
 	return errInference
 }

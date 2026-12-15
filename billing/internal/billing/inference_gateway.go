@@ -3,6 +3,8 @@ package billing
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -77,7 +79,15 @@ func (i *Inference) record(ctx context.Context, org identity.Org, id string, r r
 	if r.ID != id || r.Cost == nil || !(r.Status == "settled" && *r.Cost > 0 || (r.Status == "rejected" || r.Status == "waived") && *r.Cost == 0) {
 		return errInference
 	}
-	return i.settle(ctx, org, id, r.Cost)
+	var sealed string
+	if r.Status == "settled" && len(r.Completion) > 0 {
+		box, err := i.replyCipher()
+		if err != nil {
+			return err
+		}
+		sealed = base64.RawStdEncoding.EncodeToString(box.Seal(nil, nil, r.Completion, []byte(id)))
+	}
+	return i.settle(ctx, org, id, r.Cost, sealed)
 }
 
 // Never repeat a POST. Poll the oldest holds first, including those left by
@@ -97,7 +107,7 @@ func (i *Inference) reconcile(ctx context.Context) error {
 	}
 	if kind == "computer" {
 		zero := int64(0)
-		return i.settle(ctx, o, id, &zero)
+		return i.settle(ctx, o, id, &zero, "")
 	}
 	var r receipt
 	err = i.gateway(ctx, "/"+id, nil, &r)
@@ -113,12 +123,18 @@ func (i *Inference) reconcile(ctx context.Context) error {
 }
 
 func (i *Inference) Run(ctx context.Context) {
+	cleanup := time.NewTicker(time.Minute)
+	defer cleanup.Stop()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-cleanup.C:
+			if _, err := i.db.ExecContext(ctx, `DELETE FROM inference_replies WHERE expires<=?`, time.Now().Unix()); err != nil {
+				slog.Warn("prepaid reply cleanup failed")
+			}
 		case <-tick.C:
 			if err := i.reconcile(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				slog.Warn("prepaid hold remains unresolved")
@@ -205,10 +221,39 @@ func operation(g grant, body []byte) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
+// The gateway returns a completion only to the dispatch winner. A short-lived,
+// encrypted copy lets the same active turn retry after losing its HTTP response.
+func (i *Inference) replyCipher() (cipher.AEAD, error) {
+	key := sha256.Sum256([]byte("prepaid-reply-v1:" + i.signingKey))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func (i *Inference) replay(ctx context.Context, g grant, id string) ([]byte, error) {
+	var sealed string
+	err := i.db.QueryRowContext(ctx, `SELECT sealed FROM inference_replies WHERE operation=? AND expires>? AND EXISTS (
+ SELECT 1 FROM inference_calls WHERE operation=? AND org=? AND hire=? AND kind='computer' AND cost IS NULL)`, id, time.Now().Unix(), g.Hold, g.Org, g.Hire).Scan(&sealed)
+	if err != nil {
+		return nil, err
+	}
+	data, err := base64.RawStdEncoding.DecodeString(sealed)
+	if err != nil {
+		return nil, err
+	}
+	box, err := i.replyCipher()
+	if err != nil {
+		return nil, err
+	}
+	return box.Open(nil, nil, data, []byte(id))
+}
+
 func (i *Inference) Chat(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	g, org, err := i.authorize(ctx, req.Header.Get("Authorization"))
-	if err != nil {
+	if err != nil || g.Hire == "probe" {
 		http.Error(w, "invalid hire grant", 403)
 		return
 	}
@@ -222,15 +267,27 @@ func (i *Inference) Chat(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unsupported inference request", 400)
 		return
 	}
+	id := operation(g, body)
+	if cached, err := i.replay(ctx, g, id); err == nil {
+		if streamCompletion(w, cached) != nil {
+			http.Error(w, "missing completion", 502)
+		}
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "reply unavailable", 503)
+		return
+	}
 	if !i.Ready(ctx) {
 		http.Error(w, "prepaid inference unavailable", 503)
 		return
 	}
-	id := operation(g, body)
 	if i.reserve(ctx, org, g, id, "inference") != nil {
 		http.Error(w, "insufficient inference credits or repeated call", 402)
 		return
 	}
+	// Once committed, finish receipt and reply storage even if the worker disconnects.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 130*time.Second)
+	defer cancel()
 	var r receipt
 	if i.gateway(ctx, "/"+id, body, &r) != nil || i.record(ctx, org, id, r) != nil || r.Status != "settled" {
 		http.Error(w, "inference not completed", 502)

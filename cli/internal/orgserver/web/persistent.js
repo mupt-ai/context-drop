@@ -117,7 +117,7 @@
   // ———— Small pieces ————
 
   // standing is how an agent is doing, as a status and the words for it.
-  const standing = (a) => (a.failed ? ["blocked", a.provider === "cdrop-prepaid" ? "Paused" : "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
+  const standing = (a) => (a.failed ? ["blocked", a.provider === "cdrop-prepaid" ? (a.failed.startsWith("Could not reserve credits") ? "Check Billing" : "Message Failed") : "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
   // Dari Link is Dari with the person's subscriptions, as people choose it.
   const providerName = (a) => a.provider === "cdrop-prepaid" ? "Org credits" : (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
@@ -1234,13 +1234,13 @@
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    const modelBox = el("div", { style: "display:contents" }, ...fields.nodes);
+    const modelBox = el("div", { class: "pa-funding-fields" }, ...fields.nodes);
     // With the person's own plans, making the agent goes on to Dari: that is what the button says.
     const typed = () => {
       fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's";
       shared.hidden = !spend.checked || forWhom.value !== "org";
       if (shared.hidden) share.checked = false;
-      modelBox.style.display = spend.checked ? "none" : "contents";
+      modelBox.hidden = spend.checked;
       go.textContent = spend.checked ? "Make Agent with Credits" : fields.link() ? "Connect With Dari" : "Make Agent";
     };
     fields.onchange(typed);

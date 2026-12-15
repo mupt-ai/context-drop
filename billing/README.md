@@ -107,3 +107,12 @@ Refunds reverse cumulative amounts, disputes quarantine the whole pack for
 manual review (no automatic reinstatement), and debt blocks further spend.
 Check Stripe deliveries against `inference_checkouts` and `inference_payments`;
 redelivery is safe. Never credit from usage telemetry or a browser redirect.
+
+For 30 minutes, billing keeps an AES-GCM-encrypted copy of the winning
+completion in `inference_replies`. Only the identical operation with a valid
+grant and open computer hold can replay it. This covers disconnects between
+billing and the worker; a receipt alone cannot reconstruct a completion lost
+upstream. Expired copies are swept every minute. Drain active turns before
+rotating the signing secret, which also protects the short-lived replies.
+Private prepaid hires cannot add shared access or app keys; use a separately
+authorized shared hire instead.
