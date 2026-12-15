@@ -313,7 +313,7 @@
       otherField.hidden = !p || p.router || p.link || (p.models.length > 0 && which.value !== "");
       // Dari Link takes no key: the person approves at Dari once the agent is made. Nor does what is saved,
       // or the server's own model.
-      keyField.hidden = p ? !!p.link : none.isConnected;
+      keyField.hidden = p ? !!p.link : none.parentNode;
       baseField.hidden = !p || !p.custom;
       routerField.hidden = !p || !p.router;
       for (const fn of listen) fn();
@@ -330,7 +330,7 @@
     };
     const reset = () => {
       const was = start.provider === "dari-link" ? "dari" : start.provider;
-      who.value = was && shownProviders().some((p) => p.id === was) ? was : none.isConnected ? "" : who.options[0].value;
+      who.value = was && shownProviders().some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
       if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       base.value = start.base || "";
       router.value = start.base || "";
@@ -365,7 +365,7 @@
       link: () => !!chosen() && !!chosen().link,
       // setFirst names the choice before the providers, and chooses it, or takes that choice away.
       setFirst(label) {
-        const had = none.isConnected, on = had && !who.value;
+        const had = none.parentNode, on = had && !who.value;
         none.textContent = label;
         if (label && !had) who.prepend(none);
         if (!label && had) none.remove();
@@ -884,7 +884,7 @@
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
       const typed = () => {
         const out = fields.body();
-        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "Saved" : a.own_key ? "Saved" : whose;
+        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
         foot.show(fields.differs() || !!out.key, !!out.model && (!needsKey() || !!out.key));
       };
       fields.onchange(typed);
@@ -900,7 +900,7 @@
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       const facts = [row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account)];
       if (!a.can_edit) return card("Computer", {}, ...facts);
-      const key = text("E2B API Key", a.e2b_from ? account : a.own_e2b ? "Saved" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
+      const key = text("E2B API Key", a.e2b_from ? account : a.own_e2b ? "Its Own Key" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
       const foot = saving(() => { key.value = ""; typed(); });
       const typed = () => foot.show(!!key.value.trim());
       key.addEventListener("input", typed);
@@ -1495,6 +1495,9 @@
   };
   persistentHooks.reset = () => {
     list = null;
+    creds = null;
+    dari = null;
+    dariAsked = false;
     places.clear();
     asked = false;
     loads++;
