@@ -547,7 +547,8 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	if err := e.availableName(c.Org, "", name); err != nil {
+	names, err := e.availableName(c.Org, "", name)
+	if err != nil {
 		return BotView{}, err
 	}
 	tok, err := e.configToken(ctx, c.Org)
@@ -587,7 +588,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 			if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
 				return errors.New("this Slack app is already connected")
 			}
-			if err := checkBotName(st.Bots, "", name); err != nil {
+			if err := names.check(st.Bots, "", name); err != nil {
 				return err
 			}
 			st.Bots = append(st.Bots, b)
@@ -802,22 +803,38 @@ func (e *Ext) withBot(org, id string, fn func(*Bot) error) error {
 	})
 }
 
-func checkBotName(bots []Bot, except, name string) error {
+// Carry the same resolved names into the transaction without nesting store
+// reads. A new, renamed or rebound bot won't match its earlier snapshot.
+type botNameKey struct{ app, agent, stored string }
+type botNames map[botNameKey]string
+
+func (names botNames) check(bots []Bot, except, name string) error {
 	for _, b := range bots {
-		if b.AppID != except && strings.EqualFold(b.Name, name) {
+		current := b.Name
+		if preferred, ok := names[botNameKey{b.AppID, b.Agent, b.Name}]; ok {
+			current = preferred
+		}
+		if b.AppID != except && strings.EqualFold(current, name) {
 			return fmt.Errorf("the org already has a bot named %q", name)
 		}
 	}
 	return nil
 }
 
-func (e *Ext) availableName(org, except, name string) error {
+func (e *Ext) availableName(org, except, name string) (botNames, error) {
 	st, err := e.get(org)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	e.resolveNames(org, st.Bots)
-	return checkBotName(st.Bots, except, name)
+	names := botNames{}
+	for _, b := range st.Bots {
+		if pool.IsPersistentID(b.Agent) {
+			if p, err := e.identity(org, b.Agent); err == nil {
+				names[botNameKey{b.AppID, b.Agent, b.Name}] = p.Name
+			}
+		}
+	}
+	return names, names.check(st.Bots, except, name)
 }
 
 func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
@@ -832,7 +849,7 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	if pool.IsPersistentID(b.Agent) {
 		return errors.New("rename the persistent agent instead of its Slack bot")
 	}
-	if err := e.availableName(org, b.AppID, to); err != nil {
+	if _, err := e.availableName(org, b.AppID, to); err != nil {
 		return err
 	}
 	return e.writeManifest(ctx, org, b, to)
@@ -905,6 +922,7 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 		agent = b.Agent
 	}
 	var linkedName string
+	var names botNames
 	if pool.IsPersistentID(agent) {
 		p, err := e.identity(c.Org, agent)
 		if err != nil {
@@ -915,7 +933,7 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 		}
 		if agent != b.Agent {
 			linkedName = p.Name
-			if err := e.availableName(c.Org, b.AppID, linkedName); err != nil {
+			if names, err = e.availableName(c.Org, b.AppID, linkedName); err != nil {
 				return err
 			}
 		}
@@ -932,7 +950,7 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 			cur.Archived = false
 			if cur.Agent != agent {
 				if linkedName != "" {
-					if err := checkBotName(st.Bots, b.AppID, linkedName); err != nil {
+					if err := names.check(st.Bots, b.AppID, linkedName); err != nil {
 						return err
 					}
 					cur.Name = linkedName

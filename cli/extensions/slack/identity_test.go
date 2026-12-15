@@ -16,6 +16,11 @@ type profileHost struct {
 func (*profileHost) AgentIdentity(org, agent string) (extensionapi.AgentIdentity, error) {
 	return extensionapi.AgentIdentity{Name: "dispatch"}, nil
 }
+func (h *profileHost) Get(name, org string, v any) (bool, error) {
+	v.(*state).Bots = []Bot{h.current}
+	return true, nil
+}
+
 func (h *profileHost) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	v.(*state).Bots = []Bot{h.current}
 	return fn()
@@ -25,6 +30,16 @@ func TestLegacyBotLookupAndConcurrentReconciliation(t *testing.T) {
 	old := Bot{AppID: "A1", Agent: "agent-ops/pi-00000001", Name: "legacy"}
 	h := &profileHost{current: old}
 	e := &Ext{host: h}
+	names, err := e.availableName("lab", "", "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names.check([]Bot{old}, "", "legacy") != nil || names.check([]Bot{old}, "", "dispatch") == nil {
+		t.Fatal("transaction disagrees with live names")
+	}
+	if names.check([]Bot{{AppID: "A1", Name: "legacy"}}, "", "legacy") == nil {
+		t.Fatal("rebound bot incorrectly matched stale snapshot")
+	}
 	bots := []Bot{old}
 	if b, err := e.findBot("lab", bots, "dispatch"); err != nil || b.AppID != "A1" {
 		t.Fatal(b, err)
