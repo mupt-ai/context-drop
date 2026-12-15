@@ -83,6 +83,22 @@ func TestManifestValidationAndFeaturesMapping(t *testing.T) {
 	}
 }
 
+// A manifest written while hires were called persistent agents names its tools' audience "persistent". An
+// org's server keeps such a manifest, so it is read as naming hires, and passes the checks a new one does.
+func TestAManifestFromBeforeHiresStillGivesThemItsTools(t *testing.T) {
+	var m Manifest
+	old := `{"name":"acme","api_version":"` + ManifestAPIVersion + `","version":"1.0.0","tools":[{"name":"acme_ping","description":"Ping","audience":["persistent"]}]}`
+	if err := json.Unmarshal([]byte(old), &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("an older manifest is refused: %v", err)
+	}
+	if !m.Tools[0].HasAudience(AudienceHires) || m.Tools[0].HasAudience(AudienceAgents) {
+		t.Fatalf("audience = %v, want hires alone", m.Tools[0].Audience)
+	}
+}
+
 func TestSemverRangeMatching(t *testing.T) {
 	cases := []struct {
 		version string
@@ -133,7 +149,7 @@ func TestRegistryUnifiesLocalAndRemote(t *testing.T) {
 			{Name: "stub", Methods: []string{"ping"}},
 		},
 		Tools: []ToolSpec{
-			{Name: "stub_ping", Description: "Ping stub", Method: "ping", Audience: []ToolAudience{AudienceAgents, AudiencePersistent}, Safe: true},
+			{Name: "stub_ping", Description: "Ping stub", Method: "ping", Audience: []ToolAudience{AudienceAgents, AudienceHires}, Safe: true},
 		},
 		Webhooks: []WebhookSpec{
 			{Path: "/v1/stub/events", Public: true},
@@ -190,8 +206,8 @@ func TestRegistryUnifiesLocalAndRemote(t *testing.T) {
 	if caps := reg.CapabilityNames("acme"); !slices.Equal(caps, []string{"stub", "pagerduty"}) {
 		t.Fatalf("acme capabilities = %v", caps)
 	}
-	if tools := reg.Tools("acme", AudiencePersistent); len(tools) != 1 || tools[0].Tool.Name != "stub_ping" {
-		t.Fatalf("persistent tools = %+v", tools)
+	if tools := reg.Tools("acme", AudienceHires); len(tools) != 1 || tools[0].Tool.Name != "stub_ping" {
+		t.Fatalf("hire tools = %+v", tools)
 	}
 	if whs := reg.PublicWebhooks(); len(whs) != 2 {
 		t.Fatalf("public webhooks = %+v, want 2 (private excluded)", whs)

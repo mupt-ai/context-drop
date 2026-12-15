@@ -40,12 +40,12 @@ type CLI struct {
 	// whose list LetStart can change.
 	LetStart func(who string, on bool) (changed bool, err error)
 	Starters func() (who []string, installed bool)
-	// StartFolders are the folders who, a persistent agent, may start agents in on this machine as its
+	// StartFolders are the folders who, a hire, may start agents in on this machine as its
 	// owner named them, and the folders the machine shares, which it starts them in when none were named.
 	// SetStartFolders names them; none forgets them.
 	StartFolders    func(who string) (named, shared []string)
 	SetStartFolders func(who string, dirs []string) error
-	// StartArgs reports whether who, a persistent agent, may give the agents it starts on this machine
+	// StartArgs reports whether who, a hire, may give the agents it starts on this machine
 	// arguments of their own; SetStartArgs says so, or with on false takes it back.
 	StartArgs    func(who string) bool
 	SetStartArgs func(who string, on bool) error

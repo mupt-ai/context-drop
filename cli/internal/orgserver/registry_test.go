@@ -63,7 +63,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 				Name:        "pd_incidents",
 				Description: "List open PagerDuty incidents.",
 				InputSchema: json.RawMessage(`{"type":"object","properties":{"status":{"type":"string"}}}`),
-				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudiencePersistent},
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
 				Method:      "incidents",
 				Safe:        true,
 			},

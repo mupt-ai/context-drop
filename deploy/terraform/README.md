@@ -2,7 +2,7 @@
 
 Everything Context Drop runs on in Google Cloud, except what holds secrets or points a domain:
 
-- the public Cloud Run service (web, Slack, daemons), the persistent agents' worker (pi-durable), the mods service (Deno), and the billing service
+- the public Cloud Run service (web, Slack, daemons), the hires' worker (pi-durable), the mods service (Deno), and the billing service
 - the Cloud SQL (Postgres) instance (with a separate database and role for mods), billing's own Cloud SQL instance, the drops bucket, the image repository, and each service's service account
 
 Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domain mappings, and the GitHub deploy identity.
@@ -45,12 +45,12 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-linear-client-id`, `-client-secret`, `-webhook-secret` | Linear |
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
 | `context-drop-google-client-id`, `-client-secret` | sign-in with Google |
-| `context-drop-agents-worker-token` | persistent agents: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
+| `context-drop-agents-worker-token` | hires: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
 | `context-drop-mods-secret` | mods: the shared secret the server and the mods service call each other with. Any long random string |
 | `context-drop-mods-db` | mods: Postgres DSN for the mods database and role (`postgres://mods:PASSWORD@/mods?host=/cloudsql/PROJECT:REGION:context-drop`); with this, `context-drop-mods-secret`, and `mods_image`, the mods service is deployed |
-| `context-drop-agents-key` | a model for persistent agents of orgs that bring none |
-| `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
-| `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/persistent-agents.mdx) for persistent agents: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
+| `context-drop-agents-key` | a model for hires of orgs that bring none |
+| `context-drop-e2b-key` | hires' computers, for orgs that bring no E2B key |
+| `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/hires.mdx) for hires: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
 | `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens, a few activity-log events and a count of messages sent to, by hashed IDs only (see [the server guide](../../docs/server.mdx#telemetry)) |
 | `context-drop-billing-token`, `-billing-db`, `-billing-stripe-key`, `-billing-stripe-webhook-secret` | [billing](#billing): the secret the server and the billing service share, billing's Postgres DSN, its Stripe secret key, and its webhook's signing secret. With these, `billing_image` and `billing_stripe_prices`, the billing service is deployed and the server runs computers on its E2B account only for orgs on a plan |
 | `context-drop-sentry-dsn` | error reports: the Sentry DSN the server sends its panics, its logged errors, and the console's script errors to, scrubbed of data |
@@ -75,9 +75,9 @@ terraform plan \
 terraform apply plan
 ```
 
-## Persistent agents
+## Hires
 
-With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the persistent agents, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a persistent agent needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. None stay up by default: the first message after a quiet spell waits a few seconds for one to start. Without the image or the secret, persistent agents are off.
+With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the hires, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a hire needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. None stay up by default: the first message after a quiet spell waits a few seconds for one to start. Without the image or the secret, hires are off.
 
 ## Mods service
 
@@ -114,11 +114,11 @@ If an existing deployment already has mod tables in the core database, run a one
 
 ## Billing
 
-The billing service (`billing/`) runs persistent agents' computers on the server's E2B account through Stripe: the Team plan, checkout and the customer portal on the console's Billing page, the spending limit, and usage sent to Stripe's meter. It is a Cloud Run service of its own (`context-drop-billing`), public because owners' browsers call it from the console and Stripe sends its webhook there, with its own identity that reads only billing's four secrets, and its own Cloud SQL instance of the same name. One instance always runs: every minute it sends usage to Stripe and ends deleted orgs' subscriptions.
+The billing service (`billing/`) runs hires' computers on the server's E2B account through Stripe: the Team plan, checkout and the customer portal on the console's Billing page, the spending limit, and usage sent to Stripe's meter. It is a Cloud Run service of its own (`context-drop-billing`), public because owners' browsers call it from the console and Stripe sends its webhook there, with its own identity that reads only billing's four secrets, and its own Cloud SQL instance of the same name. One instance always runs: every minute it sends usage to Stripe and ends deleted orgs' subscriptions.
 
 It is deployed once `billing_image` and `billing_stripe_prices` are given and its four secrets exist. A release passes the repository's variables `BILLING_STRIPE_PRICES` (`team=USAGE_PRICE+FEE_PRICE`), `BILLING_URL` (its public origin once a domain is mapped; unset, the run.app address) and `BILLING_STRIPE_AUTOMATIC_TAX` (`true` once the Stripe account has Stripe Tax set up). Until then billing is off, and the server runs computers on its E2B account for every org that has none of its own.
 
-Turning it on changes who gets those computers: from the next deploy, only orgs on the Team plan, and every other org gives its agents its own E2B key (`cdrop agent edit NAME --e2b-key`). The prices and keys say which Stripe account it charges, so test-mode ones charge nobody, and also let anyone subscribe with a test card.
+Turning it on changes who gets those computers: from the next deploy, only orgs on the Team plan, and every other org gives its agents its own E2B key (`cdrop hire edit NAME --e2b-key`). The prices and keys say which Stripe account it charges, so test-mode ones charge nobody, and also let anyone subscribe with a test card.
 
 The first time, by hand:
 

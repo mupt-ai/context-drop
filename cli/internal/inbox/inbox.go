@@ -272,7 +272,7 @@ func (e *Ext) drop(org, inbox string) {
 }
 
 // person is who a machine's call to manage keys is for: the person who added it, and since when they are in
-// the org. A mod, and a machine nobody added (a persistent agent's among them), manage nobody's.
+// the org. A mod, and a machine nobody added (a hire's among them), manage nobody's.
 func (e *Ext) person(w http.ResponseWriter, c extensionapi.Caller) (user, since string, ok bool) {
 	if c.Mod != "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "mods cannot manage API keys")

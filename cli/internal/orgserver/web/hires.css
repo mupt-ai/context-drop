@@ -1,0 +1,222 @@
+/* Hires: the org's in a list, and a page for each: a column of square cards under its tabs. */
+.hire-table td { font-size: 13px; }
+.hire-name { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 14px; font-weight: 550; text-decoration: none; }
+.hire-name .icon { color: hsl(var(--muted-foreground)); }
+.hire-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hire-sources { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.hire-source { display: inline-flex; align-items: center; gap: 8px; color: hsl(var(--muted-foreground)); }
+.hire-source .conn-logo { width: 14px; height: 14px; }
+.hire-source .chip { margin: 0; }
+
+/* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
+#hire-detail, #hire-saved { max-width: 760px; margin: 0 auto; }
+#hire-detail .page-head, #hire-saved .page-head { margin-bottom: 16px; }
+#hire-detail .page-head .heading, #hire-saved .page-head .heading { gap: 10px; }
+.hire-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
+.hire-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
+/* A tab is as wide as its name set heavier, so the open one moves nothing. */
+.hire-tabs a::after { content: attr(data-title); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 550; }
+.hire-tabs a:hover { color: hsl(var(--foreground)); }
+.hire-tabs a[aria-current] { border-bottom-color: hsl(var(--brand)); color: hsl(var(--foreground)); font-weight: 550; }
+.hire-tabs a:focus-visible { outline: none; color: hsl(var(--foreground)); border-bottom-color: hsl(var(--brand) / 0.5); }
+.hire-stack { display: grid; gap: 16px; min-width: 0; }
+
+/* A card: a title with something beside it, over rows that each draw the rule above them. */
+.hire-card { min-width: 0; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.hire-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 16px; }
+.hire-card-head .conn-logo { width: 16px; height: 16px; }
+.hire-card-head h2 { font-size: 14px; font-weight: 550; letter-spacing: -0.01em; }
+.hire-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 6px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.hire-card > .hire-row:first-child { border-top: 0; }
+.hire-label { position: relative; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: hsl(var(--faint)); }
+.hire-value { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.hire-value.wide { flex: 0 1 320px; }
+.hire-value .input, .hire-value .select .select-button { height: 32px; font-size: 13px; }
+.hire-value > .select { width: 100%; }
+.hire-value .id { font-size: 12px; white-space: nowrap; }
+.hire-value .copy { min-width: 0; }
+.hire-value .command { align-items: center; width: auto; padding: 5px 10px 5px 12px; border-radius: 6px; font-size: 12px; line-height: 20px; }
+.hire-value .command .icon { margin-top: 0; }
+/* A row to tick: the whole of it takes the press. */
+.hire-pick { cursor: pointer; }
+.hire-pick:hover { background: hsl(var(--accent)); }
+.hire-pick:has(:disabled) { background: none; cursor: default; }
+.hire-machine { color: hsl(var(--foreground)); }
+.hire-machine { display: inline-flex; align-items: center; gap: 8px; }
+.hire-machine .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.hire-bot { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 550; }
+.hire-bot .status { font-weight: 450; }
+.hire-bot-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; object-fit: cover; background: hsl(var(--muted)); color: hsl(var(--faint)); }
+.hire-bot-row { min-height: 56px; }
+.hire-bot-row .hire-bot { margin-right: auto; }
+.hire-bot-acts, .hire-acts { display: inline-flex; align-items: center; gap: 8px; }
+/* A count beside a link in a card's head, as the Keys card's "2 of 20" and Docs, as far apart as a link and a button. */
+.hire-card-head .hire-acts { gap: 16px; }
+.hire-none { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
+.hire-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+/* What went wrong on a card, and the foot that saves it. */
+.hire-note { margin: 4px 16px 12px; }
+.hire-linked { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
+/* A link out of the console, in a card's head or a row: the page it opens, and the arrow that says it leaves. */
+.hire-card-head .link, .hire-row .link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+.hire-card-head .link .icon, .hire-row .link .icon { width: 13px; height: 13px; color: hsl(var(--faint)); }
+/* A Dari Link connection's state, by its label: mint while it serves, amber once a plan's sign-in ended. */
+.hire-link-state { margin-left: 4px; }
+.hire-link-state .dot { background: hsl(var(--brand)); }
+.hire-link-state.ended { color: hsl(var(--warning)); }
+.hire-link-state.ended .dot { background: hsl(var(--warning)); }
+.hire-value:has(> .link + .btn) { gap: 16px; }
+.hire-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-card > .entries { border-top: 1px solid hsl(var(--border)); }
+.hire-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }
+.hire-card > .entries:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+
+/* A tick: empty, or ink with a charcoal check. */
+.hire-box { appearance: none; display: inline-grid; place-content: center; flex-shrink: 0; width: 16px; height: 16px; margin: 0; border: 1px solid hsl(var(--foreground) / 0.3); border-radius: 4px; background: transparent; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.hire-box::before { content: ""; width: 9px; height: 5px; border: solid hsl(var(--background)); border-width: 0 0 1.5px 1.5px; opacity: 0; transform: translateY(-1px) rotate(-45deg); }
+.hire-box:checked { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); }
+.hire-box:checked::before { opacity: 1; }
+.hire-box:focus-visible { outline: none; border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.hire-box:disabled { opacity: .45; cursor: default; }
+.hire-check { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; cursor: pointer; }
+
+/* A few choices side by side: the group is rounded, and the one chosen is filled. */
+.hire-seg { display: inline-flex; overflow: hidden; border: 1px solid hsl(var(--input)); border-radius: 6px; }
+.hire-seg button { height: 28px; padding: 0 10px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 450 13px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s; }
+.hire-seg button + button { border-left: 1px solid hsl(var(--border)); }
+.hire-seg button:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.hire-seg button[aria-pressed="true"] { background: hsl(var(--foreground) / 0.15); color: hsl(var(--foreground)); }
+.hire-seg button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.field > .hire-seg { display: flex; }
+.field > .hire-seg button { flex: 1; height: 34px; font-size: 14px; }
+
+/* A prompt fills its card: typed in where it is someone's to change, shown as it was written where not. */
+.hire-prompt-input { display: block; width: 100%; min-height: 360px; padding: 14px 16px; border: 0; border-top: 1px solid hsl(var(--border)); border-radius: 0; background: transparent; color: inherit; font: 450 13px/20px var(--sans); resize: vertical; }
+.hire-prompt-input::placeholder { color: hsl(var(--faint)); }
+.hire-prompt-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.hire-prompt { margin: 0; padding: 14px 16px; border-top: 1px solid hsl(var(--border)); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A new agent's fields that go together, two to a row. */
+.hire-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) {
+  .hire-two { grid-template-columns: minmax(0, 1fr); }
+  .hire-tabs { gap: 16px; }
+}
+
+/* Beside an agent's name: whom it works for, its model, how people reach it. */
+.hire-facts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; }
+.hire-facts .chip { gap: 5px; margin: 0; }
+.hire-facts .conn-logo { width: 12px; height: 12px; }
+
+/* Activity: the conversation on the page itself, and the box to message it under. */
+.entries.hire-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+/* Until the log's first read: bars where its entries' lines will be, a line's height each, on the same rail. */
+.hire-sk::before, .hire-sk.user::before { background: hsl(var(--border)); }
+.hire-sk-bar {
+  display: block; max-width: 100%; height: 8px; margin: 6px 0; border-radius: 4px;
+  background: hsl(var(--foreground) / 0.08); animation: hire-sk-pulse 1.6s ease-in-out infinite;
+}
+.hire-sk .entry-meta .hire-sk-bar { margin: 5px 0; }
+.hire-sk .tool-text + .tool-text .hire-sk-bar { background: hsl(var(--foreground) / 0.05); }
+.hire-sk-meta { width: 128px; }
+.hire-sk-meta-wide { width: 168px; }
+.hire-sk-ask { width: 260px; }
+.hire-sk-time { width: 40px; }
+.hire-sk-full { width: 100%; }
+.hire-sk-most { width: 84%; }
+.hire-sk-half { width: 52%; }
+@keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
+.hire-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-say-row { display: flex; align-items: flex-end; gap: 8px; }
+.input.hire-say-input { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }
+.hire-say .btn { height: 36px; flex-shrink: 0; }
+
+/* A provider's models to pick from, a row each with what it costs. The chosen one is marked. */
+.hire-card-head { flex-wrap: wrap; }
+.hire-model-head, .hire-model { display: grid; grid-template-columns: 16px minmax(0, 1fr) 64px 64px; align-items: center; column-gap: 12px; padding: 0 16px; }
+.hire-model-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
+.hire-model-head > span:first-child { grid-column: 2; }
+.hire-model-head > span:nth-child(n + 2), .hire-price { text-align: right; font-variant-numeric: tabular-nums; }
+.hire-model { width: 100%; min-height: 52px; border: 0; border-top: 1px solid hsl(var(--border)); background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.hire-model:hover { background: hsl(var(--accent)); }
+.hire-model[aria-pressed="true"] { background: hsl(var(--foreground) / 0.05); }
+.hire-model:focus-visible, .hire-model-pick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.hire-model-name { display: grid; gap: 1px; min-width: 0; }
+.hire-model-name > span { font-weight: 550; }
+.hire-model-name code { overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: hsl(var(--faint)); }
+.hire-price { color: hsl(var(--muted-foreground)); }
+.hire-plan { grid-column: span 2; text-align: right; color: hsl(var(--muted-foreground)); }
+.hire-model.other { display: flex; flex-wrap: wrap; gap: 8px 16px; min-height: 52px; padding: 0 16px 0 0; cursor: default; }
+.hire-model.other:hover { background: none; }
+.hire-model.other .input { flex: 0 1 320px; height: 32px; margin: 10px 0 10px auto; font-size: 13px; }
+.hire-model-pick { display: inline-flex; align-items: center; gap: 12px; align-self: stretch; padding: 0 0 0 16px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+/* The mark: a check where it is chosen, nothing where it is not. */
+.hire-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; }
+.hire-mark .icon { width: 14px; height: 14px; color: hsl(var(--foreground)); visibility: hidden; }
+[aria-pressed="true"] > .hire-mark .icon { visibility: visible; }
+
+/* Tools: a group's to a row, each pressed in or out and saved as it is pressed. */
+/* The groups' names make one column and their tools another, each starting at the same edge and wrapping
+   back to it; narrow, a group's tools go under its name. */
+.hire-row:has(> .hire-value > .hire-tools) { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: start; }
+.hire-row:has(> .hire-value > .hire-tools) > .hire-label { min-height: 34px; }
+.hire-row:has(> .hire-value > .hire-tools) > .hire-value { justify-content: flex-start; margin-left: 0; }
+.hire-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
+.hire-tool { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px 0 6px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: transparent; color: hsl(var(--faint)); font: 450 12.5px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, border-color .15s; }
+.hire-tool .hire-mark { width: 12px; }
+.hire-tool .hire-mark .icon { width: 12px; height: 12px; }
+.hire-tool:hover { border-color: hsl(var(--foreground) / 0.4); color: hsl(var(--foreground)); }
+.hire-tool[aria-pressed="true"] { border-color: transparent; background: hsl(var(--foreground) / 0.15); color: hsl(var(--foreground)); }
+.hire-tool:disabled { opacity: .45; cursor: default; }
+.hire-tool:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+
+/* A notice over a card, with the way to fix what it says. */
+.notice.hire-install { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 7px 12px; }
+.hire-install .conn-logo { width: 16px; height: 16px; }
+/* A row's buttons are as tall as its other controls. */
+.hire-row .btn.sm { height: 28px; }
+.hire-seg button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 560px) {
+  /* Narrow, an agent's facts go under its name. */
+  #hire-detail .page-head { flex-wrap: nowrap; align-items: flex-start; }
+  #hire-detail .page-head .heading { flex-wrap: wrap; }
+  .hire-facts { margin-left: 0; }
+  .hire-row:has(> .hire-value > .hire-tools) { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .hire-row:has(> .hire-value > .hire-tools) > .hire-label { min-height: 0; padding-top: 4px; }
+}
+
+/* Machines: the org's machines as an agent reaches them and starts agents on them. */
+.hire-place-head, .hire-place { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, 0.8fr) 64px minmax(0, 2fr); align-items: center; column-gap: 12px; padding: 0 16px; }
+.hire-place-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
+.hire-place { min-height: 44px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.hire-place-name { min-width: 0; overflow: hidden; }
+.hire-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
+.hire-faint { color: hsl(var(--faint)); }
+.hire-warn { color: hsl(var(--warning)); }
+.hire-place-off { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hire-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.hire-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-cell.hire-command { margin: 0; font: 12px var(--mono); color: hsl(var(--muted-foreground)); }
+
+/* An agent's picture: a rounded square, as its bot's in Slack, beside its name in the list and on its page. */
+.agent-avatar { border-radius: 6px; }
+.agent-avatar.lg { border-radius: 8px; }
+.hire-picture { border-radius: 8px; }
+.hire-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+.hire-picture-note > span { flex: 1 1 auto; }
+.hire-key-label { font-weight: 550; }
+.hire-made { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-stack .hire-card > .copy { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-key { flex-wrap: nowrap; }
+.hire-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
+.hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
+.hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
+
+/* Saved credentials: a key by whose it is and the model it starts agents on, and beside a key's box the way
+   onto the saved one. */
+.hire-saved-key { min-height: 52px; }
+.hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+.hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
+.hire-value > .input + .btn { flex-shrink: 0; }
+.hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }

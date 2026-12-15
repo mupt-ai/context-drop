@@ -79,7 +79,7 @@ func ExtensionManifest() extensionapi.Manifest {
 					"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
 					"people messaged you in, and DMs with the people you may message.",
 				InputSchema: json.RawMessage(`{"type":"object","required":["to","text"],"properties":{"to":{"type":"string","description":"A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person"},"text":{"type":"string","description":"The message, in Slack's mrkdwn"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"}}}`),
-				Audience:    []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires},
 				Method:      "message_slack",
 				Safe:        false,
 				Sends:       true,
@@ -92,7 +92,7 @@ func ExtensionManifest() extensionapi.Manifest {
 					"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
 					"the channels you were given or your bot was invited to.",
 				InputSchema: json.RawMessage(`{"type":"object","required":["channel"],"properties":{"channel":{"type":"string","description":"A channel ID, #channel, or @person for the app's DM with them"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"},"limit":{"type":"number","description":"How many messages, newest kept (default 30)"}}}`),
-				Audience:    []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires},
 				Method:      "read_slack",
 				Safe:        true,
 			},
@@ -221,7 +221,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 
 	botsCreateFlags := append([]extensionapi.FlagSpec{
 		{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
-		{Name: "persistent", Type: "string", Description: "a persistent agent it speaks for (see cdrop agent), instead of an agent session"},
+		{Name: "hire", Type: "string", Description: "a hire it speaks for (see cdrop hire), instead of an agent session"},
 		{Name: "no-open", Type: "bool", Description: "print the install link without opening it"},
 	}, broughtFlags...)
 
@@ -233,7 +233,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 			Long: "The org's one Slack setup. You generate an app configuration token at https://api.slack.com/apps and\n" +
 				"paste its refresh token; the server keeps it (sealed, renewed before it expires) and makes every Slack\n" +
 				"app the org has with it: the org's own app, which this makes (--name) or takes from one you already\n" +
-				"have (--app), and each persistent agent's bot (`cdrop agent slack`). Then it opens Slack to install the app.\n\n" +
+				"have (--app), and each hire's bot (`cdrop hire slack`). Then it opens Slack to install the app.\n\n" +
 				"Run again, it does what is left: it installs an app that was made and never approved, and otherwise takes\n" +
 				"a fresh token for the app the org keeps, as when the server says Slack no longer takes the one it has.",
 			Flags: setupFlags,
@@ -354,7 +354,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 					Args:  []extensionapi.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
 					Flags: []extensionapi.FlagSpec{
 						{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
-						{Name: "persistent", Type: "string", Description: "a persistent agent it speaks for"},
+						{Name: "hire", Type: "string", Description: "a hire it speaks for"},
 					},
 				},
 				{

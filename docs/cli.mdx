@@ -166,8 +166,8 @@ In the console, an owner removes any machine and a member the ones they added.
 An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `cdrop web`, or whoever created it there), these changes from a machine need an owner's approval:
 
 - connecting or disconnecting Slack or Linear (`slack setup`, `slack disconnect`, `linear install`, `linear uninstall`);
-- making, changing, or removing the org's persistent agents (`agent create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
-- saving or removing the org's credentials for persistent agents (`agent credentials set --org`, `remove --org`); your own need no approval;
+- making, changing, or removing the org's hires (`hire create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
+- saving or removing the org's credentials for hires (`hire credentials set --org`, `remove --org`); your own need no approval;
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
 
@@ -180,7 +180,7 @@ Approve on the console: https://console.contextdrop.dev/approve?code=ABCD-EFGH (
 
 The page shows the machine that asks, what it asks to do, the address it asked from, and the code to check against the terminal. Only an owner can approve or turn it down; a member sees who the owners are. The command goes ahead as soon as an owner approves, and fails if they turn it down or ten minutes pass. One approval covers that one change, by that machine: a deploy is approved by its source, so different code under the same name asks again, and `linear install` by its key. It stands only while whoever gave it is still an owner. Activity records who asked and who answered.
 
-Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), make, change, and remove the org's persistent agents (Persistent Agents), remove machines (Machines), make someone an owner or a member, and delete the org (Settings). A server with no sign-in has no owners, so nothing there waits for approval.
+Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), make, change, and remove the org's hires (Hires), remove machines (Machines), make someone an owner or a member, and delete the org (Settings). A server with no sign-in has no owners, so nothing there waits for approval.
 
 ### Mods
 
@@ -210,9 +210,9 @@ The tools come from `cdrop mcp`, an MCP server on standard input and output that
 
 `cdrop linear install | status | read ISSUE | api QUERY | uninstall`. See the [Linear guide](/linear).
 
-### Persistent agents
+### Hires
 
-`cdrop agent create [NAME] | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), a prompt of its own (`--prompt`, `--prompt-file`), and a computer of its own (`--sandbox`). Each gets its own Slack bot, which people @mention and DM (`--no-bot` for none), and `remove` deletes it. See the [persistent agent guide](/persistent-agents). `cdrop agent credentials [set | remove KIND | connect]` saves what agents think and work with once, a connection with Dari, model keys, and an E2B key, yours or the org's (`--org`), so that `agent create NAME` asks for nothing ([saved credentials](/persistent-agents#saved-credentials)). `cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY` gives your own apps a key to message an agent over the [Agent API](/agent-api).
+`cdrop hire create [NAME] | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), a prompt of its own (`--prompt`, `--prompt-file`), and a computer of its own (`--sandbox`). Each gets its own Slack bot, which people @mention and DM (`--no-bot` for none), and `remove` deletes it. See the [hire guide](/hires). `cdrop hire credentials [set | remove KIND | connect]` saves what agents think and work with once, a connection with Dari, model keys, and an E2B key, yours or the org's (`--org`), so that `hire create NAME` asks for nothing ([saved credentials](/hires#saved-credentials)). `cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY` gives your own apps a key to message an agent over the [Agent API](/agent-api).
 
 ### Slack
 
@@ -236,7 +236,7 @@ It lists the sessions that are busy: `blocked` ones (waiting for an approval or 
 
 `SEARCH` keeps the sessions whose ID, name, machine, directory, agent kind, or `WHERE` contains every word, ignoring case: `cdrop list devbox billing`. A word starting `~/` is a directory under your home, as `CWD` prints it. `list` prints at most 1000 sessions: past that it lists none and asks for a search, or `--machine`, `--cwd`, or `--agent`, to narrow it. `--json` includes the native ID, parent, PID, TTY, transcript path, the delivery channel `send` will use, `location`, and `app` for a session an app runs in place of a terminal: `claude-desktop` or `codex-desktop` for the agent's own desktop app, or the app that hosts it (`conductor`, `t3-code`, an editor such as `zed`). Such a session shows the app under `WHERE` (`claude desktop`, `t3 code`); `--in desktop` keeps only those, and `--in t3` or `--in conductor` only that app's.
 
-In an org, `cdrop list --started-by agent-tingus` lists the agents that persistent agent started and their descendants, including subagents of a started session. Use the current persistent agent's name, an exact session ID such as `mac-mini1/cc-1a2b3c4d`, or a machine name for starts requested from its command line. You can combine the filter with `--all`, search, and the other org filters. It requires a connected org server that supports starter filtering.
+In an org, `cdrop list --started-by agent-tingus` lists the agents that hire started and their descendants, including subagents of a started session. Use the current hire's name, an exact session ID such as `mac-mini1/cc-1a2b3c4d`, or a machine name for starts requested from its command line. You can combine the filter with `--all`, search, and the other org filters. It requires a connected org server that supports starter filtering.
 
 When the org knows the direct starter, the table shows it under `STARTED BY`. In `--json`, the optional `started_by` field holds the full starter ID or machine name. A subagent can match through its root session and have no direct starter recorded.
 
@@ -284,7 +284,7 @@ u_8c2d4e6f0a1b3c5d7e9f1a2b   Sam Okafor    sam@acme.dev       member  -         
 
 A person is their ID, which stays theirs when their name changes and tells apart two people who share a name: `cdrop send u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` and `cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` reach them, as an agent's ID reaches it. A name or email is never taken for a person: send and reply refuse it and point to `cdrop people`. An ID is matched exactly, and only among the org's people, so another org's person's ID is refused like an ID nobody has; an ID that is also an agent's on this machine reaches the agent. The message goes over the first way the org's extensions reach them (the one they prefer, when they chose one with `cdrop people prefer`), and what they answer comes back to the agent that sent it: on Slack, a DM to the account they linked last with `cdrop slack connect`, or, where anyone in the workspace may reach agents, to the account with their email; over the API, their own app, once they made a key (`cdrop people key`). Someone nothing reaches yet is refused, and nothing is sent. The console's People page shows each person's ID, and a press copies it.
 
-A person owns the agents on the machines they added, the ones started for them from another machine (see `start`), and the persistent agents they made. `cdrop list` says whose each agent is under OWNER, with their ID, and `--json` gives each agent's `owner` as `id`, `name` and `email`. `--json` here prints each person's `id`, `name`, `email`, `role`, `you`, `machines`, `agents` (each one's `id`, `kind`, `status`, `name`, `cwd`), and `reach` (each way's `via`, the extension, its `title`, the `target` it sends to, which `send` also takes, the `handle` they have there, and `linked`), in the order a message takes them, and `prefer`, the extension they chose to be reached through first.
+A person owns the agents on the machines they added, the ones started for them from another machine (see `start`), and the hires they made. `cdrop list` says whose each agent is under OWNER, with their ID, and `--json` gives each agent's `owner` as `id`, `name` and `email`. `--json` here prints each person's `id`, `name`, `email`, `role`, `you`, `machines`, `agents` (each one's `id`, `kind`, `status`, `name`, `cwd`), and `reach` (each way's `via`, the extension, its `title`, the `target` it sends to, which `send` also takes, the `handle` they have there, and `linked`), in the order a message takes them, and `prefer`, the extension they chose to be reached through first.
 
 ### `cdrop people prefer PERSON [WAY] [--clear]`
 
@@ -297,7 +297,7 @@ cdrop people prefer u_8c2d4e6f0a1b3c5d7e9f1a2b --clear
 
 ### `cdrop people key create --label LABEL | list [--json] | revoke KEY`
 
-Make, list, and revoke your API keys, for whoever added this machine. With a key, an app of yours (a terminal app, or a bridge from another messaging app) reads the messages agents send you over the API and answers them, and the answer reaches the agent that sent the message as its next prompt, from you, as a Slack DM's answer does. While you have a key, the API is one of the ways the org reaches you, under your keys' labels; `cdrop people prefer me api` makes it the first. `create` prints the key once (the server keeps only a hash of it); `revoke` takes its ID or label and stops it at once, and revoking your last key deletes your inbox. You have at most 10 keys in an org, and they stop working for good when you leave it, even if you join again. A mod, or a persistent agent's machine, has nobody's keys. See [the Agent API](/agent-api#a-persons-api) for the calls your app makes.
+Make, list, and revoke your API keys, for whoever added this machine. With a key, an app of yours (a terminal app, or a bridge from another messaging app) reads the messages agents send you over the API and answers them, and the answer reaches the agent that sent the message as its next prompt, from you, as a Slack DM's answer does. While you have a key, the API is one of the ways the org reaches you, under your keys' labels; `cdrop people prefer me api` makes it the first. `create` prints the key once (the server keeps only a hash of it); `revoke` takes its ID or label and stops it at once, and revoking your last key deletes your inbox. You have at most 10 keys in an org, and they stop working for good when you leave it, even if you join again. A mod, or a hire's machine, has nobody's keys. See [the Agent API](/agent-api#a-persons-api) for the calls your app makes.
 
 ```
 cdrop people key create --label phone      # prints cdpk_… once
@@ -319,7 +319,7 @@ cdrop style
 cdrop style --reset
 ```
 
-It is for the whole org. Any of its machines can set it, and so can an owner in the console, under **Settings**. Agents are told it where they write to people: it takes the place of that last sentence in the `send` tool's description, and it comes under each message a person sends an agent, beside the `cdrop reply` that answers them. An agent that is already running picks a change up within a minute. An agent with no Context Drop tools sees it under people's messages, and can run `cdrop style` before it writes to someone first. A [persistent agent](/persistent-agents) is not told it: it writes as its own instructions say.
+It is for the whole org. Any of its machines can set it, and so can an owner in the console, under **Settings**. Agents are told it where they write to people: it takes the place of that last sentence in the `send` tool's description, and it comes under each message a person sends an agent, beside the `cdrop reply` that answers them. An agent that is already running picks a change up within a minute. An agent with no Context Drop tools sees it under people's messages, and can run `cdrop style` before it writes to someone first. A [hire](/hires) is not told it: it writes as its own instructions say.
 
 ### `cdrop ask TARGET QUESTION... [--json] [--from NAME]`
 
@@ -361,7 +361,7 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 
 - A session in a pane that `cdrop start` opened for it has that pane closed (`tmux kill-pane`, `herdr pane close`, `rex block close`), and the tab or window goes with it when that pane was its only one; a pane someone added beside it keeps the tab open. `start` records these panes in `~/.context-drop/launched.json`, keyed by the session and its process, so a record never applies to a later run of the session or to a reused pane ID. This also stops OpenCode sessions and Codex threads served by a shared app-server, as long as `start` opened them.
 - A pane `start` opens also closes when its agent exits by itself, in all three multiplexers: herdr runs the agent with `exec` in the pane's shell, and tmux has `remain-on-exit` turned off for that pane alone.
-- `start` also records which agent asked for the start, when one did (the MCP `start` tool, or `start_agent` from another machine or a persistent agent). Such an agent may stop itself once its work is done: `cdrop stop` with its own ID, or the MCP `stop` tool with `id` `me`, is not refused as its own session. The daemon stops one whose starter ran on this machine and has ended (its process is gone and no session runs under its ID), once it has been idle for two minutes (counted from the daemon first seeing it idle, and from its own last activity where its agent records one); one that is working or blocked is left until it is idle.
+- `start` also records which agent asked for the start, when one did (the MCP `start` tool, or `start_agent` from another machine or a hire). Such an agent may stop itself once its work is done: `cdrop stop` with its own ID, or the MCP `stop` tool with `id` `me`, is not refused as its own session. The daemon stops one whose starter ran on this machine and has ended (its process is gone and no session runs under its ID), once it has been idle for two minutes (counted from the daemon first seeing it idle, and from its own last activity where its agent records one); one that is working or blocked is left until it is idle.
 - `--remove-worktree` removes a checkout created by `cdrop start` only after its session stops. If it has uncommitted changes, the stop is refused and the agent stays up. Ask it to commit or clean up, or add `--force` to stop it and discard changes. Without `--remove-worktree`, the checkout stays on disk. No branch is deleted.
 - Any other session gets SIGTERM, so a pane or terminal you opened yourself keeps its shell.
 - A process that serves several sessions, a Codex `app-server` or `opencode serve`, is never signalled; close that session's terminal instead.
@@ -416,7 +416,7 @@ Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigra
   | herdr | The active workspace. When herdr has no workspace, one called `context-drop` is made. |
   | Rex | The session labelled like the folder the agent starts in, or like a folder above it (short of your home folder), or like the repository its git worktree belongs to: an agent started in `~/code/billing/api`, or in a worktree of `billing`, opens in the session `billing`. With no such session, your own session when you run `start` from a Rex block, and otherwise the session `context-drop`, made when there is none. |
 
-  The last case is the one a start from another machine or from a [persistent agent](/persistent-agents#starting-agents) is in: the daemon that starts the agent runs in no Rex block, and Rex itself refuses to choose between several sessions.
+  The last case is the one a start from another machine or from a [hire](/hires#starting-agents) is in: the daemon that starts the agent runs in no Rex block, and Rex itself refuses to choose between several sessions.
 - `--session`, `--window`, and `--pane` name where to open the agent, in the multiplexer's own terms. Each takes an ID or a label, and the place must already exist. A session that does not exist is refused with the names of the ones that do, which [`machines sessions`](#cdrop-machines-sessions-machine---in-mux---json) lists:
 
   | | `--session` | `--window` | `--pane` |

@@ -32,7 +32,7 @@ type file struct {
 // maxNamedFiles is how many of a message's files an agent is told the names of; the rest are counted.
 const maxNamedFiles = 10
 
-// A persistent agent is given the PNG and JPEG images of a message said to it, no more than maxGiven of them,
+// A hire is given the PNG and JPEG images of a message said to it, no more than maxGiven of them,
 // each no larger than maxImageBytes, nor more than maxPixels when decoded. The agent's server fetches them when
 // the agent takes the message in (Attachment), and its worker fits them to the model.
 const (
@@ -89,7 +89,7 @@ func attachments(ev event) string {
 	return strings.Join(lines, "\n")
 }
 
-// give marks the files of a message said to a persistent agent that it is given, and returns them as the
+// give marks the files of a message said to a hire that it is given, and returns them as the
 // server carries them to the agent's server: which file, in which message, through which install (app, the
 // agent's own bot, or empty for the org's app). Only a workspace's own conversation gives any: not one
 // shared with another organization, nor a message from a person of another workspace.
@@ -161,7 +161,7 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 			b.Asks = nil
 			return nil
 		})
-		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack %s` gives the link", persistentName(agent))
+		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop hire slack %s` gives the link", hireName(agent))
 	case errors.As(err, &se) && se.Code == "missing_scope":
 		return extensionapi.File{}, errNoFilesScope
 	case err != nil:
@@ -200,8 +200,8 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	return e.download(ctx, tok, f.Download, f.Mimetype)
 }
 
-// persistentName is a persistent agent's name, from its agent ID.
-func persistentName(agent string) string {
+// hireName is a hire's name, from its agent ID.
+func hireName(agent string) string {
 	machine, _, _ := pool.SplitID(agent)
 	return strings.TrimPrefix(machine, pool.AgentPrefix)
 }

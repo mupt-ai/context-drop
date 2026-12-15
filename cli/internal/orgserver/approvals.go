@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS approvals (
 const (
 	actModDeploy     = "mod.deploy"     // subject is the mod's name, binding a hash of its source
 	actMachineRemove = "machine.remove" // subject is the machine
-	// A persistent agent's, which its package names: persistent.Name and what is done to it.
+	// A hire's, which its package names: hires.Name and what is done to it.
 	actAgentCreate = "agents.create"
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
@@ -53,8 +53,8 @@ const (
 	// Adding or removing a remote extension for the org.
 	actExtensionAdd    = "extension.add"
 	actExtensionRemove = "extension.remove"
-	// A persistent agent's start of an agent on a machine for someone other than its owner, which the
-	// machine's owner approves, not the org's (see start_approvals.go): machine is the persistent agent's,
+	// A hire's start of an agent on a machine for someone other than its owner, which the
+	// machine's owner approves, not the org's (see start_approvals.go): machine is the hire's,
 	// subject the machine it starts on, and binding a hash of the start and whose it is.
 	actAgentStart = "agents.start"
 )
@@ -71,13 +71,13 @@ func (c change) phrase() string {
 	case actMachineRemove:
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actAgentCreate:
-		return "making a persistent agent"
+		return "making a hire"
 	case actAgentEdit:
-		return "changing a persistent agent"
+		return "changing a hire"
 	case actAgentRemove:
-		return "removing a persistent agent"
+		return "removing a hire"
 	case actAgentKey:
-		return "making a persistent agent's API key, which has the agent's tools, or revoking one,"
+		return "making a hire's API key, which has the agent's tools, or revoking one,"
 	case actExtensionAdd:
 		return "adding extension " + c.subject
 	case actExtensionRemove:
@@ -115,9 +115,9 @@ type ApprovalRequest struct {
 	// IP is the address the request came from, and Requested when, in Unix milliseconds.
 	IP        string `json:"ip,omitempty"`
 	Requested int64  `json:"requested"`
-	// Start is what a persistent agent asks to start, for an agents.start request.
+	// Start is what a hire asks to start, for an agents.start request.
 	Start *startDetail `json:"start,omitempty"`
-	// startReplyTo is the requesting persistent agent's full ID from stored execution metadata (not exposed via JSON).
+	// startReplyTo is the requesting hire's full ID from stored execution metadata (not exposed via JSON).
 	startReplyTo string
 }
 
@@ -277,7 +277,7 @@ type webApproval struct {
 }
 
 // decides reports whether a person, of a role in the request's org, decides on it: an owner of the org
-// does, except on a persistent agent's start, which is the machine's owner's to decide.
+// does, except on a hire's start, which is the machine's owner's to decide.
 func (s *Server) decides(req ApprovalRequest, userID, role string) bool {
 	if req.Action == actAgentStart {
 		return s.store.Owns(req.Org, userID, req.Subject)
@@ -373,10 +373,10 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 			if _, _, _, err := s.resolveAgent(req.Org, req.startReplyTo); err != nil {
 				var perr *pool.Error
 				if errors.As(err, &perr) && perr.Code == "not_found" {
-					writeError(w, http.StatusGone, "expired", "the persistent agent that requested this start is no longer running")
+					writeError(w, http.StatusGone, "expired", "the hire that requested this start is no longer running")
 					return
 				}
-				writeError(w, http.StatusServiceUnavailable, "unavailable", "could not reach the requesting persistent agent right now; try approving again")
+				writeError(w, http.StatusServiceUnavailable, "unavailable", "could not reach the requesting hire right now; try approving again")
 				return
 			}
 		}
@@ -389,7 +389,7 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try again in a moment")
 			return
 		}
-		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
+		// The hire waiting on it is told it was turned down, rather than finding it gone.
 		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
 	case in.Approve:
 		event = evChangeApproved

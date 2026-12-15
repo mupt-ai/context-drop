@@ -156,7 +156,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 			return
 		}
 	} else if write && c.Mod == "" {
-		fail(w, pool.Errorf("forbidden", "GitHub writes require a persistent agent or a write-capable Mod"))
+		fail(w, pool.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod"))
 		return
 	}
 	out, err := e.execute(r.Context(), c.Org, scope, tool, in)
