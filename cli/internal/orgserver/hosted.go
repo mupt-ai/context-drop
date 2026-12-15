@@ -235,6 +235,12 @@ func (h host) Person(org, machine string) (userID, name string) {
 	return userID, name
 }
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
+func (h host) Member(org, userID string) (string, bool) {
+	if h.s.store.Role(org, userID) == "" {
+		return "", false
+	}
+	return h.s.store.nameOf(userID), true
+}
 
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
 func toolCaller(org string, c extensionapi.ToolCaller) Caller {

@@ -281,7 +281,7 @@ u_3f9a1c0b7d2e4a6f8b1c9d0e   Alex (you)    alex@acme.dev      owner   Slack Alex
 u_8c2d4e6f0a1b3c5d7e9f1a2b   Sam Okafor    sam@acme.dev       member  -            1
 ```
 
-A person is their ID, which stays theirs when their name changes and tells apart two people who share a name: `cdrop send u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` and `cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` reach them, as an agent's ID reaches it. A name or email is never taken for a person: send and reply refuse it and point to `cdrop people`. An ID is matched exactly, and only among the org's people, so another org's person's ID is refused like an ID nobody has; an ID that is also an agent's on this machine reaches the agent. The message goes over the first way the org's extensions reach them (the one they prefer, when they chose one with `cdrop people prefer`), and what they answer comes back to the agent that sent it: on Slack, a DM to the account they linked last with `cdrop slack connect`, or, where anyone in the workspace may reach agents, to the account with their email. Someone nothing reaches yet is refused, and nothing is sent. The console's People page shows each person's ID, and a press copies it.
+A person is their ID, which stays theirs when their name changes and tells apart two people who share a name: `cdrop send u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` and `cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e MESSAGE` reach them, as an agent's ID reaches it. A name or email is never taken for a person: send and reply refuse it and point to `cdrop people`. An ID is matched exactly, and only among the org's people, so another org's person's ID is refused like an ID nobody has; an ID that is also an agent's on this machine reaches the agent. The message goes over the first way the org's extensions reach them (the one they prefer, when they chose one with `cdrop people prefer`), and what they answer comes back to the agent that sent it: on Slack, a DM to the account they linked last with `cdrop slack connect`, or, where anyone in the workspace may reach agents, to the account with their email; over the API, their own app, once they made a key (`cdrop people key`). Someone nothing reaches yet is refused, and nothing is sent. The console's People page shows each person's ID, and a press copies it.
 
 A person owns the agents on the machines they added, the ones started for them from another machine (see `start`), and the persistent agents they made. `cdrop list` says whose each agent is under OWNER, with their ID, and `--json` gives each agent's `owner` as `id`, `name` and `email`. `--json` here prints each person's `id`, `name`, `email`, `role`, `you`, `machines`, `agents` (each one's `id`, `kind`, `status`, `name`, `cwd`), and `reach` (each way's `via`, the extension, its `title`, the `target` it sends to, which `send` also takes, the `handle` they have there, and `linked`), in the order a message takes them, and `prefer`, the extension they chose to be reached through first.
 
@@ -292,6 +292,15 @@ Choose the way a message to a person goes first, among the ways `cdrop people PE
 ```
 cdrop people prefer me slack
 cdrop people prefer u_8c2d4e6f0a1b3c5d7e9f1a2b --clear
+```
+
+### `cdrop people key create --label LABEL | list [--json] | revoke KEY`
+
+Make, list, and revoke your API keys, for whoever added this machine. With a key, an app of yours (a terminal app, or a bridge from another messaging app) reads the messages agents send you over the API and answers them, and the answer reaches the agent that sent the message as its next prompt, from you, as a Slack DM's answer does. While you have a key, the API is one of the ways the org reaches you, under your keys' labels; `cdrop people prefer me api` makes it the first. `create` prints the key once (the server keeps only a hash of it); `revoke` takes its ID or label and stops it at once, and revoking your last key deletes your inbox. You have at most 10 keys in an org, and they stop working when you leave it. A mod, or a persistent agent's machine, has nobody's keys. See [the Agent API](/agent-api#a-persons-api) for the calls your app makes.
+
+```
+cdrop people key create --label phone      # prints cdpk_… once
+cdrop people prefer me api
 ```
 
 ### `cdrop reply TARGET MESSAGE... [--wait] [--timeout D]`

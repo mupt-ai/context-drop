@@ -49,7 +49,106 @@ func newPeopleCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.AddCommand(newPeoplePreferCommand())
+	cmd.AddCommand(newPeoplePreferCommand(), newPeopleKeyCommand())
+	return cmd
+}
+
+// newPeopleKeyCommand manages the API keys of whoever added this machine: an app of theirs reads the messages
+// sent to them over the API with one, and answers them.
+func newPeopleKeyCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "key",
+		Short: "Manage your API keys, which apps of yours read your messages and answer them with",
+		Long: "An API key lets an app of yours (a terminal app, or a bridge from another messaging app) read the messages\n" +
+			"agents send you over the API, and answer them: the answer comes back to the agent that sent the message.\n" +
+			"While you have a key, the API is one of the ways the org reaches you; `cdrop people prefer me api` makes it\n" +
+			"the first. Keys are yours, for whoever added this machine, and stop working when you leave the org.",
+	}
+	client := func() (pool.Client, error) {
+		m, err := orgMembership()
+		return pool.Client{Membership: m}, err
+	}
+	tooOld := func(err error) error {
+		if errors.Is(err, pool.ErrUnsupported) {
+			return errors.New("the org's server is too old for people's API keys: update it")
+		}
+		return err
+	}
+	var label string
+	create := &cobra.Command{
+		Use:   "create --label LABEL",
+		Short: "Make an API key, shown once",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			k, err := c.CreatePersonKey(cmd.Context(), label)
+			if err != nil {
+				return tooOld(err)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintln(out, k.Key)
+			fmt.Fprintf(cmd.ErrOrStderr(), "API key %s (%s) made. It is shown once: keep it in your app's secrets.\n"+
+				"Your app reads your messages with GET %s/v1/%s/api/messages and answers one with POST .../api/messages/ID/reply.\n"+
+				"`cdrop people prefer me api` sends messages for you there first.\n", k.Label, k.ID, c.Server, c.Org)
+			return nil
+		},
+	}
+	create.Flags().StringVar(&label, "label", "", "what the key is for, such as phone")
+	_ = create.MarkFlagRequired("label")
+	var asJSON bool
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List your API keys",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			keys, err := c.PersonKeys(cmd.Context())
+			if err != nil {
+				return tooOld(err)
+			}
+			if asJSON {
+				if keys == nil {
+					keys = []pool.PersonKey{}
+				}
+				return writeJSON(cmd.OutOrStdout(), keys)
+			}
+			if len(keys) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "You have no API keys. `cdrop people key create --label LABEL` makes one.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tLABEL\tMADE")
+			for _, k := range keys {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", k.ID, k.Label, k.At.Local().Format("2006-01-02 15:04"))
+			}
+			return tw.Flush()
+		},
+	}
+	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	revoke := &cobra.Command{
+		Use:   "revoke KEY",
+		Short: "Revoke an API key, by ID or label: it stops working at once",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			k, err := c.RevokePersonKey(cmd.Context(), args[0])
+			if err != nil {
+				return tooOld(err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Revoked API key %s (%s).\n", k.Label, k.ID)
+			return nil
+		},
+	}
+	cmd.AddCommand(create, list, revoke)
 	return cmd
 }
 

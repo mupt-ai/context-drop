@@ -100,6 +100,36 @@ Any `429` or `503` is safe to send again with the same `request_id`, as below.
 - **Late calls.** Each of the agent's tool calls names the message it was made for. One made for a message the agent has finished or given up on (a call still in flight when the server moved on) does nothing, so it never reaches the app the agent is answering next. Neither does any call once the key is revoked.
 - **Memory.** A message the agent gave up on is still in its conversation, and it may take it up later, while it answers something else. What it says then reaches only whoever it is answering then: it is the [shared memory](#what-a-key-gives) above, not a way back to the first app.
 
+## A person's API
+
+A person can be reached over the API too, by an app of their own rather than Slack. They make a key with `cdrop people key create --label phone` (see [the CLI](/cli)) from a machine they added, and `cdrop people prefer me api` makes the API the first way a message to them goes. A message an agent sends to their ID then waits in their inbox, and their app reads it and answers it with the key (`cdpk_…`):
+
+```bash
+curl "https://drop.example.com/v1/acme/api/messages?after=0" \
+  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000"
+```
+
+```json
+{
+  "messages": [
+    { "seq": 1, "message_id": "pm_4f0c…", "from": "claude cc-6a79295a", "agent": "laptop/cc-6a79295a", "text": "The deploy needs your approval.", "at": "2026-12-14T17:02:11Z" }
+  ],
+  "next": 1,
+  "more": false
+}
+```
+
+```bash
+curl -X POST https://drop.example.com/v1/acme/api/messages/pm_4f0c…/reply \
+  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Approved."}'
+```
+
+- **Reading** works as it does for an agent's conversation: pass the last `next` as `after`, `limit` is 1 to 100, `more` says there is more now, and `trimmed` that older messages were dropped (an inbox keeps its last 500).
+- **Answering** a message sends the text to the agent in its `agent`, as its next prompt, from the person, with how to reply to them. A message no agent sent (from a mod, or a person at a terminal) has no `agent`, and takes no answer (`400`). A key answers at most 60 times a minute on each server (`429`).
+- **A key is its person's.** It reads only their inbox and answers only as them, so treat it like a password to their account. It stops working once revoked, or once they leave the org; every failed key gets the same `401`. Revoking their last key deletes their inbox, and while they have none the API does not reach them, so messages to them go the org's other ways.
+
 ## Where it is reached
 
 The API is on the org's server, at the same address machines use. On a server only a tailnet reaches (see [the server](/server)), your app reaches it from the tailnet too.

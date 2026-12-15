@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 // People are as much a part of an org as its agents. A person is their ID (u_…), which send takes as it takes
@@ -93,4 +94,32 @@ func (c Client) Prefer(ctx context.Context, req PreferRequest) (Person, error) {
 func (c Client) People(ctx context.Context, req PeopleRequest) ([]Person, error) {
 	var out []Person
 	return out, c.call(ctx, "people", req, &out)
+}
+
+// PersonKey is one of a person's API keys, which an app of theirs reads their messages and answers with;
+// Key, the secret, is there only when it was just made.
+type PersonKey struct {
+	ID    string    `json:"id"`
+	Label string    `json:"label"`
+	At    time.Time `json:"at"`
+	Key   string    `json:"key,omitempty"`
+}
+
+// CreatePersonKey makes an API key for whoever added this machine. A server older than people's keys answers
+// ErrUnsupported.
+func (c Client) CreatePersonKey(ctx context.Context, label string) (PersonKey, error) {
+	var out PersonKey
+	return out, c.call(ctx, "api/keys/create", map[string]string{"label": label}, &out)
+}
+
+// PersonKeys lists the API keys of whoever added this machine.
+func (c Client) PersonKeys(ctx context.Context) ([]PersonKey, error) {
+	var out []PersonKey
+	return out, c.call(ctx, "api/keys/list", struct{}{}, &out)
+}
+
+// RevokePersonKey revokes one of their API keys, by ID or label.
+func (c Client) RevokePersonKey(ctx context.Context, key string) (PersonKey, error) {
+	var out PersonKey
+	return out, c.call(ctx, "api/keys/revoke", map[string]string{"key": key}, &out)
 }

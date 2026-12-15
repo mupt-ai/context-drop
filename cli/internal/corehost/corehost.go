@@ -60,4 +60,6 @@ type CoreHost interface {
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
+	// Member reports whether a person, by user ID, is in the org now, with what they are called.
+	Member(org, userID string) (name string, ok bool)
 }

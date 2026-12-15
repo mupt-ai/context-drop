@@ -210,6 +210,13 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
+	// A server without people's API keys says it is too old for them; a key is made with a label only.
+	if _, _, err := executeRoot(t, "people", "key", "list"); err == nil || !strings.Contains(err.Error(), "too old for people's API keys") {
+		t.Fatalf("people key list on a server without them: %v", err)
+	}
+	if _, _, err := executeRoot(t, "people", "key", "create"); err == nil || !strings.Contains(err.Error(), "label") {
+		t.Fatalf("people key create without a label: %v", err)
+	}
 	// send --ask is its older spelling: it still works, and help no longer shows it.
 	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
 	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {
