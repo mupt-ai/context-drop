@@ -235,11 +235,9 @@ func (h host) Person(org, machine string) (userID, name string) {
 	return userID, name
 }
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
-func (h host) Member(org, userID string) (string, bool) {
-	if h.s.store.Role(org, userID) == "" {
-		return "", false
-	}
-	return h.s.store.nameOf(userID), true
+func (h host) Member(org, userID string) (name, since string, ok bool) {
+	err := h.s.store.db.QueryRow(`SELECT u.name, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND m.user_id = ?`, org, userID).Scan(&name, &since)
+	return name, since, err == nil
 }
 
 // toolCaller is an extension's caller of the org's tools as the server knows callers.

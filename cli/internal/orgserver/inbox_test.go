@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path"
 	"strings"
 	"testing"
 
@@ -145,12 +146,40 @@ func TestAPersonIsReachedOverTheAPIByTheirOwnApp(t *testing.T) {
 		}
 	}
 
-	// Bob leaves the org's people: his key stops working.
+	// Bob leaves the org's people: his key stops working, and stays stopped when he joins again, when a key
+	// he makes reads a new inbox, without what came for him before.
+	if _, err := laptop.Send(ctx, pool.SendRequest{To: inbox.Target(bobID), Text: "before you left"}); err != nil {
+		t.Fatalf("send to Bob's API: %v", err)
+	}
 	if status := l.ada.call("DELETE", "people/"+bobID+"?org=lab", true, nil, nil); status != http.StatusNoContent {
 		t.Fatalf("remove Bob: %d", status)
 	}
 	if status := appCall(t, base, "GET", "messages", bk.Key, nil, nil); status != http.StatusUnauthorized {
 		t.Fatalf("a removed person's key: %d", status)
+	}
+	var link struct {
+		URL string `json:"url"`
+	}
+	l.ada.call("POST", "people/invite?org=lab", true, nil, &link)
+	if status := l.bob.call("POST", "join/"+path.Base(link.URL), true, nil, nil); status != http.StatusOK {
+		t.Fatalf("Bob joining again: %d", status)
+	}
+	if status := appCall(t, base, "GET", "messages", bk.Key, nil, nil); status != http.StatusUnauthorized {
+		t.Fatalf("the key of a person who left, once they joined again: %d", status)
+	}
+	if _, err := laptop.Send(ctx, pool.SendRequest{To: inbox.Target(bobID), Text: "hi"}); code(err) != "not_found" {
+		t.Fatalf("send to the API of someone whose keys are from before they joined: %v", err)
+	}
+	bobbox2 := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox2"}, pool.AcceptOrg)
+	if keys, err := bobbox2.PersonKeys(ctx); err != nil || len(keys) != 0 {
+		t.Fatalf("Bob's keys once he joined again = %+v, %v", keys, err)
+	}
+	bk2, err := bobbox2.CreatePersonKey(ctx, "laptop")
+	if err != nil {
+		t.Fatalf("Bob's new key with his old label: %v", err)
+	}
+	if status := appCall(t, base, "GET", "messages", bk2.Key, nil, &page); status != http.StatusOK || len(page.Messages) != 0 {
+		t.Fatalf("Bob's new inbox = %d %+v", status, page)
 	}
 
 	// Ada revokes her key, by label: it stops at once, the API no longer reaches her, and her messages take chat,

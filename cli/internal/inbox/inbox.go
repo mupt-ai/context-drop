@@ -70,27 +70,48 @@ type rate struct {
 }
 
 // key is a key one person's app reads their inbox and answers with. Only a hash of its secret is kept.
+//
+// Since is when the person joined the org, as it was when the key was made: a person who leaves and joins
+// again has a new one, so a key from before never works again. Inbox names the inbox the key reads, which
+// every live key of the person shares; once they have none, the next key gets a new one, so nothing written to
+// the old inbox, before or as it was given up, is read again.
 type key struct {
 	ID    string    `json:"id"`
 	User  string    `json:"user"`
 	Label string    `json:"label"`
 	Hash  string    `json:"hash"`
 	At    time.Time `json:"at"`
+	Since string    `json:"since"`
+	Inbox string    `json:"inbox"`
 }
 
-// state is what the API keeps of an org: its people's keys.
+// state is what the API keys of an org: its people's keys.
 type state struct {
 	Keys []key `json:"keys,omitempty"`
 }
 
-func (st state) of(user string) []key {
+// of is a person's keys from their membership since since; with since empty, all of them.
+func (st state) of(user, since string) []key {
 	var out []key
 	for _, k := range st.Keys {
-		if k.User == user {
+		if k.User == user && (since == "" || k.Since == since) {
 			out = append(out, k)
 		}
 	}
 	return out
+}
+
+// live is a person's keys that work now, while they are in the org, and the inbox those keys read.
+func (e *Ext) live(org, user string, st state) ([]key, string) {
+	_, since, ok := e.host.Member(org, user)
+	if !ok {
+		return nil, ""
+	}
+	keys := st.of(user, since)
+	if len(keys) == 0 {
+		return nil, ""
+	}
+	return keys, keys[0].Inbox
 }
 
 // Message is one message in a person's inbox, as their app reads it.
@@ -113,7 +134,7 @@ type KeyInfo struct {
 	Key   string    `json:"key,omitempty"`
 }
 
-func inboxLog(user string) string { return Name + "/" + user }
+func inboxLog(inbox string) string { return Name + "/" + inbox }
 
 func hashOf(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
@@ -167,7 +188,7 @@ func (e *Ext) Contacts(_ context.Context, org string, people []extensionapi.Pers
 	}
 	var out []extensionapi.Contact
 	for _, p := range people {
-		keys := st.of(p.UserID)
+		keys, _ := e.live(org, p.UserID, st)
 		if len(keys) == 0 {
 			continue
 		}
@@ -183,35 +204,39 @@ func (e *Ext) Contacts(_ context.Context, org string, people []extensionapi.Pers
 // Send implements extensionapi.Extension: the message waits in the person's inbox, for their app.
 func (e *Ext) Send(_ context.Context, c extensionapi.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
 	user := strings.TrimPrefix(target, Name+":")
-	name, ok := e.host.Member(c.Org, user)
+	name, _, ok := e.host.Member(c.Org, user)
 	if !ok {
 		return pool.SendResult{}, pool.Errorf("not_found", "nobody in %s has the ID %s", c.Org, user)
 	}
+	noKey := pool.Errorf("not_found", "%s has no API key, so the API does not reach them", name)
 	var st state
 	if _, err := e.host.Get(Name, c.Org, &st); err != nil {
 		return pool.SendResult{}, pool.Errorf("failed", "%v", err)
 	}
-	if len(st.of(user)) == 0 {
-		return pool.SendResult{}, pool.Errorf("not_found", "%s has no API key, so the API does not reach them", name)
+	_, inbox := e.live(c.Org, user, st)
+	if inbox == "" {
+		return pool.SendResult{}, noKey
 	}
 	if len(text) > maxText {
 		return pool.SendResult{}, pool.Errorf("bad_request", "a message over the API is at most %d bytes; send a long one in parts", maxText)
 	}
 	m := Message{ID: "pm_" + hex.EncodeToString(random(16)), From: from, Agent: replyTo, Text: text, At: time.Now().UTC()}
-	if err := e.add(c.Org, user, m); err != nil {
+	if err := e.add(c.Org, inbox, m); err != nil {
 		return pool.SendResult{}, pool.Errorf("failed", "%v", err)
 	}
-	// Their last key revoked while it was written: the inbox is deleted already, and this goes too.
-	if _, err := e.host.Get(Name, c.Org, &st); err == nil && len(st.of(user)) == 0 {
-		e.clear(c.Org, user)
-		return pool.SendResult{}, pool.Errorf("not_found", "%s has no API key, so the API does not reach them", name)
+	// Their last key revoked while it was written: that inbox is read by no key again, so it did not reach them.
+	if _, err := e.host.Get(Name, c.Org, &st); err == nil {
+		if _, now := e.live(c.Org, user, st); now != inbox {
+			e.drop(c.Org, inbox)
+			return pool.SendResult{}, noKey
+		}
 	}
 	return pool.SendResult{ID: target, Delivered: true, Via: "API"}, nil
 }
 
-// add puts a message in a person's inbox, at the place after its last.
-func (e *Ext) add(org, user string, m Message) error {
-	name := inboxLog(user)
+// add puts a message in an inbox, at the place after its last.
+func (e *Ext) add(org, inbox string, m Message) error {
+	name := inboxLog(inbox)
 	for range 10 {
 		head, err := e.host.Head(name, org)
 		if err != nil {
@@ -223,43 +248,51 @@ func (e *Ext) add(org, user string, m Message) error {
 		if errors.Is(err, extensionapi.ErrWritten) {
 			continue
 		}
-		if err == nil && m.Seq > maxMessages {
-			err = e.host.Trim(name, org, m.Seq-maxMessages+1)
+		if err != nil {
+			return err
 		}
-		return err
+		// The message is in: dropping older ones is tidying, which the next message tries again.
+		if m.Seq > maxMessages {
+			if err := e.host.Trim(name, org, m.Seq-maxMessages+1); err != nil {
+				e.host.Log().Warn("api inbox trim", "org", org, "err", err)
+			}
+		}
+		return nil
 	}
 	return errors.New("the inbox is being written too fast; try again")
 }
 
-// clear deletes a person's inbox.
-func (e *Ext) clear(org, user string) {
-	name := inboxLog(user)
+// drop deletes an inbox no key reads any more. Nothing reads it again, as a key made later reads a new one,
+// so this only frees the space.
+func (e *Ext) drop(org, inbox string) {
+	name := inboxLog(inbox)
 	if head, err := e.host.Head(name, org); err == nil {
 		_ = e.host.Trim(name, org, head+1)
 	}
 }
 
-// person is who a machine's call to manage keys is for: the person who added it. A mod, and a machine nobody
-// added (a persistent agent's among them), manage nobody's.
-func (e *Ext) person(w http.ResponseWriter, c extensionapi.Caller) (string, bool) {
+// person is who a machine's call to manage keys is for: the person who added it, and since when they are in
+// the org. A mod, and a machine nobody added (a persistent agent's among them), manage nobody's.
+func (e *Ext) person(w http.ResponseWriter, c extensionapi.Caller) (user, since string, ok bool) {
 	if c.Mod != "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "mods cannot manage API keys")
-		return "", false
+		return "", "", false
 	}
-	user, _ := e.host.Person(c.Org, c.Machine)
+	user, _ = e.host.Person(c.Org, c.Machine)
 	if user == "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "nobody in "+c.Org+" added "+c.Machine+", so it has nobody's API keys")
-		return "", false
+		return "", "", false
 	}
-	if _, ok := e.host.Member(c.Org, user); !ok {
+	_, since, ok = e.host.Member(c.Org, user)
+	if !ok {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "whoever added "+c.Machine+" is no longer in "+c.Org)
-		return "", false
+		return "", "", false
 	}
-	return user, true
+	return user, since, true
 }
 
 func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	user, ok := e.person(w, c)
+	user, since, ok := e.person(w, c)
 	if !ok {
 		return
 	}
@@ -276,10 +309,24 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	id := hex.EncodeToString(random(8))
 	secret := base64.RawURLEncoding.EncodeToString(random(32))
-	k := key{ID: id, User: user, Label: label, Hash: hashOf(secret), At: time.Now().UTC()}
+	k := key{ID: id, User: user, Label: label, Hash: hashOf(secret), At: time.Now().UTC(), Since: since}
 	var st state
+	var stale []string
 	err := e.host.Update(r.Context(), Name, c.Org, &st, func() error {
-		mine := st.of(user)
+		// Keys from before they last joined never work again: they go now.
+		stale = nil
+		st.Keys = slices.DeleteFunc(st.Keys, func(o key) bool {
+			gone := o.User == user && o.Since != since
+			if gone && !slices.Contains(stale, o.Inbox) {
+				stale = append(stale, o.Inbox)
+			}
+			return gone
+		})
+		mine := st.of(user, since)
+		k.Inbox = hex.EncodeToString(random(16))
+		if len(mine) > 0 {
+			k.Inbox = mine[0].Inbox
+		}
 		switch {
 		case len(mine) >= maxKeys:
 			return pool.Errorf("bad_request", "you have %d API keys in %s, the most there can be; revoke one first", maxKeys, c.Org)
@@ -293,11 +340,14 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 		fail(w, err)
 		return
 	}
+	for _, inbox := range stale {
+		e.drop(c.Org, inbox)
+	}
 	extensionapi.WriteJSON(w, http.StatusOK, KeyInfo{ID: id, Label: label, At: k.At, Key: keyPrefix + id + "_" + secret})
 }
 
 func (e *Ext) handleKeyList(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	user, ok := e.person(w, c)
+	user, since, ok := e.person(w, c)
 	if !ok {
 		return
 	}
@@ -307,14 +357,14 @@ func (e *Ext) handleKeyList(w http.ResponseWriter, r *http.Request, c extensiona
 		return
 	}
 	out := []KeyInfo{}
-	for _, k := range st.of(user) {
+	for _, k := range st.of(user, since) {
 		out = append(out, KeyInfo{ID: k.ID, Label: k.Label, At: k.At})
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, out)
 }
 
 func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	user, ok := e.person(w, c)
+	user, since, ok := e.person(w, c)
 	if !ok {
 		return
 	}
@@ -326,26 +376,28 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	var st state
 	var gone KeyInfo
+	var inbox string
 	left := 0
 	err := e.host.Update(r.Context(), Name, c.Org, &st, func() error {
 		i := slices.IndexFunc(st.Keys, func(k key) bool {
-			return k.User == user && (k.ID == in.Key || strings.EqualFold(k.Label, strings.TrimSpace(in.Key)))
+			return k.User == user && k.Since == since && (k.ID == in.Key || strings.EqualFold(k.Label, strings.TrimSpace(in.Key)))
 		})
 		if i < 0 {
 			return pool.Errorf("not_found", "you have no API key %q in %s; `cdrop people key list` lists yours", in.Key, c.Org)
 		}
 		gone = KeyInfo{ID: st.Keys[i].ID, Label: st.Keys[i].Label, At: st.Keys[i].At}
+		inbox = st.Keys[i].Inbox
 		st.Keys = slices.Delete(st.Keys, i, i+1)
-		left = len(st.of(user))
+		left = len(st.of(user, since))
 		return nil
 	})
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	// With no key left, nobody reads the inbox again: it goes, so a key made later starts empty.
+	// With no key left, nobody reads the inbox again (a key made later gets a new one): it goes.
 	if left == 0 {
-		e.clear(c.Org, user)
+		e.drop(c.Org, inbox)
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, gone)
 }
@@ -389,7 +441,8 @@ func (e *Ext) caller(w http.ResponseWriter, r *http.Request) (key, bool) {
 	if i < 0 || subtle.ConstantTimeCompare([]byte(hashOf(secret)), []byte(st.Keys[i].Hash)) != 1 {
 		return deny()
 	}
-	if _, ok := e.host.Member(org, st.Keys[i].User); !ok {
+	// Only while its person is in the org, since the time they joined when it was made.
+	if _, since, ok := e.host.Member(org, st.Keys[i].User); !ok || since != st.Keys[i].Since {
 		return deny()
 	}
 	return st.Keys[i], true
@@ -418,7 +471,7 @@ func (e *Ext) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	ents, err := e.host.Entries(inboxLog(k.User), r.PathValue("org"), after+1)
+	ents, err := e.host.Entries(inboxLog(k.Inbox), r.PathValue("org"), after+1)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the server can't read the inbox right now; try again")
 		return
@@ -468,7 +521,7 @@ func (e *Ext) handleReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	org, id := r.PathValue("org"), r.PathValue("id")
-	ents, err := e.host.Entries(inboxLog(k.User), org, 0)
+	ents, err := e.host.Entries(inboxLog(k.Inbox), org, 0)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the server can't read the inbox right now; try again")
 		return
@@ -488,7 +541,7 @@ func (e *Ext) handleReply(w http.ResponseWriter, r *http.Request) {
 		extensionapi.WriteError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("a key sends at most %d answers a minute", rateLimit))
 		return
 	}
-	name, _ := e.host.Member(org, k.User)
+	name, _, _ := e.host.Member(org, k.User)
 	text := fmt.Sprintf("%s answered your message over the API (%s):\n\n%s\n\nReply to them with: cdrop reply %s \"...\"", name, k.Label, in.Text, k.User)
 	ctx := extensionapi.WithRequester(r.Context(), k.User)
 	if perr := e.host.Deliver(ctx, org, m.Agent, text, name+" over the API"); perr != nil {
