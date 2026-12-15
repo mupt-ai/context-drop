@@ -655,54 +655,8 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 	if s.starters == nil {
 		s.starters = &checkPage{title: "Who Can Start Agents Here?", confirm: "save",
 			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. They also choose the command that starts it, which can be any program run as you. Leave everything unchecked to let nobody."}}
-		add := func(it *checkItem, id string) {
-			it.checked = slices.Contains(p.share.allowStart, id)
-			s.starters.items = append(s.starters.items, it)
-			s.starterIDs = append(s.starterIDs, id)
-		}
-		add(&checkItem{label: "Anyone in the Org", note: "any machine in it"}, pool.StartOrg)
-		add(&checkItem{label: "My Machines", note: "the machines you added"}, pool.StartMine)
-		people, machines := s.orgMachines()
-		for i, id := range people {
-			it := &checkItem{label: s.people[id], note: "any machine they added"}
-			if i == 0 {
-				it.heading = "People"
-			}
-			add(it, id)
-		}
-		for i, m := range machines {
-			it := &checkItem{label: m.Name}
-			if m.AddedBy != "" {
-				it.note = m.AddedBy + "'s"
-			}
-			if i == 0 {
-				it.heading = "Machines"
-			}
-			add(it, pool.StartMachine(m.Name))
-		}
-		// A persistent agent is let in by its full ID, which is that one agent's alone; one its name made, from
-		// before agents had sessions of their own, stays as the list names it.
-		for i, a := range s.orgAgents() {
-			it := &checkItem{label: a.Name, note: "the org's persistent agent, in the folders you share or name with `cdrop agent start-here`"}
-			if a.Personal {
-				it.note = a.Owner + "'s persistent agent"
-			}
-			if i == 0 {
-				it.heading = "Persistent Agents"
-			}
-			id := a.Agent
-			if named := pool.StartMachine(persistent.Machine(a.Name)); a.ByName && slices.Contains(p.share.allowStart, named) {
-				id = named
-			}
-			s.people[id] = a.Name
-			add(it, id)
-		}
-		// Whoever the machine allows now stays on the page, even when the org's list did not have them.
-		for _, id := range p.share.allowStart {
-			if !slices.Contains(s.starterIDs, id) {
-				add(&checkItem{label: id}, id)
-			}
-		}
+		people, machines, owner := s.orgMachines()
+		s.starters.items, s.starterIDs = s.starterLines(p.share.allowStart, owner, people, machines, s.orgAgents())
 	}
 	page := s.starters
 	s.t.unstep("start")
@@ -729,22 +683,22 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 	return navNext, nil
 }
 
-// orgMachines are the people in the org other than this machine's owner, by ID, and the org's other
-// machines, for the page of who may start agents here. It also fills in people's names. Without the
-// server's list there are none, and the page offers the org and the owner's machines only.
-func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo) {
+// orgMachines are the people in the org other than this machine's owner, by ID, the org's other
+// machines, and the owner's ID, for the page of who may start agents here. It also fills in people's
+// names. Without the server's list there are none, and the page offers the org and the owner's machines
+// only.
+func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo, owner string) {
 	s.people = map[string]string{}
 	m := s.p.state.member
 	if m.Org == "" {
-		return nil, nil
+		return nil, nil, ""
 	}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 	defer cancel()
 	list, err := pool.Client{Membership: m}.Machines(ctx)
 	if err != nil {
-		return nil, nil
+		return nil, nil, ""
 	}
-	owner := ""
 	for _, info := range list {
 		if info.Name == m.Machine {
 			owner = info.AddedByID
@@ -761,7 +715,97 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 		}
 	}
 	slices.SortFunc(people, func(a, b string) int { return strings.Compare(s.people[a], s.people[b]) })
-	return people, machines
+	return people, machines, owner
+}
+
+// starterLines are the lines of the page of who may start agents here, and what each line lets in: the
+// org and the owner's machines, then the org's other people, its other machines, and its persistent
+// agents, each group under its heading. A line is checked when allow has it. One allow has that the org's
+// lists lack (someone who left, a machine taken out) keeps a line in its own group, so saving the page
+// leaves it as it was. The owner's own ID is no line of its own: it lets in every machine they added,
+// which is My Machines, so it checks that line.
+func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []persistent.Status) ([]*checkItem, []string) {
+	type line struct {
+		item *checkItem
+		id   string
+	}
+	const gone = "not in the org now"
+	groups := []struct {
+		heading string
+		lines   []line
+	}{
+		{"", []line{
+			{&checkItem{label: "Anyone in the Org", note: "any machine in it"}, pool.StartOrg},
+			{&checkItem{label: "My Machines", note: "the machines you added"}, pool.StartMine},
+		}},
+		{heading: "People"},
+		{heading: "Machines"},
+		{heading: "Persistent Agents"},
+	}
+	orgs, persons, machs, agentLines := &groups[0].lines, &groups[1].lines, &groups[2].lines, &groups[3].lines
+	for _, id := range people {
+		*persons = append(*persons, line{&checkItem{label: s.people[id], note: "any machine they added"}, id})
+	}
+	for _, m := range machines {
+		it := &checkItem{label: m.Name}
+		if m.AddedBy != "" {
+			it.note = m.AddedBy + "'s"
+		}
+		*machs = append(*machs, line{it, pool.StartMachine(m.Name)})
+	}
+	// A persistent agent is let in by its full ID, which is that one agent's alone; one its name made, from
+	// before agents had sessions of their own, stays as the list names it.
+	for _, a := range agents {
+		it := &checkItem{label: a.Name, note: "the org's persistent agent, in the folders you share or name with `cdrop agent start-here`"}
+		if a.Personal {
+			it.note = a.Owner + "'s persistent agent"
+		}
+		id := a.Agent
+		if named := pool.StartMachine(persistent.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
+			id = named
+		}
+		s.people[id] = a.Name
+		*agentLines = append(*agentLines, line{it, id})
+	}
+	listed := func(id string) bool {
+		for _, g := range groups {
+			if slices.ContainsFunc(g.lines, func(l line) bool { return l.id == id }) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range allow {
+		switch {
+		case listed(id):
+		case owner != "" && id == owner:
+			(*orgs)[1].item.checked = true
+		case pool.IsPersonID(id):
+			*persons = append(*persons, line{&checkItem{label: firstNonEmptyString(s.people[id], id), note: gone}, id})
+		case pool.IsPersistentID(id):
+			machine, _, _ := pool.SplitID(id)
+			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, pool.AgentPrefix), note: gone}, id})
+		default:
+			name, _ := pool.StarterMachine(id)
+			if pool.IsAgentMachine(name) {
+				*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix), note: gone}, id})
+			} else {
+				*machs = append(*machs, line{&checkItem{label: name, note: gone}, id})
+			}
+		}
+	}
+	var items []*checkItem
+	var ids []string
+	for _, g := range groups {
+		for i, l := range g.lines {
+			if i == 0 {
+				l.item.heading = g.heading
+			}
+			l.item.checked = l.item.checked || slices.Contains(allow, l.id)
+			items, ids = append(items, l.item), append(ids, l.id)
+		}
+	}
+	return items, ids
 }
 
 // orgAgents are the org's persistent agents, which a machine may let start agents on it; none where the

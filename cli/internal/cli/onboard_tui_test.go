@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -651,5 +652,45 @@ func TestSetupPagesPickWhoMayStartAgentsHere(t *testing.T) {
 	}
 	if !strings.Contains(screen, "✓ Letting devbox start agents here") {
 		t.Errorf("the checklist does not say who may start agents:\n%s", screen)
+	}
+}
+
+// The start page shows a machine's owner their own ID as My Machines, which it lets in the same, and
+// keeps one the org no longer lists in its own group, by name rather than under another group's heading.
+func TestSetupPagesShowTheOwnersIDAsMyMachines(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	srv, store, _ := orgServer(t)
+	ada, err := store.SignIn("github", "1", "ada@acme.test", "Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, _, err := store.Invite("acme", ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--allow-start", ada.ID+",oldbox", "--yes", invite); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, enter},
+		{pageStart, tab},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	page := screen[strings.LastIndex(screen, pageStart):]
+	page = page[:strings.Index(page, pageReview)]
+	if strings.Contains(page, ada.ID) {
+		t.Errorf("the start page names the owner by their ID:\n%s", page)
+	}
+	if !regexp.MustCompile(`Machines.*\n.*oldbox +not in the org now`).MatchString(stripANSI(page)) {
+		t.Errorf("the start page does not list oldbox among the machines:\n%s", page)
+	}
+	if got := daemonArgsIn(t); got != "--allow-start mine,oldbox" {
+		t.Errorf("the daemon runs with %q", got)
 	}
 }
