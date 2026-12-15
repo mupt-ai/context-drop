@@ -601,16 +601,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 			if err != nil {
 				return err
 			}
-			// Claim only after validation. Claim is idempotent for this org,
-			// so never undo an existing bot's claim on a duplicate request.
-			_, held, err := e.host.Owner(appKey, app.ID)
-			if err != nil {
-				return err
-			}
-			if err := e.host.Claim(appKey, app.ID, c.Org); err != nil {
-				return err
-			}
-			err = e.update(c.Org, func(st *state) error {
+			return e.updateBotKey(c.Org, app.ID, false, func(st *state) error {
 				if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
 					return errors.New("this Slack app is already connected")
 				}
@@ -620,10 +611,6 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 				st.Bots = append(st.Bots, b)
 				return nil
 			})
-			if err != nil && !held {
-				return errors.Join(err, e.host.Release(appKey, app.ID, c.Org))
-			}
-			return err
 		}()
 		stored = err == nil
 	}
@@ -1040,14 +1027,23 @@ func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) er
 	return e.forgetBot(org, b.AppID)
 }
 
+// Commit the event routing key with the bot. A failed insert must neither
+// strand the key nor release another writer's existing claim.
+func (e *Ext) updateBotKey(org, appID string, release bool, fn func(*state) error) error {
+	h, ok := e.host.(extensionapi.KeyedUpdater)
+	if !ok {
+		return errors.New("this server cannot update bot routing keys")
+	}
+	var st state
+	return h.UpdateKeyed(context.Background(), Name, org, appKey, appID, release, &st, func() error { return fn(&st) })
+}
+
 func (e *Ext) forgetBot(org, appID string) error {
-	err := e.update(org, func(st *state) error {
+	return e.updateBotKey(org, appID, true, func(st *state) error {
 		st.Bots = slices.DeleteFunc(st.Bots, func(b Bot) bool { return b.AppID == appID })
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
 		return nil
 	})
-	_ = e.host.Release(appKey, appID, org)
-	return err
 }
 
 // ── install ─────────────────────────────────────────────────────────────────
