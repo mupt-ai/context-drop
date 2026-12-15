@@ -32,11 +32,13 @@ func given(what string) func(string) error {
 
 // askModel asks which model a persistent agent thinks with, and for the key it takes. It returns the model
 // and key to send: both empty for the server's own model, or to keep what the agent has. was is the
-// agent being changed, nil for a new one.
-func askModel(w clikit.Wizard, serverModel bool, was *Status) (model Model, key, summary string, err error) {
+// agent being changed, nil for a new one. saved, where not empty, is what a new one takes from saved
+// credentials, and is the first choice.
+func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status) (model Model, key, summary string, err error) {
 	const (
 		keep = iota
 		server
+		savedOne
 		endpoint
 		provider
 	)
@@ -49,6 +51,9 @@ func askModel(w clikit.Wizard, serverModel bool, was *Status) (model Model, key,
 	switch {
 	case was != nil:
 		entries = append(entries, entry{label: "Keep " + was.Model.Model, kind: keep})
+	case saved != "":
+		// What was saved comes before the server's model for an agent given nothing.
+		entries = append(entries, entry{label: "Saved: " + saved, kind: savedOne})
 	case serverModel:
 		entries = append(entries, entry{label: "This server's model  (nothing to set up)", kind: server})
 	}
@@ -67,6 +72,8 @@ func askModel(w clikit.Wizard, serverModel bool, was *Status) (model Model, key,
 	switch e := entries[i]; e.kind {
 	case keep:
 		return Model{}, "", "", nil
+	case savedOne:
+		return Model{}, "", saved, nil
 	case server:
 		return Model{}, "", "this server's", nil
 	case endpoint:
@@ -267,12 +274,14 @@ var errLeft = errors.New("you left before the server answered; `cdrop agent list
 type modelPages struct {
 	w           clikit.Wizard
 	serverModel bool
-	was         *Status
+	// saved is what a new agent takes from saved credentials, where there is any.
+	saved string
+	was   *Status
 }
 
 func (m *modelPages) ask() (Model, string, error) {
 	rec := &recorder{Wizard: m.w}
-	model, key, summary, err := askModel(rec, m.serverModel, m.was)
+	model, key, summary, err := askModel(rec, m.serverModel, m.saved, m.was)
 	// The checklist says the model that was settled on, not the pages that got there or the key.
 	m.w.Forget(rec.titles...)
 	if err == nil && summary != "" {
@@ -332,11 +341,11 @@ func wizardFor(env clikit.CLI, cmd *cobra.Command) clikit.Wizard {
 
 // sendAsking sends in, and asks for what the server says is missing or wrong before sending again: an E2B
 // key for its computer, a model where the server has none, or another model where the one picked was
-// refused.
-func sendAsking(w clikit.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
+// refused. send is what sends it.
+func sendAsking(w clikit.Wizard, in Settings, model *modelPages, send func(Settings) (Status, error)) (Status, error) {
 	const failed = "That Model Did Not Work"
 	for {
-		st, err := send(w, c, title, path, in)
+		st, err := send(in)
 		var perr *pool.Error
 		errors.As(err, &perr)
 		switch {
@@ -458,8 +467,13 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 		in.Personal = i == 1
 		settled(w, "For", map[bool]string{false: "the org", true: "you"}[in.Personal], "Who Is It For?")
 	}
-	model := &modelPages{w: w, serverModel: l.ServerModel}
-	if in.Key == "" && in.Model == (Model{}) {
+	// What is saved serves a new agent with nothing asked: the model page offers it first, and its computer
+	// is on the saved E2B key.
+	has := saved(cmd, c)
+	savedModel, savedComputer := savedFor(has, in.Personal)
+	flagKey, flagE2B := in.Key, in.E2BKey
+	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel}
+	if in.Key == "" && !in.KeySaved && in.Model == (Model{}) {
 		if in.Model, in.Key, err = model.ask(); err != nil {
 			return Status{}, err
 		}
@@ -475,16 +489,54 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 			return Status{}, err
 		}
 	}
-	if in.E2BKey == "" && !l.ServerSandbox {
+	switch {
+	case in.E2BKey != "":
+	case savedComputer != "" || in.E2BSaved:
+		w.Done("Computer", firstOf(savedComputer, "an E2B sandbox, on the saved E2B key"))
+	case !l.ServerSandbox:
 		if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 			return Status{}, err
 		}
 		settled(w, "Computer", "an E2B sandbox, in your E2B account", "E2B API Key")
-	} else if in.E2BKey == "" {
+	default:
 		w.Done("Computer", "an E2B sandbox, in this server's account")
 	}
 	asked := time.Now()
-	st, err := sendAsking(w, c, "Making "+in.Name, "agents/create", in, model)
+	// A key typed here is saved as its person's where they say so, and the agent made on the saved one: the
+	// next agent then asks for nothing. They are asked once, with the first key there is to save.
+	const saveTitle = "Save Your Keys?"
+	save := -1
+	st, err := sendAsking(w, in, model, func(in Settings) (Status, error) {
+		keys := SaveCredentials{Model: in.Model}
+		if in.Key != flagKey {
+			keys.Key = in.Key
+		}
+		if in.E2BKey != flagE2B {
+			keys.E2BKey = in.E2BKey
+		}
+		if has.Mine != nil && (keys.Key != "" || keys.E2BKey != "") {
+			if save < 0 {
+				if save, err = w.Choose(saveTitle, "", []string{"Save them as mine: the next agent I make asks for nothing", "Only for " + in.Name}, 0); err != nil {
+					return Status{}, err
+				}
+				settled(w, "Keys", map[int]string{0: "saved as yours", 1: "only for " + in.Name}[save], saveTitle)
+			}
+			if save == 0 {
+				if err := w.Work("Saving Your Keys", func(ctx context.Context, _ func(...string)) error {
+					return c.Post(ctx, "agents/credentials/set", keys, nil)
+				}); err != nil {
+					return Status{}, err
+				}
+				if keys.Key != "" {
+					in.Key = ""
+				}
+				if keys.E2BKey != "" {
+					in.E2BKey = ""
+				}
+			}
+		}
+		return send(w, c, "Making "+in.Name, "agents/create", in)
+	})
 	if errors.Is(err, errLeft) {
 		// The server saves the agent before it answers: one of the name that this machine made just now
 		// was made by this. Another machine's, made meanwhile under the name, is not.
@@ -551,5 +603,5 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 			return Status{}, err
 		}
 	}
-	return sendAsking(w, c, "Changing "+name, "agents/edit", in, model)
+	return sendAsking(w, in, model, func(in Settings) (Status, error) { return send(w, c, "Changing "+name, "agents/edit", in) })
 }

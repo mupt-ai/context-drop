@@ -290,11 +290,17 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}, nil); code != http.StatusBadRequest {
 		t.Fatalf("Ada choosing an Anthropic model for ops without a key: %d, want 400", code)
 	}
-	// Given a key of the org's instead, ops is done with the grant, and Dari is told.
+	// Given a key of the org's instead, ops is off Ada's connection, which stays hers for her next agent: Dari is
+	// told nothing.
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusOK {
 		t.Fatalf("Ada giving ops a key: %d", code)
 	}
-	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != "anthropic" || ops.KeyFrom != "" {
+		t.Fatalf("ops given a key of its own: %+v from %q", ops.Model, ops.KeyFrom)
+	}
+	if d.wasRevoked(dariRefresh) {
+		t.Fatal("giving one agent another key ended Ada's connection with Dari")
+	}
 }
 
 func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
@@ -656,9 +662,15 @@ func TestAPersistentAgentDisconnectedAtDariIsNoLongerConnected(t *testing.T) {
 	if ops := consoleAgents(t, l.ada)["ops"]; !ops.OwnKey || ops.Failed != "" {
 		t.Fatalf("ops connected again: connected=%v failed=%q", ops.OwnKey, ops.Failed)
 	}
-	// Removed, ops is done with its grant, and Dari is told.
+	// Removed, ops leaves Ada's connection as it is. She ends it herself, in her credentials, and Dari is told.
 	if code := l.ada.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("Ada removing ops: %d", code)
+	}
+	if d.wasRevoked(dariRefresh) {
+		t.Fatal("removing an agent ended Ada's connection with Dari")
+	}
+	if code := l.ada.call("DELETE", "agent-credentials/mine/dari-link?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada removing her connection with Dari: %d", code)
 	}
 	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
 }

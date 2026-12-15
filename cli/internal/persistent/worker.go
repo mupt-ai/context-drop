@@ -267,9 +267,9 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
-		e2b, err := r.e.e2bKey(st)
+		e2b, err := r.e.e2bKey(r.org, st)
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
-		if err == nil && st.E2BSealed == "" && r.e.Computers != nil {
+		if err == nil && !st.ownE2B() && r.e.Computers != nil {
 			// On the server's account, and billed: the message holds its time first.
 			hold = holdID(r.org, st.workerKey(), j.ID, try)
 			if err = r.e.Computers.Hold(ctx, r.org, hold); err != nil {
