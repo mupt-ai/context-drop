@@ -2,9 +2,12 @@ package servermain
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -483,6 +486,38 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 		return fmt.Errorf("billing: %w", err)
 	}
 	agents.Computers = computers
+	if key := os.Getenv("CONTEXT_DROP_INFERENCE_SIGNING_KEY"); key != "" {
+		if len(key) < 32 || !strings.HasPrefix(cfg.BillingURL, "https://") {
+			return fmt.Errorf("inference requires HTTPS billing and a signing key of at least 32 bytes")
+		}
+		if agents.Worker != "" && agents.E2BKey != "" {
+			s.InferenceComputer = func(ctx context.Context, org string) string {
+				if agents.PrepaidAvailable(ctx) {
+					_, proof, err := agents.Prepaid(org, "", "probe", "probe", "m"+strings.Repeat("0", 40))
+					if err != nil || agents.PrepaidComputer(ctx, proof, "check", nil) != nil {
+						return "setup"
+					}
+					return "managed"
+				}
+				return "setup"
+			}
+			agents.PrepaidComputer = computers.Billing.PrepaidComputer
+			agents.Prepaid = func(org, owner, hire, job, hold string) (persistent.Model, string, error) {
+				created, ok, err := st.OrgCreated(org)
+				if err != nil || !ok || job == "" || (hire != "probe" && st.Role(org, owner) != "owner") {
+					return persistent.Model{}, "", fmt.Errorf("cannot authorize prepaid inference")
+				}
+				raw, _ := json.Marshal(struct {
+					Org, Hire, Job, Hold string
+					Expires              int64
+				}{org + "@" + created.UTC().Format(time.RFC3339Nano), hire, job, hold, time.Now().Add(30 * time.Minute).Unix()})
+				payload := base64.RawURLEncoding.EncodeToString(raw)
+				mac := hmac.New(sha256.New, []byte(key))
+				mac.Write([]byte("inference-v1:" + payload))
+				return persistent.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna", BaseURL: strings.TrimRight(cfg.BillingURL, "/") + "/v1/inference"}, payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+			}
+		}
+	}
 	s.BillingToken, s.BillingURL = cfg.BillingToken, cfg.BillingURL
 	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
 	s.OrgDeleting = computers.OrgDeleting

@@ -281,3 +281,46 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		}
 	}
 }
+
+func TestPrepaidAuthorization(t *testing.T) {
+	a := newAgents(t, "")
+	a.Prepaid = func(org, owner, hire, job, hold string) (persistent.Model, string, error) {
+		return persistent.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna"}, "synthetic", nil
+	}
+	a.PrepaidComputer = func(context.Context, string, string, *int64) error { return nil }
+	a.E2BKey = ""
+	if a.PrepaidAvailable(t.Context()) {
+		t.Fatal("offered checkout without a managed computer")
+	}
+	l := newLab(t, a)
+	makeAgent := func(b *browser, name string, personal, spend, shared bool) int {
+		return b.call("POST", "agents?org=lab", true, map[string]any{"name": name, "provider": "cdrop-prepaid", "personal": personal, "spend_prepaid_credits": spend, "allow_shared_spending": shared}, nil)
+	}
+	if makeAgent(l.ada, "bad", true, true, false) < 400 {
+		t.Fatal("no computer")
+	}
+	a.E2BKey = "e2b-server-key"
+	if !a.PrepaidAvailable(t.Context()) {
+		t.Fatal("managed computer unavailable")
+	}
+	if makeAgent(l.bob, "bad", true, true, false) < 400 || makeAgent(l.ada, "bad", true, false, false) < 400 || makeAgent(l.ada, "bad", false, true, false) < 400 {
+		t.Fatal("missing owner or authorization")
+	}
+	if n := makeAgent(l.ada, "private", true, true, false); n != 201 {
+		t.Fatal(n)
+	}
+	if n := makeAgent(l.ada, "shared", false, true, true); n != 201 {
+		t.Fatal(n)
+	}
+	mine := consoleAgents(t, l.ada)["private"]
+	if !mine.Personal || mine.Provider != "cdrop-prepaid" || !mine.CanMessage {
+		t.Fatal(mine)
+	}
+	theirs := consoleAgents(t, l.bob)
+	if theirs["private"].CanMessage || !theirs["shared"].CanMessage {
+		t.Fatal("visibility changed")
+	}
+	if n := l.bob.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "spend"}, nil); n < 400 {
+		t.Fatal(n)
+	}
+}

@@ -238,7 +238,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		if in.Key == "e2b-wrong" {
 			failed = "401: Invalid API key"
 		}
-		send(http.StatusOK, map[string]string{"failed": failed})
+		send(http.StatusOK, map[string]any{"failed": failed, "prepaid": true})
 	case "/v1/computer/kill":
 		f.mu.Lock()
 		f.killed = append(f.killed, in.Agent+" in "+in.Key)

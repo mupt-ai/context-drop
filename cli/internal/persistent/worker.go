@@ -79,6 +79,7 @@ type computerSpec struct {
 	Error    string                   `json:"error,omitempty"`
 	// Metered has the worker pause the computer at the end of the message, and say how long it ran.
 	Metered bool `json:"metered,omitempty"`
+	Prepaid bool `json:"prepaid,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -249,7 +250,16 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	if refused != "" {
 		return refused, nil
 	}
-	model, key, err := r.e.config(ctx, r.org, st)
+	var model Model
+	var key string
+	if st.Provider == prepaid && r.e.Prepaid != nil {
+		if !st.Sandbox || st.E2BSealed != "" || !r.e.PrepaidAvailable(ctx) {
+			return "prepaid computer unavailable", nil
+		}
+		model, key, err = r.e.Prepaid(r.org, st.Owner, st.workerKey(), j.ID, holdID(r.org, st.workerKey(), j.ID, try))
+	} else {
+		model, key, err = r.e.config(ctx, r.org, st)
+	}
 	if err != nil {
 		return err.Error(), nil
 	}
@@ -269,7 +279,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(st)
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
-		if err == nil && st.E2BSealed == "" && r.e.Computers != nil {
+		if st.Provider == prepaid {
+			if err != nil || r.e.PrepaidComputer(ctx, key, "hold", nil) != nil {
+				return "Could not reserve credits. Keep $0.40 available and check the managed computer in Billing.", nil
+			}
+			req.Computer.Metered = true
+			req.Computer.Prepaid = true
+		} else if err == nil && st.E2BSealed == "" && r.e.Computers != nil {
 			// On the server's account, and billed: the message holds its time first.
 			hold = holdID(r.org, st.workerKey(), j.ID, try)
 			if err = r.e.Computers.Hold(ctx, r.org, hold); err != nil {
@@ -298,6 +314,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
 	err = r.e.worker(ctx, "turn", req, &res)
+	if st.Provider == prepaid && err == nil && res.ComputerSeconds != nil {
+		settle, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := r.e.PrepaidComputer(settle, key, "settle", res.ComputerSeconds); err != nil {
+			r.e.host.Log().Warn("prepaid computer settlement pending", "org", r.org, "agent", st.Name)
+		}
+	}
 	if hold != "" {
 		r.counted(hold, res.ComputerSeconds, err)
 	}

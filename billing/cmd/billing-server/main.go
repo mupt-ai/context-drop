@@ -89,7 +89,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Config{Billing: b, DB: d, Owners: owners, Callers: callers, Console: env("BILLING_CONSOLE_URL"), Log: slog.Default()})
+	var inference *billing.Inference
+	if env("BILLING_INFERENCE_ENABLED") == "true" {
+		if env("BILLING_PREPAID_COMPUTER_CENTS_PER_HOUR") != "20" {
+			return errors.New("prepaid computer rate must match Team overage: 20 cents/hour")
+		}
+		if env("BILLING_SERVICE_TOKEN") == "" {
+			return errors.New("inference needs Context Drop identity")
+		}
+		inference, err = billing.NewInference(context.Background(), d, orgs, env("BILLING_INFERENCE_STRIPE_ACCOUNT"), env("BILLING_INFERENCE_STRIPE_KEY"), env("BILLING_INFERENCE_WEBHOOK_SECRET"), env("BILLING_INFERENCE_GATEWAY_KEY"), env("BILLING_INFERENCE_SIGNING_KEY"))
+		if err != nil {
+			return fmt.Errorf("inference: %w", err)
+		}
+	}
+	srv, err := server.New(server.Config{Inference: inference, Billing: b, DB: d, Owners: owners, Callers: callers, Console: env("BILLING_CONSOLE_URL"), Log: slog.Default()})
 	if err != nil {
 		return err
 	}
@@ -102,6 +115,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go b.Run(ctx)
+	if inference != nil {
+		go inference.Run(ctx)
+	}
 	hs := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

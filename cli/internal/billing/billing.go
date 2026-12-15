@@ -121,3 +121,8 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	}
 	return nil
 }
+
+// PrepaidComputer never goes through the Team ledger or its Stripe meter.
+func (c *Client) PrepaidComputer(ctx context.Context, grant, action string, seconds *int64) error {
+	return c.call(ctx, "POST", "/v1/inference/computer", map[string]any{"grant": grant, "action": action, "seconds": seconds}, nil)
+}

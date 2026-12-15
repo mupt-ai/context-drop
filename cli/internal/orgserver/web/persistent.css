@@ -212,3 +212,10 @@
 .pa-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
 .pa-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .pa-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
+
+@media (max-width: 560px) {
+  .pa-table :is(th, td):nth-child(n + 3):not(:nth-child(4)) { display: none; }
+  .pa-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: 6px; }
+  .pa-table .pa-name { white-space: normal; }
+  .pa-table { table-layout: fixed; width: 100%; min-width: 0; }
+}

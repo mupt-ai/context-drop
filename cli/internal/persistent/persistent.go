@@ -51,6 +51,8 @@ type Computers interface {
 
 // Ext runs the persistent agents of every org.
 type Ext struct {
+	PrepaidComputer func(context.Context, string, string, *int64) error
+	Prepaid         func(org, owner, hire, job, hold string) (Model, string, error)
 	// Default is the model for persistent agents whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -460,6 +462,8 @@ func (e *Ext) runner(org, name string) *runner {
 // modelOf is the model a persistent agent runs with: the org's own, or else the server's.
 func (e *Ext) modelOf(c persistent) (Model, error) {
 	switch {
+	case c.Provider == prepaid:
+		return c.Model, nil
 	case c.Provider == dariLink:
 		// Transcript reads need the wire model, not a token or a live grant.
 		model := firstOf(c.Model.Model, dariRouter)
@@ -478,6 +482,9 @@ func (e *Ext) modelOf(c persistent) (Model, error) {
 // config is the model and key one message of a persistent agent's runs with. On Dari Link, the key is an
 // access token made for the message, and the model the one Dari serves it.
 func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, string, error) {
+	if c.Provider == prepaid {
+		return Model{}, "", errors.New("prepaid inference is disabled")
+	}
 	if c.Provider == dariLink {
 		return e.linkAccess(ctx, org, c)
 	}
@@ -575,7 +582,7 @@ func (e *Ext) status(org string, c persistent) Status {
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && e.Key != "" && c.Provider != dariLink {
+	if !out.OwnKey && e.Key != "" && c.Provider != dariLink && c.Provider != prepaid {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
@@ -732,4 +739,19 @@ func firstOf(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// PrepaidAvailable checks the managed computer, not the org's Team subscription.
+func (e *Ext) PrepaidAvailable(ctx context.Context) bool {
+	if e.Prepaid == nil || e.PrepaidComputer == nil || e.E2BKey == "" || e.off() {
+		return false
+	}
+	var result struct {
+		Prepaid bool
+		Failed  string
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := e.worker(ctx, "computer/check", map[string]string{"key": e.E2BKey}, &result)
+	return err == nil && result.Prepaid && result.Failed == ""
 }

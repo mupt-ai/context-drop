@@ -36,6 +36,7 @@ type webAgent struct {
 
 // webList is what the console's pages are drawn from.
 type webList struct {
+	Prepaid bool `json:"prepaid,omitempty"`
 	// Off is set on a server with no worker, which runs none.
 	Off bool `json:"off"`
 	// ServerModel is whether the server has a model for agents that bring no key, and ServerSandbox an
@@ -165,7 +166,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 			Connected:     rt.Connected,
 		})
 	}
-	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
+	out := webList{Prepaid: c.Owner && e.Prepaid != nil, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
 		Tools: e.allTools(r.Context(), c.Org), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
@@ -246,6 +247,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" makes it a persistent agent; make one of your own instead")
 		return
 	}
+	in.ownerApproved = c.Owner
 	if !e.create(w, r, c.Org, in, maker{user: c.UserID, name: c.Name, by: c.Name}, func(persistent) bool { return true }) {
 		return
 	}
