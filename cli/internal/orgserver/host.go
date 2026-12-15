@@ -143,6 +143,8 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	var res pool.SendResult
 	if perr == nil {
 		_ = json.Unmarshal(raw, &res)
+		// A person's, when the extension says who they are in the org; else nobody can say whose.
+		h.s.trackSent(ctx, sentMessage{org: org, from: partyHuman, person: extensionapi.RequesterOf(ctx), to: partyAgent, via: h.s.via(h.ext), reached: 1})
 	}
 	return res, perr
 }

@@ -154,7 +154,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev.User), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
@@ -323,7 +323,8 @@ func (e *Ext) echo(ctx context.Context, org, channel, thread, ts, sender, text, 
 		}
 	}
 	name := e.shost.AgentName(ctx, org, sender)
-	bg := context.WithoutCancel(ctx)
+	// The agent's post was its message; each copy handed on repeats it.
+	bg := extensionapi.WithRelay(context.WithoutCancel(ctx))
 	go func() {
 		dctx, cancel := context.WithTimeout(bg, time.Minute)
 		defer cancel()

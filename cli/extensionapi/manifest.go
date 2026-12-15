@@ -227,6 +227,9 @@ type ToolSpec struct {
 	RequiresRepos bool `json:"requires_repos,omitempty"`
 	// FollowUpRead opts into follow-ups and names the safe tool to reauthorize before reading.
 	FollowUpRead string `json:"follow_up_read,omitempty"`
+	// Sends says that a call that succeeds sent people one message, so the server counts it as one where
+	// it counts messages (see the server guide's telemetry). A tool that only reads leaves it unset.
+	Sends bool `json:"sends,omitempty"`
 }
 
 // HasAudience reports whether t targets audience. An empty Audience defaults to AudienceAgents.

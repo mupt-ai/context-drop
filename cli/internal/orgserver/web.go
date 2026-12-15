@@ -315,6 +315,7 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 			return
 		}
 		webHeaders(w)
+		r = untracked(r)
 		if r.Header.Get(webHeader) != "web" {
 			writeError(w, http.StatusForbidden, "forbidden", "dashboard calls need the "+webHeader+" header")
 			return

@@ -1458,7 +1458,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 				}
 				said, asked = frontText(member, opened, note, given), false
 			}
-			queued, perr := e.reach(e.asPerson(ctx, org, ev.User), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
+			queued, perr := e.reach(e.asPerson(ctx, org, ev), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
 			results[i] = reached{queued, perr}
 		}()
 	}

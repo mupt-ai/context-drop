@@ -98,6 +98,17 @@ func (c Caller) persistent() string {
 	return asker
 }
 
+// sent is a message the caller sent an agent, as message_sent counts it: a persistent agent's or a
+// personal agent's is an agent's, though a personal agent speaks for a person, since the person did not
+// write it.
+func (c Caller) sent() sentMessage {
+	from := partyUnknown
+	if c.ReplyTo != "" || c.UserID != "" {
+		from = partyAgent
+	}
+	return sentMessage{org: c.Org, from: from, to: partyAgent, via: viaTools, reached: 1}
+}
+
 // from is the name the caller's messages arrive under, and its name in the activity log.
 func (c Caller) from() string {
 	switch {
@@ -1047,6 +1058,7 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 		if perr != nil {
 			return "", perr
 		}
+		s.trackSent(ctx, c.sent())
 		return "Delivered to " + id + ".", nil
 	}
 	// Where the transcript ends now, so the reply is looked for only in what comes after. An agent the
@@ -1063,6 +1075,7 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 	if perr != nil {
 		return "", perr
 	}
+	s.trackSent(ctx, c.sent())
 	if unread {
 		return "Delivered to " + id + ". It is not yours to read, so its answer is not shown here.", nil
 	}

@@ -82,6 +82,7 @@ func ExtensionManifest() extensionapi.Manifest {
 				Audience:    []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 				Method:      "message_slack",
 				Safe:        false,
+				Sends:       true,
 			},
 			{
 				Name:  "read_slack",
