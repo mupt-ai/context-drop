@@ -721,15 +721,15 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 // starterLines are the lines of the page of who may start agents here, and what each line lets in: the
 // org and the owner's machines, then the org's other people, its other machines, and its persistent
 // agents, each group under its heading. A line is checked when allow has it. One allow has that the org's
-// lists lack (someone who left, a machine taken out) keeps a line in its own group, so saving the page
-// leaves it as it was. The owner's own ID is no line of its own: it lets in every machine they added,
-// which is My Machines, so it checks that line.
+// lists lack (a person with no other machine, a machine taken out, or lists the server did not give) keeps
+// a line in its own group, by name where the org has one, so saving the page leaves it as it was. The
+// owner's own ID is no line of its own: it lets in every machine they added, which is My Machines, so it
+// checks that line.
 func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []persistent.Status) ([]*checkItem, []string) {
 	type line struct {
 		item *checkItem
 		id   string
 	}
-	const gone = "not in the org now"
 	groups := []struct {
 		heading string
 		lines   []line
@@ -781,17 +781,33 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		case owner != "" && id == owner:
 			(*orgs)[1].item.checked = true
 		case pool.IsPersonID(id):
-			*persons = append(*persons, line{&checkItem{label: firstNonEmptyString(s.people[id], id), note: gone}, id})
+			person, found := s.orgPerson(id)
+			if found && person.You && owner == "" {
+				(*orgs)[1].item.checked = true
+				continue
+			}
+			it := &checkItem{label: id}
+			if found {
+				it.label, it.note = person.Name, "any machine they added"
+				s.people[id] = person.Name
+			}
+			*persons = append(*persons, line{it, id})
 		case pool.IsPersistentID(id):
 			machine, _, _ := pool.SplitID(id)
-			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, pool.AgentPrefix), note: gone}, id})
+			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, pool.AgentPrefix)}, id})
 		default:
 			name, _ := pool.StarterMachine(id)
-			if pool.IsAgentMachine(name) {
-				*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix), note: gone}, id})
-			} else {
-				*machs = append(*machs, line{&checkItem{label: name, note: gone}, id})
+			if !pool.IsAgentMachine(name) {
+				*machs = append(*machs, line{&checkItem{label: name}, id})
+				break
 			}
+			// An agent its name let in, from before agents had sessions of their own; one listed under the name
+			// now is another agent, which its own line lets in.
+			it := &checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix)}
+			if slices.ContainsFunc(agents, func(a persistent.Status) bool { return persistent.Machine(a.Name) == name }) {
+				it.note = "an earlier agent of this name"
+			}
+			*agentLines = append(*agentLines, line{it, id})
 		}
 	}
 	var items []*checkItem
@@ -806,6 +822,22 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		}
 	}
 	return items, ids
+}
+
+// orgPerson is one of the org's people by ID, for a line of the start page the org's machines do not name;
+// not found where the server has no such person or cannot be asked.
+func (s *setupPages) orgPerson(id string) (pool.Person, bool) {
+	m := s.p.state.member
+	if m.Org == "" {
+		return pool.Person{}, false
+	}
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+	defer cancel()
+	people, err := pool.Client{Membership: m}.People(ctx, pool.PeopleRequest{Person: id})
+	if err != nil || len(people) != 1 || people[0].ID != id {
+		return pool.Person{}, false
+	}
+	return people[0], true
 }
 
 // orgAgents are the org's persistent agents, which a machine may let start agents on it; none where the

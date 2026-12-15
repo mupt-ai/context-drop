@@ -656,7 +656,7 @@ func TestSetupPagesPickWhoMayStartAgentsHere(t *testing.T) {
 }
 
 // The start page shows a machine's owner their own ID as My Machines, which it lets in the same, and
-// keeps one the org no longer lists in its own group, by name rather than under another group's heading.
+// keeps a machine the org no longer lists in its own group rather than under another group's heading.
 func TestSetupPagesShowTheOwnersIDAsMyMachines(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	srv, store, _ := orgServer(t)
@@ -687,7 +687,7 @@ func TestSetupPagesShowTheOwnersIDAsMyMachines(t *testing.T) {
 	if strings.Contains(page, ada.ID) {
 		t.Errorf("the start page names the owner by their ID:\n%s", page)
 	}
-	if !regexp.MustCompile(`Machines.*\n.*oldbox +not in the org now`).MatchString(stripANSI(page)) {
+	if !regexp.MustCompile(`Machines.*\n.*■ oldbox`).MatchString(stripANSI(page)) {
 		t.Errorf("the start page does not list oldbox among the machines:\n%s", page)
 	}
 	if got := daemonArgsIn(t); got != "--allow-start mine,oldbox" {
