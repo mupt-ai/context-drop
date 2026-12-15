@@ -59,8 +59,9 @@ export async function done(who: Who, use: Use): Promise<number> {
 // check tries an E2B key before an agent is given a computer with it, and returns why it will not do.
 export const check = (key: string): Promise<string> => provider.check(key).then(() => "", messageOf);
 
-// kill throws an agent's computer away, when the agent is removed or loses it.
-export const kill = (who: Who): Promise<void> => exclusive(keyOf(who), () => provider.kill(who));
+// kill throws an agent's computer away, when the agent is removed or loses it. With unless, the key its computer
+// is on now, one that key reaches too is kept.
+export const kill = (who: Who, unless?: string): Promise<void> => exclusive(keyOf(who), () => provider.kill(who, unless));
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 // A file's text as it is, a byte-order mark included: the edit tool puts back the one it found.

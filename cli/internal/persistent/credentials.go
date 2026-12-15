@@ -104,16 +104,18 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 			}
 		}
 	}
-	var ended []string
+	// ended are the credentials that went with whoever left: their grants are ended at Dari, and the computers
+	// of the agents on their E2B keys thrown away, while there is a key to do it with.
+	ended := map[string]*creds{}
 	err := e.change(org, func(st *orgState) error {
-		ended = ended[:0]
+		clear(ended)
 		for id, cr := range st.Creds {
 			if id == CredsOrg {
 				continue
 			}
 			was, gone := left[id]
 			if (id == whose && cr.Since != since) || (gone && was == cr.Since) {
-				ended = append(ended, cr.Link)
+				ended[id] = cr
 				delete(st.Creds, id)
 			}
 		}
@@ -137,12 +139,48 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 		return nil
 	})
 	if err == nil {
-		for _, sealed := range ended {
-			e.revokeSealedLink(sealed)
+		for id, cr := range ended {
+			e.revokeSealedLink(cr.Link)
+			e.dropComputers(org, id, cr.E2B, "")
 		}
 		e.forget(org)
 	}
 	return err
+}
+
+// dropComputers throws away the computers of the agents on whose saved E2B key, in the account of the key that
+// was saved, sealed: it was replaced, or is gone, and nothing else could reach them after. now is the key saved
+// in its place, if one was: a computer that key reaches too is kept, as both are keys to one E2B account. The
+// worker does it, as it is the one that reaches E2B.
+func (e *Ext) dropComputers(org, whose, sealed, now string) {
+	if sealed == "" {
+		return
+	}
+	key, err := e.host.Unseal(sealed)
+	st, err2 := e.all(org)
+	if err = errors.Join(err, err2); err != nil {
+		e.host.Log().Warn("persistent agents: computers on a saved E2B key were not thrown away", "org", org, "whose", whose, "err", err)
+		return
+	}
+	if key == now {
+		return
+	}
+	for _, name := range sortedKeys(st.Agents) {
+		a := st.Agents[name]
+		if a.E2BFrom != whose || !a.Sandbox {
+			continue
+		}
+		in := map[string]string{"org": org, "agent": a.workerKey(), "key": key}
+		if now != "" {
+			in["unless"] = now
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := e.worker(ctx, "computer/kill", in, nil)
+		cancel()
+		if err != nil {
+			e.host.Log().Warn("persistent agent: its computer was not thrown away", "org", org, "agent", name, "err", err)
+		}
+	}
 }
 
 // scopesFor is whose saved credentials an agent may be put on by who, the person making or changing it ("" for
@@ -414,7 +452,10 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 			return false
 		}
 	}
+	// had is the E2B key this one takes the place of.
+	had := ""
 	err := e.changeCreds(org, id, name, func(cr *creds) error {
+		had = ""
 		if k != nil {
 			if cr.Keys == nil {
 				cr.Keys = map[string]*savedKey{}
@@ -422,13 +463,16 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 			cr.Keys[k.Provider] = k
 		}
 		if sealedE2B != "" {
-			cr.E2B, cr.E2BAt = sealedE2B, time.Now().UTC()
+			had, cr.E2B, cr.E2BAt = cr.E2B, sealedE2B, time.Now().UTC()
 		}
 		return nil
 	})
 	if !credsChanged(w, err) {
 		return false
 	}
+	// A key to another E2B account moves the agents on it there: the computers they had are thrown away, as
+	// when an agent's own key is changed.
+	e.dropComputers(org, id, had, e2b)
 	e.wake()
 	return true
 }
@@ -448,17 +492,19 @@ func credsChanged(w http.ResponseWriter, err error) bool {
 
 var errNoCredential = errors.New("nothing of that kind is saved")
 
-// unsave takes one of whose saved credentials away, by kind. A connection with Dari is ended at Dari. Agents
-// on it get no answer until they are given another, and their pages say why.
+// unsave takes one of whose saved credentials away, by kind. A connection with Dari is ended at Dari, and the
+// computers of the agents on an E2B key are thrown away while there is a key to do it with. Agents on what
+// went get no answer until they are given another, and their pages say why.
 func (e *Ext) unsave(org, id, kind string) error {
 	kind = strings.TrimSpace(kind)
-	ended := ""
+	ended, e2b := "", ""
 	err := e.changeCreds(org, id, "", func(cr *creds) error {
+		ended, e2b = "", ""
 		switch {
 		case kind == dariLink && cr.Link != "":
 			ended, cr.Link, cr.LinkAt = cr.Link, "", time.Time{}
 		case kind == KindE2B && cr.E2B != "":
-			cr.E2B, cr.E2BAt = "", time.Time{}
+			e2b, cr.E2B, cr.E2BAt = cr.E2B, "", time.Time{}
 		case cr.Keys[kind] != nil:
 			delete(cr.Keys, kind)
 		default:
@@ -468,6 +514,7 @@ func (e *Ext) unsave(org, id, kind string) error {
 	})
 	if err == nil {
 		e.revokeSealedLink(ended)
+		e.dropComputers(org, id, e2b, "")
 	}
 	return err
 }
@@ -554,11 +601,8 @@ func (e *Ext) credsSaid(w http.ResponseWriter, r *http.Request, org, id, by, did
 		e.host.Changed(r, org, by, "the org's saved credentials ("+did+")")
 	}
 	e.host.Log().Info("persistent agents: saved credentials changed", "org", org, "whose", id, "by", by, "did", did)
-	user, person := "", ""
-	if id != CredsOrg {
-		user = id
-		person, _, _ = e.host.Member(org, id)
-	}
+	// Beside the org's, whoever's machine asked sees their own, as the list shows them.
+	user, person := e.host.Person(org, by)
 	out, err := e.credentials(r.Context(), org, user, person, false)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

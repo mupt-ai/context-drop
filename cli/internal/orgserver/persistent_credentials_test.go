@@ -358,3 +358,88 @@ func TestAMachineSavesItsPersonsCredentialsAndAsksAnOwnerForTheOrgs(t *testing.T
 		t.Fatalf("removing it again: %v, want not_found", err)
 	}
 }
+
+// The computers of the agents on a saved E2B key are in that key's account. Another key to the same account
+// leaves them be; a key to another account, or the key going, throws them away while there is a key to do it with.
+func TestTheComputersOfTheAgentsOnASavedE2BKeyGoWithItsAccount(t *testing.T) {
+	ext := newAgents(t, "")
+	ext.E2BKey = ""
+	worker := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	killed := func() []string {
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		return slices.Clone(worker.killed)
+	}
+	save := func(key string) {
+		t.Helper()
+		if code := l.ada.call("PUT", "agent-credentials?org=lab", true, persistent.SaveCredentials{Org: true, E2BKey: key}, nil); code != http.StatusOK {
+			t.Fatalf("saving the org's E2B key %s: %d", key, code)
+		}
+	}
+	if code := l.ada.call("PUT", "agent-credentials?org=lab", true, persistent.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"}, nil); code != http.StatusOK {
+		t.Fatalf("saving the org's keys: %d", code)
+	}
+	for _, name := range []string{"ops", "docs"} {
+		if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: name}, nil); code != http.StatusCreated {
+			t.Fatalf("making %s: %d", name, code)
+		}
+	}
+	// One with a key of its own is on no saved key, and nothing here is its business.
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "own", E2BKey: "e2b-own-key"}, nil); code != http.StatusCreated {
+		t.Fatalf("making own: %d", code)
+	}
+
+	// The same key again, and another key to the same account: every computer stays.
+	save("e2b-org-key")
+	save("e2b-org-key-rotated")
+	if got := killed(); len(got) != 0 {
+		t.Fatalf("a key to the same account threw away %v", got)
+	}
+	// A key to another account: both move there, and the computers they had are thrown away with the key that
+	// reaches them.
+	save("e2b-other-key")
+	got := killed()
+	if len(got) != 2 || !strings.HasSuffix(got[0], " in e2b-org-key-rotated") || !strings.HasSuffix(got[1], " in e2b-org-key-rotated") || got[0] == got[1] {
+		t.Fatalf("a key to another account threw away %v, want ops's and docs's in the account they were in", got)
+	}
+	// The key going takes their computers too: nothing could reach them after.
+	if code := l.ada.call("DELETE", "agent-credentials/org/e2b?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("removing the org's E2B key: %d", code)
+	}
+	if got := killed(); len(got) != 4 || !strings.HasSuffix(got[2], " in e2b-other-key") || !strings.HasSuffix(got[3], " in e2b-other-key") {
+		t.Fatalf("removing the key threw away %v", got)
+	}
+	if a := consoleAgents(t, l.ada)["ops"]; a.E2BFrom != "org" {
+		t.Fatalf("ops is on %q, want still the org's key, gone as it is", a.E2BFrom)
+	}
+}
+
+// Asked for a provider's saved key by name, an agent is put on that one and no other: it keeps its model when
+// the model is named too, and otherwise starts on the one the key was saved with.
+func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
+	l := newLab(t, newAgents(t, ""))
+	for _, in := range []persistent.SaveCredentials{{Org: true, Key: "sk-ant-right"}, {Key: "sk-proj-right", Model: persistent.Model{Provider: "openai"}}} {
+		if code := l.ada.call("PUT", "agent-credentials?org=lab", true, in, nil); code != http.StatusOK {
+			t.Fatalf("saving %+v: %d", in, code)
+		}
+	}
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "own", Key: "sk-ant-right", Model: persistent.Model{Model: "claude-opus-5-5"}}, nil); code != http.StatusCreated {
+		t.Fatalf("making own: %d", code)
+	}
+	// Her own key was saved last, so with no provider named the org's agent would not be told which.
+	put := func(in persistent.Settings) consoleAgent {
+		t.Helper()
+		in.Name = "own"
+		if code := l.ada.call("PUT", "agents/own?org=lab", true, in, nil); code != http.StatusOK {
+			t.Fatalf("putting own on %+v: %d", in.Model, code)
+		}
+		return consoleAgents(t, l.ada)["own"]
+	}
+	if a := put(persistent.Settings{KeySaved: true, Model: persistent.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}); a.KeyFrom != "org" || a.Model != (persistent.Model{Provider: "anthropic", Model: "claude-opus-5-5"}) {
+		t.Fatalf("own on the saved Anthropic key: %+v from %q, want the model it had on the org's key", a.Model, a.KeyFrom)
+	}
+	if a := put(persistent.Settings{KeySaved: true, Model: persistent.Model{Provider: "openai"}}); a.KeyFrom != "Ada Lovelace" || a.Model.Provider != "openai" || a.Model.Model == "" || a.Model.Model == "claude-opus-5-5" {
+		t.Fatalf("own on the saved OpenAI key: %+v from %q, want Ada's key and the model it was saved with", a.Model, a.KeyFrom)
+	}
+}

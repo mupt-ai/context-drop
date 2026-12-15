@@ -64,7 +64,8 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Short: "Save a model key, an E2B key, or both",
 		Long: "Saves a key for a model provider (--key, with --provider, --model, and --base-url as `agent create` takes them),\n" +
 			"an E2B key for agents' computers (--e2b-key), or both. The server tries each first. A key saved again takes\n" +
-			"the place of the one before it. With no flags, at a terminal, it asks for each.",
+			"the place of the one before it. An E2B key to another account moves the agents on it there: each gets a new\n" +
+			"computer, and the one it had is thrown away. With no flags, at a terminal, it asks for each.",
 		Example: "  cdrop agent credentials set --key sk-ant-...\n" +
 			"  cdrop agent credentials set --e2b-key e2b_... --org\n" +
 			"  cdrop agent credentials set --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
@@ -116,7 +117,8 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Short:   "Take a saved credential away: dari, e2b, or a model provider",
 		Long: "Takes one saved credential away, by its kind as `cdrop agent credentials` lists it: dari for your connection\n" +
 			"with Dari, which is ended at Dari too; e2b; or a model provider, such as anthropic. The agents on it get no\n" +
-			"answer until they are given another, and say why.",
+			"answer until they are given another, and say why. Removing the E2B key throws away the computers of the\n" +
+			"agents on it, with what is on them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)

@@ -516,9 +516,11 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 		}
 		if has.Mine != nil && (keys.Key != "" || keys.E2BKey != "") {
 			if save < 0 {
-				if save, err = w.Choose(saveTitle, "", []string{"Save them as mine: the next agent I make asks for nothing", "Only for " + in.Name}, 0); err != nil {
+				picked, err := w.Choose(saveTitle, "", []string{"Save them as mine: the next agent I make asks for nothing", "Only for " + in.Name}, 0)
+				if err != nil {
 					return Status{}, err
 				}
+				save = picked
 				settled(w, "Keys", map[int]string{0: "saved as yours", 1: "only for " + in.Name}[save], saveTitle)
 			}
 			if save == 0 {

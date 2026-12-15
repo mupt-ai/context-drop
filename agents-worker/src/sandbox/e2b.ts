@@ -117,9 +117,12 @@ export const e2b: Provider = {
 		if (failed.length) throw new Error(`not paused: ${failed.join("; ")}`);
 	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
-	kill: async (who) => {
+	kill: async (who, unless) => {
 		const key = keyOf(who);
 		const ids = new Set([known.get(key), ...(await find(who))].filter((id): id is string => Boolean(id)));
+		// A key that lists the same sandbox is another key to the same account. When that can't be asked, nothing
+		// is thrown away: a sandbox left behind can be killed later, and one killed wrongly can't be had back.
+		if (unless && ids.size && (await find({ ...who, key: unless })).some((id) => ids.has(id))) return;
 		const failed: string[] = [];
 		for (const id of ids) {
 			// One that is already gone is thrown away: E2B goes on listing a killed sandbox for a few seconds.

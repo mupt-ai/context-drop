@@ -50,8 +50,11 @@ export interface Provider {
 	open(who: Who, aliveMs: number): Promise<Sandbox>;
 	/** Pauses an agent's sandbox, its files and memory kept, so it costs nothing until it is opened again. */
 	pause(who: Who): Promise<void>;
-	/** Throws an agent's sandbox away, files and all. */
-	kill(who: Who): Promise<void>;
+	/**
+	 * Throws an agent's sandbox away, files and all. With unless, another key the agent's computer is now on, a
+	 * sandbox that key reaches too is kept: both keys are to one account, and the computer has not moved.
+	 */
+	kill(who: Who, unless?: string): Promise<void>;
 	/** Tries a key with the account it is for; it throws when the provider will not take it. */
 	check(key: string): Promise<void>;
 }

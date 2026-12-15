@@ -889,9 +889,13 @@
       };
       fields.onchange(typed);
       typed();
-      // One with a key of its own, or on the server's model, is put on what is saved from beside its key.
+      // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
+      // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
+      // and any other starts on the model the key was saved with.
       if (onSaved && !a.key_from) {
-        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, { key_saved: true }) }, "Use " + savedName(onSaved));
+        const body = { key_saved: true, provider: onSaved.kind };
+        if (a.own_key && onSaved.kind === a.provider) Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
+        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
         fields.key.after(use);
       }
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
@@ -1371,11 +1375,16 @@
   }
 
   // onIt says which agents are on a saved credential, for whoever is about to take it away.
-  function onIt(i) {
+  const namesOf = (i) => {
     const names = i.used_by || [];
-    if (!names.length) return "No agent is on it.";
-    const all = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
-    return all + (names.length > 1 ? " are on it, and stop" : " is on it, and stops") + " until given another.";
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
+  };
+  function onIt(i) {
+    const many = (i.used_by || []).length > 1;
+    if (!namesOf(i)) return "No agent is on it.";
+    // An E2B key is the only way to its account: the computers in it go while there is a key to reach them.
+    const computers = i.kind === "e2b" ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
+    return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers;
   }
 
   // saveKey asks for a model key to save, or one to take the place of was.
@@ -1461,7 +1470,14 @@
     typedKey.addEventListener("input", typed);
     cards.push(card("Computers", { tip: "The E2B account agents' computers run in. An agent moved to another account gets a new computer there, and the one it had is thrown away.",
       side: e2b ? more("More for the E2B key", [{ icon: "remove", label: "Remove…", run: () => remove(e2b, "Remove the E2B Key?", "Remove Key") }]) : null,
-      form: () => change(foot.save, foot.error, () => api("PUT", credsPath(), { e2b_key: typedKey.value.trim(), ...(whose === "org" ? { org: true } : {}) })) },
+      form: () => {
+        const put = () => api("PUT", credsPath(), { e2b_key: typedKey.value.trim(), ...(whose === "org" ? { org: true } : {}) });
+        if (!e2b || !namesOf(e2b)) return change(foot.save, foot.error, put);
+        // A key to another account moves the agents on this one: that is said before it is done.
+        const many = e2b.used_by.length > 1;
+        confirmDo("Replace the E2B Key?", namesOf(e2b) + (many ? " are" : " is") + " on it. With a key to another E2B account " + (many ? "they get new computers" : "it gets a new computer")
+          + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
+      } },
     row("E2B API Key", typedKey), ...foot.nodes));
 
     const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Mine"], ["org", "The Org's"]], whose) : null;
