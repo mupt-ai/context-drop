@@ -547,8 +547,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	names, err := e.availableName(c.Org, "", name)
-	if err != nil {
+	if _, err := e.availableName(c.Org, "", name); err != nil {
 		return BotView{}, err
 	}
 	tok, err := e.configToken(ctx, c.Org)
@@ -584,16 +583,38 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	}
 	stored := false
 	if err == nil {
-		err = e.update(c.Org, func(st *state) error {
-			if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
-				return errors.New("this Slack app is already connected")
-			}
-			if err := names.check(st.Bots, "", name); err != nil {
+		// Token rotation and app creation may have taken seconds. Resolve names
+		// again under the agent rename lease, immediately before inserting.
+		err = func() error {
+			unlock, err := extensionapi.LockAgentNames(e.host, c.Org)
+			if err != nil {
 				return err
 			}
-			st.Bots = append(st.Bots, b)
-			return nil
-		})
+			defer unlock()
+			if pool.IsPersistentID(agent) {
+				profile, err := e.identity(c.Org, agent)
+				if err != nil {
+					return err
+				}
+				if profile.Name != name {
+					return errors.New("the agent was renamed; try again")
+				}
+			}
+			names, err := e.availableName(c.Org, "", name)
+			if err != nil {
+				return err
+			}
+			return e.update(c.Org, func(st *state) error {
+				if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
+					return errors.New("this Slack app is already connected")
+				}
+				if err := names.check(st.Bots, "", name); err != nil {
+					return err
+				}
+				st.Bots = append(st.Bots, b)
+				return nil
+			})
+		}()
 		stored = err == nil
 	}
 	if err == nil {
@@ -849,6 +870,11 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	if pool.IsPersistentID(b.Agent) {
 		return errors.New("rename the persistent agent instead of its Slack bot")
 	}
+	unlock, err := extensionapi.LockAgentNames(e.host, org)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := e.availableName(org, b.AppID, to); err != nil {
 		return err
 	}
@@ -921,6 +947,11 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 	if agent == "" {
 		agent = b.Agent
 	}
+	unlock, err := extensionapi.LockAgentNames(e.host, c.Org)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var linkedName string
 	var names botNames
 	if pool.IsPersistentID(agent) {
@@ -963,6 +994,7 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 		}
 		return errors.New("bot no longer exists")
 	})
+	unlock()
 	if err == nil && pool.IsPersistentID(agent) {
 		return e.SyncIdentity(ctx, c.Org, agent)
 	}

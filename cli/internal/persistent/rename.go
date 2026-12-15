@@ -108,7 +108,19 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 	if !allowed(next) {
 		return
 	}
-	err := e.change(org, func(st *orgState) error {
+	// Do not hold a lease while waiting for the person's approval. Recheck
+	// after approval under the same lease used for app creation and rebinds.
+	unlock, err := extensionapi.LockAgentNames(e.host, org)
+	if err != nil {
+		bad(w, "%s", err)
+		return
+	}
+	defer unlock()
+	if err := e.host.CheckName(org, cur.id(org), next); err != nil {
+		bad(w, "%s", err)
+		return
+	}
+	err = e.change(org, func(st *orgState) error {
 		p := st.Agents[cur.Name]
 		if p == nil || p.Session != cur.Session || p.preferred() != in.Name {
 			return errNoAgent
@@ -123,6 +135,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		p.Names = append([]string{next}, slices.DeleteFunc(p.Names, func(n string) bool { return n == next })...)
 		return nil
 	})
+	unlock()
 	switch {
 	case errors.Is(err, errTaken):
 		extensionapi.WriteError(w, http.StatusConflict, "exists", err.Error())
