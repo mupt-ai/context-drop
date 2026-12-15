@@ -240,7 +240,7 @@ func TestLinkedBotTracksAgentIdentity(t *testing.T) {
 	fs.mu.Lock()
 	fs.stuck = true
 	fs.mu.Unlock()
-	if rename("dispatch") != 200 || bot("dispatch").IdentityWarning == "" {
+	if rename("dispatch") != 200 || !strings.Contains(bot("dispatch").IdentityWarning, "rejected the app manifest") {
 		t.Fatal("manifest failure not reported")
 	}
 	fs.mu.Lock()
@@ -321,6 +321,9 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		}
 	}
 	scout := bots(t, laptop.Client, slack.BotsRequest{Op: "create", Name: "Scout"}).Bots[0]
+	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "restart", Name: "Scout", Persistent: "ops"}, nil); err == nil || !strings.Contains(err.Error(), "already has a bot") {
+		t.Fatalf("duplicate agent bot: %v", err)
+	}
 	bots(t, laptop.Client, slack.BotsRequest{Op: "restart", Name: "Scout", Persistent: "bob"})
 	if app := slackOf(consoleAgents(t, l.Ada)["bob"]).Apps[0]; app.ID != scout.AppID || app.Name != "bob" || app.IdentityWarning != "" {
 		t.Fatal(app)

@@ -921,7 +921,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			case !v.Installed:
 				state = "not installed"
 			case v.Outdated:
-				state = "approve again: cdrop slack bots install " + v.Name
+				state = "approve again: cdrop slack bots install " + v.AppID
 			}
 			if v.IdentityWarning != "" {
 				state += "; " + v.IdentityWarning
@@ -1081,7 +1081,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 		if len(req.Args) != 1 {
 			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots archive NAME")
 		}
-		if err := e.withBot(org, req.Args[0], func(b *Bot) error { b.Archived = true; return nil }); err != nil {
+		if err := e.archiveBot(org, req.Args[0]); err != nil {
 			return extensionapi.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Archived %s.", req.Args[0])), nil

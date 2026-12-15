@@ -202,7 +202,7 @@ A mention of the bot, a DM to it, or a reply in a thread it is in (a person's or
 
 An owner changes the org’s own app with **Connections → Slack → Change Icon**. This does not affect agents’ bots.
 
-A persistent agent’s bot uses the agent’s name (35 characters at most) and picture. This applies to existing bots and to a standalone bot linked with `cdrop slack bots restart Maya --persistent ops`. Use `cdrop agent rename ops dispatch` or change the picture on the agent’s page. Removing the picture replaces it with initials.
+A persistent agent’s bot uses the agent’s name (35 characters at most) and picture. Slack separately generates a username from the first 21 characters. Context Drop sends the full display and app names and routes by stable IDs, not that username. This applies to existing bots and to a standalone bot linked with `cdrop slack bots restart Maya --persistent ops`. Use `cdrop agent rename ops dispatch` or change the picture on the agent’s page. Removing the picture replaces it with initials.
 
 The server updates the app and bot display names in the manifest and uploads a square picture with `apps.icon.set`. Slack can refuse the configuration token or rate-limit an update. The console and `cdrop slack bots list` show pending changes while the server retries. Messages sent as the bot use its Slack profile; this does not rewrite past messages or change the org’s app.
 

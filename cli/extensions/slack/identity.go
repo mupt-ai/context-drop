@@ -39,9 +39,10 @@ func (e *Ext) CheckName(org, agent, name string) error {
 		if st.BotConfig == nil {
 			return nil
 		}
-		_, err := validBotName(name)
+		_, err = validBotName(name)
 		return err
 	}
+	e.resolveNames(org, st.Bots)
 	var linked, collision bool
 	for _, b := range st.Bots {
 		if b.Agent == agent {
@@ -91,6 +92,25 @@ func iconKey(p extensionapi.AgentIdentity) string {
 
 const syncPending = "Slack hasn't applied the agent's name or picture yet. Context Drop will retry automatically."
 
+// Report Slack's rejection without exposing raw response bodies, credentials
+// or manifest contents to readers of the agent page.
+func nameWarning(err error) string {
+	var se *Error
+	if !errors.As(err, &se) || se.Method != "apps.manifest.update" {
+		return ""
+	}
+	detail := strings.ToLower(se.Code + " " + se.Detail)
+	switch {
+	case strings.Contains(detail, "reserved"):
+		return "Slack reserves that name. Choose another agent name. "
+	case strings.Contains(detail, "taken"), strings.Contains(detail, "already"), strings.Contains(detail, "duplicate"), strings.Contains(detail, "in_use"):
+		return "That name is already in use in Slack. Choose another agent name. "
+	case se.Code == "invalid_manifest" || strings.Contains(detail, "invalid_name"):
+		return "Slack rejected the app manifest. Check the agent name. "
+	}
+	return ""
+}
+
 // SyncIdentity always reads the current profile, including after an interrupted
 // attempt. A successful half is checkpointed independently of the other.
 func (e *Ext) SyncIdentity(ctx context.Context, org, agent string) error {
@@ -98,18 +118,20 @@ func (e *Ext) SyncIdentity(ctx context.Context, org, agent string) error {
 	if err != nil {
 		return err
 	}
-	var pending bool
+	var pending string
 	for _, b := range st.Bots {
 		if b.Agent != agent || !pool.IsPersistentID(agent) {
 			continue
 		}
 		if err := e.syncBot(ctx, org, b); err != nil {
-			pending = true
+			if pending == "" || nameWarning(err) != "" {
+				pending = nameWarning(err) + syncPending
+			}
 			e.log().Warn("Slack profile sync pending", "org", org, "app", b.AppID, "err", err)
 		}
 	}
-	if pending {
-		return errors.New(syncPending)
+	if pending != "" {
+		return errors.New(pending)
 	}
 	return nil
 }
@@ -119,8 +141,10 @@ func (e *Ext) syncBot(ctx context.Context, org string, b Bot) error {
 	if err != nil {
 		return err
 	}
-	if _, err := validBotName(p.Name); err != nil {
-		return err
+	// A legacy name may be too long. Keep its picture current regardless.
+	_, nameErr := validBotName(p.Name)
+	if nameErr != nil && b.SyncedIcon == iconKey(p) {
+		return nameErr
 	}
 	if b.SyncedName == p.Name && b.SyncedIcon == iconKey(p) && b.Name == p.Name {
 		return nil
@@ -128,7 +152,11 @@ func (e *Ext) syncBot(ctx context.Context, org string, b Bot) error {
 	// Serialize across servers without keeping a database transaction open over
 	// HTTP. Expiration lets the next pass recover a crashed worker.
 	until := time.Now().UTC().Add(time.Minute)
+	alreadySynced := errors.New("profile already synced")
 	err = e.withBot(org, b.AppID, func(cur *Bot) error {
+		if cur.Agent == b.Agent && cur.SyncedName == p.Name && cur.SyncedIcon == iconKey(p) && cur.Name == p.Name {
+			return alreadySynced
+		}
 		if cur.AppID != b.AppID || cur.Agent != b.Agent || cur.SyncUntil.After(time.Now()) || cur.SyncedName != b.SyncedName || cur.SyncedIcon != b.SyncedIcon {
 			return errors.New("bot changed during sync")
 		}
@@ -142,13 +170,16 @@ func (e *Ext) syncBot(ctx context.Context, org string, b Bot) error {
 		}
 		return nil
 	})
+	if errors.Is(err, alreadySynced) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	var nameErr, iconErr error
-	if b.SyncedName != p.Name {
+	var iconErr error
+	if nameErr == nil && b.SyncedName != p.Name {
 		nameErr = e.renewing(ctx, org, func() error {
 			tok, err := e.configToken(ctx, org)
 			if err != nil {
@@ -158,6 +189,10 @@ func (e *Ext) syncBot(ctx context.Context, org string, b Bot) error {
 			manifest, err := ExportApp(ctx, e.API, tok, b.AppID)
 			if err != nil {
 				return err
+			}
+			features, _ := manifest["features"].(map[string]any)
+			if _, ok := features["bot_user"].(map[string]any); !ok {
+				return errors.New("exported app manifest is missing its bot user")
 			}
 			return UpdateApp(ctx, e.API, tok, b.AppID, Rename(manifest, p.Name))
 		})
@@ -178,6 +213,7 @@ func (e *Ext) syncBot(ctx context.Context, org string, b Bot) error {
 			return fmt.Errorf("bot changed while updating Slack")
 		}
 		cur.SyncUntil = time.Time{}
+		cur.NameWarning = nameWarning(nameErr)
 		if nameErr == nil {
 			cur.SyncedName = p.Name
 		}
