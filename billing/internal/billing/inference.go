@@ -198,6 +198,15 @@ func (i *Inference) reserve(ctx context.Context, org identity.Org, g grant, oper
 				return err
 			}
 		}
+		// Always lock the operation before its wallet, just as settlement does.
+		// A duplicate waiting on the winning operation must not hold the wallet.
+		claim, err := tx.Exec(`INSERT INTO inference_calls(operation,org,hire,kind,opened,ceiling) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, operation, org.Key(), g.Hire, kind, time.Now().Unix(), ceiling)
+		if err != nil {
+			return err
+		}
+		if n, err := claim.RowsAffected(); err != nil || n != 1 {
+			return errInference
+		}
 		required := ceiling
 		if kind == "computer" {
 			required += holdMicros
@@ -209,8 +218,7 @@ func (i *Inference) reserve(ctx context.Context, org identity.Org, g grant, oper
 		if n, err := r.RowsAffected(); err != nil || n != 1 {
 			return errInference
 		}
-		_, err = tx.Exec(`INSERT INTO inference_calls(operation,org,hire,kind,opened,ceiling) VALUES(?,?,?,?,?,?)`, operation, org.Key(), g.Hire, kind, time.Now().Unix(), ceiling)
-		return err
+		return nil
 	})
 }
 
