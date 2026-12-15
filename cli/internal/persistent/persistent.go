@@ -129,6 +129,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 		}
 	}
 	mux.HandleFunc("POST /v1/{org}/agents/create", h.Authed(e.handleCreate))
+	mux.HandleFunc("POST /v1/{org}/agents/rename", h.Authed(e.handleRename))
 	mux.HandleFunc("POST /v1/{org}/agents/edit", h.Authed(e.handleEdit))
 	mux.HandleFunc("POST /v1/{org}/agents/remove", h.Authed(e.handleRemove))
 	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
@@ -310,7 +311,11 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 		return "", false, nil
 	}
 	gone := pool.Errorf("not_found", "no agent %s in the org", address)
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	find := e.lookup
+	if full {
+		find = e.get
+	}
+	c, err := find(org, strings.TrimPrefix(machine, pool.AgentPrefix))
 	switch {
 	case errors.Is(err, errNoAgent):
 		return "", true, gone
@@ -514,7 +519,8 @@ type StatusApp struct {
 
 // Status is a persistent agent as `persistent agent list` shows it.
 type Status struct {
-	Name string `json:"name"`
+	Name  string   `json:"name"`
+	Names []string `json:"names,omitempty"`
 	// Agent is its full ID in the org, and Running whether a server has it up now. ByName is set for one made
 	// before each had a session of its own: a machine that lets its machine (agent-NAME) start agents lets it in.
 	Agent   string `json:"agent"`
@@ -559,7 +565,7 @@ type List struct {
 }
 
 func (e *Ext) status(org string, c persistent) Status {
-	out := Status{Name: c.Name, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
 		Denied: e.deniedTools(context.Background(), org, c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}

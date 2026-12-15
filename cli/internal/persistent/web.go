@@ -105,6 +105,7 @@ func webProviders(link bool) []webProvider {
 func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("GET /api/agents", h.Web(e.handleWebList))
 	mux.HandleFunc("POST /api/agents", h.Web(e.handleWebCreate))
+	mux.HandleFunc("POST /api/agents/{name}/rename", h.Web(e.handleWebRename))
 	mux.HandleFunc("PUT /api/agents/{name}", h.Web(e.handleWebEdit))
 	mux.HandleFunc("DELETE /api/agents/{name}", h.Web(e.handleWebRemove))
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
@@ -177,7 +178,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 // webNamed is the persistent agent a console call names in its path; when there is none, it has answered.
 func (e *Ext) webNamed(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) (persistent, bool) {
 	name := r.PathValue("name")
-	cur, err := e.get(c.Org, name)
+	cur, err := e.lookup(c.Org, name)
 	switch {
 	case errors.Is(err, errNoAgent):
 		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no persistent agent named %s", c.Org, name))

@@ -49,7 +49,8 @@ const All = "*"
 
 // persistent agent is one persistent agent and everything it was given.
 type persistent struct {
-	Name string `json:"name"`
+	Name  string   `json:"name"`
+	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
 	// Session is its session on its machine, made with it: one made again under the same name is another
 	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
 	// is the one its name made.

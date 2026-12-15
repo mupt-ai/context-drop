@@ -28,6 +28,7 @@ func Command(env clikit.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
+	cmd.AddCommand(renameCommand(env))
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }
@@ -348,7 +349,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct{ Apps string }
+			var out struct{ Apps, Removed string }
 			if err := c.Post(cmd.Context(), "agents/remove", map[string]any{"name": args[0]}, &out); err != nil {
 				return err
 			}
@@ -357,7 +358,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Its messaging app is still there (%s).\n", out.Apps)
 			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
-			if said := hereOf(cmd.Context(), env, c).forget(args[0]); said != "" {
+			if said := hereOf(cmd.Context(), env, c).forget(firstOf(out.Removed, args[0])); said != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
 			return nil

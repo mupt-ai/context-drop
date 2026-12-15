@@ -26,9 +26,17 @@ import (
 // starter is a persistent agent as a machine's list of who may start agents on it names it.
 func starter(st Status) string { return st.Agent }
 
+// Grants always name the original machine, even after a rename.
+func (st Status) original() string {
+	if m, _, ok := pool.SplitID(st.Agent); ok {
+		return strings.TrimPrefix(m, pool.AgentPrefix)
+	}
+	return st.Name
+}
+
 // origin is a persistent agent as it asks a machine to start an agent (pool.Origin).
 func origin(st Status) *pool.Origin {
-	return &pool.Origin{Machine: Machine(st.Name), Agent: st.Agent, ByName: st.ByName}
+	return &pool.Origin{Machine: Machine(st.original()), Agent: st.Agent, ByName: st.ByName}
 }
 
 // names reports whether an entry of a machine's list names an agent called name: by its machine, or by
@@ -108,7 +116,7 @@ func (h here) folders(st Status) (named, shared []string) {
 	}
 	named, shared = h.env.StartFolders(starter(st))
 	if len(named) == 0 && st.ByName {
-		named, _ = h.env.StartFolders(pool.StartMachine(Machine(st.Name)))
+		named, _ = h.env.StartFolders(pool.StartMachine(Machine(st.original())))
 	}
 	return named, shared
 }
@@ -222,7 +230,7 @@ func (h here) let(st Status, dirs []string) (string, error) {
 		}
 	}
 	// So are the arguments its machine's name was let give, for the agent its name made.
-	if st.ByName && h.env.StartArgs != nil && h.env.SetStartArgs != nil && h.env.StartArgs(pool.StartMachine(Machine(name))) {
+	if st.ByName && h.env.StartArgs != nil && h.env.SetStartArgs != nil && h.env.StartArgs(pool.StartMachine(Machine(st.original()))) {
 		if err := h.env.SetStartArgs(starter(st), true); err != nil {
 			return "", err
 		}
@@ -306,7 +314,7 @@ func (h here) args(st Status, on bool) (string, error) {
 	}
 	// Taken back, it is taken back by its machine's name too, which lets the agent its name made.
 	if !on {
-		if err := h.env.SetStartArgs(pool.StartMachine(Machine(name)), false); err != nil {
+		if err := h.env.SetStartArgs(pool.StartMachine(Machine(st.original())), false); err != nil {
 			return "", err
 		}
 	}
@@ -359,11 +367,12 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			h := hereOf(cmd.Context(), env, c)
-			i := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == name })
+			i := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == name || slices.Contains(a.Names, name) })
 			if off {
 				who := ""
 				if i >= 0 {
 					who = person(l.Agents[i])
+					name = l.Agents[i].original()
 				}
 				said, err := h.drop(name, who)
 				if err != nil {

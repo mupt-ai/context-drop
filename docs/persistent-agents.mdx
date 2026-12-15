@@ -176,12 +176,15 @@ It asks only the machines it was given (`--machines`), and `--deny start_agent,s
 ```sh
 cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
+cdrop agent rename NAME NEW-NAME
 cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
 cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
 cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
 cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
+
+Choose **Rename** in the agent’s **…** menu or run `cdrop agent rename ops dispatch`. Use `agent-dispatch` to find and message it. Previous addresses and links still work and those names stay reserved until the agent is removed. Its full ID still starts with `agent-ops/`: it keeps its history, memory, tasks, API keys and permissions. Renaming takes the same approval as editing.
 
 Each persistent agent is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
 
