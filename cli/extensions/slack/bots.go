@@ -1088,8 +1088,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	dm := ev.ChannelType == "im"
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
-	mention := "<@" + b.BotUserID + ">"
-	mentioned := strings.Contains(ev.Text, mention)
+	mentioned := slices.Contains(mentions(ev.Text), b.BotUserID)
 	overheard := false
 	if ev.Type == "message" && !dm {
 		// A channel message reaches the bot as a reply in a thread it is in, or one its persistent agent
@@ -1172,7 +1171,12 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		where = "a thread you are in, in <#" + ev.Channel + ">"
 	}
 	shown := ev
-	shown.Text = strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
+	shown.Text = strings.TrimSpace(mentionPattern.ReplaceAllStringFunc(ev.Text, func(tag string) string {
+		if mentionPattern.FindStringSubmatch(tag)[1] == b.BotUserID {
+			return "@" + b.Name
+		}
+		return tag
+	}))
 	// Every agent in a thread hears every reply there; one addressed to someone else says so. A DM is
 	// said to the agent, whoever it names.
 	note := ""

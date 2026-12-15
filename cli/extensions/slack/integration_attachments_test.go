@@ -149,15 +149,15 @@ func TestFilesInFollowedSlackThreads(t *testing.T) {
 				ev["channel"], ev["channel_type"], ev["text"] = channel, "channel", text
 				if i == 1 {
 					ts, ev["ts"] = root, root
-					if bot {
-						ev["type"] = "app_mention"
-					}
 				} else {
 					ev["thread_ts"] = root
 					ev["files"] = append(ev["files"].([]any), shot("FGIF", "two.gif", "image/gif", animation.Len()), shot("FWEB", "one.webp", "image/webp", len(still)))
 				}
 				id := fmt.Sprintf("E%d", i)
 				if bot {
+					if strings.Contains(text, "<@U0000BOT") {
+						ev["type"] = "app_mention"
+					}
 					o.botEvent(t, app, "own-signing", id, ev)
 				} else {
 					o.slackEvent(t, id, ev)
@@ -179,13 +179,18 @@ func TestFilesInFollowedSlackThreads(t *testing.T) {
 			if _, err := png.Decode(bytes.NewReader(data)); err != nil {
 				t.Fatal(err)
 			}
-			got = post(3, "<@U0000BOB> just for you")
-			if len(got.Images) != 0 || !strings.Contains(got.Text, "which you can't open") || calls.Load() != 2 {
+			got = post(3, "<@U0000BOT|Ops> please check")
+			wantVoice(t, got)
+			if len(got.Images) != 2 || (bot && !strings.Contains(got.Text, "@Ops please check")) {
+				t.Fatalf("labeled mention lost its files or name: %+v", got)
+			}
+			got = post(4, "<@U0000BOB|Bob> just for you")
+			if len(got.Images) != 0 || !strings.Contains(got.Text, "which you can't open") || calls.Load() != 3 {
 				t.Fatalf("a reply to someone else gave files or lost its note: %+v", got)
 			}
 			for _, auth := range [][]string{o.slack.auths("files.info"), o.fetched()} {
-				if len(auth) != 4 {
-					t.Fatalf("asked for %d files, want four", len(auth))
+				if len(auth) != 7 {
+					t.Fatalf("asked for %d files, want seven", len(auth))
 				}
 				for _, a := range auth {
 					if a != token {

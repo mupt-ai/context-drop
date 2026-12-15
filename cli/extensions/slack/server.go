@@ -1341,7 +1341,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	cl := Client{Token: tok, Base: e.API}
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
-	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
+	mentioned := slices.Contains(mentions(ev.Text), inst.BotUserID)
 	linked, _ := e.Member(org, ev.User)
 	front, hasFront := e.shost.Front(ctx, org, extensionapi.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
 	var agents []string
