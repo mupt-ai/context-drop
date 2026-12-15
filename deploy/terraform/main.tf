@@ -8,6 +8,7 @@
 # service, the billing service, and PostHog and Sentry are on only when their secrets exist.
 
 locals {
+  token_key_secret    = "context-drop-slack-key"
   worker_token_secret = "context-drop-agents-worker-token"
   mods_secret         = "context-drop-mods-secret"
   mods_db_secret      = "context-drop-mods-db"
@@ -33,7 +34,7 @@ locals {
   # refuses to start with half of an integration's settings. A secret that does not exist leaves its
   # feature off.
   secret_groups = {
-    token_key = { CONTEXT_DROP_TOKEN_KEY = "context-drop-slack-key" }
+    token_key = { CONTEXT_DROP_TOKEN_KEY = local.token_key_secret }
     openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
     agents    = { CONTEXT_DROP_AGENTS_KEY = "context-drop-agents-key" }
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
@@ -54,6 +55,14 @@ locals {
     github = {
       CONTEXT_DROP_GITHUB_CLIENT_ID     = "context-drop-github-client-id"
       CONTEXT_DROP_GITHUB_CLIENT_SECRET = "context-drop-github-client-secret"
+    }
+    # Repository installations are independent of dashboard sign-in above.
+    github_app = {
+      CONTEXT_DROP_TOKEN_KEY                = local.token_key_secret
+      CONTEXT_DROP_GITHUB_APP_SLUG          = "context-drop-github-app-slug"
+      CONTEXT_DROP_GITHUB_APP_CLIENT_ID     = "context-drop-github-app-client-id"
+      CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET = "context-drop-github-app-client-secret"
+      CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY   = "context-drop-github-app-private-key"
     }
     google = {
       CONTEXT_DROP_GOOGLE_CLIENT_ID     = "context-drop-google-client-id"

@@ -44,6 +44,7 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-slack-client-id`, `-client-secret`, `-signing-secret` | the old shared Slack app, for orgs already on it; no org installs it new (each makes its own with `cdrop slack setup`, or the form in the console) |
 | `context-drop-linear-client-id`, `-client-secret`, `-webhook-secret` | Linear |
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
+| `context-drop-github-app-slug`, `context-drop-github-app-client-id`, `context-drop-github-app-client-secret`, `context-drop-github-app-private-key` | GitHub repository connections, separate from sign-in. Requires the existing `context-drop-slack-key` token-sealing key. |
 | `context-drop-google-client-id`, `-client-secret` | sign-in with Google |
 | `context-drop-agents-worker-token` | persistent agents: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
 | `context-drop-mods-secret` | mods: the shared secret the server and the mods service call each other with. Any long random string |
@@ -54,6 +55,10 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens, a few activity-log events and a count of messages sent to, by hashed IDs only (see [the server guide](../../docs/server.mdx#telemetry)) |
 | `context-drop-billing-token`, `-billing-db`, `-billing-stripe-key`, `-billing-stripe-webhook-secret` | [billing](#billing): the secret the server and the billing service share, billing's Postgres DSN, its Stripe secret key, and its webhook's signing secret. With these, `billing_image` and `billing_stripe_prices`, the billing service is deployed and the server runs computers on its E2B account only for orgs on a plan |
 | `context-drop-sentry-dsn` | error reports: the Sentry DSN the server sends its panics, its logged errors, and the console's script errors to, scrubbed of data |
+
+For hosted repository connections, configure a GitHub App installable by other accounts with [these permissions](../../docs/github.mdx#self-host-a-github-app), **Request user authorization (OAuth) during installation** enabled and callback `<base_url>/v1/github/oauth`. Store the slug, client ID (not App ID), client secret and complete multiline RSA PEM in the four corresponding Secret Manager secrets. Terraform injects the group only when all four and the sealing key exist. After an approved deploy, verify **Connections → GitHub → Connect GitHub** with a selected test repository. Missing settings do not trigger a token prompt.
+
+Example for a single secret:
 
 ```sh
 printf %s "$VALUE" | gcloud secrets create context-drop-e2b-key --project PROJECT --data-file=-
