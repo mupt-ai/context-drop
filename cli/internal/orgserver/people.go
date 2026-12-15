@@ -123,10 +123,15 @@ func (s *Server) people(ctx context.Context, org, asker string) ([]pool.Person, 
 		}
 	}
 	reach := s.reach(ctx, org, known)
+	prefer, err := s.store.Preferences(org)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		if r, ok := reach[out[i].ID]; ok {
 			out[i].Reach = r
 		}
+		out[i].Prefer = prefer[out[i].ID]
 	}
 	return out, nil
 }
@@ -150,7 +155,8 @@ func infos(people []Person, machines map[string]string) []extensionapi.PersonInf
 	return out
 }
 
-// reach is how the org's extensions reach each of people, by user ID: the ways they linked themselves first.
+// reach is how the org's extensions reach each of people, by user ID: the way they prefer first, while it
+// reaches them, then the ways they linked themselves.
 func (s *Server) reach(ctx context.Context, org string, people []extensionapi.PersonInfo) map[string][]pool.Reach {
 	out := map[string][]pool.Reach{}
 	s.syncOrgExtensions(org)
@@ -169,16 +175,21 @@ func (s *Server) reach(ctx context.Context, org string, people []extensionapi.Pe
 			}
 		}
 	}
-	for _, ways := range out {
-		slices.SortStableFunc(ways, func(a, b pool.Reach) int {
+	prefer, err := s.store.Preferences(org)
+	if err != nil {
+		s.log.Warn("preferences", "org", org, "err", err)
+	}
+	for user, ways := range out {
+		rank := func(r pool.Reach) int {
 			switch {
-			case a.Linked == b.Linked:
+			case r.Via == prefer[user]:
 				return 0
-			case a.Linked:
-				return -1
+			case r.Linked:
+				return 1
 			}
-			return 1
-		})
+			return 2
+		}
+		slices.SortStableFunc(ways, func(a, b pool.Reach) int { return rank(a) - rank(b) })
 	}
 	return out
 }
@@ -249,6 +260,87 @@ func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request, c caller) 
 		people = []pool.Person{p}
 	}
 	writeJSON(w, http.StatusOK, people)
+}
+
+// prefer chooses the extension a message to a person in an org goes through first: one of the ways that reaches
+// them now, named by its extension's name or title, or "" for the server's own order. who says whose choice it
+// is: by, a person, sets their own, and an owner of the org anyone's.
+func (s *Server) prefer(ctx context.Context, org, by, who, via string) (pool.Person, *pool.Error) {
+	people, err := s.people(ctx, org, "")
+	if err != nil {
+		return pool.Person{}, pool.AsError(err)
+	}
+	i := slices.IndexFunc(people, func(p pool.Person) bool { return p.ID == who })
+	if i < 0 {
+		return pool.Person{}, pool.Errorf("not_found", "nobody in %s has the ID %s; people lists who is", org, who)
+	}
+	if who != by && s.store.Role(org, by) != roleOwner {
+		return pool.Person{}, pool.Errorf("forbidden", "only an owner of %s chooses how someone else is reached", org)
+	}
+	p := people[i]
+	via = strings.TrimSpace(via)
+	if via != "" {
+		j := slices.IndexFunc(p.Reach, func(r pool.Reach) bool { return strings.EqualFold(r.Via, via) || strings.EqualFold(r.Title, via) })
+		if j < 0 {
+			if len(p.Reach) == 0 {
+				return pool.Person{}, pool.Errorf("bad_request", "nothing connected to %s reaches %s yet", org, p.Name)
+			}
+			var ways []string
+			for _, r := range p.Reach {
+				ways = append(ways, r.Via)
+			}
+			return pool.Person{}, pool.Errorf("bad_request", "%s does not reach %s; what does: %s", via, p.Name, strings.Join(ways, ", "))
+		}
+		via = p.Reach[j].Via
+	}
+	if err := s.store.SetPreference(org, who, via); err != nil {
+		return pool.Person{}, pool.AsError(err)
+	}
+	people, err = s.people(ctx, org, "")
+	if err != nil {
+		return pool.Person{}, pool.AsError(err)
+	}
+	if i = slices.IndexFunc(people, func(p pool.Person) bool { return p.ID == who }); i < 0 {
+		return pool.Person{}, pool.Errorf("not_found", "nobody in %s has the ID %s; people lists who is", org, who)
+	}
+	return people[i], nil
+}
+
+// handlePrefer answers `cdrop people prefer`, for the person who added the asking machine: their own way to be
+// reached first, or as an owner anyone's. A mod, or an agent's machine nobody added, is nobody to choose.
+func (s *Server) handlePrefer(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	var in pool.PreferRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	machines, err := s.store.MachineOwners(c.org)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	by := machines[c.machine]
+	if by == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "nobody in "+c.org+" added "+c.machine+", so nobody chooses from it how they are reached")
+		return
+	}
+	who := strings.TrimSpace(in.Person)
+	switch {
+	case who == "me":
+		who = by
+	case !pool.IsPersonID(who):
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is no person's ID; name someone by their ID, like u_1a2b3c, which people lists, or me", who))
+		return
+	}
+	p, perr := s.prefer(r.Context(), c.org, by, who, in.Via)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	p.You = who == by
+	writeJSON(w, http.StatusOK, p)
 }
 
 // personTarget is where a message to a person goes: the first of the ways the org reaches them. A person is

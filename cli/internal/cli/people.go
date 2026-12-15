@@ -24,7 +24,7 @@ func newPeopleCommand() *cobra.Command {
 			"message goes over the first way the org's extensions reach them (a Slack DM, say), and what they answer comes\n" +
 			"back to the agent that sent it. A name is never taken for a person, since names change and are shared. A\n" +
 			"person owns the agents on the machines they added, the ones started for them from another machine, and the\n" +
-			"persistent agents they made.",
+			"persistent agents they made. `cdrop people prefer` chooses the way that goes first.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()
@@ -49,6 +49,53 @@ func newPeopleCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.AddCommand(newPeoplePreferCommand())
+	return cmd
+}
+
+func newPeoplePreferCommand() *cobra.Command {
+	var clear bool
+	cmd := &cobra.Command{
+		Use:   "prefer PERSON [WAY]",
+		Short: "Choose the way a message to a person goes first",
+		Long: "Choose which of the ways the org reaches a person a message to them takes first: WAY is one that `cdrop\n" +
+			"people PERSON` lists, by its extension's name (slack) or title. PERSON is their ID, or me for whoever added\n" +
+			"this machine. You choose your own; an owner of the org chooses anyone's. While the way chosen does not reach\n" +
+			"them, the others are taken in the server's order. --clear goes back to that order.",
+		Example: "  cdrop people prefer me slack\n  cdrop people prefer u_3f9a1c0b7d2e4a6f8b1c9d0e --clear",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if clear == (len(args) == 2) {
+				return errors.New("name a WAY to prefer, or --clear, not both")
+			}
+			req := pool.PreferRequest{Person: args[0]}
+			if len(args) == 2 {
+				req.Via = args[1]
+			}
+			m, err := orgMembership()
+			if err != nil {
+				return err
+			}
+			p, err := (pool.Client{Membership: m}).Prefer(cmd.Context(), req)
+			if errors.Is(err, pool.ErrUnsupported) {
+				return errors.New("the org's server is too old to let people choose how they are reached: update it")
+			}
+			if err != nil {
+				return err
+			}
+			who := p.Name
+			if p.You {
+				who = "you"
+			}
+			if len(p.Reach) == 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "Nothing connected to the org reaches %s yet.\n", who)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "A message to %s goes by %s first.\n", who, reachText(p.Reach[:1], 0))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&clear, "clear", false, "go back to the server's order")
 	return cmd
 }
 
@@ -99,6 +146,13 @@ func printPerson(w io.Writer, p pool.Person) error {
 		fmt.Fprintln(w, "Reach:    nothing connected to the org reaches them yet")
 	} else {
 		fmt.Fprintf(w, "Reach:    %s (`cdrop send %s` goes the first way)\n", reachText(p.Reach, 0), p.ID)
+	}
+	if p.Prefer != "" {
+		prefers := "Prefers:  " + p.Prefer
+		if len(p.Reach) == 0 || p.Reach[0].Via != p.Prefer {
+			prefers += ", which does not reach them now"
+		}
+		fmt.Fprintln(w, prefers)
 	}
 	if len(p.Agents) == 0 {
 		fmt.Fprintln(w, "Agents:   none running")

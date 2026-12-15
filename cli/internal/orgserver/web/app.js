@@ -1706,11 +1706,22 @@ function renderPeople() {
 const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
 
 // personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
+// Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
 function personFacts(p) {
-  const ways = ((state.reach || {})[p.id] || []).map((r) => (r.title || r.via) + " " + (r.handle || r.target));
+  const reach = (state.reach || {})[p.id] || [];
+  const ways = reach.map((r) => (r.title || r.via) + " " + (r.handle || r.target));
   const n = personAgents(p).length;
   const parts = [];
-  if (ways.length) parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
+  if (reach.length > 1 && (p.id === me.user.id || state.role === "owner")) {
+    const pick = el("select", { "aria-label": p.id === me.user.id ? "Reach You First By" : "Reach " + p.name + " First By", onchange: () => preferWay(p, pick) },
+      reach.map((r, i) => el("option", { value: r.via }, ways[i])));
+    pick.value = reach[0].via;
+    const box = el("div", { class: "select sm person-way" }, pick, icon("down"));
+    pageSelect(pick);
+    parts.push(box);
+  } else if (ways.length) {
+    parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
+  }
   if (n) {
     parts.push(el("button", { type: "button", class: "link-btn", onclick: () => {
       clearAgentFilters();
@@ -1720,6 +1731,18 @@ function personFacts(p) {
     } }, n + (n === 1 ? " Agent" : " Agents")));
   }
   return parts;
+}
+
+// preferWay makes the way pick shows the one a message to p goes first.
+async function preferWay(p, pick) {
+  const via = pick.value;
+  try {
+    await api("POST", inOrg("people/" + encodeURIComponent(p.id) + "/prefer"), { via });
+  } catch (e) {
+    pick.value = ((state.reach || {})[p.id] || [])[0]?.via || "";
+    return fail("Couldn't change how " + (p.id === me.user.id ? "you are" : p.name + " is") + " reached: " + e.message);
+  }
+  refresh();
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner

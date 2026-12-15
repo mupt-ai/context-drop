@@ -24,13 +24,22 @@ type reachExt struct {
 }
 
 func (e *reachExt) Contacts(_ context.Context, _ string, people []extensionapi.PersonInfo) []extensionapi.Contact {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	var out []extensionapi.Contact
 	for _, p := range people {
 		if h, ok := e.reaches[p.Email]; ok {
-			out = append(out, extensionapi.Contact{UserID: p.UserID, Target: "chat:" + h, Handle: h, Linked: true})
+			out = append(out, extensionapi.Contact{UserID: p.UserID, Target: e.name + ":" + h, Handle: h, Linked: true})
 		}
 	}
 	return out
+}
+
+// stopReaching makes the extension no longer reach the person with this email.
+func (e *reachExt) stopReaching(email string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.reaches, email)
 }
 
 func (e *reachExt) sends() string {
@@ -243,5 +252,100 @@ func TestAPersonIsFoundByTheirName(t *testing.T) {
 		if _, err := findPerson("acme", people, name); code(err) != want {
 			t.Errorf("%q: %v, want %s", name, err, want)
 		}
+	}
+}
+
+// Someone reached more than one way chooses the way a message to them goes first, from their machine or the
+// console, and an owner chooses it for anyone; a member chooses no one else's. Only a way that reaches them is
+// taken, by its extension's name or title. While the way chosen stops reaching them, the others are taken as if
+// they had not chosen, and clearing it goes back to the server's order.
+func TestAPersonChoosesTheWayAMessageReachesThemFirst(t *testing.T) {
+	both := func() map[string]string {
+		return map[string]string{"ada@example.com": "ada.l", "bob@example.com": "bob.b"}
+	}
+	chat := &reachExt{fakeExt: newFakeExt("chat", "TeamChat"), reaches: both()}
+	mail := &reachExt{fakeExt: newFakeExt("mail", "Mail"), reaches: both()}
+	l := newLab(t, chat, mail)
+	ctx := context.Background()
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	waitFor(t, "the machines to join", func() bool { a, err := laptop.List(ctx, pool.Selector{}); return err == nil && a != nil })
+	adaID, bobID := l.ada.me().User.ID, l.bob.me().User.ID
+	first := func(id string) (string, string) {
+		t.Helper()
+		people, err := laptop.People(ctx, pool.PeopleRequest{Person: id})
+		if err != nil || len(people) != 1 || len(people[0].Reach) == 0 {
+			t.Fatalf("people %s = %+v, %v", id, people, err)
+		}
+		return people[0].Reach[0].Via, people[0].Prefer
+	}
+
+	// Nobody chose: the server's order, chat first.
+	if via, prefer := first(adaID); via != "chat" || prefer != "" {
+		t.Fatalf("Ada before choosing: first %s, prefers %q", via, prefer)
+	}
+
+	// Ada chooses Mail for herself, by its title.
+	p, err := laptop.Prefer(ctx, pool.PreferRequest{Person: "me", Via: "MAIL"})
+	if err != nil || p.ID != adaID || !p.You || p.Prefer != "mail" || p.Reach[0].Target != "mail:ada.l" {
+		t.Fatalf("Ada prefers Mail = %+v, %v", p, err)
+	}
+	if _, err := laptop.Send(ctx, pool.SendRequest{To: adaID, Text: "to ada"}); err != nil || mail.sends() != "mail:ada.l to ada" || chat.sends() != "" {
+		t.Fatalf("send to Ada: chat %q, mail %q, %v", chat.sends(), mail.sends(), err)
+	}
+
+	// Bob, a member, chooses nobody's but his own, only a way that reaches him, and names people by ID.
+	for req, want := range map[pool.PreferRequest]string{
+		{Person: adaID, Via: "chat"}:                        "forbidden",
+		{Person: "me", Via: "pager"}:                        "bad_request",
+		{Person: "Bob", Via: "chat"}:                        "bad_request",
+		{Person: "u_000000000000000000000000", Via: "chat"}: "not_found",
+	} {
+		if _, err := bobbox.Prefer(ctx, req); code(err) != want {
+			t.Errorf("Bob's %+v: %v, want %s", req, err, want)
+		}
+	}
+	if _, err := bobbox.Prefer(ctx, pool.PreferRequest{Person: "me", Via: "pager"}); err == nil || !strings.Contains(err.Error(), "chat, mail") {
+		t.Fatalf("a way that does not reach Bob says which do: %v", err)
+	}
+	if via, prefer := first(adaID); via != "mail" || prefer != "mail" {
+		t.Fatalf("Ada after Bob tried: first %s, prefers %q", via, prefer)
+	}
+
+	// Ada, an owner, chooses for Bob; in the console Bob chooses his own again, and nobody else's.
+	if p, err := laptop.Prefer(ctx, pool.PreferRequest{Person: bobID, Via: "mail"}); err != nil || p.You || p.Prefer != "mail" {
+		t.Fatalf("Ada chooses Mail for Bob = %+v, %v", p, err)
+	}
+	if code := l.bob.call("POST", "people/"+adaID+"/prefer?org=lab", true, map[string]string{"via": "chat"}, nil); code != http.StatusForbidden {
+		t.Fatalf("Bob choosing Ada's way in the console: %d", code)
+	}
+	if code := l.bob.call("POST", "people/"+bobID+"/prefer?org=lab", true, map[string]string{"via": "chat"}, nil); code != http.StatusOK {
+		t.Fatalf("Bob choosing his own way in the console: %d", code)
+	}
+	var state struct {
+		Reach map[string][]pool.Reach `json:"reach"`
+	}
+	if code := l.bob.call("GET", "state?org=lab", true, nil, &state); code != http.StatusOK {
+		t.Fatalf("state: %d", code)
+	}
+	if r := state.Reach[bobID]; len(r) != 2 || r[0].Via != "chat" {
+		t.Fatalf("the console's reach for Bob = %+v", r)
+	}
+	if r := state.Reach[adaID]; len(r) != 2 || r[0].Via != "mail" {
+		t.Fatalf("the console's reach for Ada = %+v", r)
+	}
+
+	// Mail stops reaching Ada: a message to her takes chat, and her choice stands for when it reaches her again.
+	mail.stopReaching("ada@example.com")
+	if _, err := laptop.Send(ctx, pool.SendRequest{To: adaID, Text: "still there?"}); err != nil || chat.sends() != "chat:ada.l still there?" {
+		t.Fatalf("send to Ada once Mail stops reaching her: chat %q, %v", chat.sends(), err)
+	}
+	if via, prefer := first(adaID); via != "chat" || prefer != "mail" {
+		t.Fatalf("Ada once Mail stops reaching her: first %s, prefers %q", via, prefer)
+	}
+
+	// Clearing goes back to the server's order.
+	if p, err := laptop.Prefer(ctx, pool.PreferRequest{Person: bobID}); err != nil || p.Prefer != "" || p.Reach[0].Via != "chat" {
+		t.Fatalf("clearing Bob's choice = %+v, %v", p, err)
 	}
 }

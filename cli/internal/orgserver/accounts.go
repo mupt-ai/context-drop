@@ -354,6 +354,36 @@ func (s *Store) SetRole(org, userID, role string) (changed bool, err error) {
 	return changed && err == nil, err
 }
 
+// Preferences maps each person in an org who chose an extension to be reached through first to its name.
+func (s *Store) Preferences(org string) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT user_id, prefer FROM org_members WHERE org = ? AND prefer <> ''`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var user, via string
+		if err := rows.Scan(&user, &via); err != nil {
+			return nil, err
+		}
+		out[user] = via
+	}
+	return out, rows.Err()
+}
+
+// SetPreference records the extension a person in an org is reached through first; empty forgets it.
+func (s *Store) SetPreference(org, userID, via string) error {
+	res, err := s.db.Exec(`UPDATE org_members SET prefer = ? WHERE org = ? AND user_id = ?`, via, org, userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("person %w in org %s", ErrNotFound, org)
+	}
+	return nil
+}
+
 // LeaveOrg takes a person out of an org on their own say, as RemovePerson does on an owner's. The
 // only owner cannot leave other people behind with nobody to run the org; alone, they can, and the org
 // goes back to having machines only.

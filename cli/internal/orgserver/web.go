@@ -136,6 +136,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
 	mux.HandleFunc("POST /api/people/{id}/role", s.webAPI(person, s.handleWebSetRole))
+	mux.HandleFunc("POST /api/people/{id}/prefer", s.webAPI(person, s.handleWebPrefer))
 	mux.HandleFunc("POST /api/leave", s.webAPI(person, s.handleWebLeave))
 	mux.HandleFunc("DELETE /api/org", s.webAPI(person, s.handleWebDeleteOrg))
 	mux.HandleFunc("DELETE /api/connections/{name}", s.webAPI(person, s.handleWebDisconnect))
@@ -726,6 +727,28 @@ func (s *Server) handleWebSetRole(w http.ResponseWriter, r *http.Request, c webC
 		s.record(r, org, Event{Event: evRoleChanged, Actor: c.user.Name, Target: s.store.nameOf(id), Detail: in.Role})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebPrefer chooses the extension a message to someone goes through first: their own, for anyone in the
+// org, and anyone's, for an owner.
+func (s *Server) handleWebPrefer(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Via string `json:"via"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p, perr := s.prefer(r.Context(), org, c.user.ID, r.PathValue("id"), in.Via)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	p.You = p.ID == c.user.ID
+	writeJSON(w, http.StatusOK, p)
 }
 
 // handleWebLeave takes the person signed in out of the org.

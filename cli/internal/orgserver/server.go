@@ -301,6 +301,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
 	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
 	mux.HandleFunc("POST /v1/{org}/people", s.authed(s.handlePeople))
+	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))

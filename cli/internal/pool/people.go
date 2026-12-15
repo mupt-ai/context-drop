@@ -7,7 +7,8 @@ import (
 
 // People are as much a part of an org as its agents. A person is their ID (u_…), which send takes as it takes
 // an agent's ID; their name may change or be shared, so it is never taken for them. The org's extensions say how
-// a message to them reaches them (a Slack DM, say): the server routes it over the first of their ways. The agents a person owns are the ones on the machines they added,
+// a message to them reaches them (a Slack DM, say): the server routes it over the first of their ways, which is
+// the one they prefer when they chose one that reaches them. The agents a person owns are the ones on the machines they added,
 // the ones started for them from elsewhere, and the persistent agents they made.
 
 // MayBePerson reports whether a send target could be meant for a person (their ID, or a name or email, which
@@ -35,6 +36,9 @@ type Person struct {
 	Agents []Owned `json:"agents"`
 	// Reach is the ways a message reaches them, the one a send to them takes first.
 	Reach []Reach `json:"reach"`
+	// Prefer is the extension (a Reach's Via) they chose to be reached through first, when they chose one.
+	// While it reaches them its way leads Reach; while it does not, the others do as if they had not chosen.
+	Prefer string `json:"prefer,omitempty"`
 }
 
 // Reach is one way a message reaches a person: through the extension Via (Title is what people call it), at
@@ -68,6 +72,21 @@ type Owner struct {
 // or user ID, or "me" for whoever added the asking machine.
 type PeopleRequest struct {
 	Person string `json:"person,omitempty"`
+}
+
+// PreferRequest chooses the extension a message to Person (their ID, or "me" for whoever added the asking
+// machine) goes through first: Via names one of the ways that reaches them, by its extension's name or title,
+// and empty goes back to the server's own order. A person chooses theirs; an owner of the org anyone's.
+type PreferRequest struct {
+	Person string `json:"person"`
+	Via    string `json:"via"`
+}
+
+// Prefer chooses how a message to a person goes first, and returns them as people now shows them. A server
+// older than preferences answers ErrUnsupported.
+func (c Client) Prefer(ctx context.Context, req PreferRequest) (Person, error) {
+	var out Person
+	return out, c.call(ctx, "people/prefer", req, &out)
 }
 
 // People returns the org's people, or the one req names. A server older than people answers ErrUnsupported.
