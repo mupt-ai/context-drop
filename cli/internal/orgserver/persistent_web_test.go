@@ -65,6 +65,17 @@ func consoleAgents(t *testing.T, b *browser) map[string]consoleAgent {
 	return out
 }
 
+// The console's sidebar has the persistent agents page on a server that keeps them, before the org has made
+// any. The org's state says whether it does, so the sidebar is whole as soon as it is drawn.
+func TestTheOrgsStateSaysWhetherTheServerKeepsPersistentAgents(t *testing.T) {
+	if l := newLab(t, newAgents(t, "")); !l.state(l.ada).KeepsAgents {
+		t.Fatal("a server with persistent agents says it keeps none")
+	}
+	if l := newLab(t); l.state(l.ada).KeepsAgents {
+		t.Fatal("a server without persistent agents says it keeps them")
+	}
+}
+
 // Persistent agents have pages of their own in the console, which do what `cdrop agent` does. Everyone in
 // the org sees each one there; the org's are its owners' to make and change, with no machine asking and
 // nothing to approve, and a person's own is theirs. What is changed there is what the agent runs with, as

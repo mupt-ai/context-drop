@@ -139,14 +139,12 @@
       // A server with no persistent agents has no such page.
       if (e.status === 404) {
         list = null;
-        show("nav-persistent", false);
         if (onPage()) location.hash = "#agents";
         return;
       }
       if (onPage()) fail("Couldn't load the persistent agents: " + e.message);
       return;
     }
-    show("nav-persistent", true);
     draw();
     hear();
   }
@@ -1482,10 +1480,13 @@
 
   $("pa-new").addEventListener("click", newAgent);
 
-  // The page loads once for the sidebar, which shows it only on a server that has persistent agents, and
-  // then with the rest of the org while it is the page on screen.
+  // The sidebar shows the page on a server that has persistent agents, which the org's state says, so it is
+  // there as soon as the rest of the sidebar is. The page loads once for the count beside it, and then with
+  // the rest of the org while it is the page on screen.
   let asked = false;
   persistentHooks.render = () => {
+    show("nav-persistent", !!state.keeps_agents);
+    if (!state.keeps_agents) return void (onPage() && (location.hash = "#agents"));
     if (asked && !onPage()) return;
     asked = true;
     linkReturned();
