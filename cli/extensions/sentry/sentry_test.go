@@ -24,6 +24,12 @@ type testHost struct {
 	revoked bool
 }
 
+func (h *testHost) Get(_, _ string, v any) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	*v.(*subscription) = h.s
+	return true, nil
+}
 func (h *testHost) Update(_ context.Context, name, org string, v any, fn func() error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -129,8 +135,17 @@ func TestSentry(t *testing.T) {
 	post(worker(), "issue", issue, "key", 204)
 	alert := `{"action":"triggered","data":{"event":{"project":123,"issue_id":"42","event_id":"e4874d664c3540c1a32eab185f12c5ab","datetime":"` + now + `"}}}`
 	post(e, "event_alert", alert, "key", 204)
+	if len(h.sent) != 0 || len(h.s.Pending) != 2 {
+		t.Fatal("expected durable enqueue without synchronous delivery")
+	}
+	for range 3 {
+		replica := worker()
+		wg.Go(func() { replica.drain(ctx) })
+	}
+	wg.Wait()
 	h.revoked = true
 	post(e, "issue", strings.Replace(issue, `"42"`, `"43"`, 1), "key", 204)
+	e.drain(ctx)
 	if len(h.sent) != 2 {
 		t.Fatal(h.sent)
 	}

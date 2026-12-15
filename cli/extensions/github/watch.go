@@ -132,6 +132,7 @@ func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.Ra
 		return "", err
 	}
 	w.Head, w.Base, w.Green = p.HeadRefOid, p.BaseRefName, p.green()
+	w.Next = time.Now().Add(2 * time.Minute)
 	if w.Installation != 0 && e.WebhookSecret != "" && p.issue() == "" {
 		w.Next = time.Now().Add(15 * time.Minute)
 	}
@@ -156,7 +157,9 @@ func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.Ra
 }
 
 func (e *Ext) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Minute)
+	// Scan local deadlines more often than the API cadence. A slow scan or
+	// webhook wake must not cost a PAT watch a whole polling interval.
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	e.scan(ctx)
 	for ctx.Err() == nil {
@@ -221,7 +224,7 @@ func (e *Ext) poll(ctx context.Context, org string, w prWatch) {
 				continue
 			}
 			cur.Lease = now.Add(90 * time.Second)
-			cur.Next = now.Add(110 * time.Second) // allow for jitter between two-minute ticks
+			cur.Next = now.Add(2 * time.Minute)
 			if cur.Installation != 0 && e.WebhookSecret != "" {
 				cur.Next = now.Add(15 * time.Minute)
 			}
@@ -238,7 +241,7 @@ func (e *Ext) poll(ctx context.Context, org string, w prWatch) {
 		return
 	}
 	reason := p.issue()
-	if reason == "" && p.green() && (!w.Green || w.Head != p.HeadRefOid) {
+	if reason == "" && w.Head != "" && p.green() && (!w.Green || w.Head != p.HeadRefOid) {
 		reason = "head checks turned green"
 	}
 	notify := err == nil && (reason != "" || p.State == "MERGED")

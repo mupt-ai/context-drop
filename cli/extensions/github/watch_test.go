@@ -108,7 +108,20 @@ func TestWatchPR(t *testing.T) {
 			t.Fatalf("want %d %s, got %v", n, reason, h.messages)
 		}
 	}
+	// Watches persisted before webhook support have no baseline. First
+	// observation must not consume a watch that was already green.
+	h.st.Watches[0].Head = ""
+	h.st.Watches[0].Green = false
 	check(0, "")
+	if len(h.st.Watches) != 1 || !h.st.Watches[0].Green {
+		t.Fatal("legacy watch lost")
+	}
+	before := h.calls
+	e.scan(ctx)
+	if h.calls != before {
+		t.Fatal("early PAT read")
+	}
+
 	merge = "DIRTY"
 	check(1, "merge conflict")
 	check(1, "")

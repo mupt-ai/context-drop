@@ -37,7 +37,7 @@ Keep the same App and OAuth callback. Generate a separate high-entropy webhook s
 
 The server [authenticates the raw body](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) and matches installation, repository and PR number, head SHA or base branch. Events only schedule a fresh GitHub read. Bursts coalesce; the last 128 matching body hashes per org suppress replays. Older replays can prompt another read, never supply status or message text.
 
-PAT and unconfigured connections still poll about every two minutes. With hooks enabled, allow roughly 15–17 minutes for reconciliation if delivery is missed, a payload exceeds 2 MiB, checks aren't visible to the App or GitHub hasn't recomputed mergeability. Intermediate states may be missed. A watch is not a merge gate.
+PAT and unconfigured connections still poll about every two minutes. With hooks enabled, allow roughly 15 minutes for reconciliation if delivery is missed, a payload exceeds 2 MiB, checks aren't visible to the App or GitHub hasn't recomputed mergeability. Intermediate states may be missed. A watch is not a merge gate.
 
 Watches (32 per org) survive restart with the same database and token key. Closing without merging, connection changes, read errors, session replacement or loss of either tool or repository access end the watch silently. Replicas lease reads and consume a subscription before delivery. A crash or delivery failure after consumption can lose the message.
 
