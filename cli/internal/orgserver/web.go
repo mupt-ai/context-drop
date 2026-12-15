@@ -941,6 +941,22 @@ type webState struct {
 	Reach map[string][]pool.Reach `json:"reach,omitempty"`
 	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
 	Billing bool `json:"billing,omitempty"`
+	// KeepsAgents is whether the server keeps agents of its own, persistent agents, which have a page in
+	// the console: the page's place in the sidebar is drawn from this, with everything else there.
+	KeepsAgents bool `json:"keeps_agents,omitempty"`
+}
+
+// keepsAgents reports whether one of the server's extensions that keeps agents of its own is on.
+func (s *Server) keepsAgents() bool {
+	for _, e := range s.Extensions {
+		if _, ok := e.(extensionapi.Keeper); !ok {
+			continue
+		}
+		if _, on := s.registry().Get("", e.Name()); on {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -969,7 +985,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != ""}
+		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
 		storeError(w, err)
 		return
