@@ -1448,14 +1448,12 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 		go func() {
 			defer wg.Done()
 			// The org's front agent answers with its own tools, so it gets the message itself, as it was said,
-			// and the images of one said to it.
+			// and any files it may open.
 			said, asked := text, ask
 			var files []pool.Attachment
 			if e.shost.AsApp(ctx, org, id) {
 				given := ev
-				if dm || mentioned {
-					files = give(&given, team, "", shared)
-				}
+				files = e.give(&given, org, id, fileRef{Team: team, OrgApp: &inst.AppID}, shared, dm || mentioned)
 				said, asked = frontText(member, opened, note, given), false
 			}
 			queued, perr := e.reach(e.asPerson(ctx, org, ev.User), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)

@@ -548,7 +548,7 @@ func TestAScreenshotIsTakenOnlyFromSlacksFileHostAndOnlyAsTheImageItSaysItIs(t *
 		{name: "away.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["url_private_download"] = away.URL + "/files-pri/T1-F/download" },
 			want: "Slack gave no address it may be fetched from"},
 		{name: "moved.png", d: fakeDownload{Status: http.StatusFound, Location: away.URL + "/stolen"}, want: "Slack would not give it"},
-		{name: "page.png", d: fakeDownload{Body: []byte("<!DOCTYPE html><html>sign in</html>")}, want: "only PNG and JPEG images are opened"},
+		{name: "page.png", d: fakeDownload{Body: []byte("<!DOCTYPE html><html>sign in</html>")}, want: "it is not a supported image"},
 		{name: "huge.png", d: fakeDownload{Body: huge}, want: "it is larger than 5 MB"},
 		{name: "big.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["size"] = 6 << 20 }, want: "it is larger than 5 MB"},
 		{name: "bobs.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["user"] = "U0000BOB" }, want: "it is not a file this message came with"},
@@ -599,7 +599,7 @@ func TestTheAppsFrontAgentIsToldOfTheFilesItCantOpenAndNoMoreThanTenByName(t *te
 		t.Fatalf("it was given %q, want ten files named and the rest counted, and none fetched", got.Text)
 	}
 	if a := o.slack.auths("files.info"); len(a) != 0 {
-		t.Fatalf("asked Slack about %d files, want none: only images are fetched", len(a))
+		t.Fatalf("asked Slack about %d files, want none: PDFs are not fetched", len(a))
 	}
 }
 

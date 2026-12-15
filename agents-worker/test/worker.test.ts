@@ -395,6 +395,26 @@ for (const [provider, model, vision] of [
 	});
 }
 
+test("a voice transcript and WebP reach a vision model together, and read returns only the text", async (t) => {
+	const org = await orgServer({});
+	const endpoint = await scriptedModel([{ say: "OK" }]);
+	t.after(() => (org.server.close(), endpoint.server.close(), forget("acme-voice", "ops")));
+	const webp = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+	const text = "[Voice message transcript from clip.m4a]\n> Check the build.";
+	const req = request(org, endpoint, {
+		org: "acme-voice", text, model: { provider: "dari", model: "dari/routing", base_url: endpoint.url },
+		images: [{ data: webp, mime_type: "image/webp", name: "build.webp" }],
+	});
+	const res = await post("/v1/turn", req);
+	assert.equal(res.body.failed, "");
+	const sent = JSON.stringify(endpoint.seen[0].messages);
+	assert.ok(sent.includes(`data:image/webp;base64,${webp}`));
+	assert.ok(sent.includes(JSON.stringify(text)));
+	const read = await post("/v1/read", { org: req.org, agent: req.agent, api: org.url, token: req.token, model: req.model });
+	assert.ok(read.body.entries.some((e: Body) => e.role === "user" && e.text === text));
+	assert.ok(!JSON.stringify(read.body).includes(webp));
+});
+
 test("a message's images are kept with its text, one that can't be read is left out with a note, and a model without image input sees neither's bytes", async (t) => {
 	const org = await orgServer({});
 	const model = await scriptedModel([{ say: "seen" }]);
