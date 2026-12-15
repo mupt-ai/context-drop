@@ -578,9 +578,6 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if b.ClientSecretSealed, err = e.seal(app.ClientSecret); err == nil {
 		b.SigningSecretSealed, err = e.seal(app.SigningSecret)
 	}
-	if err == nil {
-		err = e.host.Claim(appKey, app.ID, c.Org)
-	}
 	stored := false
 	if err == nil {
 		// Token rotation and app creation may have taken seconds. Resolve names
@@ -604,7 +601,16 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 			if err != nil {
 				return err
 			}
-			return e.update(c.Org, func(st *state) error {
+			// Claim only after validation. Claim is idempotent for this org,
+			// so never undo an existing bot's claim on a duplicate request.
+			_, held, err := e.host.Owner(appKey, app.ID)
+			if err != nil {
+				return err
+			}
+			if err := e.host.Claim(appKey, app.ID, c.Org); err != nil {
+				return err
+			}
+			err = e.update(c.Org, func(st *state) error {
 				if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
 					return errors.New("this Slack app is already connected")
 				}
@@ -614,6 +620,10 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 				st.Bots = append(st.Bots, b)
 				return nil
 			})
+			if err != nil && !held {
+				return errors.Join(err, e.host.Release(appKey, app.ID, c.Org))
+			}
+			return err
 		}()
 		stored = err == nil
 	}
