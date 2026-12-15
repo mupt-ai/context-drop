@@ -956,8 +956,8 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				in.SigningSecret = v
 			}
 		} else {
-			persistentName := strings.TrimSpace(flagString(req.Flags, "persistent"))
-			name := persistentName
+			hireName := strings.TrimSpace(flagString(req.Flags, "hire"))
+			name := hireName
 			if len(req.Args) >= 1 {
 				name = req.Args[0]
 			}
@@ -968,7 +968,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				Op:            "create",
 				Name:          name,
 				Agent:         flagString(req.Flags, "agent"),
-				Persistent:    persistentName,
+				Hire:          hireName,
 				App:           strings.TrimSpace(flagString(req.Flags, "app")),
 				ClientID:      strings.TrimSpace(flagString(req.Flags, "client-id")),
 				ClientSecret:  strings.TrimSpace(flagString(req.Flags, "client-secret")),
@@ -1065,9 +1065,9 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots restart NAME")
 		}
 		if err := e.restartBot(ctx, req.Caller, BotsRequest{
-			Name:       req.Args[0],
-			Agent:      flagString(req.Flags, "agent"),
-			Persistent: flagString(req.Flags, "persistent"),
+			Name:  req.Args[0],
+			Agent: flagString(req.Flags, "agent"),
+			Hire:  flagString(req.Flags, "hire"),
 		}); err != nil {
 			return extensionapi.CommandResponse{}, mapBotErr(err)
 		}
@@ -1115,7 +1115,7 @@ func modeLine(mode string, classifier bool) string {
 		if !classifier {
 			return "Messages to agents are in auto mode, but the server has no OPENAI_API_KEY, so every one is queued (`slack mode`)."
 		}
-		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent. Persistent agents without a bot of their own hear what is their business in the channels they were given (`slack mode`)."
+		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent. Hires without a bot of their own hear what is their business in the channels they were given (`slack mode`)."
 	}
 	return "Messages to agents are queued as their next prompt (`slack mode` can answer questions right away instead)."
 }

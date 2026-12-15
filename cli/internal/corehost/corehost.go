@@ -1,5 +1,5 @@
 // Package corehost defines internal server hosting hooks used by core components
-// such as persistent agents.
+// such as hires.
 package corehost
 
 import (
@@ -10,7 +10,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// AgentMachine is one of the org's machines as a persistent agent has it.
+// AgentMachine is one of the org's machines as a hire has it.
 type AgentMachine struct {
 	Name    string `json:"name"`
 	AddedBy string `json:"added_by,omitempty"`
@@ -50,10 +50,10 @@ type Movable interface {
 }
 
 // CoreHost extends extensionapi.Host with internal-only server hosting hooks used by built-in core
-// components such as persistent agents.
+// components such as hires.
 type CoreHost interface {
 	extensionapi.Host
-	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
+	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine
 	// HostMachine makes this server the one running a machine of the org's that lives on the server

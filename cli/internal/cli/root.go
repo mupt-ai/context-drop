@@ -14,7 +14,7 @@ import (
 	"contextdrop.dev/context-drop/internal/clipboard"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -86,7 +86,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	}
 	section("Start here", newSetupCommand())
 	section("Agents", newListCommand(), newReadCommand(), newPeekCommand(), newKeysCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
-		newWhoamiCommand(), persistent.Command(extensionCLI()))
+		newWhoamiCommand(), hires.Command(extensionCLI()))
 	section("People", newPeopleCommand(), newReplyCommand(), newUploadCommand(), newStyleCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand())

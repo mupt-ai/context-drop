@@ -13,13 +13,13 @@
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/select.css">
 <link rel="stylesheet" href="/avatar.css">
-<link rel="stylesheet" href="/persistent.css">
+<link rel="stylesheet" href="/hires.css">
 <link rel="stylesheet" href="/billing.css">
 <script src="/select.js" defer></script>
 <script src="/avatar.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/chat.js" defer></script>
-<script src="/persistent.js" defer></script>
+<script src="/hires.js" defer></script>
 <script src="/billing.js" defer></script>
 </head>
 <body>
@@ -236,7 +236,7 @@
         <div class="sb-label">Work</div>
         <ul>
           <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
-          <li id="nav-persistent" hidden><a class="nav-item" href="#persistent" data-view="persistent"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Persistent Agents</span><span class="count" id="n-persistent"></span></a></li>
+          <li id="nav-hires" hidden><a class="nav-item" href="#hires" data-view="hires"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Hires</span><span class="count" id="n-hires"></span></a></li>
           <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Messages</span><span class="count" id="n-messages"></span></a></li>
           <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
@@ -472,32 +472,32 @@
       <div id="conn-empty" class="empty" hidden></div>
     </section>
 
-    <!-- Persistent agents: the org's in a list, and a page for each with a tab for each part of it (persistent.js). -->
-    <section id="v-persistent" class="page" hidden>
-      <div id="pa-list">
+    <!-- Hires: the org's in a list, and a page for each with a tab for each part of it (hires.js). -->
+    <section id="v-hires" class="page" hidden>
+      <div id="hire-list">
         <div class="page-head">
           <div class="heading">
-            <h1>Persistent Agents</h1>
+            <h1>Hires</h1>
             <span class="help">
-              <button type="button" aria-label="About Persistent Agents" aria-describedby="tip-persistent"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-              <span class="tip" role="tooltip" id="tip-persistent">Agents the server keeps running, for the org or for one person. They are on nobody's machine, so they are there when every laptop is closed. Owners change the org's; a person changes their own.</span>
+              <button type="button" aria-label="About Hires" aria-describedby="tip-hires"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+              <span class="tip" role="tooltip" id="tip-hires">Agents the server keeps running, for the org or for one person. They are on nobody's machine, so they are there when every laptop is closed. Owners change the org's; a person changes their own.</span>
             </span>
           </div>
           <div class="page-actions">
-            <a class="btn outline sm" id="pa-creds" href="#persistent/~credentials" hidden><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Credentials</a>
-            <button type="button" class="btn primary sm" id="pa-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Agent</button>
+            <a class="btn outline sm" id="hire-creds" href="#hires/~credentials" hidden><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Credentials</a>
+            <button type="button" class="btn primary sm" id="hire-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Hire</button>
           </div>
         </div>
-        <div class="panel scroll" id="pa-panel" hidden>
-          <table class="pa-table">
+        <div class="panel scroll" id="hire-panel" hidden>
+          <table class="hire-table">
             <thead><tr><th>Agent</th><th>Status</th><th>Works For</th><th>Model</th><th>Reached On</th></tr></thead>
-            <tbody id="pa-rows"></tbody>
+            <tbody id="hire-rows"></tbody>
           </table>
         </div>
-        <div id="pa-empty" class="empty" hidden></div>
+        <div id="hire-empty" class="empty" hidden></div>
       </div>
-      <div id="pa-detail" hidden></div>
-      <div id="pa-saved" hidden></div>
+      <div id="hire-detail" hidden></div>
+      <div id="hire-saved" hidden></div>
     </section>
 
     <section id="v-activity" class="page" hidden>

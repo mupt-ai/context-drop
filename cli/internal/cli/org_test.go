@@ -51,7 +51,7 @@ type remoteMachine struct {
 	mu      sync.Mutex
 	sent    []pool.LocalSend
 	entries []pool.Entry
-	// unread refuses every read, as someone's personal persistent agent refuses anyone but its person.
+	// unread refuses every read, as someone's personal hire refuses anyone but its person.
 	unread bool
 }
 

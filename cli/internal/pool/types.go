@@ -199,7 +199,7 @@ type Frame struct {
 type LocalRead struct {
 	ID string `json:"id"` // the session part of the agent ID
 	ReadOptions
-	// Origin is who reads, which a persistent agent that is one person's lets read it only if it is them;
+	// Origin is who reads, which a hire that is one person's lets read it only if it is them;
 	// daemons ignore it.
 	Origin *Origin `json:"origin,omitempty"`
 }
@@ -212,7 +212,7 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
-	// Attachments are files a person's message came with, which a persistent agent's server fetches when the
+	// Attachments are files a person's message came with, which a hire's server fetches when the
 	// agent takes the message in. The server alone sets them, from the extension that took the message.
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
@@ -272,14 +272,14 @@ type LocalAsk struct {
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// AgentPrefix starts the name of the machine each persistent agent runs on: one the server hosts itself,
+// AgentPrefix starts the name of the machine each hire runs on: one the server hosts itself,
 // so no computer can join under such a name.
 const AgentPrefix = "agent-"
 
-// IsAgentMachine reports whether a machine name is one the server keeps for a persistent agent.
+// IsAgentMachine reports whether a machine name is one the server keeps for a hire.
 func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
 
-// Address is what an agent is listed as, for people and agents to reach it by: a persistent agent's name
+// Address is what an agent is listed as, for people and agents to reach it by: a hire's name
 // (agent-ops), which stands for the one that has the name now, or else its ID.
 func (a Agent) Address() string {
 	if IsAgentAddress(a.Machine) && a.Role == RoleMain {
@@ -288,8 +288,8 @@ func (a Agent) Address() string {
 	return a.ID
 }
 
-// IsAgentAddress reports whether an address is a persistent agent's name, agent-<name>, which stands for the one
-// persistent agent that has the name now.
+// IsAgentAddress reports whether an address is a hire's name, agent-<name>, which stands for the one
+// hire that has the name now.
 func IsAgentAddress(address string) bool { return IsAgentMachine(address) && ValidMachineName(address) }
 
 // ValidMachineName reports whether name can name a machine.

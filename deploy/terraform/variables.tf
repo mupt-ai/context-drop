@@ -43,19 +43,19 @@ variable "database_conns" {
 }
 
 variable "worker_image" {
-  description = "The persistent agents' worker image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/agents-worker:TAG. Empty leaves persistent agents off."
+  description = "The hires' worker image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/agents-worker:TAG. Empty leaves hires off."
   type        = string
   default     = ""
 }
 
 variable "worker_service_name" {
-  description = "The Cloud Run service that runs the persistent agents' worker."
+  description = "The Cloud Run service that runs the hires' worker."
   type        = string
   default     = "context-drop-agents-worker"
 }
 
 variable "worker_min_instances" {
-  description = "How many workers stay up with nothing to do. None by default: a worker keeps nothing, and a message to a persistent agent starts one in a few seconds."
+  description = "How many workers stay up with nothing to do. None by default: a worker keeps nothing, and a message to a hire starts one in a few seconds."
   type        = number
   default     = 0
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // A hosted machine is one the server runs itself, for an agent that lives on the server: an org's
-// persistent agent. It has no row among the org's machines, since nobody joined it and nobody removes it;
+// hire. It has no row among the org's machines, since nobody joined it and nobody removes it;
 // it is in presence like any other, so every server lists its agents and relays calls to the server
 // running it. Presence also decides which server that is: the last to take it, while it stays alive.
 
@@ -25,7 +25,7 @@ const hostedPrefix = "cdh_"
 type reservedName string
 
 func (n reservedName) Error() string {
-	return fmt.Sprintf("names that start with %s are kept for the org's persistent agents; choose another with --name", pool.AgentPrefix)
+	return fmt.Sprintf("names that start with %s are kept for the org's hires; choose another with --name", pool.AgentPrefix)
 }
 
 // Is makes a reserved name a bad name, for the status it is refused with.

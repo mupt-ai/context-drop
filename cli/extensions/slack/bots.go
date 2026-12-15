@@ -88,8 +88,8 @@ type BotsRequest struct {
 	NewName string `json:"new_name,omitempty"`
 	// Agent is machine/session, or a session on the calling machine.
 	Agent string `json:"agent,omitempty"`
-	// Persistent agent names a persistent agent instead: its ID never changes, so the bot never needs restarting.
-	Persistent string `json:"persistent,omitempty"`
+	// Hire names a hire instead: its ID never changes, so the bot never needs restarting.
+	Hire string `json:"hire,omitempty"`
 	// App, with its credentials, is an app the org already has, for create to use instead of making one.
 	App           string `json:"app_id,omitempty"`
 	ClientID      string `json:"client_id,omitempty"`
@@ -107,7 +107,7 @@ type BotsResult struct {
 }
 
 // botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post, and to open the
-// images people send its persistent agent (files:read).
+// images people send its hire (files:read).
 var botScopes = []string{
 	"app_mentions:read",
 	"channels:history", "channels:read", "channels:join",
@@ -385,7 +385,7 @@ func (e *Ext) Apps(ctx context.Context, org, agent string) extensionapi.AgentSou
 	return out
 }
 
-// overhearing says whether a persistent agent hears what nobody addressed to anyone in its channels, as
+// overhearing says whether a hire hears what nobody addressed to anyone in its channels, as
 // overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
 // bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
 // invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
@@ -484,10 +484,10 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 }
 
 // agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
-// or a persistent agent, by its name, as the one that has the name now.
-func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, persistentName string) (string, error) {
-	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
-		a = pool.AgentPrefix + persistentName
+// or a hire, by its name, as the one that has the name now.
+func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, hireName string) (string, error) {
+	if hireName = strings.TrimSpace(hireName); hireName != "" {
+		a = pool.AgentPrefix + hireName
 	}
 	a = strings.TrimSpace(a)
 	if a == "" {
@@ -500,8 +500,8 @@ func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, persistentN
 	if perr != nil {
 		return "", perr
 	}
-	if _, _, ok := pool.SplitID(id); !ok && persistentName != "" {
-		return "", fmt.Errorf("the org has no persistent agent named %s", persistentName)
+	if _, _, ok := pool.SplitID(id); !ok && hireName != "" {
+		return "", fmt.Errorf("the org has no hire named %s", hireName)
 	} else if !ok {
 		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
 	}
@@ -533,7 +533,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
+	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -651,7 +651,7 @@ func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 // addedBotScopes are the scopes bots ask for that bots made earlier were not given: files:read, to open the images
-// people send a persistent agent.
+// people send a hire.
 var addedBotScopes = []string{"files:read"}
 
 // lacks says the scopes s leave out one bots were later given (addedBotScopes).
@@ -743,7 +743,7 @@ func (e *Ext) botView(org, name string) (BotView, error) {
 }
 
 func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequest) error {
-	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
+	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
 	if err != nil {
 		return err
 	}
@@ -872,7 +872,7 @@ func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
 	return Bot{}, "", false
 }
 
-// botOfMachine is the installed bot of the persistent agent that machine is, with its token.
+// botOfMachine is the installed bot of the hire that machine is, with its token.
 func (e *Ext) botOfMachine(org, machine string) (Bot, string, bool) {
 	if machine == "" {
 		return Bot{}, "", false
@@ -934,7 +934,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	// A persistent agent posts only where it was given or its bot was invited, through its bot as through
+	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := e.reachOf(org, conv, false)
@@ -1092,7 +1092,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	mentioned := strings.Contains(ev.Text, mention)
 	overheard := false
 	if ev.Type == "message" && !dm {
-		// A channel message reaches the bot as a reply in a thread it is in, or one its persistent agent
+		// A channel message reaches the bot as a reply in a thread it is in, or one its hire
 		// overhears; a mention comes as app_mention.
 		switch {
 		case mentioned:
@@ -1182,7 +1182,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	var msg string
 	var files []pool.Attachment
 	if e.shost.AsApp(ctx, org, b.Agent) {
-		// A persistent agent answers with its own tools, not a command: it is given what they take, as
+		// A hire answers with its own tools, not a command: it is given what they take, as
 		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
 		// given its images, as the bot, from the bot's own workspace.
 		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
@@ -1196,7 +1196,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
 			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
-		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		// A hire has its own instructions for how to write; any other agent is told the org's.
 		msg = pool.WithStyle(msg, e.shost.Style(ctx, org))
 	}
 	if !dm {
@@ -1212,7 +1212,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		thread = "" // a notice in a DM is not threaded, as above
 	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
-	// A persistent agent may answer where it was asked. That is so before the message is handed over: it can
+	// A hire may answer where it was asked. That is so before the message is handed over: it can
 	// be answering before the hand-over returns, and its answer must not be refused. A reply in a thread it
 	// is in only because it overheard the top asks it nothing: it may answer in that thread, as it could
 	// already, and is not given the channel.

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -124,7 +124,7 @@ func TestAnOrgsOwnComputerIsNotBilled(t *testing.T) {
 	ext.Computers = m
 	o := staffedOrg(t, ext)
 	front := o.ops(t)
-	if err := o.c.Post(context.Background(), "agents/edit", persistent.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "run: make"}); err != nil {

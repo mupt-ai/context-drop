@@ -93,10 +93,10 @@ type addedFile struct {
 	// started an agent does not follow itself again (FollowProcess). Each is forgotten once it ends.
 	Stopped []SharedProcess `json:"stopped,omitempty"`
 	Folders []AddedFolder   `json:"folders,omitempty"`
-	// Starts are the folders each persistent agent may start agents in, by the name the machine's list
+	// Starts are the folders each hire may start agents in, by the name the machine's list
 	// of who may start agents knows it by (agent-NAME): absolute paths, "/" for anywhere.
 	Starts map[string][]string `json:"starts,omitempty"`
-	// StartArgs are the persistent agents, by the same names, that may give the agents they start here
+	// StartArgs are the hires, by the same names, that may give the agents they start here
 	// arguments of their own (`cdrop agent start-here NAME --args`).
 	StartArgs []string `json:"start_args,omitempty"`
 }
@@ -259,7 +259,7 @@ func SetFolders(home string, paths []string, now time.Time) error {
 	})
 }
 
-// StartFolders returns the folders a persistent agent may start agents in on this machine, as its owner
+// StartFolders returns the folders a hire may start agents in on this machine, as its owner
 // named them (`cdrop agent start-here NAME DIR`). Like the shared folders it is read every time, so naming
 // one takes effect at once.
 func StartFolders(home string) func(who string) []string {
@@ -269,7 +269,7 @@ func StartFolders(home string) func(who string) []string {
 	}
 }
 
-// SetStartFolders names the folders a persistent agent may start agents in; none forgets them.
+// SetStartFolders names the folders a hire may start agents in; none forgets them.
 func SetStartFolders(home, who string, paths []string) error {
 	return updateAdded(home, func(f *addedFile) bool {
 		if slices.Equal(f.Starts[who], paths) {
@@ -287,7 +287,7 @@ func SetStartFolders(home, who string, paths []string) error {
 	})
 }
 
-// StartArgs is the StartArgs of a Shared: whether a persistent agent may give the agents it starts on
+// StartArgs is the StartArgs of a Shared: whether a hire may give the agents it starts on
 // this machine arguments of their own. It is read every time, like StartFolders.
 func StartArgs(home string) func(who string) bool {
 	return func(who string) bool {
@@ -296,7 +296,7 @@ func StartArgs(home string) func(who string) bool {
 	}
 }
 
-// SetStartArgs lets a persistent agent give the agents it starts here arguments of their own, or with on
+// SetStartArgs lets a hire give the agents it starts here arguments of their own, or with on
 // false stops it.
 func SetStartArgs(home, who string, on bool) error {
 	return updateAdded(home, func(f *addedFile) bool {
