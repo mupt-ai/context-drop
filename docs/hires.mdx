@@ -7,16 +7,16 @@ icon: "tower-broadcast"
 A hire is an agent that lives on the org's server, not on anyone's computer. Its conversation is one session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
 
 ```sh
-cdrop agent create                  # asks for everything
-cdrop agent create ops              # the org's, with the usual settings
-cdrop agent create sam --personal   # yours
+cdrop hire create                  # asks for everything
+cdrop hire create ops              # the org's, with the usual settings
+cdrop hire create sam --personal   # yours
 ```
 
-With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, a [Dari router](#a-dari-router), or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, a [Dari router](#a-dari-router), or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop hire edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 With [credentials saved](#saved-credentials), or on a server with a model of its own for hires, a name is all it needs. Otherwise it asks which model and for its API key, and whether to save what you type for the agents you make after. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 
-Each one gets a Slack bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too. `cdrop agent slack NAME` is the bot on its own: it gives one to an agent made without, opens the install link again for one that was never approved, and renames (`--rename`) or removes (`--remove`) it.
+Each one gets a Slack bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too. `cdrop hire slack NAME` is the bot on its own: it gives one to an agent made without, opens the install link again for one that was never approved, and renames (`--rename`) or removes (`--remove`) it.
 
 ```text
 you    @ops who is on the login bug?
@@ -39,9 +39,9 @@ The org's own app still reaches them too: a DM or mention there goes to the one 
 Each of these is a default. Change any of them when you make it, or later with `edit`:
 
 ```sh
-cdrop agent create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
-cdrop agent edit sam --people org          # anyone may message it, and it may DM anyone
-cdrop agent edit ops --channels all        # it posts in and reads every channel the app is in
+cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
+cdrop hire edit sam --people org          # anyone may message it, and it may DM anyone
+cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
 | Flag | What it gives |
@@ -62,17 +62,17 @@ The server checks every tool call against these, not the model: a hire told to p
 What an agent thinks and works with is saved once, and every agent made after uses it: a connection with [Dari](#dari-link), keys for model providers, and an E2B key for agents' computers.
 
 ```sh
-cdrop agent credentials                              # what is saved, and the agents on each
-cdrop agent credentials connect                      # connect with Dari, in the console
-cdrop agent credentials set --key sk-ant-...         # a model key of your own
-cdrop agent credentials set --e2b-key e2b_... --org  # the org's E2B key, which an owner approves
-cdrop agent credentials remove e2b
-cdrop agent create ops                               # asks for nothing
+cdrop hire credentials                              # what is saved, and the agents on each
+cdrop hire credentials connect                      # connect with Dari, in the console
+cdrop hire credentials set --key sk-ant-...         # a model key of your own
+cdrop hire credentials set --e2b-key e2b_... --org  # the org's E2B key, which an owner approves
+cdrop hire credentials remove e2b
+cdrop hire create ops                               # asks for nothing
 ```
 
 You save your own, and an owner saves the org's (`--org`). An agent made with no key of its own takes what is saved: the org's agent the org's first and then those of whoever makes it, and a personal agent only its person's. With no model named it thinks with their connection with Dari where they have one, and otherwise with the key saved last. Naming a model (`--model`, `--provider`) takes the saved key for that provider. Saved credentials come before the server's own model and E2B account.
 
-An agent on saved credentials holds no copy of them. A key saved again reaches every agent on it with its next message, and one removed stops them, each saying why, until it is given another. An agent's computer is in the E2B account of the key it is on: saving a key to another account gives each agent on it a new computer there and throws away the one it had, another key to the same account changes nothing, and removing the E2B key throws their computers away. `cdrop agent edit NAME --key saved` puts an agent that has a key of its own, or runs on the server's model, on the saved one, and `--e2b-key saved` does the same for its computer, which is made anew when that is another E2B account. When a person leaves the org, their saved credentials are deleted and their connection with Dari is ended.
+An agent on saved credentials holds no copy of them. A key saved again reaches every agent on it with its next message, and one removed stops them, each saying why, until it is given another. An agent's computer is in the E2B account of the key it is on: saving a key to another account gives each agent on it a new computer there and throws away the one it had, another key to the same account changes nothing, and removing the E2B key throws their computers away. `cdrop hire edit NAME --key saved` puts an agent that has a key of its own, or runs on the server's model, on the saved one, and `--e2b-key saved` does the same for its computer, which is made anew when that is another E2B account. When a person leaves the org, their saved credentials are deleted and their connection with Dari is ended.
 
 In the console it is **Credentials**, beside **New Hire** on the Hires page: **Connect With Dari**, **Add Key**, and the E2B key, yours and, for an owner, the org's. **New Hire** then asks for a name alone, and the keys typed into it are saved for the next one unless you untick that. An agent's **Model & Computer** tab has a **Use Saved…** button beside each key of its own. Keys are tried before they are saved, sealed on the server, and never shown again.
 
@@ -81,8 +81,8 @@ In the console it is **Credentials**, beside **New Hire** on the Hires page: **C
 A hire can think with a [Dari](https://dari.dev) router, which picks the model for each request. Give it a **Routing** key from **API Keys** in the Dari dashboard; a key that starts `dari_` is told apart, so `--provider` can be left out.
 
 ```bash
-cdrop agent create ops --key dari_...                                            # the account's default router
-cdrop agent edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router, by its endpoint
+cdrop hire create ops --key dari_...                                            # the account's default router
+cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router, by its endpoint
 ```
 
 A router's endpoint is on its page in the dashboard, and `dari router get` prints it. The agent asks the router for `dari/routing`, and sends its conversation's session ID with each request, as Dari's setup for coding agents does. In the console it is **Dari**, then **A Dari API Key**, on the **Model & Computer** tab, with the router's endpoint, empty for the default.
@@ -91,12 +91,12 @@ A router's endpoint is on its page in the dashboard, and `dari router get` print
 
 A hire can think with a person's own subscriptions, such as a ChatGPT plan, shared through [Dari Link](https://docs.dari.dev/link/overview): they connect with Dari and allow Context Drop, and Context Drop never sees their sign-in. Dari [keeps the sign-in](https://docs.dari.dev/link/who-keeps-sign-ins), sealed, so the agent is served whether or not the person's computer is on. A plan kept on the person's computer would stop serving whenever that computer is off, so Context Drop doesn't take one: connecting asks Dari to keep the plan, and a connection that later shares a plan kept on a computer gets no answer until it is connected again.
 
-You connect once, and the connection is yours: one of your [saved credentials](#saved-credentials), which every agent you make can think with. In the console, click **Connect With Dari** under **Credentials** (`cdrop agent credentials connect` opens it), or choose **Dari** and **Your Subscriptions** on an agent's **Model & Computer** tab or in **New Hire**, which connects you and puts that agent on the connection. Dari asks which plans to share with Context Drop, and sends you back. From then on a new agent of yours is on it with no approval of its own, and **Use Your Connection** puts an agent you may change on it. **Manage** opens [link.dari.dev](https://link.dari.dev), where you change which plans it shares or disconnect it; a connection ended there shows **Connect With Dari** again. **Reconnect** connects it again, as when a plan must be signed in again, and ends the connection it had. **A Dari API Key** is the other way to use Dari: Dari's hosted router with [a Routing key](#a-dari-router), and no subscription of yours. Giving an agent another model, or removing it, leaves your connection to the others; **Disconnect** under **Credentials**, or `cdrop agent credentials remove dari`, ends it at Dari, and the agents on it get no answer until they are given another model. An agent connected before connections were saved keeps a connection of its own until it is connected again.
+You connect once, and the connection is yours: one of your [saved credentials](#saved-credentials), which every agent you make can think with. In the console, click **Connect With Dari** under **Credentials** (`cdrop hire credentials connect` opens it), or choose **Dari** and **Your Subscriptions** on an agent's **Model & Computer** tab or in **New Hire**, which connects you and puts that agent on the connection. Dari asks which plans to share with Context Drop, and sends you back. From then on a new agent of yours is on it with no approval of its own, and **Use Your Connection** puts an agent you may change on it. **Manage** opens [link.dari.dev](https://link.dari.dev), where you change which plans it shares or disconnect it; a connection ended there shows **Connect With Dari** again. **Reconnect** connects it again, as when a plan must be signed in again, and ends the connection it had. **A Dari API Key** is the other way to use Dari: Dari's hosted router with [a Routing key](#a-dari-router), and no subscription of yours. Giving an agent another model, or removing it, leaves your connection to the others; **Disconnect** under **Credentials**, or `cdrop hire credentials remove dari`, ends it at Dari, and the agents on it get no answer until they are given another model. An agent connected before connections were saved keeps a connection of its own until it is connected again.
 
 - **Only plans that serve any app.** Dari offers ChatGPT, Grok, OpenCode Go, and Vercel Token Pass plans. A Claude or Meta Muse plan serves only Claude Code's or Muse Code's own requests, so a connection with nothing else is refused. A connection that shares an API key you added at Dari is refused when you connect it, and again before every message, since Dari's servers would call a provider with that key. Nothing falls back to the org's key or the server's.
 - **When Dari can't serve it, the message gets no answer and the agent's page says why:** a plan at its usage limit or at the limit you set at Dari, a plan that must be signed in again (the provider ended the sign-in Dari kept, or Dari stopped keeping that kind of plan; **Reconnect** fixes it), or a plan kept on a computer (**Reconnect** and connect it for Dari to keep).
-- **You pick its model**: one of the models the shared plans serve, listed under **Shared Plans** with the plan each comes from, or **Dari Router**, which picks among them for each request. A new connection starts on the first model Dari lists, and **Reconnect** keeps the one picked while the plans still serve it. `cdrop agent edit NAME --model dari/model/openai/gpt-5.5` picks one at a terminal. Once the plans no longer serve the model picked, each message says so until another is picked. With **Dari Router** picked, for a person without Dari's Autorouting plan whose plans serve several models, Dari doesn't route, and the agent asks for the first model Dari lists. Each message uses a token the server makes for it; the server keeps only the connection's refresh token, sealed, and it is no use without the server's app secret.
-- **Your own routers.** If Dari offers a router on this connection, choose it by name in **Shared Plans** or use `cdrop agent edit NAME --model dari/router/ID` with the ID shown there. The agent uses that router’s context limit. If the router stops serving the connection, the message fails rather than switching routers. Leave out `--base-url`: the server gets the endpoint from Dari.
+- **You pick its model**: one of the models the shared plans serve, listed under **Shared Plans** with the plan each comes from, or **Dari Router**, which picks among them for each request. A new connection starts on the first model Dari lists, and **Reconnect** keeps the one picked while the plans still serve it. `cdrop hire edit NAME --model dari/model/openai/gpt-5.5` picks one at a terminal. Once the plans no longer serve the model picked, each message says so until another is picked. With **Dari Router** picked, for a person without Dari's Autorouting plan whose plans serve several models, Dari doesn't route, and the agent asks for the first model Dari lists. Each message uses a token the server makes for it; the server keeps only the connection's refresh token, sealed, and it is no use without the server's app secret.
+- **Your own routers.** If Dari offers a router on this connection, choose it by name in **Shared Plans** or use `cdrop hire edit NAME --model dari/router/ID` with the ID shown there. The agent uses that router’s context limit. If the router stops serving the connection, the message fails rather than switching routers. Leave out `--base-url`: the server gets the endpoint from Dari.
 
 Dari Link is on a server that has an app there (`CONTEXT_DROP_DARI_LINK_CLIENT_ID` and `_CLIENT_SECRET`, see [the server](/server)). One limit: a key you share with the connection while a message is being answered can serve the rest of that message, since Dari decides what serves each request.
 
@@ -142,15 +142,15 @@ A personal hire's conversation is its person's: only they read it, from the mach
 A hire can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), a short Title Case name for the task, shown as the tab's label, and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
 
 ```sh
-cdrop agent start-here ops                      # on a machine: let ops start and stop agents here, in this folder
-cdrop agent start-here ops ~/code/app ~/code/api  # in these folders, and below them
-cdrop agent start-here ops --anywhere           # in any folder
-cdrop agent start-here ops --args               # and let it give the agents it starts arguments of their own
-cdrop agent start-here ops --off                # take it back
-cdrop agent create ops --start-here             # make it, and let it start agents in this folder
+cdrop hire start-here ops                      # on a machine: let ops start and stop agents here, in this folder
+cdrop hire start-here ops ~/code/app ~/code/api  # in these folders, and below them
+cdrop hire start-here ops --anywhere           # in any folder
+cdrop hire start-here ops --args               # and let it give the agents it starts arguments of their own
+cdrop hire start-here ops --off                # take it back
+cdrop hire create ops --start-here             # make it, and let it start agents in this folder
 ```
 
-`cdrop agent create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's hires on its "Who Can Start Agents Here?" page, beside the people and machines it can let in, and `cdrop agent list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
+`cdrop hire create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's hires on its "Who Can Start Agents Here?" page, beside the people and machines it can let in, and `cdrop hire list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
 
 **Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every hire; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
 
@@ -193,24 +193,24 @@ It asks only the machines it was given (`--machines`), and `--deny start_agent,s
 ## Commands
 
 ```sh
-cdrop agent create [NAME] [--personal] [flags]
-cdrop agent edit NAME [flags]
-cdrop agent list
-cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
-cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
-cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
-cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
+cdrop hire create [NAME] [--personal] [flags]
+cdrop hire edit NAME [flags]
+cdrop hire list
+cdrop hire slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
+cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
+cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
+cdrop hire remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
 
 Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
 
 `agent-NAME` reaches whichever hire has the name now. Its full ID, `agent-NAME/pi-…`, reaches only that one: what it sends carries the full ID, so an answer goes back to the agent that asked.
 
-`agent remove` cannot be undone. It deletes the agent's Slack bot from Slack (a bot made from an app you brought is only let go, and the app stays yours), throws its computer away, and deletes its conversation, the log the server keeps (what was said in Slack stays in Slack, the bot's messages included). A removed agent is gone: its full ID, its Slack threads, its Linear issues and any bot of its that would not go reach nothing, and machines that let it start agents let in no other. One made again under the name is a new agent, with none of them, none of its conversation and none of its computer, even where something of the old one could not be deleted. When its bot would not go, `remove` says so.
+`hire remove` cannot be undone. It deletes the agent's Slack bot from Slack (a bot made from an app you brought is only let go, and the app stays yours), throws its computer away, and deletes its conversation, the log the server keeps (what was said in Slack stays in Slack, the bot's messages included). A removed agent is gone: its full ID, its Slack threads, its Linear issues and any bot of its that would not go reach nothing, and machines that let it start agents let in no other. One made again under the name is a new agent, with none of them, none of its conversation and none of its computer, even where something of the old one could not be deleted. When its bot would not go, `remove` says so.
 
 ## In the console
 
-Everything `cdrop agent` does, the console does too. **Hires** lists the org's agents, and **New Hire** makes one: an owner the org's, anyone one of their own. Where the org can make bots, a new agent gets its Slack bot as `agent create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
+Everything `cdrop hire` does, the console does too. **Hires** lists the org's agents, and **New Hire** makes one: an owner the org's, anyone one of their own. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
 
 | Tab | What it holds | At a terminal |
 | --- | --- | --- |
@@ -218,10 +218,10 @@ Everything `cdrop agent` does, the console does too. **Hires** lists the org's a
 | Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
 | Model & Computer | Its provider and model, picked from a list with each model's price per million tokens, the API key for it, and the E2B account its computer is on. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key`, `--e2b-key` |
 | Messaging | A small card for each place people message it, starting with Slack. In the card's title bar, whether its bot is installed, or that Slack isn't connected to the org. Under it, the bot: the picture people see in Slack, its name, **Install in Slack** until it is installed (**Approve in Slack** for a bot made before bots could open images), and a menu to change its icon, edit it in Slack, or remove it; or, with no bot, the button to make one or to connect Slack. It is given a channel by inviting its bot there, in Slack; the channels it was given otherwise are set at a terminal. Which agent answers the org's own Slack app (what people say to it when no other agent is waiting on them) an owner picks on the Slack connection page, under **Who Answers** | `--channels`, `cdrop slack bots`, `--front` |
-| Machines | Every machine in the org: whether it reaches it, whether the machine lets it start agents there, and the folders it starts them in, which the console asks each machine. Only the machine's owner changes that, there | `cdrop agent start-here` on that machine |
+| Machines | Every machine in the org: whether it reaches it, whether the machine lets it start agents there, and the folders it starts them in, which the console asks each machine. Only the machine's owner changes that, there | `cdrop hire start-here` on that machine |
 | Permissions | Who it messages and hears from, the machines whose agents it reads and messages, and each tool, given or taken away | `--people`, `--machines`, `--allow`, `--deny` |
 
-Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`agent list`, `agent remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
+Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 
 ### Its picture
 
@@ -231,13 +231,13 @@ When an owner of the org puts up a picture, the console gives it to the agent's 
 
 An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only, and a bot keeps its own name: a bot is made with its agent's name, and `cdrop slack bots rename` renames the bot alone.
 
-One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it.
+One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop hire start-here` run on it.
 
 ## What it keeps
 
 A hire runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the hire, each request to its model, and each tool call and result. Nothing a hire needs lives anywhere else.
 
-- **Its conversation.** One log per hire, for as long as the hire is kept. `agent remove` deletes it.
+- **Its conversation.** One log per hire, for as long as the hire is kept. `hire remove` deletes it.
 - **Images people attach on Slack.** An image a hire is given with a message (see [Files people attach](/slack#files-people-attach)) is stored in its conversation, as its text is. It is kept with the log, and sent to the model with later requests as the rest of the conversation is. Each is at most 1.5 MB after fitting, and a message gives at most four. The server keeps no other copy: only which file it was, until the message is done.
 - **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the hire carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
 - **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the hire's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a hire to each other.

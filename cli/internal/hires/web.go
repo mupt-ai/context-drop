@@ -12,7 +12,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// The console's pages for hires do what `cdrop agent` does at a terminal: make one, change
+// The console's pages for hires do what `cdrop hire` does at a terminal: make one, change
 // what it was given, and remove it. Everyone in the org sees each agent; whoever it belongs to changes it.
 // The org's belong to its owners, whose say in the console is the approval a machine's change waits for,
 // and a personal one belongs to its person.
@@ -85,7 +85,7 @@ type webModel struct {
 	Out  string `json:"out,omitempty"`
 }
 
-// webProviders are the providers `agent create` offers, from the same catalog, and Dari Link on a server with
+// webProviders are the providers `hire create` offers, from the same catalog, and Dari Link on a server with
 // an app there.
 func webProviders(link bool) []webProvider {
 	out := make([]webProvider, 0, len(providerChoices)+2)
@@ -235,7 +235,7 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extensionapi
 	return in, true
 }
 
-// handleWebCreate makes a hire, as `agent create` does: a person their own, an owner the org's.
+// handleWebCreate makes a hire, as `hire create` does: a person their own, an owner the org's.
 func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	in, ok := e.webSettings(w, r, c)
 	if !ok {
@@ -243,7 +243,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	switch {
 	case c.UserID == "":
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop agent create`")
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop hire create`")
 		return
 	case !in.Personal && !c.Owner:
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" makes it a hire; make one of your own instead")
@@ -261,7 +261,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	extensionapi.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur))
 }
 
-// handleWebEdit changes a hire by the settings sent, as `agent edit` does: what is left out
+// handleWebEdit changes a hire by the settings sent, as `hire edit` does: what is left out
 // stays as it was.
 func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
@@ -282,7 +282,7 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensiona
 }
 
 // handleWebRemove removes a hire with its apps and its computer, and with ?forget its
-// conversation, as `agent remove` does.
+// conversation, as `hire remove` does.
 func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {

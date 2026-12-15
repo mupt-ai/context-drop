@@ -250,7 +250,7 @@ func noWorker(w http.ResponseWriter) {
 }
 
 // errNeedsComputer is a hire with no E2B account to have its computer in.
-var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key, or save one for every agent with `cdrop agent credentials set --e2b-key KEY`")
+var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key, or save one for every agent with `cdrop hire credentials set --e2b-key KEY`")
 
 // refused answers a create or edit whose settings will not do. One that only lacks an E2B key has a code of
 // its own, so a person at a terminal is asked for the key.
@@ -332,7 +332,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			}
 		}
 		if !stays && !saved(model.Provider, scopesFor(was, who)) {
-			bad(w, "nothing is saved for it to think with: save a key with `cdrop agent credentials set --key KEY`, or connect with Dari under Credentials in the console")
+			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --key KEY`, or connect with Dari under Credentials in the console")
 			return Model{}, "", "", false
 		}
 	case !named && (wasKey != "" || wasFrom != ""):
@@ -343,7 +343,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	case !named && e.Key != "":
 		return was.Model, "", "", true
 	case !named:
-		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop agent credentials set --key KEY`")
+		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop hire credentials set --key KEY`")
 		return Model{}, "", "", false
 	case wasKey != "":
 		if key, err = e.host.Unseal(wasKey); err != nil {
@@ -355,7 +355,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	case saved(model.Provider, scopesFor(was, who)):
 		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
 	default:
-		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop agent credentials set --key KEY`")
+		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --key KEY`")
 		return Model{}, "", "", false
 	}
 	if from == dariLink {
@@ -496,7 +496,7 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 	if from, ok := e.pickE2B(st, org, scopesFor(*draft, who)); ok {
 		draft.E2BFrom, draft.E2BSealed = from, ""
 	} else if in.E2BSaved {
-		bad(w, "no E2B key is saved for its computer: save one with `cdrop agent credentials set --e2b-key KEY`")
+		bad(w, "no E2B key is saved for its computer: save one with `cdrop hire credentials set --e2b-key KEY`")
 		return false
 	}
 	return true
@@ -562,7 +562,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	if cur, err := e.get(org, in.Name); err == nil {
-		extensionapi.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a hire named %s already (%s); change it with `cdrop agent edit %s`", in.Name, Machine(cur.Name), in.Name))
+		extensionapi.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a hire named %s already (%s); change it with `cdrop hire edit %s`", in.Name, Machine(cur.Name), in.Name))
 		return false
 	} else if !errors.Is(err, errNoAgent) {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -655,7 +655,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 	}
 	cur, err := e.get(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop agent list`)", in.Name))
+		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", in.Name))
 		return
 	} else if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

@@ -7,14 +7,14 @@ icon: "code"
 An app of yours can message a [hire](/hires) and read what it answers, as you do on Slack. The agent works on what the app asks with the tools you gave it, and answers with `message_app` where Slack would get a Slack message. So any interface you build, such as a terminal app or a bridge from another messaging app, works with the agent the way Slack does. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them.
 
 ```sh
-cdrop agent key create ops --label billing-app     # prints the key once
-cdrop agent key list ops
-cdrop agent key revoke ops billing-app             # by label or ID: it stops working at once
+cdrop hire key create ops --label billing-app     # prints the key once
+cdrop hire key list ops
+cdrop hire key revoke ops billing-app             # by label or ID: it stops working at once
 ```
 
 In the console, the agent's **API** tab does the same: it lists its keys, makes one, and revokes one, with the two calls an app makes.
 
-A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `agent edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
+A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `hire edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
 
 ## What a key gives
 
@@ -30,7 +30,7 @@ Whoever holds a key can have the agent do anything you gave it. Treat a key like
 
 **Revoking a key** stops it at once: the next call of a message in progress is refused, and the message is stopped, since the agent's computer is reached without the server.
 
-**Keys made before keys had the agent's tools** keep the old behavior, and are never upgraded: while the agent answers one, `message_app` is its only tool, and it answers from what it knows. `cdrop agent key list` and the console show such a key as reply only. To give that app the tools, make it a new key and revoke the old one.
+**Keys made before keys had the agent's tools** keep the old behavior, and are never upgraded: while the agent answers one, `message_app` is its only tool, and it answers from what it knows. `cdrop hire key list` and the console show such a key as reply only. To give that app the tools, make it a new key and revoke the old one.
 
 What it does not give:
 

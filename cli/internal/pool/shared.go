@@ -32,7 +32,7 @@ type Shared struct {
 	StartIn func(who string) []string
 	// StartArgs reports whether a hire, by its full ID (or, for the agent its name made, its
 	// machine's name), may give the agents it starts here arguments of its own, as this machine's owner said
-	// (`cdrop agent start-here NAME --args`). Nil, or false, is no. It is asked every time.
+	// (`cdrop hire start-here NAME --args`). Nil, or false, is no. It is asked every time.
 	StartArgs func(who string) bool
 }
 

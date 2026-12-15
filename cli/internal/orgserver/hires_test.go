@@ -1219,7 +1219,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		t.Fatalf("a start with no name said %q and desk started %d, want it refused before any machine is asked", got, desk.starts())
 	}
 	send("start claude on devbox as Fix The Build: fix the build")
-	if got := said(t, o.c, ops, "devbox does not let"); !strings.HasPrefix(got, "tool start_agent:") || !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop agent start-here ops") {
+	if got := said(t, o.c, ops, "devbox does not let"); !strings.HasPrefix(got, "tool start_agent:") || !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop hire start-here ops") {
 		t.Fatalf("a machine that lets only its owner's machines said %q, want it refused with how to let ops in", got)
 	}
 	send("start claude on attic as Fix The Build: fix the build")
@@ -1367,7 +1367,7 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	mu.Lock()
 	letArgs = false
 	mu.Unlock()
-	refused(`{`+base+`, "args": ["--add-dir", "/"]}`, "cdrop agent start-here ops --args")
+	refused(`{`+base+`, "args": ["--add-dir", "/"]}`, "cdrop hire start-here ops --args")
 
 	// A machine that cannot start it as asked refuses before anything runs, and ops is told why.
 	refused(`{"machine": "old", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week", "launcher": "dari", "launcher_args": ["--private"]}`, "too old to start an agent through a launcher")

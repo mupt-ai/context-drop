@@ -18,7 +18,7 @@ import (
 // A hire starts an agent on a machine only where that machine lets it: a started agent runs a
 // prompt with the machine's permissions, so its owner says who may, as for any other machine that asks.
 // A machine's list names a hire by its full ID, which is that one agent's alone: one made again
-// under its name is not let in. `cdrop agent start-here NAME`, and the page `create` asks on, put it there,
+// under its name is not let in. `cdrop hire start-here NAME`, and the page `create` asks on, put it there,
 // with the folders it starts agents in: the machine's daemon starts one for it nowhere else. A list may also
 // name an agent's machine alone (agent-NAME), as lists did before each agent had a session of its own; that
 // lets in only the agent its name made (Status.ByName).
@@ -187,7 +187,7 @@ func (h here) row(st Status) string {
 		return ""
 	}
 	if !h.lets(st, person(st)) {
-		return fmt.Sprintf("no agents on %s; let it with `cdrop agent start-here %s`", h.machine, st.Name)
+		return fmt.Sprintf("no agents on %s; let it with `cdrop hire start-here %s`", h.machine, st.Name)
 	}
 	switch named, shared := h.folders(st); {
 	case len(named) > 0:
@@ -195,7 +195,7 @@ func (h here) row(st Status) string {
 	case len(shared) > 0:
 		return "agents on " + h.machine + ", in the folders it shares: " + strings.TrimPrefix(within(shared), "in ")
 	}
-	return fmt.Sprintf("no agents on %s yet: it is let in, but in no folder. Name one with `cdrop agent start-here %s DIR`", h.machine, st.Name)
+	return fmt.Sprintf("no agents on %s yet: it is let in, but in no folder. Name one with `cdrop hire start-here %s DIR`", h.machine, st.Name)
 }
 
 // let puts the agent on this machine's list, with the folders it starts agents in, and says what came of
@@ -210,7 +210,7 @@ func (h here) let(st Status, dirs []string) (string, error) {
 	case dirs != nil:
 		named = dirs
 	case len(named) == 0 && len(shared) == 0:
-		return "", fmt.Errorf("name the folders it starts agents in: `cdrop agent start-here %s DIR`, or --anywhere", name)
+		return "", fmt.Errorf("name the folders it starts agents in: `cdrop hire start-here %s DIR`, or --anywhere", name)
 	}
 	// The folders first: an agent on the list with none named falls back to the folders the machine shares.
 	if dirs == nil {
@@ -289,7 +289,7 @@ func (h here) forget(name string) string {
 		return ""
 	}
 	if _, err := h.drop(name, ""); err != nil {
-		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop agent start-here %s --off`.", h.machine, name, err, name)
+		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop hire start-here %s --off`.", h.machine, name, err, name)
 	}
 	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
 }
@@ -336,11 +336,11 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 			"directory, sandbox, or model). An agent started on a local model takes no other arguments even then.\n" +
 			"One let in another way, by a machine that lets anyone in the org, starts agents in the folders the machine\n" +
 			"shares (`cdrop share DIR`) until it is given folders of its own.",
-		Example: "  cdrop agent start-here ops                    # in this folder\n" +
-			"  cdrop agent start-here ops ~/code/app ~/code/api\n" +
-			"  cdrop agent start-here ops --anywhere\n" +
-			"  cdrop agent start-here ops --args              # and let it pass arguments\n" +
-			"  cdrop agent start-here ops --off",
+		Example: "  cdrop hire start-here ops                    # in this folder\n" +
+			"  cdrop hire start-here ops ~/code/app ~/code/api\n" +
+			"  cdrop hire start-here ops --anywhere\n" +
+			"  cdrop hire start-here ops --args              # and let it pass arguments\n" +
+			"  cdrop hire start-here ops --off",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
@@ -374,9 +374,9 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 			}
 			switch {
 			case i < 0:
-				return fmt.Errorf("org %s has no hire named %s; `cdrop agent list` shows them", m.Org, name)
+				return fmt.Errorf("org %s has no hire named %s; `cdrop hire list` shows them", m.Org, name)
 			case !h.reaches(l.Agents[i].Machines, person(l.Agents[i])):
-				return fmt.Errorf("%s was not given %s: give it the machine first with `cdrop agent edit %s --machines …`", name, m.Machine, name)
+				return fmt.Errorf("%s was not given %s: give it the machine first with `cdrop hire edit %s --machines …`", name, m.Machine, name)
 			}
 			var dirs []string
 			switch named, _ := h.folders(l.Agents[i]); {
@@ -405,7 +405,7 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), said)
 			}
 			if !slices.Contains(l.Agents[i].Tools, "start_agent") {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Its start_agent tool was taken away: give it back with `cdrop agent edit %s --allow start_agent,stop_agent`.\n", name)
+				fmt.Fprintf(cmd.ErrOrStderr(), "Its start_agent tool was taken away: give it back with `cdrop hire edit %s --allow start_agent,stop_agent`.\n", name)
 			}
 			return nil
 		},
@@ -423,7 +423,7 @@ func askStarts(w clikit.Wizard, name, machine string) ([]string, error) {
 	const asked, where, which = "Can It Start Agents Here?", "Where Can It Start Them?", "Which Folder?"
 	i, err := w.Choose(asked, fmt.Sprintf("%s can start a new coding agent when the work needs one, on a machine that lets it. "+
 		"One it starts on %s runs as you in a new terminal pane, without asking for permission, since nobody is there to answer, and whoever may message %s can have it start one. "+
-		"Other machines let it with `cdrop agent start-here %s`.", name, machine, name, name),
+		"Other machines let it with `cdrop hire start-here %s`.", name, machine, name, name),
 		[]string{"Yes, on " + machine, "No: it only messages agents that are already running"}, 0)
 	if err != nil {
 		return nil, err
@@ -438,7 +438,7 @@ func askStarts(w clikit.Wizard, name, machine string) ([]string, error) {
 	}
 	options, answers = append(options, "Another folder"), append(answers, nil)
 	options, answers = append(options, "Anywhere on "+machine), append(answers, []string{anywhere})
-	i, err = w.Choose(where, name+" starts agents in this folder and the ones below it, and nowhere else on "+machine+". `cdrop agent start-here "+name+" DIR…` names others later.", options, 0)
+	i, err = w.Choose(where, name+" starts agents in this folder and the ones below it, and nowhere else on "+machine+". `cdrop hire start-here "+name+" DIR…` names others later.", options, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -241,7 +241,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 	return a
 }
 
-// run runs `cdrop agent ARGS` for a person at a terminal who answers as the script says.
+// run runs `cdrop hire ARGS` for a person at a terminal who answers as the script says.
 func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, error) {
 	t.Helper()
 	s.t = t
@@ -278,7 +278,7 @@ func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, err
 	return out.String(), err
 }
 
-// With no name, `agent create` asks for everything, each a list to pick from, and makes what was picked.
+// With no name, `hire create` asks for everything, each a list to pick from, and makes what was picked.
 func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	srv := newAgentsServer(t, List{})
 	s := &script{answers: map[string][]any{
@@ -445,7 +445,7 @@ func TestSavedInPlaceOfAKeyPutsAnAgentOnSavedCredentials(t *testing.T) {
 	}
 }
 
-// `agent credentials` lists what is saved and the agents on each, saves keys, and never shows one.
+// `hire credentials` lists what is saved and the agents on each, saves keys, and never shows one.
 func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	srv := newAgentsServer(t, List{})
 	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{{Kind: dariLink, UsedBy: []string{"ops"}, Models: []LinkChoice{{ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol"}}}},
@@ -539,8 +539,8 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	srv.list.Agents, srv.by = nil, "laptop"
 	srv.refuse = []*pool.Error{{Code: "failed", Message: "the database is down"}}
 	s = &script{leaves: "Making ops", answers: onServerModel()}
-	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop agent list") {
-		t.Fatalf("left with nothing made: %v, want a pointer to `cdrop agent list`", err)
+	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop hire list") {
+		t.Fatalf("left with nothing made: %v, want a pointer to `cdrop hire list`", err)
 	}
 }
 
@@ -565,7 +565,7 @@ func TestChangingTheE2BKeyAsksBeforeThrowingTheComputerAway(t *testing.T) {
 	}
 }
 
-// `agent edit NAME` with no flags asks what to change. Another model from the same provider runs on the
+// `hire edit NAME` with no flags asks what to change. Another model from the same provider runs on the
 // key the agent already has.
 func TestEditWithNoFlagsChangesTheModelAndKeepsTheKey(t *testing.T) {
 	srv := newAgentsServer(t, List{Agents: []Status{{Name: "ops", Model: Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}, OwnKey: true}}})
@@ -610,7 +610,7 @@ func TestAnE2BKeyThatIsRefusedIsAskedForAgain(t *testing.T) {
 	}
 }
 
-// With a name, `agent create` asks only for a model, and only where the server has none.
+// With a name, `hire create` asks only for a model, and only where the server has none.
 func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 	srv := newAgentsServer(t, List{})
 	srv.refuse = []*pool.Error{{Code: "key_required", Message: "this server has no model of its own"}}
@@ -682,7 +682,7 @@ func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 // opsID is the full ID of the hire ops the stand-in server makes.
 const opsID = "agent-ops/pi-0a1b2c3d"
 
-// `agent create` asks whether the agent may start agents on the machine it is made from, and in which
+// `hire create` asks whether the agent may start agents on the machine it is made from, and in which
 // folders. A yes puts it on that machine's list, by its full ID, with those folders,
 // once it is made. A no, an agent that was not given this machine, one without the tool, and a machine that
 // already lets it in leave both alone.
@@ -788,7 +788,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 		{name: "arguments its name was let give, taken back", byName: true, byArgs: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
 			args: []string{"start-here", "ops", "--no-args"}, says: "ops starts agents on laptop with no arguments of its own", after: []string{"agent-ops", opsID}, in: []string{app}},
 		{name: "a list naming its machine alone lets in only the agent its name made", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
-			args: []string{"list"}, says: "no agents on laptop; let it with `cdrop agent start-here ops`", after: []string{"agent-ops"}},
+			args: []string{"list"}, says: "no agents on laptop; let it with `cdrop hire start-here ops`", after: []string{"agent-ops"}},
 		{name: "anywhere", args: []string{"start-here", "ops", "--anywhere"}, says: "ops may start and stop agents on laptop, in any folder", after: []string{opsID}, in: []string{"/"}},
 		{name: "a folder that is not there", args: []string{"start-here", "ops", filepath.Join(app, "missing")}, says: "is not a folder on this machine"},
 		{name: "off, and the org is still let in", list: []string{opsID, pool.StartOrg}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"},
@@ -864,7 +864,7 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 	}
 	t.Cleanup(func() { openLink = oldOpen })
 
-	// 1. Flag path (`cdrop agent create ops`): prints and opens the link.
+	// 1. Flag path (`cdrop hire create ops`): prints and opens the link.
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	srv.apps = []StatusApp{app}
 	out, err := srv.run(t, &script{}, "create", "ops")
@@ -891,7 +891,7 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 		t.Fatalf("--no-open opened browser: %v", opened)
 	}
 
-	// 3. Interactive wizard path (`cdrop agent create`): notes and opens the link.
+	// 3. Interactive wizard path (`cdrop hire create`): notes and opens the link.
 	opened = nil
 	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	srv.apps = []StatusApp{app}

@@ -14,11 +14,11 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// savedWord is what --key and --e2b-key take in place of a key, on `agent edit`, to put an agent on the saved
+// savedWord is what --key and --e2b-key take in place of a key, on `hire edit`, to put an agent on the saved
 // one.
 const savedWord = "saved"
 
-// credentialsCommand is `cdrop agent credentials`.
+// credentialsCommand is `cdrop hire credentials`.
 func credentialsCommand(env clikit.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -28,16 +28,16 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Long: "Saved credentials are a connection with Dari, keys for model providers, and an E2B key for agents' computers.\n" +
 			"You save your own, and an owner saves the org's (--org). An agent made with no key of its own takes what is\n" +
 			"saved: the org's agent the org's first and then yours, and your own agent only yours. So once they are saved,\n" +
-			"`cdrop agent create NAME` asks for nothing.\n\n" +
+			"`cdrop hire create NAME` asks for nothing.\n\n" +
 			"An agent holds no copy of a saved key: one saved again reaches every agent on it with its next message, and\n" +
-			"one removed stops them until they are given another. `cdrop agent edit NAME --key saved` or `--e2b-key saved`\n" +
+			"one removed stops them until they are given another. `cdrop hire edit NAME --key saved` or `--e2b-key saved`\n" +
 			"puts an agent that has a key of its own on the saved one. No key is shown once it is saved.\n\n" +
 			"With no command it lists what is saved, and the agents on each.",
-		Example: "  cdrop agent credentials\n" +
-			"  cdrop agent credentials connect\n" +
-			"  cdrop agent credentials set --e2b-key e2b_...\n" +
-			"  cdrop agent credentials set --key sk-ant-... --org\n" +
-			"  cdrop agent credentials remove e2b",
+		Example: "  cdrop hire credentials\n" +
+			"  cdrop hire credentials connect\n" +
+			"  cdrop hire credentials set --e2b-key e2b_...\n" +
+			"  cdrop hire credentials set --key sk-ant-... --org\n" +
+			"  cdrop hire credentials remove e2b",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -62,13 +62,13 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	set := &cobra.Command{
 		Use:   "set",
 		Short: "Save a model key, an E2B key, or both",
-		Long: "Saves a key for a model provider (--key, with --provider, --model, and --base-url as `agent create` takes them),\n" +
+		Long: "Saves a key for a model provider (--key, with --provider, --model, and --base-url as `hire create` takes them),\n" +
 			"an E2B key for agents' computers (--e2b-key), or both. The server tries each first. A key saved again takes\n" +
 			"the place of the one before it. An E2B key to another account moves the agents on it there: each gets a new\n" +
 			"computer, and the one it had is thrown away. With no flags, at a terminal, it asks for each.",
-		Example: "  cdrop agent credentials set --key sk-ant-...\n" +
-			"  cdrop agent credentials set --e2b-key e2b_... --org\n" +
-			"  cdrop agent credentials set --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
+		Example: "  cdrop hire credentials set --key sk-ant-...\n" +
+			"  cdrop hire credentials set --e2b-key e2b_... --org\n" +
+			"  cdrop hire credentials set --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -97,7 +97,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			if err := c.Post(cmd.Context(), "agents/credentials/set", in, &out); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Saved. `cdrop agent create NAME` takes it from here.\n\n")
+			fmt.Fprintf(cmd.ErrOrStderr(), "Saved. `cdrop hire create NAME` takes it from here.\n\n")
 			showCredentials(cmd.OutOrStdout(), m.Org, out)
 			return nil
 		},
@@ -115,7 +115,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Use:     "remove KIND",
 		Aliases: []string{"rm"},
 		Short:   "Take a saved credential away: dari, e2b, or a model provider",
-		Long: "Takes one saved credential away, by its kind as `cdrop agent credentials` lists it: dari for your connection\n" +
+		Long: "Takes one saved credential away, by its kind as `cdrop hire credentials` lists it: dari for your connection\n" +
 			"with Dari, which is ended at Dari too; e2b; or a model provider, such as anthropic. The agents on it get no\n" +
 			"answer until they are given another, and say why. Removing the E2B key throws away the computers of the\n" +
 			"agents on it, with what is on them.",
@@ -162,7 +162,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			if !has.Dari {
-				return errors.New("this server has no app at Dari, so its agents can't think with your plans; save a key instead with `cdrop agent credentials set --key KEY`")
+				return errors.New("this server has no app at Dari, so its agents can't think with your plans; save a key instead with `cdrop hire credentials set --key KEY`")
 			}
 			link, err := c.WebLogin(cmd.Context())
 			if err != nil {
@@ -210,14 +210,14 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 		}
 	}
 	if c.Mine != nil {
-		none := "nothing saved; save a key with `cdrop agent credentials set`"
+		none := "nothing saved; save a key with `cdrop hire credentials set`"
 		if c.Dari {
-			none += ", or connect with Dari with `cdrop agent credentials connect`"
+			none += ", or connect with Dari with `cdrop hire credentials connect`"
 		}
 		section(firstOf(c.Name, "You"), *c.Mine, none)
 		fmt.Fprintln(w)
 	}
-	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop agent credentials set --org`")
+	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`")
 }
 
 // savedLine is one saved credential in a line: what it is, the model an agent on it starts with, and the
@@ -235,7 +235,7 @@ func savedLine(i SavedItem) string {
 		case i.Failed != "":
 			what += ": " + i.Failed
 		case i.Reconnect != "":
-			what += ": connect again with `cdrop agent credentials connect`"
+			what += ": connect again with `cdrop hire credentials connect`"
 		case len(names) > 0:
 			what += ": " + strings.Join(names, ", ")
 		}

@@ -516,7 +516,7 @@ func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 	o.slack.mu.Unlock()
 	dm("E4", "and this", "1700000083.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
 	got = turnOf(t, w, "ts: 1700000083.000000")
-	if len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack ops` gives the link).") {
+	if len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (your Slack bot may not open files until it is approved again in Slack: `cdrop hire slack ops` gives the link).") {
 		t.Fatalf("without files:read it was given %q with %d images, want it told how its bot is approved again", got.Text, len(got.Images))
 	}
 	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {

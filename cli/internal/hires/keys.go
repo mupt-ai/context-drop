@@ -44,7 +44,7 @@ func (e *Ext) keyTarget(w http.ResponseWriter, c extensionapi.Caller, name strin
 	cur, err := e.get(c.Org, name)
 	switch {
 	case errors.Is(err, errNoAgent):
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop agent list`)", name))
+		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", name))
 	case err != nil:
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 	}
@@ -181,7 +181,7 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	k := cur.keyNamed(in.ID)
 	if k == nil {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no API key %s (`cdrop agent key list %s`)", cur.Name, in.ID, cur.Name))
+		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no API key %s (`cdrop hire key list %s`)", cur.Name, in.ID, cur.Name))
 		return
 	}
 	what, _ := json.Marshal(map[string]any{"revoke": cur.Name, "id": k.ID})
@@ -268,7 +268,7 @@ func (e *Ext) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c exten
 	e.revokeKey(w, r, c.Org, cur, *k, c.Name)
 }
 
-// keyCommand is `cdrop agent key`.
+// keyCommand is `cdrop hire key`.
 func keyCommand(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "key",
@@ -325,7 +325,7 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 				return enc.Encode(res.Keys)
 			}
 			if len(res.Keys) == 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s has no API keys (`cdrop agent key create %s --label APP`).\n", args[0], args[0])
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s has no API keys (`cdrop hire key create %s --label APP`).\n", args[0], args[0])
 				return nil
 			}
 			for _, k := range res.Keys {

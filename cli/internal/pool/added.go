@@ -97,7 +97,7 @@ type addedFile struct {
 	// of who may start agents knows it by (agent-NAME): absolute paths, "/" for anywhere.
 	Starts map[string][]string `json:"starts,omitempty"`
 	// StartArgs are the hires, by the same names, that may give the agents they start here
-	// arguments of their own (`cdrop agent start-here NAME --args`).
+	// arguments of their own (`cdrop hire start-here NAME --args`).
 	StartArgs []string `json:"start_args,omitempty"`
 }
 
@@ -260,7 +260,7 @@ func SetFolders(home string, paths []string, now time.Time) error {
 }
 
 // StartFolders returns the folders a hire may start agents in on this machine, as its owner
-// named them (`cdrop agent start-here NAME DIR`). Like the shared folders it is read every time, so naming
+// named them (`cdrop hire start-here NAME DIR`). Like the shared folders it is read every time, so naming
 // one takes effect at once.
 func StartFolders(home string) func(who string) []string {
 	return func(who string) []string {

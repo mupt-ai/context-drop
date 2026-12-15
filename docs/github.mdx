@@ -9,9 +9,9 @@ An org owner connects GitHub once. In **Connections → GitHub**, choose **Insta
 ### Attach repositories
 
 ```sh
-cdrop agent create reviewer --repos octo/docs,octo/site
-cdrop agent edit reviewer --repos all
-cdrop agent edit reviewer --repos none
+cdrop hire create reviewer --repos octo/docs,octo/site
+cdrop hire edit reviewer --repos all
+cdrop hire edit reviewer --repos none
 ```
 
 In the Console, open **Hires → Permissions → GitHub Repositories**. Choose **Picked** for individual repositories. **Every Repository** follows the connected catalog, including repositories added later. Org owners manage org agents. Members manage their own personal agents.
@@ -38,8 +38,8 @@ Watches are stored per org (limit 32) and survive worker rotation and server res
 Attaching repositories gives an agent read access. All seven direct write tools start off, including for existing agents. Turn on individual tools in the Console's GitHub group or with the CLI.
 
 ```sh
-cdrop agent edit triage --allow github_issue,github_comment
-cdrop agent edit triage --deny github_comment
+cdrop hire edit triage --allow github_issue,github_comment
+cdrop hire edit triage --deny github_comment
 ```
 
 | Tool | Mod method (`cd.ext("github").call(method, args)`) | Arguments after `repo` |

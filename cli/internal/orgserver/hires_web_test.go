@@ -76,7 +76,7 @@ func TestTheOrgsStateSaysWhetherTheServerKeepsHires(t *testing.T) {
 	}
 }
 
-// Hires have pages of their own in the console, which do what `cdrop agent` does. Everyone in
+// Hires have pages of their own in the console, which do what `cdrop hire` does. Everyone in
 // the org sees each one there; the org's are its owners' to make and change, with no machine asking and
 // nothing to approve, and a person's own is theirs. What is changed there is what the agent runs with, as
 // its machines list it.

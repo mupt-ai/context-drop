@@ -166,8 +166,8 @@ In the console, an owner removes any machine and a member the ones they added.
 An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `cdrop web`, or whoever created it there), these changes from a machine need an owner's approval:
 
 - connecting or disconnecting Slack or Linear (`slack setup`, `slack disconnect`, `linear install`, `linear uninstall`);
-- making, changing, or removing the org's hires (`agent create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
-- saving or removing the org's credentials for hires (`agent credentials set --org`, `remove --org`); your own need no approval;
+- making, changing, or removing the org's hires (`hire create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
+- saving or removing the org's credentials for hires (`hire credentials set --org`, `remove --org`); your own need no approval;
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
 
@@ -212,7 +212,7 @@ The tools come from `cdrop mcp`, an MCP server on standard input and output that
 
 ### Hires
 
-`cdrop agent create [NAME] | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), a prompt of its own (`--prompt`, `--prompt-file`), and a computer of its own (`--sandbox`). Each gets its own Slack bot, which people @mention and DM (`--no-bot` for none), and `remove` deletes it. See the [hire guide](/hires). `cdrop agent credentials [set | remove KIND | connect]` saves what agents think and work with once, a connection with Dari, model keys, and an E2B key, yours or the org's (`--org`), so that `agent create NAME` asks for nothing ([saved credentials](/hires#saved-credentials)). `cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY` gives your own apps a key to message an agent over the [Agent API](/agent-api).
+`cdrop hire create [NAME] | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), a prompt of its own (`--prompt`, `--prompt-file`), and a computer of its own (`--sandbox`). Each gets its own Slack bot, which people @mention and DM (`--no-bot` for none), and `remove` deletes it. See the [hire guide](/hires). `cdrop hire credentials [set | remove KIND | connect]` saves what agents think and work with once, a connection with Dari, model keys, and an E2B key, yours or the org's (`--org`), so that `hire create NAME` asks for nothing ([saved credentials](/hires#saved-credentials)). `cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY` gives your own apps a key to message an agent over the [Agent API](/agent-api).
 
 ### Slack
 

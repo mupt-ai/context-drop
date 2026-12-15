@@ -16,17 +16,19 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Command is `cdrop agent`.
+// Command is `cdrop hire`.
 func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "agent",
-		Short: "Give the org, or yourself, a hire: always on, remembers its conversation",
+		Use: "hire",
+		// What it was called while hires were persistent agents: scripts and agents that learned it still run it.
+		Aliases: []string{"agent"},
+		Short:   "Give the org, or yourself, a hire: always on, remembers its conversation",
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
-			"What it thinks and works with is saved once, with `cdrop agent credentials`: a connection with Dari, model keys,\n" +
-			"and an E2B key. After that `cdrop agent create NAME` asks for nothing.\n\n" +
+			"What it thinks and works with is saved once, with `cdrop hire credentials`: a connection with Dari, model keys,\n" +
+			"and an E2B key. After that `cdrop hire create NAME` asks for nothing.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
@@ -146,7 +148,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop agent credentials set --e2b-key KEY` saves one for every agent.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --e2b-key KEY` saves one for every agent.")
 			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
@@ -154,7 +156,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 				return st, errors.New("no key given")
 			}
 		case perr != nil && perr.Code == "key_required":
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop agent credentials set --key KEY` saves one for every agent.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop hire credentials set --key KEY` saves one for every agent.")
 			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
@@ -183,16 +185,16 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			"Makes a hire named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
-			"With credentials saved (`cdrop agent credentials`), or on a server with a model of its own for hires,\n" +
+			"With credentials saved (`cdrop hire credentials`), or on a server with a model of its own for hires,\n" +
 			"that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
 			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
 			"--key). The server tries the model first, and keeps the key sealed.",
-		Example: "  cdrop agent create ops\n" +
-			"  cdrop agent create sam --personal\n" +
-			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
-			"  cdrop agent create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
-			"  cdrop agent create docs --prompt-file docs-agent.md",
+		Example: "  cdrop hire create ops\n" +
+			"  cdrop hire create sam --personal\n" +
+			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
+			"  cdrop hire create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
+			"  cdrop hire create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
@@ -216,7 +218,7 @@ func createCommand(env clikit.CLI) *cobra.Command {
 				w.Close()
 				return err
 			} else {
-				err = errors.New("name it: `cdrop agent create NAME`. Run it with no name at a terminal to be asked for everything")
+				err = errors.New("name it: `cdrop hire create NAME`. Run it with no name at a terminal to be asked for everything")
 			}
 			if err != nil {
 				return err
@@ -242,7 +244,7 @@ func createCommand(env clikit.CLI) *cobra.Command {
 	}
 	f.add(cmd, false)
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
-	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop agent start-here` names others, on any machine)")
+	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop hire start-here` names others, on any machine)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print app approval links without opening them in a browser")
 	return cmd
 }
@@ -269,11 +271,11 @@ func editCommand(env clikit.CLI) *cobra.Command {
 		Short: "Change what a hire is given",
 		Long: "Changes a hire. Only the flags given change; it starts again with them before its next message.\n" +
 			"With no flags, at a terminal, it asks what to change: its model, the machines it reaches, or its computer.",
-		Example: "  cdrop agent edit ops --channels all\n" +
-			"  cdrop agent edit ops --prompt-file ops.md\n" +
-			"  cdrop agent edit ops --prompt ''\n" +
-			"  cdrop agent edit ops --deny bash --allow message_agent\n" +
-			"  cdrop agent edit sam --people org --machines all",
+		Example: "  cdrop hire edit ops --channels all\n" +
+			"  cdrop hire edit ops --prompt-file ops.md\n" +
+			"  cdrop hire edit ops --prompt ''\n" +
+			"  cdrop hire edit ops --deny bash --allow message_agent\n" +
+			"  cdrop hire edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, _, err := env.Client(cmd)
@@ -324,7 +326,7 @@ func listCommand(env clikit.CLI) *cobra.Command {
 			out := cmd.OutOrStdout()
 			switch {
 			case len(l.Agents) == 0:
-				fmt.Fprintf(out, "Org %s has no hire. Make one with `cdrop agent create NAME`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s has no hire. Make one with `cdrop hire create NAME`.\n", m.Org)
 				return nil
 			}
 			h := hereOf(cmd.Context(), env, c)
@@ -424,7 +426,7 @@ func describe(w io.Writer, st Status, starts string) {
 		channels = "none of its own; it answers where it is messaged"
 	}
 	// One made before every agent had a computer may have none yet.
-	computer := fmt.Sprintf("none yet; give it one with `cdrop agent edit %s --e2b-key KEY`", st.Name)
+	computer := fmt.Sprintf("none yet; give it one with `cdrop hire edit %s --e2b-key KEY`", st.Name)
 	if st.Sandbox {
 		computer = "an E2B sandbox, made when it first needs one"
 		if st.E2BFrom != "" {

@@ -291,7 +291,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 	}
 	cr := e.saved(st, org, c.ModelFrom)
 	if cr == nil || cr.Keys[c.Provider] == nil {
-		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop agent credentials set --key KEY`, or give it a key of its own with `cdrop agent edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.Name)
+		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.Name)
 	}
 	return e.host.Unseal(cr.Keys[c.Provider].Sealed)
 }
@@ -304,7 +304,7 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	}
 	cr := e.saved(st, org, c.E2BFrom)
 	if cr == nil || cr.E2B == "" {
-		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop agent credentials set --e2b-key KEY`, or give it a key of its own with `cdrop agent edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.Name)
+		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.Name)
 	}
 	return e.host.Unseal(cr.E2B)
 }
@@ -343,7 +343,7 @@ type SavedItem struct {
 	Failed string `json:"failed,omitempty"`
 }
 
-// Credentials are what `cdrop agent credentials` shows: what the org saved, and what whoever asks did.
+// Credentials are what `cdrop hire credentials` shows: what the org saved, and what whoever asks did.
 type Credentials struct {
 	// Dari is whether a person can connect with Dari here: the server has an app there.
 	Dari bool `json:"dari"`
@@ -626,14 +626,14 @@ func (e *Ext) credsSaid(w http.ResponseWriter, r *http.Request, org, id, by, did
 	extensionapi.WriteJSON(w, http.StatusOK, out)
 }
 
-// The console's calls do what `cdrop agent credentials` does: a person changes their own, an owner the org's.
+// The console's calls do what `cdrop hire credentials` does: a person changes their own, an owner the org's.
 
 // webCreds is whose credentials a console call is about. When whoever asks may not change them, it has
 // answered.
 func webCreds(w http.ResponseWriter, c extensionapi.WebCaller, org bool) (id string, ok bool) {
 	switch {
 	case c.UserID == "":
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to save credentials here, or save them with `cdrop agent credentials set`")
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to save credentials here, or save them with `cdrop hire credentials set`")
 	case org && !c.Owner:
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the org's saved credentials")
 	case org:
