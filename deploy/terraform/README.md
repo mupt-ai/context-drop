@@ -51,7 +51,7 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-agents-key` | a model for persistent agents of orgs that bring none |
 | `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
 | `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/persistent-agents.mdx) for persistent agents: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
-| `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens and a few activity-log events to, by hashed IDs only (see [the server guide](../../docs/server.mdx#telemetry)) |
+| `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens, a few activity-log events and a count of messages sent to, by hashed IDs only (see [the server guide](../../docs/server.mdx#telemetry)) |
 | `context-drop-billing-token`, `-billing-db`, `-billing-stripe-key`, `-billing-stripe-webhook-secret` | [billing](#billing): the secret the server and the billing service share, billing's Postgres DSN, its Stripe secret key, and its webhook's signing secret. With these, `billing_image` and `billing_stripe_prices`, the billing service is deployed and the server runs computers on its E2B account only for orgs on a plan |
 | `context-drop-sentry-dsn` | error reports: the Sentry DSN the server sends its panics, its logged errors, and the console's script errors to, scrubbed of data |
 

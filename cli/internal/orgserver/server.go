@@ -452,6 +452,7 @@ func (c caller) may(capability string) bool { return c.mod == nil || c.mod.Can[c
 // authed admits a request carrying a credential for the org in the path: a machine's, or a running mod's.
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = untracked(r)
 		tok := bearer(r)
 		// A machine the server hosts is the server's own, so its credential is asked nothing more.
 		if k, ok := s.hostedCaller(tok); ok && k.org == r.PathValue("org") {
@@ -1309,6 +1310,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			writeError(w, statusFor(perr), perr.Code, perr.Message)
 			return
 		}
+		s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyHuman, via: s.via(ext.Manifest().Name), reached: 1})
 		if addressed != to {
 			res.ID = addressed
 			res.Via = firstOf(res.Via, ext.Manifest().Name)
@@ -1372,6 +1374,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}()
 	}
 	wg.Wait()
+	reached := 0
+	for _, res := range results {
+		if res.Error == nil {
+			reached++
+		}
+	}
+	s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyAgent, via: viaCdrop, reached: reached})
 	// What one agent said to others is kept for the console; a group send is kept once for each of them.
 	if replyTo != "" && c.mod == nil && s.keepsChat() {
 		describe := s.chatAgents(c.org)

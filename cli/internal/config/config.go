@@ -338,7 +338,7 @@ type ServerConfig struct {
 	TailscaleFunnel bool
 	// TailscaleGrantsOnly takes orgs' people only from the tailnet's policy file.
 	TailscaleGrantsOnly bool
-	// PostHogKey turns on product analytics for the console and the activity log, sent to the PostHog
+	// PostHogKey turns on product analytics for the console, the activity log and messages sent, sent to the PostHog
 	// project it is the key of, at PostHogHost. SentryDSN turns on error reports, from the server and
 	// the console, to that Sentry project, under SentryEnvironment. Unset, the server sends neither.
 	PostHogKey        string

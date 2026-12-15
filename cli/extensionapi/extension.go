@@ -295,6 +295,41 @@ func RequesterOf(ctx context.Context) string {
 	return id
 }
 
+// messageKey keys what one message is called in a context (see WithMessage).
+type messageKey struct{}
+
+// WithMessage says that everything delivered with ctx is one message, which the extension calls id, such as
+// a Slack message's channel and time. A message handed to several agents, or heard of twice, is then
+// counted once where messages are counted. The ID stays in the server.
+func WithMessage(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, messageKey{}, id)
+}
+
+// MessageOf is the ID WithMessage put in ctx, or "".
+func MessageOf(ctx context.Context) string {
+	id, _ := ctx.Value(messageKey{}).(string)
+	return id
+}
+
+// relayKey marks a context whose deliveries repeat a message (see WithRelay).
+type relayKey struct{}
+
+// WithRelay says that what is delivered with ctx repeats a message that was already sent somewhere, as
+// an agent's post in a thread is handed to the other agents there: it is no new message, and is not
+// counted as one.
+func WithRelay(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayKey{}, true)
+}
+
+// Relayed reports whether ctx is one WithRelay made.
+func Relayed(ctx context.Context) bool {
+	on, _ := ctx.Value(relayKey{}).(bool)
+	return on
+}
+
 // Limiter is an extension that limits where some of the org's machines reach people.
 type Limiter interface {
 	// MayReach returns an error, meant for the caller, when machine may not reach r.

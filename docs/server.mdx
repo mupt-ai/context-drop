@@ -328,8 +328,57 @@ A server sends nothing anywhere unless it is told to. The hosted service at cont
 
 Everything is sent from the server. The console loads no analytics or error-reporting script, so it records no clicks, keystrokes, or sessions, and its content policy still lets it reach only its own server. What goes out is rebuilt from an allowlist:
 
-- **PostHog** gets which console screen someone opened (Agents, Machines, and so on), and these activity-log events: an org made, a machine joining, leaving or removed, an invite made, a person joining, leaving or removed, a role changed, a console sign-in, a built-in extension connected or disconnected, and a mod deployed or removed. Each carries at most one fixed value, such as how a machine joined or which sign-in was used. People, machines, and orgs are named by hashes keyed with `CONTEXT_DROP_TOKEN_KEY`, which can't be turned back into names. No names, emails, messages, transcripts, prompts, mod code, workspaces, addresses, or IP addresses are sent, and PostHog's geolocation is off. Nobody signed out is counted, and nor is a browser that sends Global Privacy Control or Do Not Track.
+- **PostHog** gets which console screen someone opened (Agents, Machines, and so on), and these activity-log events: an org made, a machine joining, leaving or removed, an invite made, a person joining, leaving or removed, a role changed, a console sign-in, a built-in extension connected or disconnected, and a mod deployed or removed. Each carries at most one fixed value, such as how a machine joined or which sign-in was used. People, machines, and orgs are named by hashes keyed with `CONTEXT_DROP_TOKEN_KEY`, which can't be turned back into names. No names, emails, messages, transcripts, prompts, mod code, workspaces, addresses, or IP addresses are sent, and PostHog's geolocation is off. Nobody signed out is counted, and nor is a browser that sends Global Privacy Control or Do Not Track. It also gets one `message_sent` for each message that crosses an org, with who sent it and to whom as kinds only ([below](#messages-sent)).
 - **Sentry** gets the server's panics and the errors it logs, and errors in the console's scripts. Each is its error type, its message with anything that could be data taken out (quoted text, addresses, emails, paths, IPs, tokens, and long numbers), and where in the code it happened. Logged values, request addresses and bodies, and the console's own error messages, which repeat what the server said, are never sent. Only someone signed in can send a console error. Reports are capped at 30 a minute from the server and 10 from consoles, so neither crowds out the other.
+
+### Messages sent
+
+`message_sent` is one event for each message that reached at least one recipient. It says nothing of what the message said or who was at either end:
+
+| Property | Values |
+| --- | --- |
+| `direction` | `sender`, `_to_`, `recipient`: `human_to_agent`, `agent_to_agent`, `agent_to_human`, and the rest, such as `unknown_to_agent` |
+| `sender` | `human`, `agent`, `mod`, or `unknown` |
+| `recipient` | `agent` or `human` |
+| `via` | `cdrop` (a send through the server), `local` (two agents on one machine), `tools` (a persistent or personal agent's), a built-in extension's name (`slack`, `linear`, `api`, `agents` for the console), or `extension` for one an org added |
+| `recipients` | `1`, `2-5`, or `6+`: how many agents one send reached |
+| `org` | the org's hash, also its `organization` group |
+
+A sender is `human` only when the server knows who they are in the org: they signed in to the console, used their own API key, or wrote from a Slack account linked to a machine a person owns. That event's `distinct_id` is the person's hash, the same one their console screens carry. Every other event's `distinct_id` is the org's hash and makes no person, so nothing but a known person is ever counted as one. A machine's `cdrop send` that names no agent, a Slack user nobody linked, a Linear comment, and an extension's own notice are all `unknown`.
+
+Daily people who sent an agent a message:
+
+```sql
+SELECT toDate(timestamp) AS day, count(DISTINCT distinct_id) AS human_senders
+FROM events
+WHERE event = 'message_sent' AND properties.sender = 'human'
+GROUP BY day ORDER BY day
+```
+
+Daily messages for each org that sent any, in all and by direction:
+
+```sql
+SELECT toDate(timestamp) AS day,
+       count() AS messages,
+       count(DISTINCT properties.org) AS active_orgs,
+       round(count() / count(DISTINCT properties.org), 1) AS messages_per_active_org,
+       countIf(properties.direction = 'human_to_agent') AS human_to_agent,
+       countIf(properties.direction = 'agent_to_agent') AS agent_to_agent,
+       countIf(properties.direction = 'agent_to_human') AS agent_to_human
+FROM events
+WHERE event = 'message_sent'
+GROUP BY day ORDER BY day
+```
+
+What is counted, and what is not:
+
+- A send to several agents is one message. So is a Slack message or Linear comment handed to several agents, or heard by several of an org's Slack apps. A copy of an agent's post handed to the other agents in its thread is not a second message.
+- A message that reached nobody, a question (`ask`, which a copy of the agent answers), and keys sent to a pane are not messages sent.
+- A request that sends Global Privacy Control or Do Not Track sends its message and is not counted.
+- Two agents on one machine are counted only when the machine shares both with the org, since it reports nothing of the others.
+- An app's message to a persistent agent over the [agent API](/agent-api), and the agent's answer to it or to someone in the console, are not counted. Nor is a Slack message that a copy of an agent answers in auto mode, or that answer: the agent was asked, not messaged.
+- An extension an org added counts for what it hands agents, as `unknown`, and for what agents `send` through it. Its own tools that post are not counted, and it cannot say a message is a person's.
+- An event is dropped, not retried, when PostHog can't be reached or 256 are already waiting.
 
 ## Deploying on Google Cloud
 

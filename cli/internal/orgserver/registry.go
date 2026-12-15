@@ -685,7 +685,19 @@ func (s *Server) callExtensionTool(ctx context.Context, org string, c extensiona
 		}
 		c.FollowUpRef = ref
 	}
-	return bt.Binding.CallTool(ctx, c, toolName, args)
+	text, err := bt.Binding.CallTool(ctx, c, toolName, args)
+	// Only an extension built into the server is taken at its word that a tool sends people a message.
+	if err == nil && bt.Tool.Sends && s.via(bt.Extension) != viaExtension {
+		from := partyUnknown
+		switch {
+		case c.Mod != "":
+			from = partyMod
+		case c.ReplyTo != "":
+			from = partyAgent
+		}
+		s.trackSent(ctx, sentMessage{org: org, from: from, to: partyHuman, via: bt.Extension, reached: 1})
+	}
+	return text, err
 }
 
 // handleExtCommand handles POST /v1/{org}/ext/{name}/command for declarative CLI commands.

@@ -264,6 +264,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 			}),
 			Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
 			Method:   "message_linear",
+			Sends:    true,
 		},
 		{
 			Name:        "read_linear",

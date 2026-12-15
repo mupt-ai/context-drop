@@ -120,9 +120,10 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
                                      pay for them, and are billed by the second
   CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
-  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens and a few activity-log
-                                     events, by IDs hashed with CONTEXT_DROP_TOKEN_KEY (which it needs), as
-                                     product analytics (unset: none are sent)
+  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, a few activity-log
+                                     events, and a count of messages sent, by IDs hashed with
+                                     CONTEXT_DROP_TOKEN_KEY (which it needs), as product analytics (unset: none
+                                     are sent)
   CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
   CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
                                      console's script errors, scrubbed of data (unset: none are sent)

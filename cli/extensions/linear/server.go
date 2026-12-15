@@ -815,6 +815,8 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
 	styled := pool.WithStyle(text, e.host.Style(org))
+	// One comment, however many agents it is handed to.
+	ctx = extensionapi.WithMessage(ctx, "linear:"+hook.Data.ID)
 	for _, id := range rt.Agents {
 		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
 		said := styled
