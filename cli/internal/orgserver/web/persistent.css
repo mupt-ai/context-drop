@@ -9,9 +9,9 @@
 .pa-source .chip { margin: 0; }
 
 /* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
-#pa-detail { max-width: 760px; margin: 0 auto; }
-#pa-detail .page-head { margin-bottom: 16px; }
-#pa-detail .page-head .heading { gap: 10px; }
+#pa-detail, #pa-saved { max-width: 760px; margin: 0 auto; }
+#pa-detail .page-head, #pa-saved .page-head { margin-bottom: 16px; }
+#pa-detail .page-head .heading, #pa-saved .page-head .heading { gap: 10px; }
 .pa-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
 .pa-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
 /* A tab is as wide as its name set heavier, so the open one moves nothing. */
@@ -212,3 +212,11 @@
 .pa-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
 .pa-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .pa-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
+
+/* Saved credentials: a key by whose it is and the model it starts agents on, and beside a key's box the way
+   onto the saved one. */
+.pa-saved-key { min-height: 52px; }
+.pa-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+.pa-value.wide:has(> .input + .btn) { flex-basis: 520px; }
+.pa-value > .input + .btn { flex-shrink: 0; }
+.pa-card:not(:has(> :not(.pa-card-head, [hidden]))) > .pa-card-head { min-height: 56px; }

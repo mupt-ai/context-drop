@@ -483,7 +483,10 @@
               <span class="tip" role="tooltip" id="tip-persistent">Agents the server keeps running, for the org or for one person. They are on nobody's machine, so they are there when every laptop is closed. Owners change the org's; a person changes their own.</span>
             </span>
           </div>
-          <div class="page-actions"><button type="button" class="btn primary sm" id="pa-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Agent</button></div>
+          <div class="page-actions">
+            <a class="btn outline sm" id="pa-creds" href="#persistent/~credentials" hidden><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Credentials</a>
+            <button type="button" class="btn primary sm" id="pa-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Agent</button>
+          </div>
         </div>
         <div class="panel scroll" id="pa-panel" hidden>
           <table class="pa-table">
@@ -494,6 +497,7 @@
         <div id="pa-empty" class="empty" hidden></div>
       </div>
       <div id="pa-detail" hidden></div>
+      <div id="pa-saved" hidden></div>
     </section>
 
     <section id="v-activity" class="page" hidden>
