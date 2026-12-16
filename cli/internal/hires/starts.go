@@ -26,9 +26,17 @@ import (
 // starter is a hire as a machine's list of who may start agents on it names it.
 func starter(st Status) string { return st.Agent }
 
+// Grants always name the original machine, even after a rename.
+func (st Status) original() string {
+	if m, _, ok := pool.SplitID(st.Agent); ok {
+		return strings.TrimPrefix(m, pool.AgentPrefix)
+	}
+	return st.Name
+}
+
 // origin is a hire as it asks a machine to start an agent (pool.Origin).
 func origin(st Status) *pool.Origin {
-	return &pool.Origin{Machine: Machine(st.Name), Agent: st.Agent, ByName: st.ByName}
+	return &pool.Origin{Machine: Machine(st.original()), Agent: st.Agent, ByName: st.ByName}
 }
 
 // names reports whether an entry of a machine's list names an agent called name: by its machine, or by
@@ -108,7 +116,7 @@ func (h here) folders(st Status) (named, shared []string) {
 	}
 	named, shared = h.env.StartFolders(starter(st))
 	if len(named) == 0 && st.ByName {
-		named, _ = h.env.StartFolders(pool.StartMachine(Machine(st.Name)))
+		named, _ = h.env.StartFolders(pool.StartMachine(Machine(st.original())))
 	}
 	return named, shared
 }
@@ -222,7 +230,7 @@ func (h here) let(st Status, dirs []string) (string, error) {
 		}
 	}
 	// So are the arguments its machine's name was let give, for the agent its name made.
-	if st.ByName && h.env.StartArgs != nil && h.env.SetStartArgs != nil && h.env.StartArgs(pool.StartMachine(Machine(name))) {
+	if st.ByName && h.env.StartArgs != nil && h.env.SetStartArgs != nil && h.env.StartArgs(pool.StartMachine(Machine(st.original()))) {
 		if err := h.env.SetStartArgs(starter(st), true); err != nil {
 			return "", err
 		}
@@ -240,13 +248,26 @@ func (h here) let(st Status, dirs []string) (string, error) {
 // drop takes every agent called name off this machine's list, by its machine or by the full ID of any made
 // under the name, with their folders, and says what came of it: what else the list says may still let it in.
 // person is whom a personal agent works for.
-func (h here) drop(name, person string) (string, error) {
+func (h here) drop(name, person, retiredID string) (string, error) {
 	if h.env.LetStart == nil || h.env.SetStartFolders == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
 	}
 	listed, _ := h.list()
 	changed := false
-	for _, w := range append(slices.DeleteFunc(slices.Clone(listed), func(w string) bool { return !names(w, name) }), pool.StartMachine(Machine(name))) {
+	targets := []string{pool.StartMachine(Machine(name))}
+	for _, w := range listed {
+		if names(w, name) {
+			targets = append(targets, w)
+		}
+	}
+	if retiredID != "" {
+		// Another agent may now run on that machine. Never remove its full-ID grant.
+		targets = append(targets, retiredID)
+		if machine, _, ok := pool.SplitID(retiredID); ok {
+			targets = append(targets, pool.StartMachine(machine))
+		}
+	}
+	for _, w := range targets {
 		did, err := h.env.LetStart(w, false)
 		if err != nil {
 			return "", err
@@ -288,7 +309,7 @@ func (h here) forget(name string) string {
 	if !installed || !slices.ContainsFunc(who, func(w string) bool { return names(w, name) }) {
 		return ""
 	}
-	if _, err := h.drop(name, ""); err != nil {
+	if _, err := h.drop(name, "", ""); err != nil {
 		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop hire start-here %s --off`.", h.machine, name, err, name)
 	}
 	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
@@ -306,7 +327,7 @@ func (h here) args(st Status, on bool) (string, error) {
 	}
 	// Taken back, it is taken back by its machine's name too, which lets the agent its name made.
 	if !on {
-		if err := h.env.SetStartArgs(pool.StartMachine(Machine(name)), false); err != nil {
+		if err := h.env.SetStartArgs(pool.StartMachine(Machine(st.original())), false); err != nil {
 			return "", err
 		}
 	}
@@ -355,17 +376,22 @@ func startHereCommand(env clikit.CLI) *cobra.Command {
 				return fmt.Errorf("use one of --args, --no-args, and --off")
 			}
 			var l List
-			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
+			query := map[string]string{}
+			if off {
+				query["revoke"] = name
+			}
+			if err := c.Post(cmd.Context(), "agents/list", query, &l); err != nil {
 				return err
 			}
 			h := hereOf(cmd.Context(), env, c)
-			i := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == name })
+			i := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == name || slices.Contains(a.Names, name) })
 			if off {
 				who := ""
 				if i >= 0 {
 					who = person(l.Agents[i])
+					name = l.Agents[i].original()
 				}
-				said, err := h.drop(name, who)
+				said, err := h.drop(name, who, l.RetiredID)
 				if err != nil {
 					return err
 				}

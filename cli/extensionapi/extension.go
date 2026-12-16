@@ -134,6 +134,14 @@ type Source interface {
 	Places(ctx context.Context, org string, names []string) ([]string, error)
 }
 
+// AppRenamer is a Source that renames an agent's own apps when the agent is renamed. Only apps that are
+// agent's (its full ID) and still called one of from, the names the agent went by, are renamed to to:
+// another agent's app, the org's own, one someone named otherwise, and one the org brought keep their
+// names. The error says, for people, which of the agent's apps keep their old name and why.
+type AppRenamer interface {
+	RenameApps(ctx context.Context, org, agent string, from []string, to string) error
+}
+
 // AgentSource is what one source gives an agent of its own.
 type AgentSource struct {
 	// Kind is the extension's name, which the server fills in, and Title what people call it.
@@ -617,6 +625,8 @@ type Host interface {
 	AddApp(ctx context.Context, kind, org, by, agent, name string) (App, error)
 	RemoveApp(ctx context.Context, kind, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
+	// RenameApps gives agent's own apps named for it its new name, to, at every source that does (AppRenamer).
+	RenameApps(ctx context.Context, org, agent string, from []string, to string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
 	// Repository provider & scoping hooks (implemented generically across registered RepoProvider/RepoScoper extensions).
 	AgentRepoScope(org, machine, host, directTool string) ([]string, error)

@@ -388,6 +388,12 @@ func pause(ctx context.Context, d time.Duration) bool {
 }
 
 func (r *runner) agent() pool.Agent {
+	name := r.name
+	preferred := ""
+	if p := r.e.recent(r.org).Agents[r.name]; p != nil && p.session(r.org) == r.session && p.preferred() != name {
+		name = p.preferred()
+		preferred = Machine(name)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := agents.StatusIdle
@@ -395,7 +401,7 @@ func (r *runner) agent() pool.Agent {
 		status = agents.StatusWorking
 	}
 	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
-		Name: "Hire " + r.name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
+		Preferred: preferred, Name: "Hire " + name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
 }
 
 func stamp(t time.Time) string {

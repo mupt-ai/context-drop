@@ -12,9 +12,9 @@ import (
 func systemPrompt(org string, c hire, clonePaths ...bool) string {
 	var who, reach strings.Builder
 	if c.Personal {
-		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, Machine(c.Name), c.OwnerName, org, c.OwnerName)
+		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.preferred(), Machine(c.preferred()), c.OwnerName, org, c.OwnerName)
 	} else {
-		fmt.Fprintf(&who, "You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.Name, Machine(c.Name), org)
+		fmt.Fprintf(&who, "You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.preferred(), Machine(c.preferred()), org)
 	}
 	switch {
 	case c.Machines == nil && c.Personal:

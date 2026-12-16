@@ -249,6 +249,16 @@ func (h host) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
+func (h host) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	var errs []error
+	for _, e := range h.s.Extensions {
+		if r, ok := e.(extensionapi.AppRenamer); ok {
+			errs = append(errs, r.RenameApps(ctx, org, agent, from, to))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (h host) Places(ctx context.Context, kind, org string, names []string) ([]string, error) {
 	src, err := h.source(kind)
 	if err != nil {
@@ -358,6 +368,9 @@ func (h host) Append(name, org string, e extensionapi.Entry) error {
 }
 func (h host) Entries(name, org string, from int64) ([]extensionapi.Entry, error) {
 	return h.s.store.LogEntries(name, org, from)
+}
+func (h host) EntriesPage(name, org string, from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+	return h.s.store.LogPage(name, org, from, maxBytes, maxEntries)
 }
 func (h host) Head(name, org string) (int64, error)         { return h.s.store.LogHead(name, org) }
 func (h host) Trim(name, org string, before int64) error    { return h.s.store.TrimLog(name, org, before) }

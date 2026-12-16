@@ -34,8 +34,10 @@ type Model struct {
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
 // for them (see credentials.go), by whose they are: a person's ID, or CredsOrg for the org's own.
 type orgState struct {
-	Agents map[string]*hire  `json:"agents,omitempty"`
-	Creds  map[string]*creds `json:"creds,omitempty"`
+	// Only for revoking local grants after removal. Never used to route or authorize.
+	Retired map[string]string `json:"retired,omitempty"`
+	Agents  map[string]*hire  `json:"agents,omitempty"`
+	Creds   map[string]*creds `json:"creds,omitempty"`
 }
 
 // Who a hire may message among people, and who may message it.
@@ -51,7 +53,8 @@ const All = "*"
 
 // hire is one hire and everything it was given.
 type hire struct {
-	Name string `json:"name"`
+	Name  string   `json:"name"`
+	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
 	// Session is its session on its machine, made with it: one made again under the same name is another
 	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
 	// is the one its name made.

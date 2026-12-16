@@ -516,3 +516,26 @@ func TestAPersonWhoLeavesTakesTheirSavedCredentials(t *testing.T) {
 		t.Fatalf("thrown away %v, want nothing more", got)
 	}
 }
+
+func TestARenamedHireIsConnectedWithDariUnderTheNameItHasNow(t *testing.T) {
+	l, d, _ := linkLab(t)
+	if code := l.ada.call("POST", "agents/ops/rename?org=lab", true, map[string]string{"new_name": "triage"}, nil); code != http.StatusOK {
+		t.Fatalf("Ada renaming ops: %d", code)
+	}
+	// Its Model tab is under its new name, and so are the connection it starts and the way back from Dari.
+	code, at := connectDariLink(t, l.ada, "triage")
+	if code != http.StatusOK {
+		t.Fatalf("Connect With Dari for triage: %d", code)
+	}
+	d.approve("c1", at.Query().Get("code_challenge"))
+	if end := providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "hires/triage/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	if a := consoleAgents(t, l.ada)["triage"]; !a.OwnKey || a.KeyFrom != "Ada Lovelace" {
+		t.Fatalf("triage once connected: own=%v from %q, want Ada's connection", a.OwnKey, a.KeyFrom)
+	}
+	// Her credentials say who is on the connection by the name it has now.
+	if used := item(*credentials(t, l.ada, "").Mine, "dari-link").UsedBy; !slices.Equal(used, []string{"triage"}) {
+		t.Fatalf("the agents on Ada's connection: %v", used)
+	}
+}
