@@ -55,6 +55,8 @@ type Ext struct {
 	// key, every org brings its own.
 	Default Model
 	Key     string
+	// Transcribe turns a voice attachment into text using the server's model. Nil disables audio fetches.
+	Transcribe func(ctx context.Context, data []byte, mimeType string) (string, error)
 	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key; empty
 	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
 	E2BKey, E2BTemplate string

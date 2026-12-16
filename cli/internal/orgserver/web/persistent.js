@@ -888,12 +888,12 @@
   // picture as people see it, its name, and what can be done with it; or the way to give it one, or to
   // connect the org first. An agent is given a channel by inviting its bot there, so there are no channels
   // to set here. A bot made before bots could open files (outdated) is approved again in the place, so its
-  // agent sees the images people send it.
+  // agent can open the files people send it.
   function bots(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
     const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
-    const stateOf = (app) => (!app.installed ? status("offline", "Not Installed") : app.outdated ? status("offline", "Can't Open Images") : status("online", "Installed"));
+    const stateOf = (app) => (!app.installed ? status("offline", "Not Installed") : app.outdated ? status("offline", "Can't Open Files") : status("online", "Installed"));
     // An install link is good for half an hour, so a press opens the one from the latest load.
     const fresh = (app) => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
     const glyph = () => el("span", { class: "pa-bot-icon" }, icon("bot"));

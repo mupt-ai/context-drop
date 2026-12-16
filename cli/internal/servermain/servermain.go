@@ -451,6 +451,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.Extensions = append(s.Extensions, &inbox.Ext{})
 	s.Loopback = loopback(cfg.Addr)
 	agents := newAgents(cfg)
+	if s.Model != nil {
+		agents.Transcribe = s.Model.Transcribe
+	}
 	if err := bill(ctx, cfg, st, s, agents); err != nil {
 		return nil, stopMods, err
 	}

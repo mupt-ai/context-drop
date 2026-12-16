@@ -10,8 +10,8 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// The images a message gives a persistent agent are bounded: how many, how large each, how large all of them, and
-// how long they may take to fetch. The worker fits each to its model's limits besides (see the worker's session.ts).
+// The files a message gives a persistent agent are bounded: how many, how large each, how large all of them, and
+// how long they may take to fetch. The worker fits each image to its model's limits besides (see the worker's session.ts).
 const (
 	maxAttachments     = 4
 	maxAttachmentBytes = 5 << 20
@@ -20,7 +20,7 @@ const (
 )
 
 // imageTypes are the types of image a persistent agent is given.
-var imageTypes = []string{"image/png", "image/jpeg"}
+var imageTypes = []string{"image/png", "image/jpeg", "image/webp"}
 
 // imageSpec is an image as the worker is given it, with the message it came with.
 type imageSpec struct {
@@ -30,9 +30,8 @@ type imageSpec struct {
 }
 
 // attached fetches the files a message came with, from the extension that took the message, which checks again
-// that the agent may have them. It returns them as images for the worker, and a line for each it could not
-// fetch, for the message, so that no file is left out without a word. Neither has an address the file was
-// fetched from: the extension keeps that.
+// that the agent may have them. The worker receives images, transcripts and notes for files we could
+// not open. Audio bytes never enter the worker request or conversation log.
 func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes []string) {
 	ctx, cancel := context.WithTimeout(ctx, attachmentWait)
 	defer cancel()
@@ -45,16 +44,34 @@ func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes
 		failed := func(why string) {
 			notes = append(notes, fmt.Sprintf("[A file it came with could not be opened: %s (%s). Ask them for what you need from it as text.]", name, why))
 		}
+		audio := strings.HasPrefix(a.Type, "audio/")
+		if audio && r.e.Transcribe == nil {
+			failed("voice transcription is unavailable")
+			continue
+		}
+		if a.Size > int64(maxAttachedBytes-total) {
+			failed(fmt.Sprintf("a message's files may come to %d MB at most", maxAttachedBytes>>20))
+			continue
+		}
 		f, err := r.e.host.Attachment(ctx, r.org, r.id(), a)
 		switch {
 		case err != nil:
 			failed(err.Error())
-		case !isImage(f.Type):
-			failed("only PNG and JPEG images are opened")
+		case audio && f.Type != a.Type || !audio && !isImage(f.Type):
+			failed("unexpected file type")
 		case len(f.Data) > maxAttachmentBytes:
 			failed(fmt.Sprintf("it is larger than %d MB", maxAttachmentBytes>>20))
 		case total+len(f.Data) > maxAttachedBytes:
-			failed(fmt.Sprintf("a message's images may come to %d MB at most", maxAttachedBytes>>20))
+			failed(fmt.Sprintf("a message's files may come to %d MB at most", maxAttachedBytes>>20))
+		case audio:
+			total += len(f.Data)
+			text, err := r.e.Transcribe(ctx, f.Data, f.Type)
+			text = strings.TrimSpace(text)
+			if err != nil || text == "" {
+				failed("the voice message could not be transcribed")
+				continue
+			}
+			notes = append(notes, fmt.Sprintf("[Voice message transcript from %s]\n> %s", name, strings.ReplaceAll(text, "\n", "\n> ")))
 		default:
 			total += len(f.Data)
 			images = append(images, imageSpec{Data: base64.StdEncoding.EncodeToString(f.Data), MimeType: f.Type, Name: a.Name})

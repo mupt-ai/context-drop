@@ -107,7 +107,7 @@ type BotsResult struct {
 }
 
 // botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post, and to open the
-// images people send its persistent agent (files:read).
+// files people send its persistent agent (files:read).
 var botScopes = []string{
 	"app_mentions:read",
 	"channels:history", "channels:read", "channels:join",
@@ -1158,8 +1158,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	dm := ev.ChannelType == "im"
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
-	mention := "<@" + b.BotUserID + ">"
-	mentioned := strings.Contains(ev.Text, mention)
+	mentioned := slices.Contains(mentions(ev.Text), b.BotUserID)
 	overheard := false
 	if ev.Type == "message" && !dm {
 		// A channel message reaches the bot as a reply in a thread it is in, or one its persistent agent
@@ -1242,7 +1241,12 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		where = "a thread you are in, in <#" + ev.Channel + ">"
 	}
 	shown := ev
-	shown.Text = strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
+	shown.Text = strings.TrimSpace(mentionPattern.ReplaceAllStringFunc(ev.Text, func(tag string) string {
+		if mentionPattern.FindStringSubmatch(tag)[1] == b.BotUserID {
+			return "@" + b.Name
+		}
+		return tag
+	}))
 	// Every agent in a thread hears every reply there; one addressed to someone else says so. A DM is
 	// said to the agent, whoever it names.
 	note := ""
@@ -1253,11 +1257,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	var files []pool.Attachment
 	if e.shost.AsApp(ctx, org, b.Agent) {
 		// A persistent agent answers with its own tools, not a command: it is given what they take, as
-		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
-		// given its images, as the bot, from the bot's own workspace.
-		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
-			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
-		}
+		// through the org's app, so a DM at the top comes with no thread to answer in.
+		team := cmp.Or(b.TeamID, env.TeamID)
+		files = e.give(&shown, org, b.Agent, fileRef{Team: team, App: appID}, env.ExtShared || env.TeamID != team, dm || mentioned)
 		msg = frontText(member, "", note, shown)
 	} else {
 		text := content(shown)
