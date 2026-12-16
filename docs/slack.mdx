@@ -130,7 +130,7 @@ cdrop slack disconnect         # disconnect the workspace; the app is kept, and 
 cdrop style 'Two sentences.'   # how agents write to people, for the whole org
 ```
 
-`setup` is also how a setup is finished or repaired: run again, it installs an app that was made and never approved, and otherwise takes a fresh token for the app the org keeps. A hire's own bot is `cdrop hire slack NAME` (see [hires](/hires)).
+`setup` is also how a setup is finished or repaired: run again, it installs an app that was made and never approved, and otherwise takes a fresh token for the app the org keeps. A hire's own bot is `cdrop hire app NAME` (see [hires](/hires)).
 
 Earlier names still work and are left out of `--help`: `slack install` (now part of `setup`), `slack allow`, `disallow`, `restrict`, and `unrestrict` (now `access`), `slack uninstall` (now `disconnect`), `slack manifest` (a [shared app](#a-shared-app-being-retired)), and `slack bots` ([below](#agents-own-bots)).
 
@@ -183,12 +183,12 @@ An org that runs `slack setup` moves to its own app; the shared app no longer de
 
 ## Agents' own bots
 
-An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. Manage bots for hires or machine sessions from the console's Messaging tab or with `cdrop slack bots`. The server makes each bot with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
+An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. A hire's bot is made with it and managed with `cdrop hire app NAME` or from its Messaging tab in the console. `cdrop slack bots` makes bots for machine sessions, and for a hire when the bot has a name of its own or is an app the org already has (`--agent agent-NAME`). The server makes each bot with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
 
 ```sh
 cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
 cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
-cdrop slack bots create --hire ops                   # for a hire
+cdrop slack bots create "Night Desk" --agent agent-ops  # a second bot for a hire, under a name of its own
 cdrop slack bots list
 cdrop slack bots rename Maya Ada
 cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session

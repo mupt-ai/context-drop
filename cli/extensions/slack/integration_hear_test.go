@@ -164,7 +164,7 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: agent}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Agent: "agent-" + agent}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -548,7 +548,7 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Hire: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Agent: "agent-ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)

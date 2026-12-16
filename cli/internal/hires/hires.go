@@ -132,6 +132,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/rename", h.Authed(e.handleRename))
 	mux.HandleFunc("POST /v1/{org}/agents/edit", h.Authed(e.handleEdit))
 	mux.HandleFunc("POST /v1/{org}/agents/remove", h.Authed(e.handleRemove))
+	mux.HandleFunc("POST /v1/{org}/agents/app", h.Authed(e.handleApp))
 	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))

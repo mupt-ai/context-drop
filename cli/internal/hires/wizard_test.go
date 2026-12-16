@@ -139,6 +139,9 @@ type agentsServer struct {
 	args []string
 	// apps are pending source apps returned by /agents/create.
 	apps []StatusApp
+	// hireApps is what /agents/app answers, and appAsked what it was asked.
+	hireApps []HireApp
+	appAsked []appRequest
 	// creds are the saved credentials it lists, nil for a server from before there were any, and saved the keys
 	// it was sent to save.
 	creds *Credentials
@@ -182,6 +185,11 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop", AddedBy: a.owner}, {Name: "ci-runner"}, {Name: "devbox"}})
 		case "/v1/acme/agents/remove":
 			_ = json.NewEncoder(w).Encode(struct{}{})
+		case "/v1/acme/agents/app":
+			var in appRequest
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.appAsked = append(a.appAsked, in)
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": in.Name, "apps": a.hireApps})
 		case "/v1/acme/agents/credentials/list", "/v1/acme/agents/credentials/set":
 			if a.creds == nil {
 				http.NotFound(w, r)

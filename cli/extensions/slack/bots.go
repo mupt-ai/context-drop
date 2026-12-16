@@ -86,10 +86,9 @@ type BotsRequest struct {
 	Op      string `json:"op"` // create, list, install, rename, restart, archive, delete
 	Name    string `json:"name,omitempty"`
 	NewName string `json:"new_name,omitempty"`
-	// Agent is machine/session, or a session on the calling machine.
+	// Agent is machine/session, a session on the calling machine, or a hire by its machine (agent-NAME): a
+	// hire's ID never changes, so its bot never needs restarting.
 	Agent string `json:"agent,omitempty"`
-	// Hire names a hire instead: its ID never changes, so the bot never needs restarting.
-	Hire string `json:"hire,omitempty"`
 	// App, with its credentials, is an app the org already has, for create to use instead of making one.
 	App           string `json:"app_id,omitempty"`
 	ClientID      string `json:"client_id,omitempty"`
@@ -97,22 +96,6 @@ type BotsRequest struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// DeleteApp has delete remove a brought app from Slack too.
 	DeleteApp bool `json:"delete_app,omitempty"`
-}
-
-// UnmarshalJSON takes the hire under "persistent" too, as a machine from before hires had the name sends it.
-func (b *BotsRequest) UnmarshalJSON(data []byte) error {
-	type plain BotsRequest
-	in := struct {
-		*plain
-		Persistent string `json:"persistent"`
-	}{plain: (*plain)(b)}
-	if err := json.Unmarshal(data, &in); err != nil {
-		return err
-	}
-	if b.Hire == "" {
-		b.Hire = in.Persistent
-	}
-	return nil
 }
 
 // BotsResult is what an operation returns.
@@ -570,11 +553,8 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 }
 
 // agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
-// or a hire, by its name, as the one that has the name now.
-func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, hireName string) (string, error) {
-	if hireName = strings.TrimSpace(hireName); hireName != "" {
-		a = pool.AgentPrefix + hireName
-	}
+// or a hire by its machine (agent-NAME), as the one that has the name now.
+func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a string) (string, error) {
 	a = strings.TrimSpace(a)
 	if a == "" {
 		return "", nil
@@ -586,9 +566,7 @@ func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, hireName st
 	if perr != nil {
 		return "", perr
 	}
-	if _, _, ok := pool.SplitID(id); !ok && hireName != "" {
-		return "", fmt.Errorf("the org has no hire named %s", hireName)
-	} else if !ok {
+	if _, _, ok := pool.SplitID(id); !ok {
 		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
 	}
 	return id, nil
@@ -619,7 +597,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -829,7 +807,7 @@ func (e *Ext) botView(org, name string) (BotView, error) {
 }
 
 func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequest) error {
-	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return err
 	}
