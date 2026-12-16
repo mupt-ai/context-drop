@@ -1528,9 +1528,9 @@
       drawCreds();
     });
     box.replaceChildren(el("div", { class: "page-head" },
-      el("div", { class: "heading" },
+      el("div", { class: "heading page-title" },
         el("h1", {}, "Credentials"),
-        help("Credentials", "Saved once, for every agent made after: an agent made with no key of its own is on these, so a new one takes only a name. The org's serve the org's agents, and yours the agents you make.")),
+        el("p", { class: "page-sub" }, "Plans, model keys and an E2B key saved once, so a new hire takes only a name.")),
       el("div", { class: "page-actions" }, pick ? pick.node : null)),
     el("div", { class: "hire-stack" }, ...cards));
   }

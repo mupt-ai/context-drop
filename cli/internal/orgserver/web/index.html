@@ -351,12 +351,9 @@
     <section id="v-messages" class="chat" hidden>
       <div class="chat-none" id="chat-none" hidden>
         <div class="page-head">
-          <div class="heading">
+          <div class="heading page-title">
             <h1>Messages</h1>
-            <span class="help">
-              <button type="button" aria-label="About Messages" aria-describedby="tip-messages-none"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-              <span class="tip tip-messages" role="tooltip" id="tip-messages-none"></span>
-            </span>
+            <p class="page-sub" id="messages-sub"></p>
           </div>
         </div>
         <div id="chat-empty" class="empty"></div>
@@ -396,12 +393,9 @@
 
     <section id="v-machines" class="page" hidden>
       <div class="page-head">
-        <div class="heading">
+        <div class="heading page-title">
           <h1>Machines</h1>
-          <span class="help">
-            <button type="button" aria-label="About Machines" aria-describedby="tip-machines"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-machines">A machine is online while its daemon is connected. Each machine chooses who may message its agents: anyone in the org, only the machines of whoever added it, or nobody.</span>
-          </span>
+          <p class="page-sub">Computers running cdrop, and who may message the agents on each.</p>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label"></span></button></div>
       </div>
@@ -429,12 +423,9 @@
 
     <section id="v-people" class="page" hidden>
       <div class="page-head">
-        <div class="heading">
+        <div class="heading page-title">
           <h1>People</h1>
-          <span class="help">
-            <button type="button" aria-label="About People" aria-describedby="tip-people"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. Owners also approve what machines ask to change, choose who is an owner, remove members, and see invites nobody has used.</span>
-          </span>
+          <p class="page-sub">Everyone in the org. Owners also approve changes, choose owners, and remove members.</p>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
       </div>
@@ -461,12 +452,9 @@
 
     <section id="v-connections" class="page" hidden>
       <div class="page-head">
-        <div class="heading">
+        <div class="heading page-title">
           <h1>Connections</h1>
-          <span class="help">
-            <button type="button" aria-label="About Connections" aria-describedby="tip-conn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-conn">Where agents reach people. Connect once for the whole org.</span>
-          </span>
+          <p class="page-sub">Where agents reach people. Connect once for the whole org.</p>
         </div>
       </div>
       <div class="panel conns" id="integrations"></div>
@@ -477,12 +465,9 @@
     <section id="v-hires" class="page" hidden>
       <div id="hire-list">
         <div class="page-head">
-          <div class="heading">
+          <div class="heading page-title">
             <h1>Hires</h1>
-            <span class="help">
-              <button type="button" aria-label="About Hires" aria-describedby="tip-hires"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-              <span class="tip" role="tooltip" id="tip-hires">Agents the server keeps running, for the org or for one person. They are on nobody's machine, so they are there when every laptop is closed. Owners change the org's; a person changes their own.</span>
-            </span>
+            <p class="page-sub">Agents the server keeps running for the org or one person, even with every laptop closed.</p>
           </div>
           <div class="page-actions">
             <button type="button" class="btn primary sm" id="hire-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Hire</button>
@@ -506,12 +491,9 @@
 
     <section id="v-activity" class="page" hidden>
       <div class="page-head">
-        <div class="heading">
+        <div class="heading page-title">
           <h1>Activity</h1>
-          <span class="help">
-            <button type="button" aria-label="About Activity" aria-describedby="tip-activity"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-activity">Who got into the org and every message between its agents: who sent it, to whom, and how, never what it said. Kept for 90 days.</span>
-          </span>
+          <p class="page-sub">Who got into the org and which agents messaged each other, never what they said. Kept for 90 days.</p>
         </div>
       </div>
       <div class="panel" id="activity-panel" hidden>
@@ -529,12 +511,9 @@
     <section id="v-mods" class="page" hidden>
       <div id="mods-list">
       <div class="page-head">
-        <div class="heading">
+        <div class="heading page-title">
           <h1>Mods</h1>
-          <span class="help">
-            <button type="button" aria-label="About Mods" aria-describedby="tip-mods"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-mods">The commands this org added: each is one TypeScript file that runs on the server, and can do only what its capabilities allow. Anyone in the org can see them; owners change and remove them.</span>
-          </span>
+          <p class="page-sub">Commands this org added, each a TypeScript file that runs on the server.</p>
         </div>
       </div>
       <div class="panel" id="mods-panel" hidden>
