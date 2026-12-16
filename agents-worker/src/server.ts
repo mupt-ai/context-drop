@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
 import { check, forget, read, turn } from "./session.ts";
-import { Written } from "./store.ts";
+import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
@@ -99,7 +99,7 @@ export const server = createServer(async (req, res) => {
 		reply(res, 200, await route(await body(req), stopped.signal));
 	} catch (error) {
 		if (stopped.signal.aborted) return;
-		const written = error instanceof Written;
+		const written = writtenIn(error);
 		reply(res, error instanceof HttpError ? error.status : written ? 409 : 500, { error: messageOf(error), written });
 	}
 });
