@@ -2100,6 +2100,7 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
+  "agents.rename": ["rename a persistent agent", " for "],
   "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
   "agents.remove": ["remove a persistent agent", " from "], "agents.start": ["start an agent on ", " in "],
   "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],

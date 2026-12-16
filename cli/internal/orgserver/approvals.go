@@ -47,6 +47,7 @@ const (
 	actMachineRemove = "machine.remove" // subject is the machine
 	// A persistent agent's, which its package names: persistent.Name and what is done to it.
 	actAgentCreate = "agents.create"
+	actAgentRename = "agents.rename"
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
 	actAgentKey    = "agents.key"
@@ -72,6 +73,8 @@ func (c change) phrase() string {
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actAgentCreate:
 		return "making a persistent agent"
+	case actAgentRename:
+		return "renaming a persistent agent"
 	case actAgentEdit:
 		return "changing a persistent agent"
 	case actAgentRemove:

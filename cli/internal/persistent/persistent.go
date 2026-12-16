@@ -129,6 +129,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 		}
 	}
 	mux.HandleFunc("POST /v1/{org}/agents/create", h.Authed(e.handleCreate))
+	mux.HandleFunc("POST /v1/{org}/agents/rename", h.Authed(e.handleRename))
 	mux.HandleFunc("POST /v1/{org}/agents/edit", h.Authed(e.handleEdit))
 	mux.HandleFunc("POST /v1/{org}/agents/remove", h.Authed(e.handleRemove))
 	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
@@ -310,7 +311,11 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 		return "", false, nil
 	}
 	gone := pool.Errorf("not_found", "no agent %s in the org", address)
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	find := e.lookup
+	if full {
+		find = e.get
+	}
+	c, err := find(org, strings.TrimPrefix(machine, pool.AgentPrefix))
 	switch {
 	case errors.Is(err, errNoAgent):
 		return "", true, gone
@@ -514,7 +519,8 @@ type StatusApp struct {
 
 // Status is a persistent agent as `persistent agent list` shows it.
 type Status struct {
-	Name string `json:"name"`
+	Name  string   `json:"name"`
+	Names []string `json:"names,omitempty"`
 	// Agent is its full ID in the org, and Running whether a server has it up now. ByName is set for one made
 	// before each had a session of its own: a machine that lets its machine (agent-NAME) start agents lets it in.
 	Agent   string `json:"agent"`
@@ -551,6 +557,7 @@ type Status struct {
 
 // List is what `persistent agent list` returns.
 type List struct {
+	RetiredID string `json:"retired_id,omitempty"` // Only for start-here --off by a former alias.
 	// ServerModel is whether it has a model for
 	// orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
 	ServerModel   bool     `json:"server_model"`
@@ -559,7 +566,7 @@ type List struct {
 }
 
 func (e *Ext) status(org string, c persistent) Status {
-	out := Status{Name: c.Name, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
 		Denied: e.deniedTools(context.Background(), org, c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
@@ -584,12 +591,12 @@ func (e *Ext) status(org string, c persistent) Status {
 	return out
 }
 
-func (e *Ext) list(org string) (List, error) {
+func (e *Ext) list(org, revoke string) (List, error) {
 	st, err := e.all(org)
 	if err != nil {
 		return List{}, err
 	}
-	out := List{ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	out := List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
 	for _, c := range st.Agents {
 		out.Agents = append(out.Agents, e.status(org, *c))
 	}
@@ -597,11 +604,17 @@ func (e *Ext) list(org string) (List, error) {
 	return out, nil
 }
 
-func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensionapi.Caller) {
+func (e *Ext) handleList(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
-	out, err := e.list(c.Org)
+	var in struct {
+		Revoke string `json:"revoke"`
+	}
+	if r.ContentLength != 0 && !extensionapi.Decode(w, r, &in) {
+		return
+	}
+	out, err := e.list(c.Org, in.Revoke)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
@@ -633,6 +646,15 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 	err = e.change(org, func(st *orgState) error {
 		if gone = st.Agents[name]; gone == nil {
 			return errNoChange
+		}
+		for _, alias := range gone.Names {
+			if alias == name {
+				continue
+			}
+			if st.Retired == nil {
+				st.Retired = map[string]string{}
+			}
+			st.Retired[alias] = gone.id(org)
 		}
 		delete(st.Agents, name)
 		return nil

@@ -249,7 +249,7 @@ func (e *Ext) appCaller(w http.ResponseWriter, r *http.Request) (persistent, api
 	if !e.host.HasOrg(org) {
 		return deny()
 	}
-	cur, err := e.get(org, name)
+	cur, err := e.lookup(org, name)
 	if errors.Is(err, errNoAgent) {
 		return deny()
 	}

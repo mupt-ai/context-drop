@@ -484,6 +484,11 @@
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
     const [name, tab] = at();
     const a = name ? named(name) : null;
+    // Old bookmarks and Dari callbacks still point at the same agent.
+    if (name && !a && onPage()) {
+      const current = list.agents.find((x) => x.names?.includes(name));
+      if (current) return location.replace(href(current.name, tab));
+    }
     // An agent that is gone leaves its page for the list.
     if (name && !a && onPage()) return void (location.hash = "#persistent");
     show("pa-list", !a);
@@ -539,6 +544,7 @@
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
       const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
+        ...(a.can_edit ? [{ icon: "pencil", label: "Rename…", run: () => renameAgent(a) }] : []),
         { icon: "book", label: "Docs", run: () => window.open(DOCS_PAGE, "_blank", "noopener") },
         ...(a.can_remove ? [null, { icon: "remove", label: "Remove " + a.name + "…", run: () => confirmRemove(named(a.name) || a) }] : [])];
       const made = a.at ? "Made " + day(a.at) + (a.by ? " by " + a.by : "") : "";
@@ -761,6 +767,37 @@
     box.dataset.seen = seen;
     box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
     if (end) box.scrollTop = box.scrollHeight;
+  }
+
+  function renameAgent(a) {
+    const name = el("input", { class: "input", value: a.name, maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" });
+    slug(name);
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary", disabled: "" }, "Rename");
+    const address = el("code", {}, "agent-" + a.name);
+    name.addEventListener("input", () => {
+      address.textContent = "agent-" + name.value;
+      go.disabled = !name.value || name.value === a.name;
+      error.hidden = true;
+    });
+    const form = el("form", { class: "form", onsubmit: (e) => {
+      e.preventDefault();
+      working(go, async () => {
+        try {
+          await api("POST", path(a, "/rename"), { agent: a.agent, new_name: name.value });
+        } catch (err) {
+          return said(error, err.message);
+        }
+        if (form.isConnected) $("dialog").close();
+        await load();
+      });
+    } },
+      el("label", { class: "field left" }, el("span", {}, "New name"), name),
+      el("p", { class: "dialog-text" }, "Message it at ", address, ". Its old address stays reserved and still works."),
+      error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog("Rename " + a.name, "Its history, active tasks, API keys and permissions stay the same.", form);
+    name.select();
   }
 
   function confirmRemove(a) {
