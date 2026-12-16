@@ -1,8 +1,9 @@
-// pi-durable's storage is a SQLite file. Here it is only this instance's copy: the conversation is kept
-// in the org server's database, as a log of the statements every writing transaction ran. A transaction
-// is sent to the log before it is committed to the file, and pi-durable shows nothing before its commit
-// is stored, so nothing is shown that the log does not have. Any instance can take an agent's next
-// message: it opens its file (or none), is sent the commits it lacks, and runs them.
+// The org server's log of an agent's conversation, as the worker reaches it (logClient), and the storage of a log that
+// began before pi-durable's writes were the log (journal.ts has those). That storage is a SQLite file, here only this
+// instance's copy: the log is the statements every writing transaction ran. A transaction is sent to the log before
+// it is committed to the file, and pi-durable shows nothing before its commit is stored, so nothing is shown that the
+// log does not have. Any instance can take an agent's next message: it opens its file (or none), is sent the commits
+// it lacks, and runs them.
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/pi-durable/storage/sqlite";
@@ -18,6 +19,13 @@ export class Written extends Error {
 		super("another instance is writing this agent's conversation");
 		this.name = "Written";
 	}
+}
+
+// writtenIn says error is, or was caused by, a Written: pi-durable ends a session its storage failed in, and the calls
+// after the one that failed reject with why the session ended, the storage's error as its cause.
+export function writtenIn(error: unknown): boolean {
+	for (let e = error, depth = 0; e instanceof Error && depth < 8; e = e.cause, depth++) if (e instanceof Written) return true;
+	return false;
 }
 
 // serverUrl is where the org server answers the worker's calls for an org's agents.
@@ -45,15 +53,15 @@ export function logClient(req: Server) {
 }
 
 /** The log's side of the worker's calls: one transaction's statements, in order. */
-interface Entry {
+export interface Entry {
 	seq: number;
 	id: string;
 	data: string;
 }
 type Opened = { reset?: boolean; entries?: Entry[]; more?: boolean };
-type Log = ReturnType<typeof logClient>;
+export type Log = Pick<ReturnType<typeof logClient>, "open" | "commit">;
 /** Where a file's copy of the log has got to. */
-interface At {
+export interface At {
 	seq: number;
 	id: string;
 }

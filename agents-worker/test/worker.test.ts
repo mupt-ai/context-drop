@@ -274,6 +274,64 @@ test("a call without the shared secret is refused, and a tool the server refuses
 	forget("acme5", "ops");
 });
 
+// legacyConversation writes a conversation the way workers did before pi-durable's writes were the log: in SQLite
+// statements, into org's log.
+async function legacyConversation(org: Awaited<ReturnType<typeof orgServer>>, model: Url, text: string) {
+	const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
+	const durable = await import("@earendil-works/pi-durable");
+	const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
+	const { logged, openStore } = await import("../src/store.ts");
+	const { openModels, selection } = await import("../src/models.ts");
+	const log = {
+		open: async (seq: number) => ({ entries: org.log.filter((e) => e.seq > seq) }),
+		commit: async (e: { seq: number; id: string; data: string }) => void org.log.push(e),
+	};
+	const store = await openStore(join(dir, `legacy-${Math.random()}.sqlite`), log);
+	const spec = { provider: "custom", model: "fake", base_url: model.url };
+	const harness = await durable.Harness.open(await SqliteStorage.open(logged(store.db, store.at, log).storage), { models: openModels(spec, "k"), registry: durable.createRegistry() }, ctx);
+	try {
+		const root = await harness.root(ctx, { agent: { model: selection(spec) } });
+		assert.equal((await (await root.submit({ type: "input", content: text, requestId: "old-1" }, ctx)).wait(ctx)).status, "done");
+	} finally {
+		await harness.close(ctx);
+	}
+}
+
+test("an agent whose log is in SQLite statements, from before, keeps it: a fresh instance carries on from it, in SQLite statements", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "old answer" }, { say: "new answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	await legacyConversation(org, model, "from before");
+	const before = org.log.length;
+	assert.ok(before > 0 && org.log.every((e) => e.data.startsWith("[")), "the conversation from before is not in SQLite statements");
+	const res = await post("/v1/turn", request(org, model, { org: "acme-legacy", text: "and now?" }));
+	assert.equal(res.status, 200, JSON.stringify(res.body));
+	assert.equal(res.body.failed, "");
+	assert.match(JSON.stringify(model.seen.at(-1)), /from before[\s\S]*old answer[\s\S]*and now\?/, "the message did not see the conversation from before");
+	assert.ok(org.log.length > before, "the message was not logged");
+	assert.ok(org.log.every((e) => e.data.startsWith("[")), "the log went on in another form");
+	// A fresh instance, and a reader, find it too.
+	forget("acme-legacy", "ops");
+	const read = await post("/v1/read", { org: "acme-legacy", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
+	const said = read.body.entries.filter((e: Body) => e.role === "assistant").map((e: Body) => e.text);
+	assert.deepEqual(said, ["old answer", "new answer"]);
+	forget("acme-legacy", "ops");
+});
+
+test("a new agent's log is pi-durable's writes, and an instance that kept its copy is sent only what it lacks", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "first answer" }, { say: "second answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-new-log" }))).body.failed, "");
+	assert.ok(org.log.length > 0 && org.log.every((e) => JSON.parse(e.data).format === "pi-durable-writes/1"));
+	const last = org.log.at(-1)!;
+	org.opens.length = 0;
+	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-new-log", id: "job-2", text: "and now?" }))).body.failed, "");
+	assert.deepEqual({ seq: org.opens[0].seq, id: org.opens[0].id }, { seq: last.seq, id: last.id }, "the kept copy was not read from where it ended");
+	assert.match(JSON.stringify(model.seen.at(-1)), /first answer/);
+	forget("acme-new-log", "ops");
+});
+
 test("a log another worker has written to stops the message, and the caller is told", async (t) => {
 	const org = await orgServer({});
 	const model = await scriptedModel([{ say: "never" }]);
