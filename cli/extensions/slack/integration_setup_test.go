@@ -26,7 +26,7 @@ func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
 		t.Fatalf("summary %+v, want the org told to move to its own app", sum)
 	}
 	// A bot of an agent's own takes the org's own app, and says so.
-	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops"}, nil)
+	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
 		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
 	}

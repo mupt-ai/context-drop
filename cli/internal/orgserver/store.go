@@ -363,33 +363,6 @@ func (s *Store) GetExtension(name, org string, v any) (bool, error) {
 // UpdateExtension reads an org's state into v, runs fn, and writes v back, holding the row so no
 // other server changes it in between. fn must not use the store. An error from fn writes nothing.
 func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn func() error) error {
-	return s.updateExtension(ctx, name, org, v, func(*db.Tx) error { return fn() })
-}
-
-func (h host) UpdateKeyed(ctx context.Context, name, org, namespace, key string, release bool, v any, fn func() error) error {
-	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
-		if err := fn(); err != nil {
-			return err
-		}
-		if release {
-			_, err := tx.Exec(`DELETE FROM extension_keys WHERE name = ? AND key = ? AND org = ?`, namespace, key, org)
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO extension_keys VALUES (?, ?, ?) ON CONFLICT (name, key) DO NOTHING`, namespace, key, org); err != nil {
-			return err
-		}
-		var owner string
-		if err := tx.QueryRow(`SELECT org FROM extension_keys WHERE name = ? AND key = ?`+tx.ForUpdate(), namespace, key).Scan(&owner); err != nil {
-			return err
-		}
-		if owner != org {
-			return extensionapi.ErrTaken
-		}
-		return nil
-	})
-}
-
-func (s *Store) updateExtension(ctx context.Context, name, org string, v any, fn func(*db.Tx) error) error {
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO extension_state VALUES (?, ?, '{}') ON CONFLICT (name, org) DO NOTHING`, name, org); err != nil {
 			return err
@@ -401,7 +374,7 @@ func (s *Store) updateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		if err := fn(tx); err != nil {
+		if err := fn(); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(v)

@@ -156,8 +156,7 @@ type AgentSource struct {
 
 // App is one app of an agent's own.
 type App struct {
-	IdentityWarning string `json:"identity_warning,omitempty"`
-	Name            string `json:"name"`
+	Name string `json:"name"`
 	// Installed is set once the app is in the org's workspace. Until then InstallURL is where a person
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`
@@ -546,13 +545,6 @@ var ErrWritten = errors.New("another server wrote it")
 
 // ErrTaken means another org holds a key.
 var ErrTaken = errors.New("held by another org")
-
-// KeyedUpdater changes in-process extension state and its routing key in one
-// transaction. As with Host.Update, fn must not call the host. Claiming a key
-// owned by another org returns ErrTaken. Releasing affects only this org.
-type KeyedUpdater interface {
-	UpdateKeyed(ctx context.Context, name, org, namespace, key string, release bool, v any, fn func() error) error
-}
 
 // Host is what the org server gives an in-process extension. Extensions keep no state in memory beyond
 // caches: several servers may share one database, so every read and change goes through the host.

@@ -213,7 +213,6 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// An app someone made by hand, with a scope and an event of its own.
 		out = map[string]any{"manifest": map[string]any{
 			"display_information": map[string]any{"name": "Their App"},
-			"features":            map[string]any{"bot_user": map[string]any{"display_name": "Their App"}},
 			"oauth_config":        map[string]any{"scopes": map[string]any{"bot": []any{"files:read"}}},
 			"settings":            map[string]any{"event_subscriptions": map[string]any{"request_url": "https://old.example/events", "bot_events": []any{"reaction_added"}}},
 		}}

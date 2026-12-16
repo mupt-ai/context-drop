@@ -511,11 +511,10 @@ func (e *Ext) e2bKey(c persistent) (string, error) {
 // StatusApp is an app created for a persistent agent at a connected source that still needs
 // approval or installation at the provider.
 type StatusApp struct {
-	IdentityWarning string `json:"identity_warning,omitempty"`
-	Kind            string `json:"kind"`
-	Title           string `json:"title,omitempty"`
-	Name            string `json:"name"`
-	InstallURL      string `json:"install_url,omitempty"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title,omitempty"`
+	Name       string `json:"name"`
+	InstallURL string `json:"install_url,omitempty"`
 }
 
 // Status is a persistent agent as `persistent agent list` shows it.

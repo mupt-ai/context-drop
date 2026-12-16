@@ -921,10 +921,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			case !v.Installed:
 				state = "not installed"
 			case v.Outdated:
-				state = "approve again: cdrop slack bots install " + v.AppID
-			}
-			if v.IdentityWarning != "" {
-				state += "; " + v.IdentityWarning
+				state = "approve again: cdrop slack bots install " + v.Name
 			}
 			rows = append(rows, []string{v.Name, v.AppID, orNone(v.Agent), state})
 		}
@@ -960,11 +957,11 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			}
 		} else {
 			persistentName := strings.TrimSpace(flagString(req.Flags, "persistent"))
-			name := ""
+			name := persistentName
 			if len(req.Args) >= 1 {
 				name = req.Args[0]
 			}
-			if name == "" && persistentName == "" && !pool.IsAgentMachine(flagString(req.Flags, "agent")) {
+			if name == "" {
 				return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
 			}
 			in = BotsRequest{
@@ -1030,11 +1027,10 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				Open:  !noOpen,
 			})
 		}
-		if v.IdentityWarning != "" {
-			steps = append(steps, extensionapi.CommandStep{Kind: extensionapi.StepText, Text: v.IdentityWarning})
-		} else if v.SettingsURL != "" {
-			steps = append(steps, extensionapi.CommandStep{Kind: extensionapi.StepText, Text: fmt.Sprintf("Give it a picture at %s → Display Information → App icon", v.SettingsURL)})
-		}
+		steps = append(steps, extensionapi.CommandStep{
+			Kind: extensionapi.StepText,
+			Text: fmt.Sprintf("Give it a picture at %s → Display Information → App icon", v.SettingsURL),
+		})
 		return extensionapi.CommandResponse{Steps: steps, Done: true}, nil
 
 	case "install":
@@ -1081,7 +1077,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 		if len(req.Args) != 1 {
 			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots archive NAME")
 		}
-		if err := e.archiveBot(org, req.Args[0]); err != nil {
+		if err := e.withBot(org, req.Args[0], func(b *Bot) error { b.Archived = true; return nil }); err != nil {
 			return extensionapi.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Archived %s.", req.Args[0])), nil

@@ -39,19 +39,15 @@ type BotConfig struct {
 
 // Bot is an agent's own Slack app. Secrets are sealed; TokenSealed is set once it is installed.
 type Bot struct {
-	NameWarning         string    `json:"name_warning,omitempty"`
-	SyncedName          string    `json:"synced_name,omitempty"`
-	SyncedIcon          string    `json:"synced_icon,omitempty"`
-	SyncUntil           time.Time `json:"sync_until,omitzero"`
-	AppID               string    `json:"app_id"`
-	Name                string    `json:"name"`
-	Agent               string    `json:"agent,omitempty"` // machine/session it speaks for
-	ClientID            string    `json:"client_id"`
-	ClientSecretSealed  string    `json:"client_secret_sealed"`
-	SigningSecretSealed string    `json:"signing_secret_sealed"`
-	TokenSealed         string    `json:"token_sealed,omitempty"`
-	BotUserID           string    `json:"bot_user_id,omitempty"`
-	TeamID              string    `json:"team_id,omitempty"`
+	AppID               string `json:"app_id"`
+	Name                string `json:"name"`
+	Agent               string `json:"agent,omitempty"` // machine/session it speaks for
+	ClientID            string `json:"client_id"`
+	ClientSecretSealed  string `json:"client_secret_sealed"`
+	SigningSecretSealed string `json:"signing_secret_sealed"`
+	TokenSealed         string `json:"token_sealed,omitempty"`
+	BotUserID           string `json:"bot_user_id,omitempty"`
+	TeamID              string `json:"team_id,omitempty"`
 	// Scopes are the scopes its install granted. A bot installed before they were kept has none here, and is
 	// approved again for the ones bots were given later (see outdated).
 	Scopes []string `json:"scopes,omitempty"`
@@ -71,14 +67,13 @@ type Bot struct {
 
 // BotView is a bot as `slack bots list` shows it.
 type BotView struct {
-	IdentityWarning string `json:"identity_warning,omitempty"`
-	AppID           string `json:"app_id"`
-	Name            string `json:"name"`
-	Agent           string `json:"agent,omitempty"`
-	Installed       bool   `json:"installed"`
-	Archived        bool   `json:"archived,omitempty"`
-	BotUserID       string `json:"bot_user_id,omitempty"`
-	InstallURL      string `json:"install_url,omitempty"`
+	AppID      string `json:"app_id"`
+	Name       string `json:"name"`
+	Agent      string `json:"agent,omitempty"`
+	Installed  bool   `json:"installed"`
+	Archived   bool   `json:"archived,omitempty"`
+	BotUserID  string `json:"bot_user_id,omitempty"`
+	InstallURL string `json:"install_url,omitempty"`
 	// Outdated is set for an installed bot that lacks scopes bots now ask for: InstallURL approves it again.
 	Outdated bool `json:"outdated,omitempty"`
 	// Managed is what came of a managed (zero-click) install, when the server tried one.
@@ -322,7 +317,7 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensionapi.
 	case "restart":
 		err = e.restartBot(ctx, c, in)
 	case "archive":
-		err = e.archiveBot(c.Org, in.Name)
+		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
 	case "delete":
 		err = renewing(func() error { return e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp) })
 	case "list":
@@ -381,9 +376,7 @@ func (e *Ext) Apps(ctx context.Context, org, agent string) extensionapi.AgentSou
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
 			app := appOf(e.view(org, b, false))
-			if !pool.IsPersistentID(b.Agent) {
-				app.Icon = e.botIcon(ctx, org, b)
-			}
+			app.Icon = e.botIcon(ctx, org, b)
 			out.Apps = append(out.Apps, app)
 			ownBot = ownBot || app.Installed
 		}
@@ -412,14 +405,14 @@ func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup,
 }
 
 func appOf(v BotView) extensionapi.App {
-	return extensionapi.App{IdentityWarning: v.IdentityWarning, Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
+	return extensionapi.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
 // AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does.
 func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensionapi.App, error) {
 	var v BotView
 	err := e.renewing(ctx, org, func() (err error) {
-		v, err = e.createBot(ctx, extensionapi.NewCaller(org, by, "", nil), BotsRequest{Agent: agent})
+		v, err = e.createBot(ctx, extensionapi.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
 		return err
 	})
 	return appOf(v), err
@@ -433,14 +426,12 @@ func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
 	if err != nil {
 		return err
 	}
-	b, err := e.findBot(org, st.Bots, name)
-	if err != nil {
-		return err
+	for _, b := range st.Bots {
+		if b.Agent == agent && strings.EqualFold(b.Name, name) {
+			return e.renewing(ctx, org, func() error { return e.dropBot(ctx, org, b, false) })
+		}
 	}
-	if b.Agent != agent {
-		return pool.Errorf("not_found", "this agent has no bot named %q", name)
-	}
-	return e.renewing(ctx, org, func() error { return e.dropBot(ctx, org, *b, false) })
+	return pool.Errorf("not_found", "this agent has no bot named %q", name)
 }
 
 // RemoveApps implements extensionapi.Source: it deletes every bot the agent has.
@@ -529,32 +520,23 @@ func validBotName(name string) (string, error) {
 }
 
 func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsRequest) (BotView, error) {
-	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
-	if err != nil {
-		return BotView{}, err
-	}
-	if pool.IsPersistentID(agent) {
-		if in.Name != "" {
-			return BotView{}, errors.New("a persistent agent's bot uses its name; omit the bot name")
-		}
-		profile, err := e.identity(c.Org, agent)
-		if err != nil {
-			return BotView{}, err
-		}
-		in.Name = profile.Name
-	}
 	name, err := validBotName(in.Name)
 	if err != nil {
 		return BotView{}, err
 	}
-	if _, err := e.availableName(c.Org, "", name); err != nil {
+	if st, err := e.get(c.Org); err != nil {
 		return BotView{}, err
+	} else if slices.ContainsFunc(st.Bots, func(b Bot) bool { return strings.EqualFold(b.Name, name) }) {
+		return BotView{}, fmt.Errorf("the org already has a bot named %q", name)
 	}
 	tok, err := e.configToken(ctx, c.Org)
 	if err != nil {
 		return BotView{}, err
 	}
-
+	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
+	if err != nil {
+		return BotView{}, err
+	}
 	base := strings.TrimRight(e.publicURL(), "/")
 	bring := strings.TrimSpace(in.App)
 	var app App
@@ -572,56 +554,20 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	}
 	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC(),
 		Asks: botScopes}
-	if pool.IsPersistentID(agent) {
-		b.SyncUntil = time.Now().UTC().Add(time.Minute)
-	}
 	if b.ClientSecretSealed, err = e.seal(app.ClientSecret); err == nil {
 		b.SigningSecretSealed, err = e.seal(app.SigningSecret)
 	}
-	stored := false
 	if err == nil {
-		// Token rotation and app creation may have taken seconds. Resolve names
-		// again under the agent rename lease, immediately before inserting.
-		err = func() error {
-			unlock, err := extensionapi.LockAgentNames(e.host, c.Org)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			if pool.IsPersistentID(agent) {
-				profile, err := e.identity(c.Org, agent)
-				if err != nil {
-					return err
-				}
-				if profile.Name != name {
-					return errors.New("the agent was renamed; try again")
-				}
-			}
-			names, err := e.availableName(c.Org, "", name)
-			if err != nil {
-				return err
-			}
-			return e.updateBotKey(c.Org, app.ID, false, func(st *state) error {
-				if (st.App != nil && st.App.AppID == app.ID) || slices.ContainsFunc(st.Bots, func(cur Bot) bool { return cur.AppID == app.ID }) {
-					return errors.New("this Slack app is already connected")
-				}
-				if err := names.check(st.Bots, "", name); err != nil {
-					return err
-				}
-				st.Bots = append(st.Bots, b)
-				return nil
-			})
-		}()
-		stored = err == nil
+		err = e.host.Claim(appKey, app.ID, c.Org)
+	}
+	if err == nil {
+		err = e.update(c.Org, func(st *state) error { st.Bots = append(st.Bots, b); return nil })
 	}
 	if err == nil {
 		events := base + "/v1/slack/bots/events/" + url.PathEscape(app.ID)
 		manifest := BotManifest(name, base, events)
 		if theirs != nil {
 			manifest = Adopt(theirs, manifest)
-			if pool.IsPersistentID(agent) {
-				manifest = Rename(manifest, name)
-			}
 		}
 		err = UpdateApp(ctx, e.API, tok, app.ID, manifest)
 	}
@@ -630,27 +576,10 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 		if bring == "" {
 			_, _ = Client{Token: tok, Base: e.API}.Call(context.WithoutCancel(ctx), "apps.manifest.delete", map[string]any{"app_id": app.ID})
 		}
-		if stored {
-			_ = e.forgetBot(c.Org, app.ID)
-		}
+		_ = e.forgetBot(c.Org, app.ID)
 		return BotView{}, err
 	}
 	e.log().Info("slack bot created", "org", c.Org, "app", app.ID, "agent", agent)
-	if pool.IsPersistentID(agent) {
-		// Only checkpoint a successful manifest update. A crash before this
-		// point leaves an expired lease and an unsynced name for reconciliation.
-		_ = e.withBot(c.Org, b.AppID, func(cur *Bot) error {
-			if cur.Agent == agent && cur.SyncUntil.Equal(b.SyncUntil) {
-				cur.SyncUntil = time.Time{}
-				cur.SyncedName = name
-			}
-			return nil
-		})
-		_ = e.SyncIdentity(ctx, c.Org, agent)
-		if fresh, err := e.botNamed(c.Org, b.AppID); err == nil {
-			b = fresh
-		}
-	}
 	v := e.view(c.Org, b, true)
 	if e.ManagedInstall {
 		if merr := e.managedInstall(ctx, c.Org, tok, app.ID); merr != nil {
@@ -688,21 +617,6 @@ func (e *Ext) managedInstall(ctx context.Context, org, tok, appID string) error 
 func (e *Ext) view(org string, b Bot, link bool) BotView {
 	v := BotView{AppID: b.AppID, Name: b.Name, Agent: b.Agent, Installed: b.TokenSealed != "", Archived: b.Archived, BotUserID: b.BotUserID,
 		SettingsURL: SettingsURL(b.AppID)}
-	if pool.IsPersistentID(b.Agent) {
-		v.SettingsURL = ""
-		p, err := e.identity(org, b.Agent)
-		if err == nil {
-			v.Name = p.Name
-		}
-		if err != nil || b.SyncedName != p.Name || b.SyncedIcon != iconKey(p) {
-			v.IdentityWarning = b.NameWarning + syncPending
-		}
-		if err == nil {
-			if _, invalid := validBotName(p.Name); invalid != nil {
-				v.IdentityWarning = invalid.Error() + ". Rename this agent to sync its Slack profile."
-			}
-		}
-	}
 	v.Outdated = v.Installed && b.outdated()
 	if link || !v.Installed || v.Outdated {
 		if state, err := e.state("bot", org, b.AppID, time.Now().Add(30*time.Minute)); err == nil {
@@ -756,103 +670,30 @@ func (e *Ext) botNamed(org, name string) (Bot, error) {
 	if err != nil {
 		return Bot{}, err
 	}
-	b, err := e.findBot(org, st.Bots, name)
-	if err != nil {
-		return Bot{}, err
-	}
-	return *b, nil
-}
-
-// App IDs take precedence. Several legacy bots can share an agent's name.
-func (e *Ext) findBot(org string, bots []Bot, name string) (*Bot, error) {
-	for i := range bots {
-		if bots[i].AppID == name {
-			return &bots[i], nil
+	for _, b := range st.Bots {
+		if strings.EqualFold(b.Name, name) || b.AppID == name {
+			return b, nil
 		}
 	}
-	e.resolveNames(org, bots)
-	var match *Bot
-	ambiguous := false
-	for i := range bots {
-		b := &bots[i]
-		if strings.EqualFold(b.Name, name) {
-			ambiguous = match != nil
-			match = b
-		}
-	}
-	if ambiguous {
-		return nil, errors.New("multiple bots have that name; use the app ID from `cdrop slack bots list`")
-	}
-	if match == nil {
-		return nil, pool.Errorf("not_found", "the org has no bot named %q; `cdrop slack bots list` shows them", name)
-	}
-	return match, nil
+	return Bot{}, pool.Errorf("not_found", "the org has no bot named %q; `cdrop slack bots list` shows them", name)
 }
 
-// Resolve outside a write transaction. Match just the name shown in list,
-// including while migrating an older bot or waiting for a sync lease.
-func (e *Ext) resolveNames(org string, bots []Bot) {
-	for i, b := range bots {
-		if pool.IsPersistentID(b.Agent) {
-			if p, err := e.identity(org, b.Agent); err == nil {
-				bots[i].Name = p.Name
-			}
-		}
-	}
-}
-
-func (e *Ext) archiveBot(org, name string) error {
-	b, err := e.botNamed(org, name)
-	if err != nil {
-		return err
-	}
-	return e.withBot(org, b.AppID, func(cur *Bot) error { cur.Archived = true; return nil })
-}
-
-// Internal operations always use the exact app ID, never a display name.
-func (e *Ext) withBot(org, id string, fn func(*Bot) error) error {
-	return e.update(org, func(st *state) error {
+// withBot changes one bot, found by name or app ID.
+func (e *Ext) withBot(org, name string, fn func(*Bot) error) error {
+	found := false
+	err := e.update(org, func(st *state) error {
 		for i := range st.Bots {
-			if st.Bots[i].AppID == id {
+			if strings.EqualFold(st.Bots[i].Name, name) || st.Bots[i].AppID == name {
+				found = true
 				return fn(&st.Bots[i])
 			}
 		}
-		return pool.Errorf("not_found", "the org has no bot with app ID %q", id)
+		return nil
 	})
-}
-
-// Carry the same resolved names into the transaction without nesting store
-// reads. A new, renamed or rebound bot won't match its earlier snapshot.
-type botNameKey struct{ app, agent, stored string }
-type botNames map[botNameKey]string
-
-func (names botNames) check(bots []Bot, except, name string) error {
-	for _, b := range bots {
-		current := b.Name
-		if preferred, ok := names[botNameKey{b.AppID, b.Agent, b.Name}]; ok {
-			current = preferred
-		}
-		if b.AppID != except && strings.EqualFold(current, name) {
-			return fmt.Errorf("the org already has a bot named %q", name)
-		}
+	if err == nil && !found {
+		return pool.Errorf("not_found", "the org has no bot named %q", name)
 	}
-	return nil
-}
-
-func (e *Ext) availableName(org, except, name string) (botNames, error) {
-	st, err := e.get(org)
-	if err != nil {
-		return nil, err
-	}
-	names := botNames{}
-	for _, b := range st.Bots {
-		if pool.IsPersistentID(b.Agent) {
-			if p, err := e.identity(org, b.Agent); err == nil {
-				names[botNameKey{b.AppID, b.Agent, b.Name}] = p.Name
-			}
-		}
-	}
-	return names, names.check(st.Bots, except, name)
+	return err
 }
 
 func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
@@ -864,37 +705,15 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	if err != nil {
 		return err
 	}
-	if pool.IsPersistentID(b.Agent) {
-		return errors.New("rename the persistent agent instead of its Slack bot")
-	}
-	unlock, err := extensionapi.LockAgentNames(e.host, org)
-	if err != nil {
+	if err := e.writeManifest(ctx, org, b, to); err != nil {
 		return err
 	}
-	defer unlock()
-	if _, err := e.availableName(org, b.AppID, to); err != nil {
-		return err
-	}
-	return e.writeManifest(ctx, org, b, to)
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Name = to; return nil })
 }
 
 // writeManifest gives a bot's app the manifest bots have now, named to. An app the org brought keeps its own
 // manifest, with what bots need added.
 func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) error {
-	release, err := e.lockProfile(org, b)
-	if err != nil {
-		return err
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-	if pool.IsPersistentID(b.Agent) {
-		p, err := e.identity(org, b.Agent)
-		if err != nil {
-			return err
-		}
-		to = p.Name
-	}
 	tok, err := e.configToken(ctx, org)
 	if err != nil {
 		return err
@@ -911,16 +730,7 @@ func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) e
 	if err := UpdateApp(ctx, e.API, tok, b.AppID, manifest); err != nil {
 		return err
 	}
-	return e.withBot(org, b.AppID, func(cur *Bot) error {
-		if cur.Agent != b.Agent {
-			return errors.New("bot changed")
-		}
-		cur.Asks = botScopes
-		if !pool.IsPersistentID(cur.Agent) {
-			cur.Name = to
-		}
-		return nil
-	})
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Asks = botScopes; return nil })
 }
 
 // botView is a bot with the link that installs it, or approves it again (see handleBotApprove).
@@ -944,58 +754,18 @@ func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequ
 	if agent == "" {
 		agent = b.Agent
 	}
-	unlock, err := extensionapi.LockAgentNames(e.host, c.Org)
-	if err != nil {
+	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent, b.EndedSaid = false, agent, nil; return nil }); err != nil {
 		return err
 	}
-	defer unlock()
-	var linkedName string
-	var names botNames
-	if pool.IsPersistentID(agent) {
-		p, err := e.identity(c.Org, agent)
-		if err != nil {
-			return err
-		}
-		if _, err := validBotName(p.Name); err != nil {
-			return err
-		}
-		if agent != b.Agent {
-			linkedName = p.Name
-			if names, err = e.availableName(c.Org, b.AppID, linkedName); err != nil {
-				return err
-			}
-		}
+	if agent == b.Agent {
+		// Brought back for the agent it had: its conversations are still its own.
+		return nil
 	}
-	err = e.update(c.Org, func(st *state) error {
-		for i := range st.Bots {
-			cur := &st.Bots[i]
-			if cur.AppID != b.AppID {
-				continue
-			}
-			if cur.Agent != b.Agent || cur.SyncUntil.After(time.Now()) {
-				return errors.New("the bot changed or is syncing; try again")
-			}
-			cur.Archived = false
-			if cur.Agent != agent {
-				if linkedName != "" {
-					if err := names.check(st.Bots, b.AppID, linkedName); err != nil {
-						return err
-					}
-					cur.Name = linkedName
-				}
-				cur.Agent, cur.EndedSaid = agent, nil
-				cur.SyncedName, cur.SyncedIcon, cur.NameWarning = "", "", ""
-				st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == b.AppID })
-			}
-			return nil
-		}
-		return errors.New("bot no longer exists")
+	// Conversations the old session had through this bot no longer reach it.
+	return e.update(c.Org, func(st *state) error {
+		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == b.AppID })
+		return nil
 	})
-	unlock()
-	if err == nil && pool.IsPersistentID(agent) {
-		return e.SyncIdentity(ctx, c.Org, agent)
-	}
-	return err
 }
 
 // deleteBot deletes the bot's app from Slack, which takes it out of every workspace, then forgets it.
@@ -1027,23 +797,14 @@ func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) er
 	return e.forgetBot(org, b.AppID)
 }
 
-// Commit the event routing key with the bot. A failed insert must neither
-// strand the key nor release another writer's existing claim.
-func (e *Ext) updateBotKey(org, appID string, release bool, fn func(*state) error) error {
-	h, ok := e.host.(extensionapi.KeyedUpdater)
-	if !ok {
-		return errors.New("this server cannot update bot routing keys")
-	}
-	var st state
-	return h.UpdateKeyed(context.Background(), Name, org, appKey, appID, release, &st, func() error { return fn(&st) })
-}
-
 func (e *Ext) forgetBot(org, appID string) error {
-	return e.updateBotKey(org, appID, true, func(st *state) error {
+	err := e.update(org, func(st *state) error {
 		st.Bots = slices.DeleteFunc(st.Bots, func(b Bot) bool { return b.AppID == appID })
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
 		return nil
 	})
+	_ = e.host.Release(appKey, appID, org)
+	return err
 }
 
 // ── install ─────────────────────────────────────────────────────────────────

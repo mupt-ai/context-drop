@@ -240,9 +240,6 @@ func createCommand(env clikit.CLI) *cobra.Command {
 
 func showPendingApps(cmd *cobra.Command, apps []StatusApp, open bool) {
 	for _, a := range apps {
-		if a.IdentityWarning != "" {
-			fmt.Fprintln(cmd.ErrOrStderr(), a.IdentityWarning)
-		}
 		if a.InstallURL == "" {
 			continue
 		}

@@ -1,73 +1,45 @@
 package slack
 
 import (
-	"context"
+	"bytes"
+	"image"
+	_ "image/png"
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/agents"
 )
 
-type profileHost struct {
-	extensionapi.Host
-	current Bot
-}
-
-func (*profileHost) AgentIdentity(org, agent string) (extensionapi.AgentIdentity, error) {
-	return extensionapi.AgentIdentity{Name: "dispatch"}, nil
-}
-func (h *profileHost) Get(name, org string, v any) (bool, error) {
-	v.(*state).Bots = []Bot{h.current}
-	return true, nil
-}
-
-func (h *profileHost) Update(ctx context.Context, name, org string, v any, fn func() error) error {
-	v.(*state).Bots = []Bot{h.current}
-	return fn()
-}
-
-func TestLegacyBotLookupAndConcurrentReconciliation(t *testing.T) {
-	old := Bot{AppID: "A1", Agent: "agent-ops/pi-00000001", Name: "legacy"}
-	h := &profileHost{current: old}
-	e := &Ext{host: h}
-	names, err := e.availableName("lab", "", "legacy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if names.check([]Bot{old}, "", "legacy") != nil || names.check([]Bot{old}, "", "dispatch") == nil {
-		t.Fatal("transaction disagrees with live names")
-	}
-	if names.check([]Bot{{AppID: "A1", Name: "legacy"}}, "", "legacy") == nil {
-		t.Fatal("rebound bot incorrectly matched stale snapshot")
-	}
-	bots := []Bot{old}
-	if b, err := e.findBot("lab", bots, "dispatch"); err != nil || b.AppID != "A1" {
-		t.Fatal(b, err)
-	}
-	if _, err := e.findBot("lab", bots, "legacy"); err == nil {
-		t.Fatal("retired bot name still selectable")
-	}
-	bots = append(bots, Bot{AppID: "A2", Agent: old.Agent, Name: "A1"})
-	if _, err := e.findBot("lab", bots, "dispatch"); err == nil {
-		t.Fatal("ambiguous name selected a bot")
-	}
-	if b, err := e.findBot("lab", bots, "A2"); err != nil || b.AppID != "A2" {
-		t.Fatal(b, err)
-	}
-	// Another worker has finished between reading old and acquiring the lease.
-	h.current.Name = "dispatch"
-	h.current.SyncedName = "dispatch"
-	h.current.SyncedIcon = "initials:dispatch"
-	if err := e.syncBot(context.Background(), "lab", old); err != nil {
-		t.Fatal(err)
+// Every harness has a picture its agents post under, and it is one Slack takes: a PNG, square.
+func TestEveryHarnessHasASlackIcon(t *testing.T) {
+	for _, kind := range agents.Kinds {
+		raw, err := icons.ReadFile("icons/" + kind + ".png")
+		if err != nil {
+			t.Errorf("%s: %v", kind, err)
+			continue
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+		if err != nil || format != "png" || cfg.Width != cfg.Height || cfg.Width < 128 {
+			t.Errorf("%s: %s %dx%d, %v", kind, format, cfg.Width, cfg.Height, err)
+		}
 	}
 }
 
-func TestNameRejection(t *testing.T) {
-	for _, reason := range []string{"name_taken", "reserved_name"} {
-		warning := nameWarning(&Error{Method: "apps.manifest.update", Code: "invalid_manifest", Detail: reason + " private"})
-		if !strings.Contains(warning, "Choose another") || strings.Contains(warning, "private") {
-			t.Fatal(warning)
+func TestAnAgentPostsUnderItsNameAndMachine(t *testing.T) {
+	long := strings.Repeat("x", 100)
+	for _, c := range []struct{ name, agent, want string }{
+		{"fix   login", "laptop/cc-00000001", "fix login (laptop)"},
+		{"", "laptop/cx-00000001", "codex cx-00000001 (laptop)"},
+		{"  ", "laptop/zz-00000001", "zz-00000001 (laptop)"},
+		{"fix login (laptop)", "laptop/cc-00000001", "fix login (laptop)"},
+		// A persistent agent's address names it already.
+		{"ops", "agent-ops/pi-00000001", "ops"},
+		// Slack shows at most 80 characters of a name, and the machine is kept.
+		{long, "laptop/cc-00000001", strings.Repeat("x", 80-len(" (laptop)")) + " (laptop)"},
+		{"alex", "not an agent", "alex"},
+	} {
+		if got := agentUsername(c.name, c.agent); got != c.want {
+			t.Errorf("agentUsername(%q, %q) = %q, want %q", c.name, c.agent, got, c.want)
 		}
 	}
 }

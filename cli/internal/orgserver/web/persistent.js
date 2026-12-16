@@ -127,14 +127,15 @@
   const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
-  const pictureOf = (a) => a.photo || "";
+  // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
+  const pictureOf = (a) => a.photo || (a.sources.flatMap((s) => s.apps).find((app) => app.icon) || {}).icon || "";
   // agentAvatar is an agent's picture, or the initials of its name.
   const agentAvatar = (a, cls) => fillAvatar(el("span", { class: "avatar agent-avatar" + (cls ? " " + cls : ""), "aria-hidden": "true" }),
     pictureOf(a), initials(a.name.replace(/[-_.]+/g, " ")));
   // photoPath is where an agent's picture is changed. It names the agent as this page has it, by when it was
   // made: one removed and made again since is another agent, and the server refuses the change.
-  const photoPath = (a) => {
-    const p = path(a, "/photo");
+  const photoPath = (a, rest) => {
+    const p = path(a, "/photo" + (rest || ""));
     return p + (p.includes("?") ? "&" : "?") + "at=" + encodeURIComponent(a.at || "");
   };
   const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
@@ -584,8 +585,7 @@
   const pictureNotes = new Map();
 
   function drawPictureNote(name) {
-    const box = $("pa-detail").querySelector(".pa-picture-note"), warning = named(name)?.sources.flatMap((s) => s.apps).find((app) => app.identity_warning);
-    const n = pictureNotes.get(name) || (warning && { error: true, text: warning.identity_warning });
+    const box = $("pa-detail").querySelector(".pa-picture-note"), n = pictureNotes.get(name);
     if (!box || at()[0] !== name) return;
     box.hidden = !n;
     if (!n) return box.replaceChildren();
@@ -611,6 +611,8 @@
     return button;
   }
 
+  // putPicture puts up a picture for an agent, cropped square, and for an owner of the org gives it to the
+  // agent's bots: its face is the same wherever people see it.
   function putPicture(a, button) {
     pickPhoto(button, (picture) => working(button, async () => {
       notePicture(a.name, null);
@@ -620,6 +622,10 @@
         return notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, ".") });
       }
       await load();
+      if (!ownsOrg()) return;
+      for (const s of a.sources) {
+        for (const app of s.apps) if (app.installed && app.id && !(await giveBot(a, s, app))) return;
+      }
     }), false, ICON_SIDES);
   }
 
@@ -633,6 +639,26 @@
       }
       await load();
     });
+  }
+
+  // giveBot gives an agent's picture to its bot in a place, for an owner of the org, and says what came of
+  // it. a is the agent as the page had it, so a bot that is another agent's by now is refused.
+  async function giveBot(a, s, app) {
+    notePicture(a.name, { text: "Updating " + app.name + " in " + s.title + "…" });
+    try {
+      await api("POST", photoPath(a, "/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.id)));
+    } catch (e) {
+      const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => working(retry, () => giveBot(a, s, app)) }, "Retry");
+      const byHand = e.code === "refused" && app.settings_url
+        ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + s.title, icon("out")) : null;
+      notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, "."), acts: [e.code === "changed" ? null : retry, byHand] });
+      return false;
+    }
+    const done = { text: app.name + "'s picture in " + s.title + " is updated." };
+    notePicture(a.name, done);
+    setTimeout(() => { if (pictureNotes.get(a.name) === done) notePicture(a.name, null); }, 5000);
+    await load();
+    return true;
   }
 
   // readOnly says who changes an agent, to someone who doesn't.
@@ -857,22 +883,36 @@
   const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
 
   // bots is the card for one place: whether the agent's bot is in, in its title bar, and the bot, with its
-  // agent’s picture, its name, and what can be done with it; or the way to give it one, or to
+  // picture as people see it, its name, and what can be done with it; or the way to give it one, or to
   // connect the org first. An agent is given a channel by inviting its bot there, so there are no channels
   // to set here. A bot made before bots could open files (outdated) is approved again in the place, so its
   // agent sees the images people send it.
   function bots(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
+    const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
     const stateOf = (app) => (!app.installed ? status("offline", "Not Installed") : app.outdated ? status("offline", "Can't Open Images") : status("online", "Installed"));
     // An install link is good for half an hour, so a press opens the one from the latest load.
-    const fresh = (app) => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => (x.id || x.name) === (app.id || app.name)) || {}).install_url || app.install_url;
+    const fresh = (app) => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
     const glyph = () => el("span", { class: "pa-bot-icon" }, icon("bot"));
     const lines = s.apps.map((app) => {
-      const picture = agentAvatar(a);
+      let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : glyph();
       const actions = [];
-      if (a.can_edit) actions.push({ icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
+      if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
+        // The picture just sent shows at once (as data: the page loads no other kind), until the provider's comes.
+        const read = new FileReader();
+        read.onload = () => {
+          const shown = el("img", { class: "pa-bot-icon", src: read.result, alt: "" });
+          picture.replaceWith(shown);
+          picture = shown;
+        };
+        read.readAsDataURL(sent);
+      }) });
+      if (ownsOrg() && app.id && app.installed && a.photo) actions.push({ icon: "image", label: "Use " + a.name + "'s Picture", run: () => giveBot(a, s, app) });
+      if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
+      if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
         "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
-        () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.id || app.name))), load) });
+        () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
       const install = (!app.installed || app.outdated) && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
         const url = fresh(app);
         if (url) window.open(url, "_blank", "noopener");
@@ -897,7 +937,7 @@
       side = s.connected || s.ready ? status("offline", "No Bot") : status("offline", "Not Connected");
       lines.push(el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }, glyph()), next));
     }
-    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name.", side }, ...lines, s.apps.length ? el("p", { class: "muted pa-note" }, "The bot uses this agent’s name and picture.") : null, error);
+    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name.", side }, ...lines, iconError, error);
   }
 
   // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and
