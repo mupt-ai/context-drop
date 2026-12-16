@@ -3,11 +3,11 @@ import { describe, test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { type ConversationId, MemoryStorage, SessionFailed, type Storage } from "@earendil-works/pi-durable";
 import { createStorageConformance, STORAGE_READ_BENCHMARKS, seedStorageBenchmark } from "@earendil-works/pi-durable/testing";
-import { type Copy, FORMAT, JournalStorage, keep, openCopy, snapshotLimits, take } from "../src/journal.ts";
-import { Written, writtenIn } from "../src/store.ts";
+import { type Batch, type Copy, FORMAT, JournalStorage, keep, openCopy, take } from "../src/journal.ts";
+import { type Entry, Written, writtenIn } from "../src/store.ts";
 import { dump, LogFake } from "./testlog.ts";
 
-const copyOf = (log: LogFake, copy?: Copy, move = false) => openCopy(log, copy, move);
+const copyOf = (log: LogFake, copy?: Copy) => openCopy(log, copy);
 
 const lastSeqOf = (log: LogFake) => {
 	let last = 0;
@@ -126,8 +126,63 @@ test("a copy the log does not go on from is made again from the log's beginning"
 	await assertSame(other.log, again);
 });
 
+// snapshotOf is the conversation entries hold, as a snapshot in parts of at most size writes each, from seq on, as
+// logs from before pi-durable's writes were the log were moved into: a batch longer than a part goes on in the next.
+function snapshotOf(entries: readonly Entry[], size: number, seq: number, id = "snap"): Entry[] {
+	const parts: Batch[][] = [[]];
+	let n = 0;
+	for (const e of entries) {
+		for (const b of JSON.parse(e.data).batches as Batch[]) {
+			for (const w of b.writes) {
+				if (n === size) parts.push([]), (n = 0);
+				const part = parts.at(-1)!;
+				const last = part.at(-1);
+				if (last && last.seq === b.seq) last.writes.push(w);
+				else part.push({ seq: b.seq, writes: [w] });
+				n++;
+			}
+		}
+	}
+	return parts.map((batches, i) => ({ seq: seq + i, id: `${id}-${i + 1}`, data: JSON.stringify({ format: FORMAT, batches, snapshot: { id, part: i + 1, parts: parts.length } }) }));
+}
+
+test("a log that begins with a snapshot in parts is the conversation it holds, and goes on in pi-durable's writes", async () => {
+	const { log, copy } = await seeded();
+	const parts = snapshotOf(log.entries, 50, 1);
+	assert.ok(parts.length > 3, `${parts.length} parts`);
+	assert.ok(parts.some((p, i) => i > 0 && JSON.parse(p.data).batches[0].seq === JSON.parse(parts[i - 1].data).batches.at(-1).seq), "no batch goes on in the next part");
+	const moved = new LogFake([...parts], 3);
+	const read = await copyOf(moved);
+	const last = lastSeqOf(log);
+	assert.deepEqual(await dump(new JournalStorage(read), last), await dump(new JournalStorage(copy), last));
+	// The next commit follows the snapshot, and a cold copy and the one kept read the same.
+	const storage = new JournalStorage(read, moved);
+	const conversationId = (await storage.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	await storage.commit([[{ type: "entry", value: { id: await storage.mintId(), conversationId, kind: "after", data: {} } as never }]], () => {}, ctx);
+	assert.equal(moved.entries.at(-1)!.seq, parts.at(-1)!.seq + 1);
+	await assertSame(moved, read);
+});
+
+test("a snapshot cut short is read past, and the whole one after it takes the place of everything before", async () => {
+	const { log, copy } = await seeded();
+	const other = await seeded();
+	const short = snapshotOf(other.log.entries, 50, 1, "short").slice(0, 2);
+	const whole = snapshotOf(log.entries, 50, short.length + 1, "whole");
+	const read = await copyOf(new LogFake([...short, ...whole], 4));
+	const last = lastSeqOf(log);
+	assert.deepEqual(await dump(new JournalStorage(read), last), await dump(new JournalStorage(copy), last));
+	// Writes after a snapshot cut short, with no whole one between, are an error.
+	const after = { seq: short.length + 1, id: "w", data: JSON.stringify({ format: FORMAT, batches: [] }) };
+	await assert.rejects(copyOf(new LogFake([...short, after])), /after a snapshot cut short/);
+});
+
+test("an entry that is not pi-durable's writes is an error", async () => {
+	const sql = { seq: 1, id: "sql", data: JSON.stringify([["CREATE TABLE t (x)"]]) };
+	await assert.rejects(copyOf(new LogFake([sql])), /is not pi-durable's writes/);
+});
+
 test("a page that is empty but says more is an error, not a copy cut short", async () => {
-	const log = { open: async () => ({ entries: [], more: true }), commit: async () => {}, trim: async () => {} };
+	const log = { open: async () => ({ entries: [], more: true }), commit: async () => {} };
 	await assert.rejects(openCopy(log), /empty page/);
 });
 
