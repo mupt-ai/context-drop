@@ -274,47 +274,61 @@ test("a call without the shared secret is refused, and a tool the server refuses
 	forget("acme5", "ops");
 });
 
-// legacyConversation writes a conversation the way workers did before pi-durable's writes were the log: in SQLite
-// statements, into org's log.
-async function legacyConversation(org: Awaited<ReturnType<typeof orgServer>>, model: Url, text: string) {
+// oldConversation writes a conversation the way workers did before pi-durable's writes were the log: in SQLite
+// statements, into org's log, each message run to its end with the model.
+async function oldConversation(org: Awaited<ReturnType<typeof orgServer>>, model: Url, texts: string[]) {
 	const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
 	const durable = await import("@earendil-works/pi-durable");
 	const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
-	const { logged, openStore } = await import("../src/store.ts");
+	const { sqliteLog } = await import("./sqlite-log.ts");
 	const { openModels, selection } = await import("../src/models.ts");
-	const log = {
-		open: async (seq: number) => ({ entries: org.log.filter((e) => e.seq > seq) }),
-		commit: async (e: { seq: number; id: string; data: string }) => void org.log.push(e),
-	};
-	const store = await openStore(join(dir, `legacy-${Math.random()}.sqlite`), log);
 	const spec = { provider: "custom", model: "fake", base_url: model.url };
-	const harness = await durable.Harness.open(await SqliteStorage.open(logged(store.db, store.at, log).storage), { models: openModels(spec, "k"), registry: durable.createRegistry() }, ctx);
+	const registry = durable.createRegistry();
+	registry.install(
+		durable.defineExtension({
+			name: "agent",
+			tools: [durable.defineTool({ name: "list_agents", description: "List the agents.", parameters: { type: "object" }, execute: async () => ({ output: [{ type: "text" as const, text: "laptop/cc-1 working" }] }) })],
+		}),
+	);
+	const harness = await durable.Harness.open(await SqliteStorage.open(await sqliteLog(org.log)), { models: openModels(spec, "k"), registry }, ctx);
 	try {
 		const root = await harness.root(ctx, { agent: { model: selection(spec) } });
-		assert.equal((await (await root.submit({ type: "input", content: text, requestId: "old-1" }, ctx)).wait(ctx)).status, "done");
+		for (const [i, text] of texts.entries()) assert.equal((await (await root.submit({ type: "input", content: text, requestId: `old-${i}` }, ctx)).wait(ctx)).status, "done");
 	} finally {
 		await harness.close(ctx);
 	}
 }
 
-test("an agent whose log is in SQLite statements, from before, keeps it: a fresh instance carries on from it, in SQLite statements", async (t) => {
+test("an agent whose log is in SQLite statements, from before, is moved to pi-durable's writes by its next message, which sees all it said", async (t) => {
 	const org = await orgServer({});
-	const model = await scriptedModel([{ say: "old answer" }, { say: "new answer" }]);
+	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "old answer" }, { say: "older answer" }, { say: "new answer" }]);
 	t.after(() => (org.server.close(), model.server.close()));
-	await legacyConversation(org, model, "from before");
-	const before = org.log.length;
-	assert.ok(before > 0 && org.log.every((e) => e.data.startsWith("[")), "the conversation from before is not in SQLite statements");
+	await oldConversation(org, model, ["from before", "and again"]);
+	assert.ok(org.log.length > 0 && org.log.every((e) => e.data.startsWith("[")), "the conversation from before is not in SQLite statements");
+	const readReq = { org: "acme-legacy", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } };
+	// A read before the move reads the statements, and writes nothing.
+	const before = JSON.stringify(org.log);
+	const read = await post("/v1/read", readReq);
+	assert.equal(read.status, 200, JSON.stringify(read.body));
+	assert.deepEqual(read.body.entries.filter((e: Body) => e.role === "assistant").map((e: Body) => e.text), ["old answer", "older answer"]);
+	assert.ok(read.body.entries.some((e: Body) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")));
+	assert.equal(JSON.stringify(org.log), before, "a read wrote to the log");
+	forget("acme-legacy", "ops");
+
 	const res = await post("/v1/turn", request(org, model, { org: "acme-legacy", text: "and now?" }));
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.equal(res.body.failed, "");
-	assert.match(JSON.stringify(model.seen.at(-1)), /from before[\s\S]*old answer[\s\S]*and now\?/, "the message did not see the conversation from before");
-	assert.ok(org.log.length > before, "the message was not logged");
-	assert.ok(org.log.every((e) => e.data.startsWith("[")), "the log went on in another form");
-	// A fresh instance, and a reader, find it too.
+	assert.match(JSON.stringify(model.seen.at(-1)), /from before[\s\S]*old answer[\s\S]*and again[\s\S]*older answer[\s\S]*and now\?/, "the message did not see the conversation from before");
+	assert.ok(!org.log.some((e) => e.data.startsWith("[")), "the log still has SQLite statements");
+	assert.equal(JSON.parse(org.log[0].data).snapshot?.part, 1, "the log does not begin with the snapshot");
+	// A fresh instance's read finds it all, from pi-durable's writes.
 	forget("acme-legacy", "ops");
-	const read = await post("/v1/read", { org: "acme-legacy", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
-	const said = read.body.entries.filter((e: Body) => e.role === "assistant").map((e: Body) => e.text);
-	assert.deepEqual(said, ["old answer", "new answer"]);
+	const after = await post("/v1/read", readReq);
+	assert.deepEqual(after.body.entries.filter((e: Body) => e.role === "assistant").map((e: Body) => e.text), ["old answer", "older answer", "new answer"]);
+	assert.deepEqual(
+		after.body.entries.filter((e: Body) => e.role === "user").map((e: Body) => e.text),
+		["from before", "and again", "and now?"],
+	);
 	forget("acme-legacy", "ops");
 });
 

@@ -200,3 +200,61 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 		same("the unpaged reset", unpaged.Entries, whole.Entries)
 	}
 }
+
+// A worker cuts its agent's log before an entry it wrote (a snapshot's first part): only before an entry the log has
+// there, under that ID, and the log then begins there and goes on as before.
+func TestAWorkerCutsItsLogBeforeAnEntryOfIts(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	worker := fakeWorkerOf(t, ext)
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	ops := o.ops(t)
+	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	said(t, o.c, ops, "hello")
+	waitFor(t, "the persistent agent to finish the message", func() bool { return waiting(o.c) == 0 })
+	turns := worker.given()
+	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: persistent.Machine("ops"), Credential: turns[len(turns)-1].Token}}
+	open := func() []extensionapi.Entry {
+		t.Helper()
+		var out openedLog
+		if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0, "page": true}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Entries
+	}
+	before := open()
+	last := before[len(before)-1].Seq
+	snapshot := last + 1
+	for i := range 3 {
+		if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": snapshot + int64(i), "id": fmt.Sprintf("s%d", i), "data": `{"part":` + fmt.Sprint(i) + `}`}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, wrong := range []map[string]any{{"seq": snapshot, "id": "another"}, {"seq": snapshot + 10, "id": "s0"}} {
+		if err := as.Post(ctx, "agents/log/trim", wrong, nil); err == nil || !strings.Contains(err.Error(), "no such entry") {
+			t.Fatalf("a cut before %v, an entry the log does not have there: %v", wrong, err)
+		}
+	}
+	if got := open(); len(got) != len(before)+3 {
+		t.Fatalf("a refused cut changed the log: %d entries, want %d", len(got), len(before)+3)
+	}
+	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": snapshot, "id": "s0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := open()
+	if len(got) != 3 || got[0].Seq != snapshot || got[0].ID != "s0" {
+		t.Fatalf("the log after the cut: %+v", got)
+	}
+	// It goes on after the cut, and a cut made again before the same entry changes nothing.
+	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": snapshot + 3, "id": "next", "data": "{}"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": snapshot, "id": "s0"}, nil); err != nil {
+		t.Fatalf("cutting again before the same entry: %v", err)
+	}
+	if got := open(); len(got) != 4 {
+		t.Fatalf("the log after a second cut: %d entries", len(got))
+	}
+}

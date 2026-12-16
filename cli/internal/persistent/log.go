@@ -157,3 +157,39 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 		extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
 	}
 }
+
+// handleLogTrim cuts the log before the entry at seq, named id: the worker puts a snapshot of the whole conversation in
+// the log (a log from before pi-durable's writes were the log, moved to them), and the log before the snapshot's first
+// entry is no longer read. It is refused with 409 when the log has no such entry, so a worker cuts only before an entry
+// it wrote: entries are never changed, so the one there now is still there when the log is cut.
+func (e *Ext) handleLogTrim(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	a, ok := e.agentOf(w, r, c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Seq int64  `json:"seq"`
+		ID  string `json:"id"`
+	}
+	if !extensionapi.Decode(w, r, &in) {
+		return
+	}
+	if in.Seq < 1 || in.ID == "" {
+		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a cut is before an entry: its place and its ID")
+		return
+	}
+	es, _, err := e.host.EntriesPage(a.logName(), c.Org, in.Seq, 0, 1)
+	if err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
+		extensionapi.WriteError(w, http.StatusConflict, "written", "the log has no such entry there")
+		return
+	}
+	if err := e.host.Trim(a.logName(), c.Org, in.Seq); err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
+}

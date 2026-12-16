@@ -3,99 +3,11 @@ import { describe, test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { type ConversationId, MemoryStorage, SessionFailed, type Storage } from "@earendil-works/pi-durable";
 import { createStorageConformance, STORAGE_READ_BENCHMARKS, seedStorageBenchmark } from "@earendil-works/pi-durable/testing";
-import { type Copy, FORMAT, JournalStorage, keep, LEGACY, openCopy, take } from "../src/journal.ts";
-import { type Entry, Written, writtenIn } from "../src/store.ts";
+import { type Copy, FORMAT, JournalStorage, keep, openCopy, snapshotLimits, take } from "../src/journal.ts";
+import { Written, writtenIn } from "../src/store.ts";
+import { dump, LogFake } from "./testlog.ts";
 
-// LogFake is one agent's log as the org server keeps it: read pageSize entries a page, a commit refused with Written
-// where the log already has an entry. fail fails that many commits (500) before storing them; lose stores that many
-// and then fails to answer. opens are the places pages were asked for from.
-class LogFake {
-	entries: Entry[];
-	opens: { seq: number; id: string }[] = [];
-	fail = 0;
-	lose = 0;
-	commits = 0;
-	/** When set, the log is replaced by this one once that many pages have been read. */
-	replace?: { after: number; by: Entry[] };
-	pageSize: number;
-	constructor(entries: Entry[] = [], pageSize = 1000) {
-		this.entries = entries;
-		this.pageSize = pageSize;
-	}
-	open = async (seq: number, id: string) => {
-		this.opens.push({ seq, id });
-		if (this.replace && this.opens.length > this.replace.after) {
-			this.entries = this.replace.by;
-			this.replace = undefined;
-		}
-		const at = seq === 0 ? -1 : this.entries.findIndex((e) => e.seq === seq);
-		if (seq !== 0 && (at < 0 || this.entries[at].id !== id)) return { reset: true, entries: [] };
-		const rest = this.entries.slice(at + 1);
-		return { entries: rest.slice(0, this.pageSize), more: rest.length > this.pageSize };
-	};
-	commit = async (entry: Entry) => {
-		this.commits++;
-		if (this.fail > 0) {
-			this.fail--;
-			throw new Error("the server answered 500 to the log: database down");
-		}
-		if (entry.seq !== this.entries.length + 1) throw new Written();
-		this.entries.push({ ...entry });
-		if (this.lose > 0) {
-			this.lose--;
-			throw new Error("fetch failed");
-		}
-	};
-}
-
-const copyOf = async (log: LogFake, copy?: Copy) => {
-	const made = await openCopy(log, copy);
-	assert.notEqual(made, LEGACY);
-	return made as Copy;
-};
-
-// all reads every page of a scan.
-async function all<T>(scan: (cursor: unknown) => Promise<{ items: readonly T[]; next?: unknown }>): Promise<T[]> {
-	const out: T[] = [];
-	for (let cursor: unknown; ; ) {
-		const page = await scan(cursor);
-		out.push(...page.items);
-		if (page.next === undefined) return out;
-		cursor = page.next;
-	}
-}
-
-// dump is everything a storage holds, through pi-durable's Storage alone: its records, and its documents at every
-// commit, with what reading one there says when it keeps no history.
-async function dump(storage: Storage, lastSeq: number) {
-	// biome-ignore lint: cursors are the storage's own
-	const c = (cursor: unknown) => cursor as any;
-	const conversations = await all((cursor) => storage.scanConversations({}, 50, c(cursor), ctx));
-	const tasks = await all((cursor) => storage.scanTasks({}, 50, c(cursor), ctx));
-	const submissions = await all((cursor) => storage.scanSubmissions({}, 50, c(cursor), ctx));
-	const entries: unknown[] = [];
-	for (const conversation of conversations) {
-		const scanned = await all((cursor) => storage.scanEntries({ conversationId: conversation.id, order: "ascending" }, 50, c(cursor), ctx));
-		for (const entry of scanned) entries.push({ conversation: conversation.id, entry, stored: await storage.entry(entry.id, ctx) });
-	}
-	const scopes = [
-		{ kind: "session" as const },
-		...conversations.map((x) => ({ kind: "conversation" as const, conversationId: x.id })),
-		...tasks.map((t) => ({ kind: "task" as const, taskId: t.id })),
-	];
-	const documents: unknown[] = [];
-	for (const at of ["current" as const, ...Array.from({ length: Math.min(lastSeq, 120) }, (_, i) => i + 1)]) {
-		for (const scope of scopes) {
-			// biome-ignore lint: a point is a Seq
-			const point = at as any;
-			const records = await all((cursor) => storage.scanDocuments({ scope, at: point }, 50, c(cursor), ctx)).catch((e: Error) => e.message);
-			const values = typeof records === "string" ? [] : await Promise.all(records.map((r) => storage.document(r.id, point, ctx).catch((e: Error) => e.message)));
-			documents.push({ at, scope, records, values });
-		}
-	}
-	// JSON drops what a record leaves undefined, as the log does.
-	return JSON.parse(JSON.stringify({ conversations, tasks, submissions, entries, documents }));
-}
+const copyOf = (log: LogFake, copy?: Copy, move = false) => openCopy(log, copy, move);
 
 const lastSeqOf = (log: LogFake) => {
 	let last = 0;
@@ -215,7 +127,7 @@ test("a copy the log does not go on from is made again from the log's beginning"
 });
 
 test("a page that is empty but says more is an error, not a copy cut short", async () => {
-	const log = { open: async () => ({ entries: [], more: true }), commit: async () => {} };
+	const log = { open: async () => ({ entries: [], more: true }), commit: async () => {}, trim: async () => {} };
 	await assert.rejects(openCopy(log), /empty page/);
 });
 
@@ -279,16 +191,6 @@ test("a reader's storage writes nothing", async () => {
 	const storage = new JournalStorage(await copyOf(log));
 	await assert.rejects(storage.commit([[{ type: "conversation", value: { id: await storage.mintId() } as never }]], () => {}, ctx), /reader/);
 	assert.equal(log.entries.length, 0);
-});
-
-test("a log in SQLite statements is the SQLite storage's, found from its first page, and one that turns into them is an error", async () => {
-	const sql = (seq: number) => ({ seq, id: `s${seq}`, data: JSON.stringify([["CREATE TABLE t (x)"]]) });
-	const legacy = new LogFake([sql(1), sql(2), sql(3)], 1);
-	assert.equal(await openCopy(legacy), LEGACY);
-	assert.deepEqual(legacy.opens, [{ seq: 0, id: "" }], "more of the log was read than its first page");
-	const { log } = await seeded();
-	const mixed = new LogFake([...log.entries, sql(log.entries.length + 1)]);
-	await assert.rejects(openCopy(mixed), /SQLite statements after/);
 });
 
 test("copies are kept until they hold more than the cap, the least recently used dropped first", () => {
