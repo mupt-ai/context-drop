@@ -772,7 +772,7 @@ func newSetupCommand() *cobra.Command {
 	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which cdrop invite prints on a machine in the org")
 	cmd.Flags().StringVar(&f.newOrg, "new-org", "", "start an org with this name, with this machine in it")
 	cmd.Flags().StringVar(&f.adminToken, "admin-token", "", "with --new-org, the server's admin token, if it has no open sign-up (default $CONTEXT_DROP_ADMIN_TOKEN)")
-	cmd.AddCommand(newSetupAgentsCommand(), newSetupLauncherCommand(), newSetupPiCommand(), newSetupMockCommand())
+	cmd.AddCommand(newSetupAgentsCommand(), newSetupLauncherCommand(), newSetupPiCommand())
 	return cmd
 }
 
