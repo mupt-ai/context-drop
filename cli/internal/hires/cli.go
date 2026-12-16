@@ -30,7 +30,7 @@ func Command(env clikit.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(renameCommand(env))
+	cmd.AddCommand(renameCommand(env), appCommand(env))
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), credentialsCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }

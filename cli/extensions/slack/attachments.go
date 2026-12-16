@@ -161,7 +161,7 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 			b.Asks = nil
 			return nil
 		})
-		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop hire slack %s` gives the link", hireName(agent))
+		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop hire app %s` gives the link", hireName(agent))
 	case errors.As(err, &se) && se.Code == "missing_scope":
 		return extensionapi.File{}, errNoFilesScope
 	case err != nil:
