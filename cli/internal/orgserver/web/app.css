@@ -290,6 +290,10 @@ button.nav-item { width: 100%; border: 0; background: none; font-family: inherit
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-actions { display: flex; flex-shrink: 0; gap: 8px; }
+/* A main page's title, with one line under it saying what the page is. */
+.page-title { flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; }
+.page-title h1 { max-width: 100%; }
+.page-sub { font-size: 14px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 /* Lined up with the page under it: 1096px wide, centred, never closer than 32px to the edges. */
 .content > .notice { margin: 24px max(32px, calc((100% - 1096px) / 2)) 0; }
 
