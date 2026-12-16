@@ -123,7 +123,7 @@ The billing service (`billing/`) runs hires' computers on the server's E2B accou
 
 It is deployed once `billing_image` and `billing_stripe_prices` are given and its four secrets exist. A release passes the repository's variables `BILLING_STRIPE_PRICES` (`team=USAGE_PRICE+FEE_PRICE`), `BILLING_URL` (its public origin once a domain is mapped; unset, the run.app address) and `BILLING_STRIPE_AUTOMATIC_TAX` (`true` once the Stripe account has Stripe Tax set up). Until then billing is off, and the server runs computers on its E2B account for every org that has none of its own.
 
-Turning it on changes who gets those computers: from the next deploy, only orgs on the Team plan, and every other org gives its agents its own E2B key (`cdrop agent edit NAME --e2b-key`). The prices and keys say which Stripe account it charges, so test-mode ones charge nobody, and also let anyone subscribe with a test card.
+Turning it on changes who gets those computers: from the next deploy, only orgs on the Team plan, and every other org gives its agents its own E2B key (`cdrop hire edit NAME --e2b-key`). The prices and keys say which Stripe account it charges, so test-mode ones charge nobody, and also let anyone subscribe with a test card.
 
 The first time, by hand:
 

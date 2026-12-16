@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// models.json is the catalog of models `cdrop agent create` offers: each provider's current models,
+// models.json is the catalog of models `cdrop hire create` offers: each provider's current models,
 // with the name people know it by, the ID the provider takes, and its price. The agents' worker runs
 // any model its provider has, so a model not listed here can be typed in.
 //

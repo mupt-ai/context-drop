@@ -280,7 +280,7 @@ func startRefused(perr *pool.Error, asker, machine string) error {
 		return perr
 	}
 	name := strings.TrimPrefix(asker, pool.AgentPrefix)
-	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop agent start-here %s` on it", perr.Message, machine, name)
+	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop hire start-here %s` on it", perr.Message, machine, name)
 }
 
 // logMessage records a caller's message or question in the activity log.

@@ -476,7 +476,7 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 	case c.KeySealed != "":
 		return c.Model, nil
 	case e.Key == "":
-		return Model{}, errors.New("this server has no model of its own for hires; give a key with `cdrop agent edit NAME --key`")
+		return Model{}, errors.New("this server has no model of its own for hires; give a key with `cdrop hire edit NAME --key`")
 	}
 	return e.Default, nil
 }
@@ -504,7 +504,7 @@ func (e *Ext) e2bKey(c hire) (string, error) {
 		return e.host.Unseal(c.E2BSealed)
 	}
 	if e.E2BKey == "" {
-		return "", errors.New("this server has no E2B account for hires' computers; give a key with `cdrop agent edit NAME --e2b-key`")
+		return "", errors.New("this server has no E2B account for hires' computers; give a key with `cdrop hire edit NAME --e2b-key`")
 	}
 	return e.E2BKey, nil
 }

@@ -441,7 +441,7 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 		t.Fatalf("Bob listing the org's ops's models: %d", code)
 	}
 
-	// Ada picks Grok's model, naming only the model as `cdrop agent edit --model` does, and ops asks Dari for it.
+	// Ada picks Grok's model, naming only the model as `cdrop hire edit --model` does, and ops asks Dari for it.
 	// Asking Dari whether the grant serves it turns the refresh token over, and the one Dari handed out is kept.
 	d.set(func(d *fakeDari) { d.rotate = true })
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Model: grok}}, nil); code != http.StatusOK {
@@ -543,7 +543,7 @@ func TestDariLinkOffersNoDeprecatedModelAndSaysHowLongAPromptItTakes(t *testing.
 		t.Fatalf("the worker was given %+v", got)
 	}
 
-	// Named anyway, as `cdrop agent edit --model` does, the deprecated model is served, and offered while ops has it.
+	// Named anyway, as `cdrop hire edit --model` does, the deprecated model is served, and offered while ops has it.
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Model: old}}, nil); code != http.StatusOK {
 		t.Fatalf("Ada naming %s: %d", old, code)
 	}

@@ -80,8 +80,8 @@ var toolDefs = map[string]toolSpec{
 			"name":     text("A short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\""),
 			"launcher": map[string]any{"type": "string", "enum": []string{"dari"}, "description": "A launcher to start it through, in place of the machine's own way: dari runs `dari <harness> <launcher_args...> <args...>`"},
 			"launcher_args": words("The launcher's flags, straight after the harness, each one word as written: [\"--private\"] or [\"--local\"], optionally followed by a local model's name. " +
-				"A start on a local model takes no other arguments. Any other words need the machine's owner to have run `cdrop agent start-here <you> --args` there"),
-			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner ran `cdrop agent start-here <you> --args` there")})},
+				"A start on a local model takes no other arguments. Any other words need the machine's owner to have run `cdrop hire start-here <you> --args` there"),
+			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner ran `cdrop hire start-here <you> --args` there")})},
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; list_agents lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},
