@@ -783,13 +783,15 @@
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
       working(go, async () => {
+        let out;
         try {
-          await api("POST", path(a, "/rename"), { agent: a.agent, new_name: name.value });
+          out = await api("POST", path(a, "/rename"), { agent: a.agent, new_name: name.value });
         } catch (err) {
           return said(error, err.message);
         }
         if (form.isConnected) $("dialog").close();
         await load();
+        if (out && out.apps) fail(a.name + " is now " + out.name + ", but " + out.apps + ".");
       });
     } },
       el("label", { class: "field left" }, el("span", {}, "New name"), name),

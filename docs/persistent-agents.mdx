@@ -184,7 +184,7 @@ cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API key
 cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
 
-Choose **Rename** in the agent’s **…** menu or run `cdrop agent rename ops dispatch`. Use `agent-dispatch` to find and message it. Previous addresses and links still work and those names stay reserved until the agent is removed. Its full ID still starts with `agent-ops/`: it keeps its history, memory, tasks, API keys and permissions. Renaming takes the same approval as editing.
+Choose **Rename** in the agent’s **…** menu or run `cdrop agent rename ops dispatch`. Use `agent-dispatch` to find and message it. Previous addresses and links still work and those names stay reserved until the agent is removed. Its full ID still starts with `agent-ops/`: it keeps its history, memory, tasks, API keys and permissions. Renaming takes the same approval as editing. Its own Slack bots still named for it take the new name in Slack too; a bot given another name, and an app the org brought, keep theirs. If Slack refuses, the agent is renamed all the same, and the console and `cdrop agent rename` say which bot kept its old name and why.
 
 Each persistent agent is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
 
@@ -213,7 +213,7 @@ An agent's picture is beside its name in the list and on its page. Whoever chang
 
 When an owner of the org puts up a picture, the console gives it to the agent's own installed Slack bots too, through the same route as **Change Icon**, and says what came of it, with **Retry** when Slack refused. **Use NAME's Picture** in a bot's menu sends it again. Only a bot that is still that agent's own when Slack is asked gets it; the org's own app never does. A person who puts up their own agent's picture changes it in the console alone, since only an owner changes the org's apps in Slack. If Slack won't take an icon from the server's configuration token, the icon is changed on the app's page in Slack.
 
-An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only, and a bot keeps its own name: a bot is made with its agent's name, and `cdrop slack bots rename` renames the bot alone.
+An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only. A bot is made with its agent's name and follows it when the agent is renamed; `cdrop slack bots rename` renames the bot alone.
 
 One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it.
 

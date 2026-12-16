@@ -249,6 +249,16 @@ func (h host) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
+func (h host) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	var errs []error
+	for _, e := range h.s.Extensions {
+		if r, ok := e.(extensionapi.AppRenamer); ok {
+			errs = append(errs, r.RenameApps(ctx, org, agent, from, to))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (h host) Places(ctx context.Context, kind, org string, names []string) ([]string, error) {
 	src, err := h.source(kind)
 	if err != nil {

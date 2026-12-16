@@ -1,11 +1,14 @@
 package persistent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -129,9 +132,42 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 	default:
 		e.forget(org)
 		e.host.Changed(r, org, by, "persistent agent "+in.Name+" renamed to "+next)
-		extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"name": next, "agent": cur.id(org)})
+		out := map[string]string{"name": next, "agent": cur.id(org)}
+		if apps := e.renameApps(r.Context(), org, cur); apps != nil {
+			out["apps"] = oneLine(apps.Error(), 500)
+		}
+		extensionapi.WriteJSON(w, http.StatusOK, out)
 	}
 }
+
+// renameAppsWait is the longest a rename waits on the agent's apps at its sources.
+const renameAppsWait = 30 * time.Second
+
+// renameApps gives the agent's own apps named for it, such as its Slack bot, the name it has now. The agent
+// is renamed whatever comes of it: the error says which apps keep their old name, and why. Renames take
+// turns, and each reads the agent's names again in its turn, so the last leaves its apps on its latest
+// name whichever rename got there first.
+func (e *Ext) renameApps(ctx context.Context, org string, cur persistent) error {
+	renamingApps.Lock()
+	defer renamingApps.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renameAppsWait)
+	defer cancel()
+	now, err := e.get(org, cur.Name)
+	if errors.Is(err, errNoAgent) || err == nil && (now.Session != cur.Session || instance(now) != instance(cur)) {
+		return nil // removed, its apps with it
+	}
+	if err != nil {
+		return err
+	}
+	to := now.preferred()
+	from := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(append([]string{now.Name}, now.Names...)))), func(n string) bool { return n == to })
+	if err = e.host.RenameApps(ctx, org, now.id(org), from, to); err != nil {
+		e.host.Log().Warn("persistent agent: its apps were not renamed", "org", org, "agent", now.Name, "to", to, "err", err)
+	}
+	return err
+}
+
+var renamingApps sync.Mutex
 
 func renameCommand(env clikit.CLI) *cobra.Command {
 	return &cobra.Command{
@@ -143,11 +179,14 @@ func renameCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct{ Name string }
+			var out struct{ Name, Apps string }
 			if err := c.Post(cmd.Context(), "agents/rename", renameRequest{Name: args[0], NewName: args[1]}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s. Message it at %s.\n", args[0], out.Name, Machine(out.Name))
+			if out.Apps != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s.\n", out.Apps)
+			}
 			return nil
 		},
 	}
