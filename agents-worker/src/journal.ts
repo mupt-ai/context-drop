@@ -60,6 +60,8 @@ export interface Copy {
 	at: At;
 	/** The size of the log's entries it was made from, which is about what it holds. */
 	bytes: number;
+	/** The first part of a snapshot the log is still to be cut before, the cut having failed. */
+	cut?: At;
 }
 
 const fresh = (): Copy => ({ memory: new MemoryStorage(), at: { seq: 0, id: "" }, bytes: 0 });
@@ -87,10 +89,17 @@ export async function openCopy(log: Log, copy?: Copy, move = false): Promise<Cop
 				if (move) reading.cut = await sendSnapshot(log, made, batches);
 				process.stderr.write(`${JSON.stringify({ severity: "NOTICE", message: move ? "an agent's log was moved from SQLite statements to pi-durable's writes" : "an agent's log in SQLite statements was read as pi-durable's writes", seq: made.at.seq })}\n`);
 			}
-			// Cutting the statements off only saves the next cold read from reading past them: one not cut now is next time.
-			if (move && reading.cut) {
-				const cut = reading.cut;
-				await log.trim(cut.seq, cut.id).catch((error) => process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `an agent's log was not cut before its snapshot: ${messageOf(error)}`, seq: cut.seq })}\n`));
+			// Cutting the statements off only saves the next cold read from reading past them: a cut that fails is kept with
+			// the copy, and made by the next message, on this instance or (reading past the statements) any other.
+			const cut = reading.cut ?? made.cut;
+			if (move && cut) {
+				made.cut = await log.trim(cut.seq, cut.id).then(
+					() => undefined,
+					(error) => {
+						process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `an agent's log was not cut before its snapshot: ${messageOf(error)}`, seq: cut.seq })}\n`);
+						return cut;
+					},
+				);
 			}
 			return made;
 		} catch (error) {

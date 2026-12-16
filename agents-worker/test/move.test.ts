@@ -137,6 +137,19 @@ test("a log not cut after its snapshot is cut by the next message, and read the 
 	await assertMoved(log, next, entries);
 });
 
+test("a cut that failed is made by the next message on the instance that kept the copy", async () => {
+	const entries = await oldLog(async (s) => void (await seedStorageBenchmark(s, SCALE)));
+	const log = new LogFake(structuredClone(entries), 6);
+	log.failTrims = 1;
+	const kept = await openCopy(log, undefined, true);
+	assert.ok(isLegacy(log.entries[0].data));
+	// Reading only past the kept copy, the next message finds no snapshot in what it reads; the copy says to cut.
+	const next = await openCopy(log, kept, true);
+	assert.equal(log.trims.length, 2);
+	assert.equal(next.cut, undefined);
+	await assertMoved(log, next, entries);
+});
+
 test("a log another instance writes to while it is moved is not moved here, and not cut", async () => {
 	const entries = await oldLog(async (s) => void (await seedStorageBenchmark(s, SCALE)));
 	const log = new LogFake(structuredClone(entries));
