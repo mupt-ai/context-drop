@@ -222,6 +222,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 	botsCreateFlags := append([]extensionapi.FlagSpec{
 		{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
 		{Name: "hire", Type: "string", Description: "a hire it speaks for (see cdrop hire), instead of an agent session"},
+		{Name: "persistent", Type: "string", Description: "--hire, by its name before"},
 		{Name: "no-open", Type: "bool", Description: "print the install link without opening it"},
 	}, broughtFlags...)
 
@@ -355,6 +356,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 					Flags: []extensionapi.FlagSpec{
 						{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
 						{Name: "hire", Type: "string", Description: "a hire it speaks for"},
+						{Name: "persistent", Type: "string", Description: "--hire, by its name before"},
 					},
 				},
 				{

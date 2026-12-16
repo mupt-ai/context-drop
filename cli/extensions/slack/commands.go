@@ -66,6 +66,14 @@ func (e *Ext) openContinuation(tok, org string) (cmdContinuation, error) {
 	return c, nil
 }
 
+// hireFlag is --hire, or --persistent, the name it had before hires were named.
+func hireFlag(flags map[string]any) string {
+	if v := flagString(flags, "hire"); v != "" {
+		return v
+	}
+	return flagString(flags, "persistent")
+}
+
 func flagString(flags map[string]any, key string) string {
 	if flags == nil {
 		return ""
@@ -956,7 +964,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				in.SigningSecret = v
 			}
 		} else {
-			hireName := strings.TrimSpace(flagString(req.Flags, "hire"))
+			hireName := strings.TrimSpace(hireFlag(req.Flags))
 			name := hireName
 			if len(req.Args) >= 1 {
 				name = req.Args[0]
@@ -1067,7 +1075,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 		if err := e.restartBot(ctx, req.Caller, BotsRequest{
 			Name:  req.Args[0],
 			Agent: flagString(req.Flags, "agent"),
-			Hire:  flagString(req.Flags, "hire"),
+			Hire:  hireFlag(req.Flags),
 		}); err != nil {
 			return extensionapi.CommandResponse{}, mapBotErr(err)
 		}

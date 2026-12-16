@@ -99,6 +99,22 @@ type BotsRequest struct {
 	DeleteApp bool `json:"delete_app,omitempty"`
 }
 
+// UnmarshalJSON takes the hire under "persistent" too, as a machine from before hires had the name sends it.
+func (b *BotsRequest) UnmarshalJSON(data []byte) error {
+	type plain BotsRequest
+	in := struct {
+		*plain
+		Persistent string `json:"persistent"`
+	}{plain: (*plain)(b)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if b.Hire == "" {
+		b.Hire = in.Persistent
+	}
+	return nil
+}
+
 // BotsResult is what an operation returns.
 type BotsResult struct {
 	Bots    []BotView `json:"bots,omitempty"`

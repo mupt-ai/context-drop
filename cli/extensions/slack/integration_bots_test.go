@@ -189,6 +189,14 @@ func TestABotCanSpeakForAHireByName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
 		t.Fatalf("a bot for a hire there is not: %v", err)
 	}
+	// A machine from before hires had the name sends it as "persistent".
+	var old slack.BotsResult
+	if err := o.c.Post(context.Background(), "slack/bots", map[string]string{"op": "create", "name": "Older", "persistent": "ops"}, &old); err != nil {
+		t.Fatal(err)
+	}
+	if got := old.Bots[len(old.Bots)-1]; got.Agent != ops {
+		t.Fatalf("a bot made with the old name speaks for %q, want the hire %q", got.Agent, ops)
+	}
 }
 
 // What a person says to an agent's own bot is marked by that bot: handed over at once, and seen only when
