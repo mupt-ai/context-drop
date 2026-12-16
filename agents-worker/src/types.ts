@@ -58,6 +58,8 @@ export interface TurnRequest extends Agent, Server {
 	system?: string;
 	tools?: ToolSpec[];
 	computer?: Computer;
+	/** Set when other messages may join the turn while it runs, until then (Unix milliseconds): see steer.ts. */
+	steer_until?: number;
 }
 
 export interface ReadRequest extends Agent, Server {

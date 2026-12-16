@@ -14,6 +14,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { openModels, selection } from "./models.ts";
+import { Steering, submitOnce, withdrawStale, type Steer } from "./steer.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -108,10 +109,11 @@ function registryFor(req: TurnRequest, signal?: AbortSignal) {
 // computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
 const computerOf = ({ computer: c, org, agent }: TurnRequest, use: sandbox.Use) => (c ? sandbox.env({ org, agent, ...c }, use) : undefined);
 
-/** Ran is how a message ended: why the model could not answer, when it could not, and for a computer the org is
- * billed for, the seconds it ran. */
+/** Ran is how a message ended: why the model could not answer, when it could not, the messages that joined its turn
+ * (steer.ts), and for a computer the org is billed for, the seconds it ran. */
 export interface Ran {
 	failed: string;
+	steered: string[];
 	computer_seconds?: number;
 }
 
@@ -120,8 +122,8 @@ export async function turn(req: TurnRequest, signal?: AbortSignal): Promise<Ran>
 	const use: sandbox.Use = {};
 	const c = req.computer;
 	try {
-		const failed = await run(req, use, signal);
-		return c?.metered ? { failed, computer_seconds: await sandbox.done({ org: req.org, agent: req.agent, ...c }, use) } : { failed };
+		const ran = await run(req, use, signal);
+		return c?.metered ? { ...ran, computer_seconds: await sandbox.done({ org: req.org, agent: req.agent, ...c }, use) } : ran;
 	} catch (error) {
 		// Paused all the same: the server, told nothing of its time, counts the most it allowed.
 		if (c?.metered) await sandbox.done({ org: req.org, agent: req.agent, ...c }, use);
@@ -129,15 +131,16 @@ export async function turn(req: TurnRequest, signal?: AbortSignal): Promise<Ran>
 	}
 }
 
-// run gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
-// could not.
-function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<string> {
+// run gives an agent one message, and those that join its turn, and waits for the end of them. It returns why the
+// model could not answer, when it could not, and which messages joined.
+function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<Omit<Ran, "computer_seconds">> {
 	return exclusive(`${req.org}\0${req.agent}`, async () => {
 		const file = join(dirOf(req.org, req.agent), "turn.sqlite");
 		const log = logClient(req);
 		const store = await openStore(file, log);
 		const wrapped = logged(store.db, store.at, log);
 		let harness: durable.Harness | undefined;
+		let steering: Steering | undefined;
 		try {
 			const models = openModels(req.model, req.key);
 			harness = await durable.Harness.open(
@@ -153,13 +156,22 @@ function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<
 			harness.resume();
 			const stop = () => root.abort(ctx).catch(() => {});
 			signal?.addEventListener("abort", stop, { once: true });
+			await withdrawStale(harness, root);
 			// A message from an agent or a person cannot be taken back, so a stopped run keeps it queued.
-			const content = await inputOf(req, models);
-			const submission = await root.submit({ type: "input", content, requestId: req.id, onAbort: "keep" }, ctx);
+			const content = await inputOf(req, req.model, models);
+			const submission = await submitOnce(root, { type: "input", content, onAbort: "keep" }, req.id);
+			if (req.steer_until) steering = new Steering(harness, root, req, (s: Steer) => inputOf(s, req.model, models));
 			const settled = await submission.wait(ctx);
 			if (signal?.aborted) throw new Error("stopped");
-			return settled.status === "done" ? "" : await failure(harness, root, settled);
+			const joined = (await steering?.finish()) ?? [];
+			if (signal?.aborted) throw new Error("stopped");
+			const steered = joined.map((j) => j.id);
+			if (settled.status !== "done") return { failed: await failure(harness, root, settled), steered };
+			// The turn's answer is the last run's: a run a steer started after it answered may have failed.
+			const last = joined.at(-1)?.record;
+			return { failed: last && last.status !== "done" ? await failure(harness, root, last) : "", steered };
 		} finally {
+			await steering?.stop();
 			// Closing commits what pi-durable had yet to. It is not a crash: what was running is carried on with
 			// by whoever takes the agent next.
 			if (harness) await harness.close(ctx).catch(() => {});
@@ -178,9 +190,9 @@ let processor: Promise<ImageProcessor> | undefined;
 // inputOf is a message as the model is given it: its text, and the images it came with, each decoded and fitted to
 // the model's limits and IMAGE_CAP. One that can't be is left out, and the model is told. A model without image input
 // is shown a placeholder for each, by pi-durable, so a vision model the agent changes to sees them.
-async function inputOf(req: TurnRequest, models: Models): Promise<string | (TextContent | ImageContent)[]> {
+async function inputOf(req: Pick<TurnRequest, "text" | "images">, use: TurnRequest["model"], models: Models): Promise<string | (TextContent | ImageContent)[]> {
 	if (!req.images?.length) return req.text;
-	const model = models.getModel(req.model.provider, req.model.model);
+	const model = models.getModel(use.provider, use.model);
 	const limits = imageLimits(model);
 	const capped = {
 		maxWidth: Math.min(limits.maxWidth, IMAGE_CAP.maxWidth),

@@ -213,7 +213,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	log := r.log()
 	// Each start is counted before it is made, so a message that stops the server every time is given up
 	// on rather than started forever.
-	tries, err := r.started(j)
+	j, tries, err := r.started(j)
 	switch {
 	case err != nil:
 		// The message stays queued, and serve gives it to work again after a pause.
@@ -221,12 +221,12 @@ func (r *runner) work(ctx context.Context, j job) {
 		pause(ctx, 5*time.Second)
 		return
 	case tries == 0: // the persistent agent was removed meanwhile
-		r.unqueue(j)
+		r.unqueue(j.ID)
 		return
 	case tries > maxTries:
 		log.Warn("persistent agent: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.finish(ctx, j, why)
+		r.finish(ctx, j, turnEnd{failed: why})
 		return
 	}
 	r.mu.Lock()
@@ -237,7 +237,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	if j.API != nil {
 		go r.watchKey(tctx, *j.API, withdraw)
 	}
-	failed, err := r.turn(tctx, j, token, tries)
+	end, err := r.turn(tctx, j, token, tries)
 	cancel()
 	withdraw(nil)
 	switch {
@@ -247,10 +247,10 @@ func (r *runner) work(ctx context.Context, j job) {
 		return
 	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
 		log.Info("persistent agent: an app's message was stopped: its key was revoked")
-		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped")
+		r.finish(ctx, j, turnEnd{failed: "the API key this message came with was revoked, so the message was stopped"})
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("persistent agent: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
+		r.finish(ctx, j, turnEnd{failed: "a message ran longer than " + r.e.turnTimeout().String() + " and was stopped"})
 	case errors.Is(err, extensionapi.ErrWritten):
 		// Another server wrote the conversation's next place: it has the persistent agent now.
 		log.Warn("persistent agent: another server is writing its conversation")
@@ -261,10 +261,13 @@ func (r *runner) work(ctx context.Context, j job) {
 		log.Warn("persistent agent: a message was not finished", "err", err, "try", tries)
 		pause(ctx, time.Duration(tries)*r.e.retry())
 	default:
-		if failed != "" {
-			log.Warn("persistent agent: a message got no answer", "why", oneLine(failed, 300))
+		if end.failed != "" {
+			log.Warn("persistent agent: a message got no answer", "why", oneLine(end.failed, 300))
 		}
-		r.finish(ctx, j, failed)
+		if len(end.steered) > 0 {
+			log.Info("persistent agent: messages joined the turn", "steered", len(end.steered))
+		}
+		r.finish(ctx, j, end)
 	}
 }
 
@@ -293,15 +296,17 @@ func inOrder(record, queue []job) []job {
 	return out
 }
 
-// started counts one more start of a message, and returns how many it has had: none when the message
-// is no longer the persistent agent's to answer. The message is the persistent agent's turn from then on.
-func (r *runner) started(j job) (int, error) {
+// started counts one more start of a message, and returns it as the record has it and how many starts it has had:
+// none when the message is no longer the persistent agent's to answer. The message is the persistent agent's turn
+// from then on, its own and no other's.
+func (r *runner) started(j job) (job, int, error) {
 	tries := 0
 	err := r.update(func(c *persistent) error {
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
 				c.Pending[i].Tries++
-				tries = c.Pending[i].Tries
+				c.Pending[i].Steer = ""
+				j, tries = c.Pending[i], c.Pending[i].Tries
 				c.Turn = j.ID
 				return nil
 			}
@@ -309,23 +314,32 @@ func (r *runner) started(j job) (int, error) {
 		return errNoChange
 	})
 	if errors.Is(err, errNoAgent) {
-		return 0, nil
+		return j, 0, nil
 	}
-	return tries, err
+	return j, tries, err
 }
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
 
-func (r *runner) unqueue(j job) {
+func (r *runner) unqueue(ids ...string) {
 	r.mu.Lock()
-	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID })
+	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return slices.Contains(ids, p.ID) })
 	r.mu.Unlock()
 }
 
-// finish takes a message off the queue and notes how its model fared. A message that cannot be taken
+// turnEnd is how a turn ended: why the model could not answer, when it could not, and the messages that joined it
+// (see steer.go), which the worker said the conversation took.
+type turnEnd struct {
+	failed  string
+	steered []string
+}
+
+// finish takes a message off the queue, with the messages that joined its turn, and notes how its model fared.
+// Messages handed to the turn that did not join it wait for turns of their own. A message that cannot be taken
 // off the persistent agent's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
-func (r *runner) finish(ctx context.Context, j job, failed string) {
+func (r *runner) finish(ctx context.Context, j job, end turnEnd) {
+	failed := end.failed
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
@@ -345,6 +359,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *persistent) error {
+			c.settle(j.ID, end.steered)
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			c.Failed = failed
 			// Only its own message's: a server that finished one late, after another server started the
@@ -372,7 +387,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 		pause(ctx, 5*time.Second)
 		return
 	}
-	r.unqueue(j)
+	r.unqueue(append([]string{j.ID}, end.steered...)...)
 }
 
 // pause waits for d, and reports whether ctx is still live after it.
@@ -507,8 +522,8 @@ func (r *runner) Idle() bool {
 	return err == nil && len(c.Pending) == 0
 }
 
-// Seen implements pool.Local: a persistent agent has taken a message in once it has started on it, or is done with
-// it and it is off the queue.
+// Seen implements pool.Local: a persistent agent has taken a message in once it has started on it, or handed it to
+// the turn it is on (see steer.go), or is done with it and it is off the queue.
 func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
 	if err := r.mine(in.ID); err != nil {
 		return pool.SeenResult{}, err
@@ -526,7 +541,7 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 		k := slices.IndexFunc(c.Pending, func(j job) bool {
 			return strings.HasSuffix(j.Text, "\n\n"+m.Text) && j.At.UnixMilli() >= m.At-1000
 		})
-		if k < 0 || c.Pending[k].Tries > 0 {
+		if k < 0 || c.taken(c.Pending[k]) {
 			out.At[i] = now
 		}
 	}
