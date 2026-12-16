@@ -121,12 +121,12 @@ export async function turn(req: TurnRequest, signal?: AbortSignal): Promise<Ran>
 const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 
 // run gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
-// could not. A log still in SQLite statements is moved to pi-durable's writes first.
+// could not.
 function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<string> {
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
 	return exclusive(key, async () => {
 		const log = logClient(req);
-		const copy = await openCopy(log, take(key), true);
+		const copy = await openCopy(log, take(key));
 		const storage = new JournalStorage(copy, log);
 		const failed = await converse(req, use, signal, storage);
 		// A copy whose last commit the log may not have is not used again: the next message reads the log.

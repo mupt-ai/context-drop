@@ -1,5 +1,5 @@
-// An agent's log on the org server, as the worker reaches it: as the agent, a page of it at a time, a commit at a
-// time, and cut before a place (journal.ts has what the log holds, and the storage made of it).
+// An agent's log on the org server, as the worker reaches it: as the agent, a page of it at a time, and a commit at
+// a time (journal.ts has what the log holds, and the storage made of it).
 import type { Server } from "./types.ts";
 
 // Written means another instance wrote the log's next place first: it has the agent now.
@@ -38,8 +38,6 @@ export function logClient(req: Server) {
 		// A page at a time: the server says there is more while the log goes on after the page.
 		open: (seq: number, id: string) => call("open", { seq, id, page: true }),
 		commit: (entry: Entry) => call("commit", entry).then(() => {}),
-		// The log before the entry at seq, named id, goes; refused (Written) when the log has no such entry there.
-		trim: (seq: number, id: string) => call("trim", { seq, id }).then(() => {}),
 	};
 }
 
@@ -50,7 +48,7 @@ export interface Entry {
 	data: string;
 }
 type Opened = { reset?: boolean; entries?: Entry[]; more?: boolean };
-export type Log = Pick<ReturnType<typeof logClient>, "open" | "commit" | "trim">;
+export type Log = Pick<ReturnType<typeof logClient>, "open" | "commit">;
 /** Where a copy of the log has got to. */
 export interface At {
 	seq: number;

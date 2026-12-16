@@ -30,18 +30,6 @@ export class LogFake {
 		const rest = this.entries.slice(at + 1);
 		return { entries: rest.slice(0, this.pageSize), more: rest.length > this.pageSize };
 	};
-	trims: number[] = [];
-	failTrims = 0;
-	trim = async (seq: number, id: string) => {
-		this.trims.push(seq);
-		if (this.failTrims > 0) {
-			this.failTrims--;
-			throw new Error("the server answered 500 to the log: database down");
-		}
-		const at = this.entries.findIndex((e) => e.seq === seq);
-		if (at < 0 || this.entries[at].id !== id) throw new Written();
-		this.entries = this.entries.slice(at);
-	};
 	/** When set, a commit it says yes to fails (500), and is not stored. */
 	refuse?: (entry: Entry) => boolean;
 	commit = async (entry: Entry) => {
