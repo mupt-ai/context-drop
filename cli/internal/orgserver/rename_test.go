@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -38,7 +38,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		if got := replies(app.done("customer", first.Message), first.Message); len(got) != 1 || got[0] != "you said: ready?" {
 			t.Fatalf("%s: %v", name, got)
 		}
-		if err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: name}, nil); code(err) != "exists" {
+		if err := o.c.Post(ctx, "agents/create", hires.Settings{Name: name}, nil); code(err) != "exists" {
 			t.Fatalf("reuse %s: %v", name, err)
 		}
 	}
@@ -65,13 +65,13 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	if err := rename("dispatch", "ops"); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	var list persistent.List
+	var list hires.List
 	if err := o.c.Post(ctx, "agents/list", map[string]string{"revoke": "triage"}, &list); err != nil || list.RetiredID != id {
 		t.Fatalf("revocation target: %q %v", list.RetiredID, err)
 	}

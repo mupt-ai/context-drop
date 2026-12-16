@@ -79,7 +79,7 @@ func joined() (pool.Membership, bool, error) {
 	return m, err == nil, err
 }
 
-// orgID splits an org agent ID when this machine has joined an org. A persistent agent's name (agent-ops) is an
+// orgID splits an org agent ID when this machine has joined an org. A hire's name (agent-ops) is an
 // org target with no session: the server finds the agent that has the name.
 func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
 	machine, session, ok = pool.SplitID(target)
@@ -862,7 +862,7 @@ var orgWaitEvery = 2 * time.Second
 func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent string, timeout time.Duration) error {
 	c := pool.Client{Membership: m}
 	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
-	// An agent this machine may not read, such as someone's personal persistent agent, still takes its
+	// An agent this machine may not read, such as someone's personal hire, still takes its
 	// messages by its own rules: the message is sent, and its answer not waited for.
 	var perr *pool.Error
 	unread := errors.As(err, &perr) && perr.Code == "forbidden"

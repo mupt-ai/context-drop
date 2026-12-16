@@ -78,7 +78,7 @@ type Connecter interface {
 	FinishConnect(r *http.Request, org, by, code string) error
 }
 
-// ItemConnecter is an extension that connects one thing it keeps for the org, such as a persistent agent, to
+// ItemConnecter is an extension that connects one thing it keeps for the org, such as a hire, to
 // a provider the same way: from the dashboard, by whoever may change the thing, who approves at the provider.
 type ItemConnecter interface {
 	// ConnectItem is where c approves connecting item, carrying state; it fails with an *Error when c may
@@ -88,7 +88,7 @@ type ItemConnecter interface {
 	// still make it. It returns what the dashboard is told: "" when it worked, else a short reason, one of
 	// the Item reasons below or the extension's own.
 	FinishItem(r *http.Request, c WebCaller, item, state, code string) (refused string)
-	// ItemPage is the dashboard's address of item, such as "persistent/ops/model".
+	// ItemPage is the dashboard's address of item, such as "hires/ops/model".
 	ItemPage(item string) string
 }
 
@@ -119,7 +119,7 @@ type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
 
-// Source is an extension a persistent agent hears people through and answers them on. It
+// Source is an extension a hire hears people through and answers them on. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
 type Source interface {
@@ -209,7 +209,7 @@ type Fronter interface {
 }
 
 // Addresser is an extension that keeps agents of its own, which go by a name as well as by their full ID,
-// as a persistent agent goes by agent-ops.
+// as a hire goes by agent-ops.
 type Addresser interface {
 	// Address returns the full ID of the agent at address, a name or a full ID, when the address is one of
 	// the extension's (ok). It fails with not_found when no agent is there now: one that is gone is gone,
@@ -217,8 +217,8 @@ type Addresser interface {
 	Address(org, address string) (id string, ok bool, err *Error)
 }
 
-// Keeper is an extension that keeps agents of its own and knows the person each belongs to, as a persistent
-// agent belongs to the person who made it.
+// Keeper is an extension that keeps agents of its own and knows the person each belongs to, as a hire
+// belongs to the person who made it.
 type Keeper interface {
 	// AgentOwners maps the machine of each of the extension's agents in org (agent-ops) to its person's user
 	// ID. An agent that is nobody's is left out.
@@ -289,7 +289,7 @@ type requesterKey struct{}
 
 // WithRequester says that what is delivered with ctx (Host.Deliver and DeliverWatched) is from the person
 // in the org with this ID, as the extension knows them from how they signed in or linked their account:
-// never from what the message says. A persistent agent binds them to the turn the message starts.
+// never from what the message says. A hire binds them to the turn the message starts.
 func WithRequester(ctx context.Context, userID string) context.Context {
 	if userID == "" {
 		return ctx
@@ -348,7 +348,7 @@ type Limiter interface {
 type Reach struct {
 	// Kind is the extension's name.
 	Kind string
-	// Tool is the persistent-agent tool name being checked (e.g. "message_slack" or "read_slack").
+	// Tool is the hire tool name being checked (e.g. "message_slack" or "read_slack").
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	// UserMachine is the machine that person linked their account from, which says who they are in the
@@ -363,14 +363,14 @@ type Reach struct {
 	Member bool
 }
 
-// RepoClone is a scoped repository clone credential minted for a persistent agent's sandbox.
+// RepoClone is a scoped repository clone credential minted for a hire's sandbox.
 type RepoClone struct {
 	Repos []string `json:"repos"`
 	Token string   `json:"token"`
 }
 
 // RepoProvider is an extension that provides repository-scoped git access and read-only clone
-// credentials for persistent agents.
+// credentials for hires.
 type RepoProvider interface {
 	// Connected reports whether org currently has a repository connection (and whether it supports clones).
 	Connected(org string) (connected, supportsClone bool)
@@ -383,7 +383,7 @@ type RepoProvider interface {
 }
 
 // RepoScoper is an extension that enforces per-agent repository grants and tool access policies
-// when a RepoProvider handles a call on behalf of a persistent agent.
+// when a RepoProvider handles a call on behalf of a hire.
 type RepoScoper interface {
 	// AgentRepoScope returns the repositories agent (on machine/host) is allowed to access for tool.
 	AgentRepoScope(org, machine, host, directTool string) ([]string, error)
@@ -406,9 +406,9 @@ type ToolCaller struct {
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
 	Starts bool
-	// ByName is set for a persistent agent made before each had a session of its own.
+	// ByName is set for a hire made before each had a session of its own.
 	ByName bool
-	// Requester is the person whose message the persistent agent is working on, as the server bound them to
+	// Requester is the person whose message the hire is working on, as the server bound them to
 	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular.
 	Requester string
 }
@@ -521,10 +521,10 @@ type Watcher interface {
 
 // Caller is who made a request: a machine in an org, or a running mod.
 type Caller struct {
-	FollowUpRef string // opaque; only set by the host on opted-in persistent calls
+	FollowUpRef string // opaque; only set by the host on opted-in calls from hires
 	// OriginMachine is the authenticated caller that began a mod invocation chain.
 	OriginMachine string
-	OriginHost    string // fingerprint of the persistent hosting that started this call
+	OriginHost    string // fingerprint of the hire's hosting that started this call
 	Org           string
 	Machine       string // empty for a mod
 	Mod           string // the mod's name, empty for a machine
@@ -580,7 +580,7 @@ type Host interface {
 	AgentName(org, agent string) string
 	// MachinePhoto is a public address of the photo a machine in the org shows, or "" when none.
 	MachinePhoto(org, machine string) string
-	// AgentPhoto is where the console finds a persistent agent's picture, "" when it has none.
+	// AgentPhoto is where the console finds a hire's picture, "" when it has none.
 	AgentPhoto(org, name, instance string) string
 	SetAgentPhoto(org, name, instance string, image []byte) (string, error)
 	RemoveAgentPhoto(org, name, instance string) error
@@ -620,7 +620,7 @@ type Host interface {
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)
 	// Changed adds to an org's activity log that by changed what in the console.
 	Changed(r *http.Request, org, by, what string)
-	// Sources are where the org's persistent agents hear people and answer them.
+	// Sources are where the org's hires hear people and answer them.
 	Sources(ctx context.Context, org, agent string) []AgentSource
 	AddApp(ctx context.Context, kind, org, by, agent, name string) (App, error)
 	RemoveApp(ctx context.Context, kind, org, agent, name string) error

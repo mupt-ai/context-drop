@@ -105,14 +105,21 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+
+// Hires were Persistent Agents once, at #persistent: a link kept from then opens what it opened.
+function oldLinks() {
+  if (/^#persistent(?=\/|$)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + location.hash.replace(/^#persistent/, "#hires"));
+}
+oldLinks();
+addEventListener("hashchange", oldLinks);
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
 const chatHooks = { render() {}, page() {}, reset() {} };
 
-// The Persistent Agents page lives in persistent.js, which fills these in the same way.
-const persistentHooks = { render() {}, reset() {} };
+// The Hires page lives in hires.js, which fills these in the same way.
+const hireHooks = { render() {}, reset() {} };
 
 // The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
 // session ends.
@@ -295,11 +302,11 @@ const note = (text) => el("p", { class: "note" }, text);
 // ———— The org ————
 
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
-// A persistent agent runs on a machine of the server's own, agent-NAME. It has a page of its own under
-// Persistent Agents, so the Agents page, which is the machines people added, leaves it out. persistentOf
+// A hire runs on a machine of the server's own, agent-NAME. It has a page of its own under
+// Hires, so the Agents page, which is the machines people added, leaves it out. hireOf
 // is that agent's name, or "" for an agent on someone's machine.
-const persistentOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
-const machineAgents = () => state.agents.filter((a) => !persistentOf(a.id));
+const hireOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
+const machineAgents = () => state.agents.filter((a) => !hireOf(a.id));
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
 // An agent's person is whoever started it: the server knows who, for an agent started from another
@@ -1338,8 +1345,8 @@ function renderAgentsEmpty() {
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
-  // A persistent agent's transcript is on its own page.
-  if (persistentOf(id)) return void (location.hash = "#persistent/" + encodeURIComponent(persistentOf(id)));
+  // A hire's transcript is on its own page.
+  if (hireOf(id)) return void (location.hash = "#hires/" + encodeURIComponent(hireOf(id)));
   if (!agentMatches()(agent)) clearAgentFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
@@ -2100,9 +2107,9 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "agents.rename": ["rename a persistent agent", " for "],
-  "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
-  "agents.remove": ["remove a persistent agent", " from "], "agents.start": ["start an agent on ", " in "],
+  "agents.rename": ["rename a hire", " for "],
+  "agents.create": ["make a hire", " for "], "agents.edit": ["change a hire", " for "],
+  "agents.remove": ["remove a hire", " from "], "agents.start": ["start an agent on ", " in "],
   "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],
 };
 
@@ -2123,7 +2130,8 @@ function change(action, subject, where) {
   return [words, subject ? what : null, where && to ? to + where : null];
 }
 
-const PERSISTENT = /^Persistent agent /;
+// What the log calls a hire, and what it called one made while they were persistent agents.
+const HIRE = /^(?:Hire|Persistent agent) /;
 
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
@@ -2158,12 +2166,12 @@ function describe(e) {
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
     case "console.changed": return [a, " changed the ", t];
-    // A persistent agent is logged as it was when Connections listed them.
+    // A hire is logged as it was when Connections listed them.
     case "connection.added":
-      if (PERSISTENT.test(e.target)) return [a, " made the persistent agent ", e.target.replace(PERSISTENT, ""), e.detail ? " (" + e.detail + ")" : ""];
+      if (HIRE.test(e.target)) return [a, " made the hire ", e.target.replace(HIRE, ""), e.detail ? " (" + e.detail + ")" : ""];
       return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed":
-      if (PERSISTENT.test(e.target)) return [a, " removed the persistent agent ", e.target.replace(PERSISTENT, "")];
+      if (HIRE.test(e.target)) return [a, " removed the hire ", e.target.replace(HIRE, "")];
       return [a, " disconnected ", t];
     case "message": {
       const [how, failed] = e.detail.split(": ");
@@ -2203,7 +2211,7 @@ function repositories(connection) {
       current.at = Date.now();
       if (current !== repoCatalog || !state) return;
       if (page() === "connections") renderIntegrations();
-      if (page() === "persistent") persistentHooks.redraw?.();
+      if (page() === "hires") hireHooks.redraw?.();
     });
   }
   return current;
@@ -2281,7 +2289,7 @@ function answersPicker(i) {
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;
     } catch {
-      block.remove(); // a server without persistent agents has none to pick
+      block.remove(); // a server without hires has none to pick
     }
   })();
   select.addEventListener("change", () => working(select, async () => {
@@ -2485,7 +2493,7 @@ function render() {
   myPhoto();
   showWho();
   chatHooks.render();
-  persistentHooks.render();
+  hireHooks.render();
   renderProfileSettings();
   renderOrgSettings();
   showPage();
@@ -2532,7 +2540,7 @@ function signedOut(why) {
   state = null;
   open.clear();
   chatHooks.reset();
-  persistentHooks.reset();
+  hireHooks.reset();
   billingHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
@@ -2795,7 +2803,7 @@ async function approveView(code) {
     return fail(sentence(e.message) + ".");
   }
   const owner = req.can_decide;
-  // A persistent agent's start is its machine's owner's to decide, from what it would start.
+  // A hire's start is its machine's owner's to decide, from what it would start.
   const start = req.action === "agents.start" ? req.start || {} : null;
   $("approve-text").replaceChildren(req.machine, " wants to ", ...change(req.action, req.subject || "", req.org).filter(Boolean), ".");
   show("approve-note", !start);

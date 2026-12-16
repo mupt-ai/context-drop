@@ -18,7 +18,7 @@ func starters() ([]string, bool) {
 	return share.starters(), ok
 }
 
-// startFolders are the folders who, a persistent agent, may start agents in here as its owner named them,
+// startFolders are the folders who, a hire, may start agents in here as its owner named them,
 // and the folders this machine shares, which it starts them in when none were named.
 func startFolders(who string) (named, shared []string) {
 	home, err := localhome.Ensure()
@@ -42,7 +42,7 @@ func setStartFolders(who string, dirs []string) error {
 	return pool.SetStartFolders(home, who, dirs)
 }
 
-// startArgs reports whether who, a persistent agent, may give the agents it starts here arguments of
+// startArgs reports whether who, a hire, may give the agents it starts here arguments of
 // their own.
 func startArgs(who string) bool {
 	home, err := localhome.Ensure()

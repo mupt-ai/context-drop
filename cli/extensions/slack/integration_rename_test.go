@@ -40,16 +40,16 @@ func (f *fakeSlack) refuseUpdates(on bool) {
 	f.mu.Unlock()
 }
 
-// A persistent agent's own bot, named for it, takes its new name in Slack when the agent is renamed. Its
+// A hire's own bot, named for it, takes its new name in Slack when the agent is renamed. Its
 // other bots, another agent's, and the org's own app are left as they are.
-func TestRenamingAPersistentAgentRenamesItsOwnSlackBot(t *testing.T) {
+func TestRenamingAHireRenamesItsOwnSlackBot(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Persistent: "ops"}).Bots[0]
-	chosen := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Night Desk", Persistent: "ops"}).Bots[0]
+	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Hire: "ops"}).Bots[0]
+	chosen := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Night Desk", Hire: "ops"}).Bots[0]
 	other := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops Laptop", Agent: "cc-00000001"}).Bots[0]
 	before := len(o.slack.called("apps.manifest.update"))
 
@@ -76,7 +76,7 @@ func TestASlackRefusalLeavesTheAgentRenamedWithAWarning(t *testing.T) {
 	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Persistent: "ops"}).Bots[0]
+	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Hire: "ops"}).Bots[0]
 
 	o.slack.refuseUpdates(true)
 	got := renameAgent(t, o.c, "ops", "dispatch")
@@ -126,7 +126,7 @@ func TestABroughtAppKeepsItsNameWhenItsAgentIsRenamed(t *testing.T) {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Persistent: "ops", App: "A0BROUGHT",
+	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Hire: "ops", App: "A0BROUGHT",
 		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"})
 	before := len(o.slack.called("apps.manifest.update"))
 	got := renameAgent(t, o.c, "ops", "dispatch")

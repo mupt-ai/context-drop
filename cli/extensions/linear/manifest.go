@@ -262,7 +262,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"text":  map[string]any{"type": "string", "description": "The comment"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
 			Method:   "message_linear",
 			Sends:    true,
 		},
@@ -278,7 +278,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"limit": map[string]any{"type": "number", "description": "How many comments (default 20)"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
 			Method:   "read_linear",
 			Safe:     true,
 		},
@@ -364,7 +364,7 @@ func linearCommandSpecs() []extensionapi.CommandSpec {
 	}
 }
 
-// CallTool implements extensionapi.ToolHandler for both agent and persistent-agent Linear tools.
+// CallTool implements extensionapi.ToolHandler for both agent and hire Linear tools.
 func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, toolName string, args json.RawMessage) (string, error) {
 	if !c.May(Name) {
 		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)

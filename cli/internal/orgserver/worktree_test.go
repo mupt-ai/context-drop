@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // A legacy starter would accept the old RPC and ignore the new JSON field.
 func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
-	p := &persistent.Ext{}
+	p := &hires.Ext{}
 	o := newOrg(t, p)
 	o.joinAs("desk", treeMachine{&fakeMachine{name: "desk"}})
 	caller := Caller{Org: "acme", Access: AccessSend, Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}
@@ -22,7 +22,7 @@ func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
 		scope    []string
 		accepted bool
 	}{{[]string{"octo/docs"}, false}, {nil, true}, {[]string{"*"}, true}} {
-		if err := o.server.store.SaveExtension(persistent.Name, "acme", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "repos": test.scope}}}); err != nil {
+		if err := o.server.store.SaveExtension(hires.Name, "acme", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "repos": test.scope}}}); err != nil {
 			t.Fatal(err)
 		}
 		var err error
@@ -39,7 +39,7 @@ func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
 	}
 }
 
-// Exercise both persistent tools through the server and daemon, not just their JSON schemas.
+// Exercise both of a hire's worktree tools through the server and daemon, not just their JSON schemas.
 type treeMachine struct{ *fakeMachine }
 
 func (m treeMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {

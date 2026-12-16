@@ -299,12 +299,12 @@ type ServerConfig struct {
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
-	// AgentsKey is a model key for the persistent agents of orgs that bring none; without it, every
+	// AgentsKey is a model key for the hires of orgs that bring none; without it, every
 	// org brings its own. AgentsProvider, AgentsModel, and AgentsBaseURL say what it
 	// is a key for, when the key alone does not.
 	AgentsKey string
-	// AgentsWorker is the address of the persistent agents' worker, which runs their conversations on pi-durable, and
-	// AgentsWorkerToken the secret it takes calls with. Without a worker, this server runs no persistent agents.
+	// AgentsWorker is the address of the hires' worker, which runs their conversations on pi-durable, and
+	// AgentsWorkerToken the secret it takes calls with. Without a worker, this server runs no hires.
 	// AgentsAPI is the address the worker reaches this server at (default: the base URL).
 	AgentsWorker      string
 	AgentsWorkerToken string
@@ -312,18 +312,18 @@ type ServerConfig struct {
 	AgentsProvider    string
 	AgentsModel       string
 	AgentsBaseURL     string
-	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key of their
-	// own; without it, a persistent agent has a computer only when its org brings a key. E2BTemplate is the E2B
+	// E2BKey is the E2B account hires' computers are made in, for orgs that bring no E2B key of their
+	// own; without it, a hire has a computer only when its org brings a key. E2BTemplate is the E2B
 	// template they are made from; empty is E2B's base image.
 	E2BKey      string
 	E2BTemplate string
 	// BillingURL is the billing service (the billing/ module), for a server that bills orgs for the computers
-	// it pays for, and BillingToken the secret the two share. With them, a persistent agent's computer on the
+	// it pays for, and BillingToken the secret the two share. With them, a hire's computer on the
 	// server's E2B account runs only for an org that pays for it, and the org is billed for its time.
 	BillingURL   string
 	BillingToken string
 	// DariLinkClientID and DariLinkClientSecret are the server's app at Dari Link, a confidential client
-	// registered with the redirect URI BaseURL/v1/agents/dari-link. With them, a persistent agent can think
+	// registered with the redirect URI BaseURL/v1/agents/dari-link. With them, a hire can think
 	// with a person's own plans through Dari Link.
 	DariLinkClientID     string
 	DariLinkClientSecret string
