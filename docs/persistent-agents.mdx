@@ -176,12 +176,15 @@ It asks only the machines it was given (`--machines`), and `--deny start_agent,s
 ```sh
 cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
+cdrop agent rename NAME NEW-NAME
 cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
 cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
 cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
 cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
+
+Choose **Rename** in the agent’s **…** menu or run `cdrop agent rename ops dispatch`. Use `agent-dispatch` to find and message it. Previous addresses and links still work and those names stay reserved until the agent is removed. Its full ID still starts with `agent-ops/`: it keeps its history, memory, tasks, API keys and permissions. Renaming takes the same approval as editing. Its own Slack bots still named for it take the new name in Slack too; a bot given another name, and an app the org brought, keep theirs. If Slack refuses, the agent is renamed all the same, and the console and `cdrop agent rename` say which bot kept its old name and why.
 
 Each persistent agent is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
 
@@ -210,18 +213,18 @@ An agent's picture is beside its name in the list and on its page. Whoever chang
 
 When an owner of the org puts up a picture, the console gives it to the agent's own installed Slack bots too, through the same route as **Change Icon**, and says what came of it, with **Retry** when Slack refused. **Use NAME's Picture** in a bot's menu sends it again. Only a bot that is still that agent's own when Slack is asked gets it; the org's own app never does. A person who puts up their own agent's picture changes it in the console alone, since only an owner changes the org's apps in Slack. If Slack won't take an icon from the server's configuration token, the icon is changed on the app's page in Slack.
 
-An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only, and a bot keeps its own name: a bot is made with its agent's name, and `cdrop slack bots rename` renames the bot alone.
+An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only. A bot is made with its agent's name and follows it when the agent is renamed; `cdrop slack bots rename` renames the bot alone.
 
 One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it.
 
 ## What it keeps
 
-A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result. Nothing a persistent agent needs lives anywhere else.
+A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result, as the records pi-durable stores (not one storage engine's tables, so a newer pi-durable reads an older log). Nothing a persistent agent needs lives anywhere else.
 
 - **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` deletes it.
 - **Images people attach on Slack.** An image a persistent agent is given with a message (see [Files people attach](/slack#files-people-attach)) is stored in its conversation, as its text is. It is kept with the log, and sent to the model with later requests as the rest of the conversation is. Each is at most 1.5 MB after fitting, and a message gives at most four. The server keeps no other copy: only which file it was, until the message is done.
 - **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the persistent agent carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
-- **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the persistent agent's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a persistent agent to each other.
+- **Any worker, any server.** What pi-durable works from is only a copy of the log in the worker's memory, made on whichever worker takes the persistent agent's next message and read a page at a time; a worker that kept it is sent only the commits it lacks. A log from before this, of the SQLite statements pi-durable's SQLite storage ran, is moved by the agent's next message: the statements are run again on the worker, what they make is checked to be the same conversation and put in the log as one snapshot, and the log before it is cut. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a persistent agent to each other.
 
 ## The worker
 
@@ -235,7 +238,7 @@ Any number of workers can run; the more persistent agents and messages, the more
 | `CONTEXT_DROP_AGENTS_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
 | `CONTEXT_DROP_AGENTS_API` | server | The address the worker reaches this server at (default: the base URL). |
 | `AGENTS_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
-| `PORT`, `AGENTS_WORKER_DIR` | worker | Where it listens (8080), and where it keeps its copy of logs (`/tmp/agents-worker`). |
+| `PORT`, `AGENTS_WORKER_DIR`, `AGENTS_WORKER_CACHE_MB` | worker | Where it listens (8080), where it runs an older log's SQLite statements again to move it (`/tmp/agents-worker`), and how much of the logs it keeps copies of in memory between messages (256). |
 
 A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
 
@@ -259,4 +262,4 @@ A persistent agent is on the org's network while a server hosts it, so a server 
 - A persistent agent cannot start or stop the org's agents, and does not answer `cdrop ask`.
 - A personal persistent agent knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal persistent agent posted in reaches it whoever they are.
 - With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack access restricted` limits who that is.
-- The log is kept whole, so a worker that starts cold replays all of it; a persistent agent with a very long history starts slower.
+- The log is kept whole, so a worker that starts cold replays all of it, a page at a time; a persistent agent with a very long history starts slower.

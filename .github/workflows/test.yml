@@ -14,7 +14,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        # Google's mirror of Docker Hub: a runner's anonymous pulls from Docker Hub are rate-limited (429).
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: pw
         ports: ['5432:5432']

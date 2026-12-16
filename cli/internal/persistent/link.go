@@ -103,7 +103,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, name, sta
 	if !e.linkOn() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its persistent agents can't use Dari Link")
 	}
-	cur, err := e.get(c.Org, name)
+	cur, err := e.lookup(c.Org, name)
 	if errors.Is(err, errNoAgent) {
 		return "", pool.Errorf("not_found", "%s has no persistent agent named %s", c.Org, name)
 	} else if err != nil {
@@ -122,7 +122,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, name, sta
 		return "", err
 	}
 	start := &linkStart{State: stateHash(state), Verifier: sealed, By: c.UserID, Until: time.Now().Add(linkTTL)}
-	if err := e.update(c.Org, name, func(p *persistent) error { p.LinkStart = start; return nil }); err != nil {
+	if err := e.update(c.Org, cur.Name, func(p *persistent) error { p.LinkStart = start; return nil }); err != nil {
 		return "", err
 	}
 	challenge := sha256.Sum256([]byte(verifier))
@@ -142,7 +142,7 @@ const (
 // FinishItem implements extensionapi.ItemConnecter: it trades Dari's code for the grant, and the persistent agent
 // thinks with it from its next message.
 func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, name, state, code string) string {
-	cur, err := e.get(c.Org, name)
+	cur, err := e.lookup(c.Org, name)
 	if err != nil {
 		return extensionapi.ItemExpired
 	}
@@ -151,7 +151,7 @@ func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, name, state,
 	}
 	// The verifier is taken off the agent first, so the same state finishes nothing twice.
 	var start *linkStart
-	err = e.update(c.Org, name, func(p *persistent) error {
+	err = e.update(c.Org, cur.Name, func(p *persistent) error {
 		s := p.LinkStart
 		if s == nil || s.By != c.UserID || time.Now().After(s.Until) || subtle.ConstantTimeCompare([]byte(s.State), []byte(stateHash(state))) != 1 {
 			return errNoChange
@@ -184,7 +184,7 @@ func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, name, state,
 		return extensionapi.ItemFailed
 	}
 	var was persistent
-	err = e.update(c.Org, name, func(p *persistent) error {
+	err = e.update(c.Org, cur.Name, func(p *persistent) error {
 		was = *p
 		p.Model, p.KeySealed = Model{Provider: dariLink, Model: g.firstModel(p.Model, p.KeySealed != "")}, sealed
 		// Why its last message failed was before this connection.
