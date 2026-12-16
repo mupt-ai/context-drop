@@ -115,6 +115,11 @@ type tui struct {
 	show  func(width int) []string
 	// hero is set for a page that opens setup: it gets the mark over it wherever that fits.
 	hero bool
+	// inline draws setup in the terminal's own scrollback, under what was there (tui_inline.go): live is
+	// how many rows the page showing takes, and kept the heights of what was left above it.
+	inline bool
+	live   int
+	kept   []int
 
 	mu    sync.Mutex
 	queue []keyPress
@@ -157,7 +162,11 @@ func (t *tui) open() {
 	t.resize()
 	// The alternate screen, with the mouse wheel sent as arrow keys so it moves the cursor, which
 	// scrolls a tall page.
-	fmt.Fprint(t.out, "\x1b[?1049h\x1b[?1007h\x1b[?25l")
+	if t.inline {
+		fmt.Fprint(t.out, "\x1b[?25l")
+	} else {
+		fmt.Fprint(t.out, "\x1b[?1049h\x1b[?1007h\x1b[?25l")
+	}
 	t.winch = make(chan os.Signal, 1)
 	signal.Notify(t.winch, syscall.SIGWINCH)
 	// In raw mode ctrl+c is a key. A signal from elsewhere still gives the terminal back.
@@ -289,6 +298,11 @@ func (t *tui) giveBack() {
 		t.restore()
 		t.restore = nil
 	}
+	if t.inline {
+		// The pages stay in the scrollback, and so do the pictures on them.
+		fmt.Fprint(t.out, "\x1b[?25h")
+		return
+	}
 	fmt.Fprint(t.out, "\x1b[?25h\x1b[?1007l\x1b[?1049l")
 	picturesMu.Lock()
 	if picturesOn {
@@ -307,6 +321,9 @@ func (t *tui) close() {
 	signal.Stop(t.winch)
 	signal.Stop(t.stopped)
 	close(t.stopped)
+	if t.inline && t.live > 0 {
+		fmt.Fprint(t.out, "\r\n")
+	}
 	t.giveBack()
 	for _, line := range slices.Concat(t.entries(t.cols - 2)...) {
 		fmt.Fprintln(t.out, line)
@@ -401,8 +418,12 @@ func (t *tui) wait(body func(frame string, width int) []string, work func(ctx co
 	go func() { done <- work(ctx) }()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+	frames := spinnerFrames
+	if t.inline {
+		frames = flowFrames
+	}
 	for i := 0; ; i++ {
-		frame := spinnerFrames[i%len(spinnerFrames)]
+		frame := frames[i%len(frames)]
 		t.show = func(width int) []string { return body(frame, width) }
 		t.draw()
 		select {
@@ -443,6 +464,10 @@ const (
 // runs past its edge.
 func (t *tui) draw() {
 	if t.show == nil {
+		return
+	}
+	if t.inline {
+		t.paint(t.show(max(t.cols-1, 20)))
 		return
 	}
 	inner := max(t.cols-2, 1) // between the frame's sides
