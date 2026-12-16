@@ -47,6 +47,17 @@ func TestPrepaid(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
+	headers := func(key, id string) http.Header {
+		var m map[string]string
+		if err := json.Unmarshal(bytes.ReplaceAll(fixture[key], fixture["id"], []byte(`"`+id+`"`)), &m); err != nil {
+			t.Error(err)
+		}
+		h := make(http.Header)
+		for k, v := range m {
+			h.Set(k, v)
+		}
+		return h
+	}
 	var event []byte
 	var calls atomic.Int32
 	var pending, disabled bool
@@ -80,12 +91,25 @@ func TestPrepaid(t *testing.T) {
 			kind := "receipt"
 			if r.Method == "POST" {
 				calls.Add(1)
-				kind = "response"
-				var req map[string]any
-				json.NewDecoder(r.Body).Decode(&req)
-				if req["max_cost_microusd"] != float64(holdMicros) || req["model"] != nil {
-					t.Error("bad cap or model override")
+				id = r.Header.Get("X-Dari-Prepaid-Id")
+				if len(id) != 36 || r.URL.Path != "/v1/chat/completions" {
+					t.Error("bad dispatch", r.URL.Path, id)
 				}
+				for k, v := range headers("headers", id) {
+					if r.Header.Get(k) != v[0] {
+						t.Error("wrong header", k)
+					}
+				}
+				var req map[string]any
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req["max_completion_tokens"] != float64(4096) || req["model"] != "openai/gpt-6-luna" || len(req) != 3 {
+					t.Error("bad standard request", req)
+				}
+				resp, _ := response(fixture["response"])
+				resp.Header = headers("response_headers", id)
+				if pending {
+					resp.StatusCode = http.StatusConflict
+				}
+				return resp, nil
 			}
 			if pending {
 				kind = "pending"
@@ -358,4 +382,22 @@ func TestPrepaidReversalBeforeCheckoutDelivery(t *testing.T) {
 	deliver(refund, 7000000)
 	deliver(ev("evt_dispute", "charge.dispute.created", map[string]any{"id": "dp", "payment_intent": "pi_late"}), 0)
 	deliver(paid, 0)
+}
+
+func TestPrepaidRequiresWinnerHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		id    string
+		costs []string
+	}{
+		{"wrong", []string{"20"}}, {"id", nil}, {"id", []string{"0"}}, {"id", []string{"20.5"}}, {"id", []string{"265573"}}, {"id", []string{"20", "21"}},
+	} {
+		i := Inference{http: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			resp, _ := response([]byte(`{"usage":{"total_tokens":120}}`))
+			resp.Header = http.Header{"X-Dari-Prepaid-Id": {tc.id}, "X-Dari-Cost-Microusd": tc.costs}
+			return resp, nil
+		})}}
+		if _, err := i.dispatch(t.Context(), "id", []byte(`{}`)); err == nil {
+			t.Errorf("accepted untrusted charge: %+v", tc)
+		}
+	}
 }

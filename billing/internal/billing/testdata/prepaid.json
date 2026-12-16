@@ -1,16 +1,11 @@
 {
-  "capabilities": {"model":"gpt-6-luna","max_output_tokens":4096,"max_body_bytes":524288,"required_microusd":265572},
-  "id":"bafe4705-cd19-49ef-8fd0-367f41a7a990",
-  "request": {
-    "max_cost_microusd":265572,"max_output_tokens":4096,
-    "messages":[{"role":"system","content":"Use tools."},{"role":"user","content":"What is in my inbox?"}],
-    "tools":[{"type":"function","function":{"name":"inbox","description":"Read inbox","parameters":{"type":"object","properties":{}}}}],"tool_choice":"auto"
-  },
-  "response": {
-    "id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"settled","cost_microusd":20,
-    "completion":{"id":"chatcmpl-demo","object":"chat.completion","created":1797350400,"model":"gpt-6-luna","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"inbox","arguments":"{}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}
-  },
-  "receipt":{"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"settled","cost_microusd":20},
-  "rejected":{"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"rejected","cost_microusd":0},
-  "pending":{"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"pending"}
+  "capabilities": {"model":"openai/gpt-6-luna","max_output_tokens":4096,"max_body_bytes":524288,"required_microusd":265572},
+  "id": "bafe4705-cd19-49ef-8fd0-367f41a7a990",
+  "request": {"messages":[{"role":"system","content":"Use tools."},{"role":"user","content":"What is in my inbox?"}],"tools":[{"type":"function","function":{"name":"inbox","description":"Read inbox","parameters":{"type":"object","properties":{}}}}],"tool_choice":"auto","model":"openai/gpt-6-luna","max_completion_tokens":4096},
+  "response": {"id":"chatcmpl-demo","object":"chat.completion","created":1797350400,"model":"openai/gpt-6-luna","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"inbox","arguments":"{}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}},
+  "receipt": {"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"settled","cost_microusd":20},
+  "rejected": {"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"rejected","cost_microusd":0},
+  "pending": {"id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","status":"pending"},
+  "headers": {"X-Dari-Prepaid-Id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","X-Dari-Max-Cost-Microusd":"265572"},
+  "response_headers": {"X-Dari-Prepaid-Id":"bafe4705-cd19-49ef-8fd0-367f41a7a990","X-Dari-Cost-Microusd":"20"}
 }

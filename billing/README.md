@@ -63,8 +63,11 @@ billing-server settings above are still required to run the existing service.
    ledger. No shared products, prices, customers, meters or subscriptions.
    Only signed events verified again with that account's API key for a locally
    recorded, paid $10 USD card Checkout grant credits. Redirects grant nothing.
-2. Require the bounded receipts API from `mupt-ai/dari-mono#1557` on
-   `https://routing.dari.dev/v1/prepaid`. Set `BILLING_INFERENCE_GATEWAY_KEY`
+2. Require prepaid mode from `mupt-ai/dari-mono#1557` on
+   `https://routing.dari.dev/v1/chat/completions` (operation UUID and cost
+   ceiling headers), with capabilities and receipts at `/v1/prepaid`. Verify
+   the dedicated key rejects ordinary inference without both prepaid headers.
+   Set `BILLING_INFERENCE_GATEWAY_KEY`
    only on billing, using a dedicated allowlisted platform org. Rotate only
    within that same org: another org cannot see or fence existing requests.
    No Dari end-user billing. The pinned capability fixture is

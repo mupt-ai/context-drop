@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,38 +24,69 @@ import (
 
 var errMissing = errors.New("missing operation")
 
-const prepaidURL = "https://routing.dari.dev/v1/prepaid"
+const routingURL = "https://routing.dari.dev/v1"
+const gatewayModel = "openai/" + prepaidModel
 const prepaidModel = "gpt-6-luna"
 const holdMicros = 265572
 const maxBody = 524288
 
-func (i *Inference) gateway(ctx context.Context, path string, body []byte, out any) error {
+func (i *Inference) requestGateway(ctx context.Context, path string, body []byte, headers http.Header, out any) (http.Header, error) {
 	method := "GET"
 	if body != nil {
 		method = "POST"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, prepaidURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, routingURL+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if headers != nil {
+		req.Header = headers
 	}
 	req.Header.Set("Authorization", "Bearer "+i.gatewayKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := i.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 404 {
-		return errMissing
+		return nil, errMissing
 	}
 	if resp.StatusCode != 200 {
-		return errInference
+		return nil, errInference
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(raw) > maxBody {
-		return errInference
+		return nil, errInference
 	}
-	return json.Unmarshal(raw, out)
+	return resp.Header, json.Unmarshal(raw, out)
+}
+
+func (i *Inference) gateway(ctx context.Context, path string, body []byte, out any) error {
+	_, err := i.requestGateway(ctx, "/prepaid"+path, body, nil, out)
+	return err
+}
+
+// A plain completion or usage counters aren't a receipt. Only accept the
+// winner's unique, bounded cost headers; otherwise reconcile by operation ID.
+func (i *Inference) dispatch(ctx context.Context, id string, body []byte) (receipt, error) {
+	headers := make(http.Header)
+	headers.Set("X-Dari-Prepaid-Id", id)
+	headers.Set("X-Dari-Max-Cost-Microusd", strconv.Itoa(holdMicros))
+	var reply json.RawMessage
+	h, err := i.requestGateway(ctx, "/chat/completions", body, headers, &reply)
+	if err != nil {
+		return receipt{}, err
+	}
+	ids, costs := h.Values("X-Dari-Prepaid-Id"), h.Values("X-Dari-Cost-Microusd")
+	if len(ids) != 1 || ids[0] != id || len(costs) != 1 {
+		return receipt{}, errInference
+	}
+	cost, err := strconv.ParseInt(costs[0], 10, 64)
+	if err != nil || cost <= 0 || cost > holdMicros || strconv.FormatInt(cost, 10) != costs[0] {
+		return receipt{}, errInference
+	}
+	return receipt{ID: id, Status: "settled", Cost: &cost, Completion: reply}, nil
 }
 
 func (i *Inference) Ready(ctx context.Context) bool {
@@ -66,13 +98,13 @@ func (i *Inference) Ready(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return i.gateway(ctx, "", nil, &caps) == nil && caps.Model == prepaidModel && caps.Tokens == 4096 && caps.Bytes == maxBody && caps.Limit == holdMicros
+	return i.gateway(ctx, "", nil, &caps) == nil && caps.Model == gatewayModel && caps.Tokens == 4096 && caps.Bytes == maxBody && caps.Limit == holdMicros
 }
 
 type receipt struct {
 	ID, Status string
-	Cost       *int64 `json:"cost_microusd"`
-	Completion json.RawMessage
+	Cost       *int64          `json:"cost_microusd"`
+	Completion json.RawMessage `json:"-"`
 }
 
 func (i *Inference) record(ctx context.Context, org identity.Org, id string, r receipt) error {
@@ -197,7 +229,7 @@ func prepaidBody(raw []byte) ([]byte, error) {
 			delete(m, "name")
 		}
 	}
-	out := map[string]any{"messages": in.Messages, "max_cost_microusd": holdMicros, "max_output_tokens": 4096}
+	out := map[string]any{"messages": in.Messages, "model": gatewayModel, "max_completion_tokens": 4096}
 	if len(in.Tools) > 0 && string(in.Tools) != "[]" && string(in.Tools) != "null" {
 		out["tools"] = in.Tools
 	}
@@ -288,8 +320,8 @@ func (i *Inference) Chat(w http.ResponseWriter, req *http.Request) {
 	// Once committed, finish receipt and reply storage even if the worker disconnects.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 130*time.Second)
 	defer cancel()
-	var r receipt
-	if i.gateway(ctx, "/"+id, body, &r) != nil || i.record(ctx, org, id, r) != nil || r.Status != "settled" {
+	r, err := i.dispatch(ctx, id, body)
+	if err != nil || i.record(ctx, org, id, r) != nil {
 		http.Error(w, "inference not completed", 502)
 		return
 	}
@@ -309,7 +341,7 @@ func streamCompletion(w http.ResponseWriter, raw []byte) error {
 			Finish  string `json:"finish_reason"`
 		}
 	}
-	if json.Unmarshal(raw, &c) != nil || c.Model != prepaidModel || len(c.Choices) != 1 || c.Choices[0].Message == nil {
+	if json.Unmarshal(raw, &c) != nil || c.Model != gatewayModel || len(c.Choices) != 1 || c.Choices[0].Message == nil {
 		return errInference
 	}
 	choice := c.Choices[0]
@@ -321,7 +353,7 @@ func streamCompletion(w http.ResponseWriter, raw []byte) error {
 		}
 		call["index"] = n
 	}
-	chunk, _ := json.Marshal(map[string]any{"object": "chat.completion.chunk", "id": c.ID, "model": c.Model, "created": c.Created, "usage": c.Usage, "choices": []any{map[string]any{"index": 0, "delta": choice.Message, "finish_reason": choice.Finish}}})
+	chunk, _ := json.Marshal(map[string]any{"object": "chat.completion.chunk", "id": c.ID, "model": prepaidModel, "created": c.Created, "usage": c.Usage, "choices": []any{map[string]any{"index": 0, "delta": choice.Message, "finish_reason": choice.Finish}}})
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
 	return nil
