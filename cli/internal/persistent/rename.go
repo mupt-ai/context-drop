@@ -1,11 +1,13 @@
 package persistent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -129,8 +131,28 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 	default:
 		e.forget(org)
 		e.host.Changed(r, org, by, "persistent agent "+in.Name+" renamed to "+next)
-		extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"name": next, "agent": cur.id(org)})
+		out := map[string]string{"name": next, "agent": cur.id(org)}
+		if apps := e.renameApps(r.Context(), org, cur, next); apps != nil {
+			out["apps"] = oneLine(apps.Error(), 500)
+		}
+		extensionapi.WriteJSON(w, http.StatusOK, out)
 	}
+}
+
+// renameAppsWait is the longest a rename waits on the agent's apps at its sources.
+const renameAppsWait = 30 * time.Second
+
+// renameApps gives the agent's own apps named for it, such as its Slack bot, its new name. The agent is
+// renamed whatever comes of it: the error says which apps keep their old name, and why.
+func (e *Ext) renameApps(ctx context.Context, org string, cur persistent, next string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renameAppsWait)
+	defer cancel()
+	from := slices.Compact(slices.Sorted(slices.Values(append([]string{cur.Name}, cur.Names...))))
+	err := e.host.RenameApps(ctx, org, cur.id(org), from, next)
+	if err != nil {
+		e.host.Log().Warn("persistent agent: its apps were not renamed", "org", org, "agent", cur.Name, "to", next, "err", err)
+	}
+	return err
 }
 
 func renameCommand(env clikit.CLI) *cobra.Command {
@@ -143,11 +165,14 @@ func renameCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct{ Name string }
+			var out struct{ Name, Apps string }
 			if err := c.Post(cmd.Context(), "agents/rename", renameRequest{Name: args[0], NewName: args[1]}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s. Message it at %s.\n", args[0], out.Name, Machine(out.Name))
+			if out.Apps != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s.\n", out.Apps)
+			}
 			return nil
 		},
 	}

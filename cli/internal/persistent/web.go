@@ -305,7 +305,7 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, cur.id(c.Org), cur.Name); err != nil {
+	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, cur.id(c.Org), cur.preferred()); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
 		return
 	}

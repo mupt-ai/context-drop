@@ -449,6 +449,64 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
+// RenameApps implements extensionapi.AppRenamer: the agent's bots named for it, by one of the names in from,
+// take its new name, at Slack first and then here, as `slack bots rename` does. Each is asked again just
+// before Slack is: a bot given to another agent or archived meanwhile is left alone. A bot someone named
+// otherwise keeps the name they chose, and an app the org brought is the org's to rename.
+func (e *Ext) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, b := range st.Bots {
+		if b.Agent != agent || b.Archived || strings.EqualFold(b.Name, to) || !slices.ContainsFunc(from, func(n string) bool { return strings.EqualFold(b.Name, n) }) {
+			continue
+		}
+		if b.Brought {
+			errs = append(errs, fmt.Errorf("its Slack app %s is one the org brought, so it keeps its name; `cdrop slack bots rename %s %s` renames it", b.Name, b.AppID, to))
+			continue
+		}
+		if err := e.renameAgentBot(ctx, org, agent, b.AppID, to); err != nil {
+			errs = append(errs, fmt.Errorf("its Slack bot is still called %s (%w)", b.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// renameAgentBot renames the bot app, while it is agent's own, to to.
+func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app, to string) error {
+	to, err := validBotName(to)
+	if err != nil {
+		return err
+	}
+	return e.renewing(ctx, org, func() error {
+		st, err := e.get(org)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
+		if i < 0 || st.Bots[i].Agent != agent || st.Bots[i].Archived {
+			return nil
+		}
+		if slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID != app && strings.EqualFold(b.Name, to) }) {
+			return fmt.Errorf("the org already has a bot named %q", to)
+		}
+		if err := e.writeManifest(ctx, org, st.Bots[i], to); err != nil {
+			return err
+		}
+		e.log().Info("slack bot renamed with its agent", "org", org, "app", app, "agent", agent, "name", to)
+		return e.update(org, func(st *state) error {
+			for i := range st.Bots {
+				if st.Bots[i].AppID == app {
+					st.Bots[i].Name = to
+				}
+			}
+			return nil
+		})
+	})
+}
+
 // Places implements extensionapi.Source: the places an agent is given on Slack are channels, named as
 // "#deploys" or by ID.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
