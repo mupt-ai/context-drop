@@ -19,10 +19,8 @@ import (
 // Command is `cdrop hire`.
 func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "hire",
-		// What it was called while hires were persistent agents: scripts and agents that learned it still run it.
-		Aliases: []string{"agent"},
-		Short:   "Give the org, or yourself, a hire: always on, remembers its conversation",
+		Use:   "hire",
+		Short: "Give the org, or yourself, a hire: always on, remembers its conversation",
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +

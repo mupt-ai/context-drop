@@ -81,20 +81,6 @@ func TestCallHelpIsHelpForCallNotAModNamedHelp(t *testing.T) {
 	}
 }
 
-// `cdrop hire` was `cdrop agent` while hires were called persistent agents. What learned the old name, a
-// script or an agent's habit, still reaches the same command.
-func TestTheHireCommandStillAnswersToAgent(t *testing.T) {
-	useTempCLIConfig(t)
-	now, _, err := executeRoot(t, "hire", "--help")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, _, err := executeRoot(t, "agent", "--help")
-	if err != nil || old != now || !strings.Contains(now, "cdrop hire [command]") {
-		t.Fatalf("cdrop agent --help = %q (%v), want what cdrop hire --help prints:\n%s", old, err, now)
-	}
-}
-
 func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
 	useTempCLIConfig(t)
 	stdout, _, err := executeRoot(t)
