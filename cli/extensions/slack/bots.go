@@ -465,6 +465,76 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
+// RenameApps implements extensionapi.AppRenamer: the agent's bots named for it, by one of the names in from,
+// take its new name, at Slack first and then here, as `slack bots rename` does. Each is asked again just
+// before Slack is: a bot given to another agent, archived, or renamed meanwhile is left alone. A bot someone
+// named otherwise keeps the name they chose, and an app the org brought is the org's to rename.
+func (e *Ext) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	renamingBots.Lock()
+	defer renamingBots.Unlock()
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, b := range st.Bots {
+		if !b.namedFor(agent, from, to) {
+			continue
+		}
+		if b.Brought {
+			errs = append(errs, fmt.Errorf("its Slack app %s is one the org brought, so it keeps its name; `cdrop slack bots rename %s %s` renames it", b.Name, b.AppID, to))
+			continue
+		}
+		if err := e.renameAgentBot(ctx, org, agent, b.AppID, from, to); err != nil {
+			errs = append(errs, fmt.Errorf("its Slack bot is still called %s (%w)", b.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// renamingBots takes renames that follow agents' one at a time, so one that started first never writes its
+// name over a later one's.
+var renamingBots sync.Mutex
+
+// namedFor reports whether b is agent's own active bot, called one of the names in from and not to already.
+func (b Bot) namedFor(agent string, from []string, to string) bool {
+	return b.Agent == agent && !b.Archived && !strings.EqualFold(b.Name, to) &&
+		slices.ContainsFunc(from, func(n string) bool { return strings.EqualFold(b.Name, n) })
+}
+
+// renameAgentBot renames the bot app to to, while it is still agent's and named for it (namedFor).
+func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from []string, to string) error {
+	to, err := validBotName(to)
+	if err != nil {
+		return err
+	}
+	return e.renewing(ctx, org, func() error {
+		st, err := e.get(org)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
+		if i < 0 || !st.Bots[i].namedFor(agent, from, to) {
+			return nil
+		}
+		if slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID != app && strings.EqualFold(b.Name, to) }) {
+			return fmt.Errorf("the org already has a bot named %q", to)
+		}
+		if err := e.writeManifest(ctx, org, st.Bots[i], to); err != nil {
+			return err
+		}
+		e.log().Info("slack bot renamed with its agent", "org", org, "app", app, "agent", agent, "name", to)
+		return e.update(org, func(st *state) error {
+			for i := range st.Bots {
+				if st.Bots[i].AppID == app {
+					st.Bots[i].Name = to
+				}
+			}
+			return nil
+		})
+	})
+}
+
 // Places implements extensionapi.Source: the places an agent is given on Slack are channels, named as
 // "#deploys" or by ID.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {

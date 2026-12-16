@@ -4,7 +4,9 @@ description: "Give a hire scoped GitHub tools for selected repositories."
 icon: "github"
 ---
 
-An org owner connects GitHub once. In **Connections → GitHub**, choose **Install GitHub App** or expand **Use a Fine-Grained Token Instead**. From a terminal run `cdrop github install`. Use `cdrop github install --token` to choose a fine-grained PAT on any server. The CLI reads it from a hidden prompt, standard input, or `CDROP_GITHUB_PAT`. The server seals the PAT before saving it.
+An org owner chooses **Connections → GitHub → Connect GitHub**, or runs `cdrop github install`. Install and authorize the GitHub App on GitHub, choosing **Only select repositories** for the repositories you want to share. Back in Connections, check the repository list. Each agent still needs its own grant below.
+
+Existing token connections keep working. Choose **Switch to GitHub App** to replace one after successful authorization. If the App is unavailable, ask the server administrator to configure it. The console and default install command never prompt for a token.
 
 ### Attach repositories
 
@@ -89,4 +91,4 @@ Provide the server's token-sealing key and these server environment variables:
 
 The App credentials are separate from the server's GitHub sign-in settings. An installation for a personal account requires that account's owner. An organization installation requires an active GitHub organization owner. The callback verifies the installation and discards the temporary user authorization token.
 
-For a PAT connection, select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. For writes, grant only the permissions the enabled operations need. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.
+For an explicit token connection (for example, on a self-hosted server without an App), run `cdrop github install --token`. The server seals the token before saving it. Select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. For writes, grant only the permissions the enabled operations need. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.

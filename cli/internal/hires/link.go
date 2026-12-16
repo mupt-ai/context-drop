@@ -140,7 +140,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, sta
 	if !e.linkOn() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its hires can't use Dari Link")
 	}
-	cur, err := e.get(c.Org, item)
+	cur, err := e.lookup(c.Org, item)
 	if errors.Is(err, errNoAgent) {
 		return "", pool.Errorf("not_found", "%s has no hire named %s", c.Org, item)
 	} else if err != nil {
@@ -149,7 +149,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, sta
 	if !mayEdit(c, cur) {
 		return "", pool.Errorf("forbidden", "only whoever may change the hire %s connects it", item)
 	}
-	return e.connectCreds(c, item, state)
+	return e.connectCreds(c, cur.Name, state)
 }
 
 // What FinishItem tells the dashboard of a grant it would not take.
@@ -165,14 +165,14 @@ func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, item, state,
 	if item == credsItem {
 		return e.finishCreds(r, c, "", state, code)
 	}
-	cur, err := e.get(c.Org, item)
+	cur, err := e.lookup(c.Org, item)
 	if err != nil {
 		return extensionapi.ItemExpired
 	}
 	if !mayEdit(c, cur) {
 		return extensionapi.ItemForbidden
 	}
-	return e.finishCreds(r, c, item, state, code)
+	return e.finishCreds(r, c, cur.Name, state, code)
 }
 
 // linkTrade trades the code Dari sent back for a grant, and seals its refresh token. refused is why the grant

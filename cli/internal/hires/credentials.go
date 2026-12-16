@@ -291,7 +291,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 	}
 	cr := e.saved(st, org, c.ModelFrom)
 	if cr == nil || cr.Keys[c.Provider] == nil {
-		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.Name)
+		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
 	}
 	return e.host.Unseal(cr.Keys[c.Provider].Sealed)
 }
@@ -304,7 +304,7 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	}
 	cr := e.saved(st, org, c.E2BFrom)
 	if cr == nil || cr.E2B == "" {
-		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.Name)
+		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.preferred())
 	}
 	return e.host.Unseal(cr.E2B)
 }
@@ -364,12 +364,12 @@ func (e *Ext) items(st orgState, org, id string) []SavedItem {
 	}
 	used := func(model bool, kind string) []string {
 		names := []string{}
-		for _, name := range sortedKeys(st.Agents) {
-			a := st.Agents[name]
+		for _, a := range st.Agents {
 			if (model && a.ModelFrom == id && a.Provider == kind) || (!model && a.E2BFrom == id) {
-				names = append(names, name)
+				names = append(names, a.preferred())
 			}
 		}
+		slices.Sort(names)
 		return names
 	}
 	if cr.Link != "" {
@@ -790,7 +790,7 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 	e.wake()
 	what := "Saved credentials"
 	if agent != "" {
-		what = "Hire " + agent
+		what = "Hire " + was.preferred()
 	}
 	e.host.Connection(r, c.Org, firstOf(c.Name, c.UserID), what, dariLink, true)
 	log.Info("a person connected with Dari Link")

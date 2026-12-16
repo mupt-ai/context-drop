@@ -335,6 +335,9 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 			}, nil
 		}
 		if !sum.Connected {
+			if !sum.Connect {
+				return extensionapi.CommandResponse{Done: true, Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: sum.Detail}}}, nil
+			}
 			return extensionapi.CommandResponse{
 				Done:  true,
 				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", org)}},
@@ -361,6 +364,9 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 	case "install":
 		usePAT, _ := req.Flags["token"].(bool)
 		pat := strings.TrimSpace(req.FormValues["token"])
+		if pat != "" && !usePAT {
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "token setup requires --token")
+		}
 		if pat != "" {
 			if perr := e.checkApproval(ctx, req.Caller, "github.connect", pat); perr != nil {
 				return extensionapi.CommandResponse{}, perr
@@ -374,7 +380,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "GitHub connected."}},
 			}, nil
 		}
-		if usePAT || e.App.Slug == "" {
+		if usePAT {
 			return extensionapi.CommandResponse{
 				Steps: []extensionapi.CommandStep{{
 					Kind:  extensionapi.StepForm,
@@ -388,6 +394,9 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 					}},
 				}},
 			}, nil
+		}
+		if e.App.Slug == "" {
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
 		}
 		if req.Poll && req.Continuation != "" {
 			var prev time.Time

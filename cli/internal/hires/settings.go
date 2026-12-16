@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
@@ -506,6 +505,10 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 // person's own hire is theirs to change, and the org's waits for an owner's approval once the org has
 // an owner.
 func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, ch hire, action string, in Settings) bool {
+	return e.allowChange(w, r, c, ch, action, binding(action, in))
+}
+
+func (e *Ext) allowChange(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, ch hire, action, what string) bool {
 	if ch.Personal {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != ch.Owner {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
@@ -513,7 +516,7 @@ func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensionapi.C
 		}
 		return true
 	}
-	return e.host.Approved(w, r, c, Name+"."+action, binding(action, in))
+	return e.host.Approved(w, r, c, Name+"."+action, what)
 }
 
 func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
@@ -557,11 +560,11 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if !hireName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
+	if !validName(in.Name) {
 		bad(w, "a hire's name is lowercase letters, digits, and dashes, like ops or sam")
 		return false
 	}
-	if cur, err := e.get(org, in.Name); err == nil {
+	if cur, err := e.lookup(org, in.Name); err == nil {
 		extensionapi.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a hire named %s already (%s); change it with `cdrop hire edit %s`", in.Name, Machine(cur.Name), in.Name))
 		return false
 	} else if !errors.Is(err, errNoAgent) {
@@ -591,8 +594,8 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		draft.Model = model
 	}
 	err := e.change(org, func(st *orgState) error {
-		if st.Agents[in.Name] != nil {
-			return fmt.Errorf("the org has a hire named %s already", in.Name)
+		if st.named(in.Name) != nil {
+			return errTaken
 		}
 		if !draft.Personal && in.Front == nil {
 			// The org's first is the one people reach when they message the app.
@@ -603,9 +606,14 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 				o.Front = false
 			}
 		}
+		delete(st.Retired, in.Name)
 		st.Agents[in.Name] = draft
 		return nil
 	})
+	if errors.Is(err, errTaken) {
+		extensionapi.WriteError(w, http.StatusConflict, "exists", err.Error())
+		return false
+	}
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
@@ -653,7 +661,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
-	cur, err := e.get(c.Org, in.Name)
+	cur, err := e.lookup(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
 		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", in.Name))
 		return
@@ -663,7 +671,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 	}
 	who, _ := e.host.Person(c.Org, c.Machine)
 	if e.edit(w, r, c.Org, cur, in, who, func() bool { return e.mayChange(w, r, c, cur, "edit", in) }) {
-		e.answer(w, c.Org, in.Name)
+		e.answer(w, c.Org, cur.Name)
 	}
 }
 
@@ -726,6 +734,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
+		draft.Names = ch.Names // A rename may have committed during the model checks.
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
@@ -786,7 +795,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensionap
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
-	cur, err := e.get(c.Org, in.Name)
+	cur, err := e.lookup(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
 		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s", in.Name))
 		return
@@ -797,13 +806,13 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensionap
 	if !e.mayChange(w, r, c, cur, "remove", Settings{Name: in.Name}) {
 		return
 	}
-	_, apps, err := e.remove(r.Context(), c.Org, in.Name)
+	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Machine, "Hire "+in.Name, "", false)
-	extensionapi.WriteJSON(w, http.StatusOK, removedAnswer(in.Name, apps))
+	extensionapi.WriteJSON(w, http.StatusOK, removedAnswer(cur.Name, apps))
 }
 
 // removedAnswer says a hire was removed and, when an app of its would not go, which is left: it

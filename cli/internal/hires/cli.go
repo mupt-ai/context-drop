@@ -19,10 +19,8 @@ import (
 // Command is `cdrop hire`.
 func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "hire",
-		// What it was called while hires were persistent agents: scripts and agents that learned it still run it.
-		Aliases: []string{"agent"},
-		Short:   "Give the org, or yourself, a hire: always on, remembers its conversation",
+		Use:   "hire",
+		Short: "Give the org, or yourself, a hire: always on, remembers its conversation",
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
@@ -32,6 +30,7 @@ func Command(env clikit.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
+	cmd.AddCommand(renameCommand(env))
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), credentialsCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }
@@ -360,7 +359,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct{ Apps string }
+			var out struct{ Apps, Removed string }
 			if err := c.Post(cmd.Context(), "agents/remove", map[string]any{"name": args[0]}, &out); err != nil {
 				return err
 			}
@@ -369,7 +368,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Its messaging app is still there (%s).\n", out.Apps)
 			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
-			if said := hereOf(cmd.Context(), env, c).forget(args[0]); said != "" {
+			if said := hereOf(cmd.Context(), env, c).forget(firstOf(out.Removed, args[0])); said != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
 			return nil

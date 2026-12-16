@@ -41,7 +41,7 @@ func keyInfo(k apiKey) KeyInfo {
 
 // keyTarget is the hire a key call names; when there is none, it has answered.
 func (e *Ext) keyTarget(w http.ResponseWriter, c extensionapi.Caller, name string) (hire, bool) {
-	cur, err := e.get(c.Org, name)
+	cur, err := e.lookup(c.Org, name)
 	switch {
 	case errors.Is(err, errNoAgent):
 		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", name))

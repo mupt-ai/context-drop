@@ -14,10 +14,11 @@ import (
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
-	ID      string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
-	Machine string `json:"machine"`
-	Kind    string `json:"kind"` // claude, codex, pi, opencode, muse, agy
-	Role    string `json:"role"` // main, subagent, workflow
+	ID        string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
+	Machine   string `json:"machine"`
+	Preferred string `json:"preferred,omitempty"`
+	Kind      string `json:"kind"` // claude, codex, pi, opencode, muse, agy
+	Role      string `json:"role"` // main, subagent, workflow
 	// Parent is who started a subagent; Root is the main session it runs in.
 	Parent        string    `json:"parent,omitempty"`
 	Root          string    `json:"root,omitempty"`
@@ -283,6 +284,9 @@ func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPref
 // (agent-ops), which stands for the one that has the name now, or else its ID.
 func (a Agent) Address() string {
 	if IsAgentAddress(a.Machine) && a.Role == RoleMain {
+		if IsAgentAddress(a.Preferred) {
+			return a.Preferred
+		}
 		return a.Machine
 	}
 	return a.ID
