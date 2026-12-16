@@ -255,7 +255,9 @@ export class JournalStorage implements Storage {
 
 // Copies kept between an agent's messages, the least recently used dropped once they hold more than the cap: an
 // instance that has an agent's copy is sent only the entries it lacks.
-const CAP = Number(process.env.AGENTS_WORKER_CACHE_MB ?? 256) << 20;
+// Megabytes, multiplied rather than shifted: a shift is 32-bit, and wraps past 2047.
+const megabytes = Number(process.env.AGENTS_WORKER_CACHE_MB ?? 256);
+const CAP = (Number.isFinite(megabytes) && megabytes >= 0 ? megabytes : 256) * 1024 * 1024;
 const kept = new Map<string, Copy>();
 
 /** take is the copy kept under key, which is no longer kept: whoever takes it puts it back once it is done with it. */
