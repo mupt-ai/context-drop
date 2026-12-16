@@ -131,6 +131,9 @@ type job struct {
 	// (pool.Origin.Requester), never as its text says: whose request the turn it starts works on. Empty
 	// when the server knew of nobody in particular.
 	Requester string `json:"requester,omitempty"`
+	// Steer is the message whose turn it was handed to, to join while that turn runs (see steer.go). It counts only
+	// while that turn is the persistent agent's.
+	Steer string `json:"steer,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

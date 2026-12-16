@@ -68,6 +68,9 @@ type turnRequest struct {
 	Computer *computerSpec `json:"computer,omitempty"`
 	// Images are the images the message came with, given to the model with its text.
 	Images []imageSpec `json:"images,omitempty"`
+	// SteerUntil, when set, has the worker ask this server for messages that may join the turn while it runs, until
+	// then (Unix milliseconds): see steer.go.
+	SteerUntil int64 `json:"steer_until,omitempty"`
 }
 
 // computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
@@ -240,23 +243,27 @@ func (e *Ext) forgetWorker(org string, c persistent) {
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
 // any other is not, and the model is told.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, err error) {
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (turnEnd, error) {
 	st, err := r.get()
 	if err != nil {
-		return "", err
+		return turnEnd{}, err
 	}
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, nil
+		return turnEnd{failed: refused}, nil
 	}
 	model, key, err := r.e.config(ctx, r.org, st)
 	if err != nil {
-		return err.Error(), nil
+		return turnEnd{failed: err.Error()}, nil
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
+	// An app's turn takes in no other message, and no app's message joins another turn (steerable).
+	if j.API == nil {
+		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
+	}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
@@ -296,15 +303,17 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		Failed string `json:"failed"`
 		// ComputerSeconds is how long a metered computer ran for the message.
 		ComputerSeconds *int64 `json:"computer_seconds"`
+		// Steered are the messages that joined the turn.
+		Steered []string `json:"steered"`
 	}
 	err = r.e.worker(ctx, "turn", req, &res)
 	if hold != "" {
 		r.counted(hold, res.ComputerSeconds, err)
 	}
 	if err != nil {
-		return "", err
+		return turnEnd{}, err
 	}
-	return res.Failed, nil
+	return turnEnd{failed: res.Failed, steered: res.Steered}, nil
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the
