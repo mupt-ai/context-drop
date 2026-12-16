@@ -451,31 +451,43 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 
 // RenameApps implements extensionapi.AppRenamer: the agent's bots named for it, by one of the names in from,
 // take its new name, at Slack first and then here, as `slack bots rename` does. Each is asked again just
-// before Slack is: a bot given to another agent or archived meanwhile is left alone. A bot someone named
-// otherwise keeps the name they chose, and an app the org brought is the org's to rename.
+// before Slack is: a bot given to another agent, archived, or renamed meanwhile is left alone. A bot someone
+// named otherwise keeps the name they chose, and an app the org brought is the org's to rename.
 func (e *Ext) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	renamingBots.Lock()
+	defer renamingBots.Unlock()
 	st, err := e.get(org)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, b := range st.Bots {
-		if b.Agent != agent || b.Archived || strings.EqualFold(b.Name, to) || !slices.ContainsFunc(from, func(n string) bool { return strings.EqualFold(b.Name, n) }) {
+		if !b.namedFor(agent, from, to) {
 			continue
 		}
 		if b.Brought {
 			errs = append(errs, fmt.Errorf("its Slack app %s is one the org brought, so it keeps its name; `cdrop slack bots rename %s %s` renames it", b.Name, b.AppID, to))
 			continue
 		}
-		if err := e.renameAgentBot(ctx, org, agent, b.AppID, to); err != nil {
+		if err := e.renameAgentBot(ctx, org, agent, b.AppID, from, to); err != nil {
 			errs = append(errs, fmt.Errorf("its Slack bot is still called %s (%w)", b.Name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// renameAgentBot renames the bot app, while it is agent's own, to to.
-func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app, to string) error {
+// renamingBots takes renames that follow agents' one at a time, so one that started first never writes its
+// name over a later one's.
+var renamingBots sync.Mutex
+
+// namedFor reports whether b is agent's own active bot, called one of the names in from and not to already.
+func (b Bot) namedFor(agent string, from []string, to string) bool {
+	return b.Agent == agent && !b.Archived && !strings.EqualFold(b.Name, to) &&
+		slices.ContainsFunc(from, func(n string) bool { return strings.EqualFold(b.Name, n) })
+}
+
+// renameAgentBot renames the bot app to to, while it is still agent's and named for it (namedFor).
+func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from []string, to string) error {
 	to, err := validBotName(to)
 	if err != nil {
 		return err
@@ -486,7 +498,7 @@ func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app, to string) er
 			return err
 		}
 		i := slices.IndexFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
-		if i < 0 || st.Bots[i].Agent != agent || st.Bots[i].Archived {
+		if i < 0 || !st.Bots[i].namedFor(agent, from, to) {
 			return nil
 		}
 		if slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID != app && strings.EqualFold(b.Name, to) }) {
