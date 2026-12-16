@@ -25,10 +25,12 @@ export function listen(handler: Handler): Promise<Listening> {
 	});
 }
 
-// orgServer keeps one log and answers tool calls with `tools[name](args)`.
-export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}) {
+// orgServer keeps one log and answers tool calls with `tools[name](args)`. A worker that asks for the log a page at
+// a time is given pageSize entries a page, so a short conversation takes several pages; opens are the asks.
+export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}, pageSize = 2) {
 	const log: { seq: number; id: string; data: string }[] = [];
 	const calls: Body[] = [];
+	const opens: Body[] = [];
 	let failCommits = 0;
 	let hidden = false;
 	const { server, url } = await listen(async (req, res) => {
@@ -40,11 +42,13 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		const body = await json(req);
 		if ((req.url ?? "").endsWith("/agents/log/open")) {
 			// A log another instance wrote to after this one read it: it is shown as empty.
+			opens.push(body);
 			if (hidden) return send(200, { entries: [] });
-			if (body.seq === 0) return send(200, { entries: log });
-			const at = log.findIndex((e) => e.seq === body.seq);
-			if (at < 0 || log[at].id !== body.id) return send(200, { reset: true, entries: log });
-			return send(200, { entries: log.slice(at + 1) });
+			const at = body.seq === 0 ? -1 : log.findIndex((e) => e.seq === body.seq);
+			if (body.seq !== 0 && (at < 0 || log[at].id !== body.id)) return send(200, { reset: true, entries: body.page ? [] : log });
+			const rest = log.slice(at + 1);
+			if (!body.page) return send(200, { entries: rest });
+			return send(200, { entries: rest.slice(0, pageSize), ...(rest.length > pageSize && { more: true }) });
 		}
 		if ((req.url ?? "").endsWith("/agents/log/commit")) {
 			if (failCommits > 0) {
@@ -63,7 +67,7 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		}
 		send(404, {});
 	});
-	return { server, url, log, calls, failNextCommits: (n: number) => (failCommits = n), hideFromOpen: () => (hidden = true) };
+	return { server, url, log, calls, opens, failNextCommits: (n: number) => (failCommits = n), hideFromOpen: () => (hidden = true) };
 }
 
 // scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or

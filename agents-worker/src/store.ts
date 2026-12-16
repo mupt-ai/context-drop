@@ -38,7 +38,8 @@ export function logClient(req: Server) {
 		return raw ? (JSON.parse(raw) as Opened) : {};
 	}
 	return {
-		open: (seq: number, id: string) => call("open", { seq, id }),
+		// A page at a time: the server says there is more while the log goes on after the page.
+		open: (seq: number, id: string) => call("open", { seq, id, page: true }),
 		commit: (entry: Entry) => call("commit", entry).then(() => {}),
 	};
 }
@@ -49,7 +50,7 @@ interface Entry {
 	id: string;
 	data: string;
 }
-type Opened = { reset?: boolean; entries?: Entry[] };
+type Opened = { reset?: boolean; entries?: Entry[]; more?: boolean };
 type Log = ReturnType<typeof logClient>;
 /** Where a file's copy of the log has got to. */
 interface At {
@@ -73,7 +74,8 @@ export function removeFiles(path: string) {
 	for (const file of [path, `${path}-wal`, `${path}-shm`]) rmSync(file, { force: true });
 }
 
-// openStore opens the file as the log's, brought up to date, and returns it with the commit it holds.
+// openStore opens the file as the log's, brought up to date, and returns it with the commit it holds. The log comes a
+// page at a time, each asked for from the last commit of the one before, so a long conversation is never one response.
 export async function openStore(path: string, log: Log): Promise<{ db: SqliteDatabase; at: At }> {
 	for (let again = true; ; again = false) {
 		const db = await openNodeSqliteDatabase(path);
@@ -81,35 +83,45 @@ export async function openStore(path: string, log: Log): Promise<{ db: SqliteDat
 			await db.exec(`CREATE TABLE IF NOT EXISTS ${LOG} (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL, id TEXT NOT NULL)`);
 			await db.run(`INSERT OR IGNORE INTO ${LOG} VALUES (1, 0, '')`);
 			const at = (await db.get<At>(`SELECT seq, id FROM ${LOG}`))!;
-			const opened = await log.open(at.seq, at.id);
-			if (opened.reset) {
-				// The file is not a beginning of this log (another conversation's, or one the log was cut from).
-				await db.close();
-				removeFiles(path);
-				if (!again) throw new Error("the log did not start from the beginning");
-				continue;
-			}
-			try {
-				for (const entry of opened.entries ?? []) {
-					await db.transaction(async (tx) => {
-						for (const [sql, params] of JSON.parse(entry.data) as Write[]) {
-							if (params === undefined) await tx.exec(sql);
-							else await tx.run(sql, ...params.map(decode));
-						}
-						await mark(tx, entry);
-					});
-					at.seq = entry.seq;
-					at.id = entry.id;
+			let made = false;
+			for (let first = true; ; first = false) {
+				const opened = await log.open(at.seq, at.id);
+				if (opened.reset) {
+					// The file is not a beginning of this log (another conversation's, or one the log was cut from); or,
+					// past the first page, the log was made again while it was read.
+					await db.close();
+					removeFiles(path);
+					if (!again) throw new Error(first ? "the log did not start from the beginning" : "the log changed while it was read");
+					made = true;
+					break;
 				}
-			} catch (error) {
-				// The file has something the log does not, so the log's commits do not apply to it. The log is the
-				// conversation and the file only a copy of it: the copy is made again from the log's beginning, once.
-				if (!again) throw error;
-				process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `the log does not apply to ${path}, made again from the log: ${messageOf(error)}`, seq: at.seq })}\n`);
-				await db.close();
-				removeFiles(path);
-				continue;
+				const entries = opened.entries ?? [];
+				if (opened.more && entries.length === 0) throw new Error("the server sent an empty page of the log, with more to come");
+				try {
+					for (const entry of entries) {
+						await db.transaction(async (tx) => {
+							for (const [sql, params] of JSON.parse(entry.data) as Write[]) {
+								if (params === undefined) await tx.exec(sql);
+								else await tx.run(sql, ...params.map(decode));
+							}
+							await mark(tx, entry);
+						});
+						at.seq = entry.seq;
+						at.id = entry.id;
+					}
+				} catch (error) {
+					// The file has something the log does not, so the log's commits do not apply to it. The log is the
+					// conversation and the file only a copy of it: the copy is made again from the log's beginning, once.
+					if (!again) throw error;
+					process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `the log does not apply to ${path}, made again from the log: ${messageOf(error)}`, seq: at.seq })}\n`);
+					await db.close();
+					removeFiles(path);
+					made = true;
+					break;
+				}
+				if (!opened.more) break;
 			}
+			if (made) continue;
 			return { db, at };
 		} catch (error) {
 			// Not a file left open: it would stay locked, and the next message cannot use it.

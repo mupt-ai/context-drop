@@ -43,24 +43,70 @@ func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c extensionapi.Cal
 	return a, true
 }
 
+// A page of the log holds at most this much entry data, and this many entries: a conversation's whole log can be
+// far larger than one response should be (a long-running agent's grew to about 100 MB, which a cold worker could not
+// read in one piece), so a worker that asks for pages reads it a page at a time.
+const (
+	logPageBytes   = 4 << 20
+	logPageEntries = 512
+)
+
 // handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
-// is 0): with the commits after it, or, when its copy is not a beginning of this log, with the whole log
-// and reset, which tells it to start again from nothing.
+// is 0): with the commits after it, or, when its copy is not a beginning of this log, with reset, which
+// tells it to start again from nothing. A worker that asks for pages is given the commits a page at a time,
+// with more while the log has commits after the page: it asks again from the last one it was given. One
+// that does not (a worker from before pages) is given every commit after its copy, and with reset the whole log.
 func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
 	var in struct {
-		Seq int64  `json:"seq"`
-		ID  string `json:"id"`
+		Seq  int64  `json:"seq"`
+		ID   string `json:"id"`
+		Page bool   `json:"page"`
 	}
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
+	type opened struct {
+		Reset   bool       `json:"reset,omitempty"`
+		Entries []logEntry `json:"entries"`
+		More    bool       `json:"more,omitempty"`
+	}
+	failed := func(err error) { extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error()) }
+	if in.Page {
+		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
+		limit := logPageEntries
+		if in.Seq > 0 {
+			limit++
+		}
+		es, more, err := e.host.EntriesPage(a.logName(), c.Org, max(in.Seq, 0), logPageBytes, limit)
+		if err != nil {
+			failed(err)
+			return
+		}
+		if in.Seq > 0 {
+			if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
+				// The worker starts again from nothing and asks for the log's first page itself.
+				extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: true, Entries: []logEntry{}})
+				return
+			}
+			es = es[1:]
+			if len(es) == 0 && more {
+				// The entry checked against filled the page by itself: the page is the entries after it.
+				if es, more, err = e.host.EntriesPage(a.logName(), c.Org, in.Seq+1, logPageBytes, logPageEntries); err != nil {
+					failed(err)
+					return
+				}
+			}
+		}
+		extensionapi.WriteJSON(w, http.StatusOK, opened{Entries: logEntries(es), More: more})
+		return
+	}
 	es, err := e.host.Entries(a.logName(), c.Org, max(in.Seq, 0))
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		failed(err)
 		return
 	}
 	reset := false
@@ -68,20 +114,21 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensiona
 		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
 			es = es[1:]
 		} else if es, err = e.host.Entries(a.logName(), c.Org, 0); err != nil {
-			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			failed(err)
 			return
 		} else {
 			reset = true
 		}
 	}
-	out := struct {
-		Reset   bool       `json:"reset,omitempty"`
-		Entries []logEntry `json:"entries"`
-	}{Reset: reset, Entries: make([]logEntry, len(es))}
+	extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: reset, Entries: logEntries(es)})
+}
+
+func logEntries(es []extensionapi.Entry) []logEntry {
+	out := make([]logEntry, len(es))
 	for i, en := range es {
-		out.Entries[i] = logEntry{Seq: en.Seq, ID: en.ID, Data: en.Data}
+		out[i] = logEntry{Seq: en.Seq, ID: en.ID, Data: en.Data}
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, out)
+	return out
 }
 
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which

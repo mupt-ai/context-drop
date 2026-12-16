@@ -527,6 +527,56 @@ func (s *Store) LogEntries(name, org string, from int64) ([]extensionapi.Entry, 
 	return out, rows.Err()
 }
 
+// LogPage returns a log's entries from from on, in order, as many as fit in maxBytes of data and no more than
+// maxEntries; the first is returned even when it alone is larger. more says whether the log has entries after the
+// last one returned. The sizes are read first, from the key and each entry's length, so a page never loads more
+// entries' data than it returns.
+func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) (_ []extensionapi.Entry, more bool, _ error) {
+	size := "length(CAST(data AS BLOB))"
+	if s.db.PG {
+		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
+	}
+	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
+	if err != nil {
+		return nil, false, err
+	}
+	var last int64
+	taken, total, seen, full := 0, 0, 0, false
+	for rows.Next() {
+		var seq int64
+		var n int
+		if err := rows.Scan(&seq, &n); err != nil {
+			rows.Close()
+			return nil, false, err
+		}
+		seen++
+		if full = full || taken == maxEntries || (taken > 0 && total+n > maxBytes); !full {
+			taken, total, last = taken+1, total+n, seq
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if taken == 0 {
+		return nil, false, nil
+	}
+	rows, err = s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq <= ? ORDER BY seq`, name, org, from, last)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := make([]extensionapi.Entry, 0, taken)
+	for rows.Next() {
+		var e extensionapi.Entry
+		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
+			return nil, false, err
+		}
+		out = append(out, e)
+	}
+	return out, seen > taken, rows.Err()
+}
+
 // LogHead returns the place of a log's last entry, or 0 when it has none. It reads the key alone, never an
 // entry's data.
 func (s *Store) LogHead(name, org string) (int64, error) {
