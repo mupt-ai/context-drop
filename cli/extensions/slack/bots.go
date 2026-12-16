@@ -407,10 +407,24 @@ func appOf(v BotView) extensionapi.App {
 	return extensionapi.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
-// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does.
+// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does. A bot of that
+// name the agent had, archived, is brought back instead, as `slack bots restart` does: the name is still its.
 func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensionapi.App, error) {
+	st, err := e.get(org)
+	if err != nil {
+		return extensionapi.App{}, err
+	}
+	for _, b := range st.Bots {
+		if b.Agent == agent && b.Archived && strings.EqualFold(b.Name, name) {
+			if err := e.withBot(org, b.AppID, func(b *Bot) error { b.Archived, b.EndedSaid = false, nil; return nil }); err != nil {
+				return extensionapi.App{}, err
+			}
+			b.Archived = false
+			return appOf(e.view(org, b, false)), nil
+		}
+	}
 	var v BotView
-	err := e.renewing(ctx, org, func() (err error) {
+	err = e.renewing(ctx, org, func() (err error) {
 		v, err = e.createBot(ctx, extensionapi.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
 		return err
 	})

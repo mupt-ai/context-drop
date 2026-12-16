@@ -215,6 +215,11 @@ func TestAHireIsGivenItsBotAndLosesItFromATerminal(t *testing.T) {
 	if got := app(false); len(got) != 1 || got[0].Made || got[0].Name != "ops" || got[0].InstallURL != "" {
 		t.Fatalf("once approved: %+v, want the bot and no link", got)
 	}
+	// Archived, the bot is not in use, and the name is still the hire's: it is brought back, not made twice.
+	bots(t, o.c, slack.BotsRequest{Op: "archive", Name: "ops"})
+	if got := app(false); len(got) != 1 || got[0].Failed != "" || got[0].Name != "ops" || got[0].InstallURL != "" || len(mine()) != 1 || mine()[0].Archived {
+		t.Fatalf("with its bot archived: %+v and %+v, want that bot back in use", got, mine())
+	}
 	if got := app(true); len(got) != 1 || !got[0].Removed || got[0].Name != "ops" || len(mine()) != 0 {
 		t.Fatalf("removed: %+v, with %d bots left", got, len(mine()))
 	}
