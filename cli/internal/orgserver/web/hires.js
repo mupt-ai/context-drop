@@ -7,7 +7,7 @@
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
 //
-// What agents think and work with is saved once, on the Credentials page (#hires/~credentials): a person's
+// What agents think and work with is saved once, on the Credentials page (#credentials), under Setup: a person's
 // connection with Dari, model keys, and an E2B key, their own or (an owner's to change) the org's. An agent
 // made with no key of its own is on what is saved, so with it saved a new agent takes only a name.
 (() => {
@@ -25,7 +25,7 @@
   // Tabs that were once their own, for a link kept from then.
   const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
 
-  // CREDS is the Credentials page, where an agent's name would be: no agent can be named it.
+  // CREDS is a person's own connection with Dari, where an agent's name would be: no agent can be named it.
   const CREDS = "~credentials";
   let list = null; // what the server last said: the agents, and what any of them can be given
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session), and
@@ -44,6 +44,7 @@
   const apiKeys = new Map();
 
   const onPage = () => page() === "hires";
+  const onCreds = () => page() === "credentials";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
   const href = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + encodeURIComponent(tab) : "");
   const path = (a, rest) => inOrg("agents/" + encodeURIComponent(a.name) + (rest || ""));
@@ -116,13 +117,14 @@
   // linkReturned takes the address Dari's approval comes back to and leaves the agent's Model tab, saying what
   // went wrong, if anything did.
   function linkReturned() {
-    const back = /^#hires\/([^/=]+)(\/model)?=(\w+)$/.exec(location.hash);
-    // Dari comes back to an agent's Model tab, or to the Credentials page, which has no tabs.
-    if (!back || (decodeURIComponent(back[1]) === CREDS) === !!back[2]) return;
-    history.replaceState(null, "", location.pathname + location.search + "#hires/" + back[1] + (back[2] || ""));
-    if (back[3] === "connected") return;
-    const why = back[2] ? LINK_REFUSED : { ...LINK_REFUSED, cancelled: "It wasn't allowed at Dari, so nothing changed.", forbidden: "You can no longer connect with Dari here." };
-    openDialog("Not Connected With Dari", "", el("p", { class: "dialog-text" }, why[back[3]] || why.failed),
+    // Dari comes back to an agent's Model tab, or to the Credentials page.
+    const back = /^#(hires\/[^/=]+\/model|credentials\/dari)=(\w+)$/.exec(location.hash);
+    if (!back) return;
+    const agent = back[1] !== "credentials/dari";
+    history.replaceState(null, "", location.pathname + location.search + "#" + (agent ? back[1] : "credentials"));
+    if (back[2] === "connected") return;
+    const why = agent ? LINK_REFUSED : { ...LINK_REFUSED, cancelled: "It wasn't allowed at Dari, so nothing changed.", forbidden: "You can no longer connect with Dari here." };
+    openDialog("Not Connected With Dari", "", el("p", { class: "dialog-text" }, why[back[2]] || why.failed),
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
   }
 
@@ -139,10 +141,10 @@
       // A server with no hires has no such page.
       if (e.status === 404) {
         list = null;
-        if (onPage()) location.hash = "#agents";
+        if (onPage() || onCreds()) location.hash = "#agents";
         return;
       }
-      if (onPage()) fail("Couldn't load the hires: " + e.message);
+      if (onPage() || onCreds()) fail("Couldn't load the hires: " + e.message);
       return;
     }
     draw();
@@ -539,19 +541,18 @@
     $("n-hires").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
-    const [name, tab] = at();
     // Credentials are there for whoever has some to change: a person their own, an owner the org's.
     const saves = !!creds && (!!creds.mine || creds.can_org);
-    show("hire-creds", saves);
-    const saved = name === CREDS && saves;
-    show("hire-saved", saved);
-    if (!saved) dariAsked = false;
-    const a = name && !saved ? named(name) : null;
+    show("nav-credentials", saves);
+    if (!onCreds()) dariAsked = false;
+    else if (!saves) return void (location.hash = "#agents");
+    else return drawCreds();
+    const [name, tab] = at();
+    const a = name ? named(name) : null;
     // An agent that is gone leaves its page for the list.
-    if (name && !a && !saved && onPage()) return void (location.hash = "#hires");
-    show("hire-list", !a && !saved);
+    if (name && !a && onPage()) return void (location.hash = "#hires");
+    show("hire-list", !a);
     show("hire-detail", !!a);
-    if (saved) return drawCreds();
     if (a) return drawAgent(a, MOVED[tab] || tab || "activity");
     show("hire-new", list.can_make);
     const none = list.agents.length === 0;
@@ -1373,7 +1374,7 @@
       got = { reconnect: "", failed: e.message };
     }
     dari = got;
-    if (at()[0] === CREDS && onPage()) draw();
+    if (onCreds()) draw();
   }
 
   // onIt says which agents are on a saved credential, for whoever is about to take it away.
@@ -1489,7 +1490,6 @@
     });
     box.replaceChildren(el("div", { class: "page-head" },
       el("div", { class: "heading" },
-        el("a", { class: "back", href: "#hires", "aria-label": "Back to Hires" }, icon("chevron-left")),
         el("h1", {}, "Credentials"),
         help("Credentials", "Saved once, for every agent made after: an agent made with no key of its own is on these, so a new one takes only a name. The org's serve the org's agents, and yours the agents you make.")),
       el("div", { class: "page-actions" }, pick ? pick.node : null)),
@@ -1504,8 +1504,10 @@
   let asked = false;
   hireHooks.render = () => {
     show("nav-hires", !!state.keeps_agents);
+    // Credentials is in the sidebar from the first load for a person, who always has their own to save.
+    show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
     if (!state.keeps_agents) return void (onPage() && (location.hash = "#agents"));
-    if (asked && !onPage()) return;
+    if (asked && !onPage() && !onCreds()) return;
     asked = true;
     linkReturned();
     draw();
@@ -1522,7 +1524,7 @@
     parts.clear();
   };
   addEventListener("hashchange", () => {
-    if (!state || !onPage()) return;
+    if (!state || !(onPage() || onCreds())) return;
     draw();
     load();
   });

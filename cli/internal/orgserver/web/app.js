@@ -105,7 +105,7 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
 // Hires were Persistent Agents once, at #persistent: a link kept from then opens what it opened.
 function oldLinks() {
@@ -213,6 +213,7 @@ function page() {
   if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
   if (p === "billing" && (!state || !state.billing)) return "agents";
   if (p === "mods" && !me.user) return "agents";
+  if (p === "credentials" && (!state || !state.keeps_agents)) return "agents";
   return PAGES[p] ? p : "agents";
 }
 

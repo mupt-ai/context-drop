@@ -170,7 +170,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			}
 			// The page it opens on, once the link has signed the browser in.
 			if u, err := url.Parse(link); err == nil && u.Fragment == "" {
-				u.Fragment = "hires/" + credsItem
+				u.Fragment = "credentials"
 				link = u.String()
 			}
 			if printOnly || openLink(link) != nil {

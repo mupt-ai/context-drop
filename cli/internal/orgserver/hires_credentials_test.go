@@ -64,7 +64,7 @@ func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing
 		t.Fatalf("Connect With Dari from the credentials page: %d %s", code, at)
 	}
 	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "hires/~credentials=connected" {
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
 	}
 	mine := credentials(t, l.ada, "&models")

@@ -126,7 +126,7 @@ func (e *Ext) handleLinkCallback(w http.ResponseWriter, r *http.Request) {
 // ItemPage implements extensionapi.ItemConnecter.
 func (e *Ext) ItemPage(item string) string {
 	if item == credsItem {
-		return "hires/" + credsItem
+		return "credentials/dari"
 	}
 	return "hires/" + url.PathEscape(item) + "/model"
 }

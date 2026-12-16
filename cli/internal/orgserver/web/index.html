@@ -252,6 +252,7 @@
         <div class="sb-label">Setup</div>
         <ul>
           <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
+          <li id="nav-credentials" hidden><a class="nav-item" href="#credentials" data-view="credentials"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span>Credentials</span></a></li>
           <li id="nav-mods" hidden><a class="nav-item" href="#mods" data-view="mods"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Mods</span><span class="count" id="n-mods"></span></a></li>
           <li id="nav-billing" hidden><a class="nav-item" href="#billing" data-view="billing"><svg class="icon" aria-hidden="true"><use href="#i-card"/></svg><span>Billing</span></a></li>
           <li id="nav-org-settings" hidden><a class="nav-item" href="#org-settings" data-view="org-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li>
@@ -484,7 +485,6 @@
             </span>
           </div>
           <div class="page-actions">
-            <a class="btn outline sm" id="hire-creds" href="#hires/~credentials" hidden><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Credentials</a>
             <button type="button" class="btn primary sm" id="hire-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Hire</button>
           </div>
         </div>
@@ -497,7 +497,11 @@
         <div id="hire-empty" class="empty" hidden></div>
       </div>
       <div id="hire-detail" hidden></div>
-      <div id="hire-saved" hidden></div>
+    </section>
+
+    <!-- Credentials: what hires think and work with, saved once (hires.js). -->
+    <section id="v-credentials" class="page" hidden>
+      <div id="hire-saved"></div>
     </section>
 
     <section id="v-activity" class="page" hidden>
