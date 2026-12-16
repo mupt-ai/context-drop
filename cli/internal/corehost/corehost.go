@@ -64,6 +64,7 @@ type CoreHost interface {
 	// data (the first always does) and no more than maxEntries, and whether the log has more after them.
 	EntriesPage(name, org string, from int64, maxBytes, maxEntries int) (entries []extensionapi.Entry, more bool, err error)
 	// Member reports whether a person, by user ID, is in the org now, with what they are called and since
-	// when, which a person who left and joined again has a new one of.
-	Member(org, userID string) (name, since string, ok bool)
+	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
+	// is taken to have left the org because the store could not be asked.
+	Member(org, userID string) (name, since string, ok bool, err error)
 }

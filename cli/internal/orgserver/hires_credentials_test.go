@@ -123,11 +123,20 @@ func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing
 	if d.wasRevoked(dariRefresh) {
 		t.Fatal("removing one agent ended Ada's connection")
 	}
-	// She ends it in her credentials: Dari is told, and the agents on it say where to connect again.
+	// She ends it in her credentials: Dari is told, and the agents on it say where to connect again. A
+	// connection she had started again and not finished does not bring it back.
+	_, again := connectDariLink(t, l.ada, "~credentials")
 	if code := l.ada.call("DELETE", "agent-credentials/mine/dari-link?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("Ada removing her connection: %d", code)
 	}
 	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+	d.approve("c-late", again.Query().Get("code_challenge"))
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c-late"}, "state": {again.Query().Get("state")}}); end.Fragment != "credentials/dari=expired" {
+		t.Fatalf("a connection started before Ada removed hers, finished after: %s", end)
+	}
+	if left := credentials(t, l.ada, ""); left.Mine == nil || slices.Contains(kinds(*left.Mine), "dari-link") {
+		t.Fatalf("Ada's credentials after she removed her connection: %+v", left)
+	}
 	say(t, l, "and tomorrow?")
 	failedWith(t, l, "Connect With Dari under Credentials")
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.OwnKey {

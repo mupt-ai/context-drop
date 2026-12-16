@@ -73,7 +73,8 @@ func (e *Ext) saved(st orgState, org, whose string) *creds {
 	if cr == nil || whose == CredsOrg {
 		return cr
 	}
-	if _, since, ok := e.host.Member(org, whose); !ok || since != cr.Since {
+	// With the store not answering they are not known to be theirs still, so they serve nothing for now.
+	if _, since, ok, _ := e.host.Member(org, whose); !ok || since != cr.Since {
 		return nil
 	}
 	return cr
@@ -88,7 +89,10 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	since := ""
 	if whose != CredsOrg {
 		var ok bool
-		if _, since, ok = e.host.Member(org, whose); !ok {
+		var err error
+		if _, since, ok, err = e.host.Member(org, whose); err != nil {
+			return err
+		} else if !ok {
 			return errNotMember
 		}
 	}
@@ -99,7 +103,8 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 			if id == CredsOrg || id == whose {
 				continue
 			}
-			if _, s, ok := e.host.Member(org, id); !ok || s != cr.Since {
+			// Someone the store could not be asked about has not left: their credentials stay.
+			if _, s, ok, err := e.host.Member(org, id); err == nil && (!ok || s != cr.Since) {
 				left[id] = cr.Since
 			}
 		}
@@ -518,6 +523,8 @@ func (e *Ext) unsave(org, id, kind string) error {
 		switch {
 		case kind == dariLink && cr.Link != "":
 			ended, cr.Link, cr.LinkAt = cr.Link, "", time.Time{}
+			// A connection they started before and have not finished does not bring it back.
+			cr.LinkStart = nil
 		case kind == KindE2B && cr.E2B != "":
 			e2b, cr.E2B, cr.E2BAt = cr.E2B, "", time.Time{}
 		case cr.Keys[kind] != nil:
@@ -740,7 +747,7 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 	}
 	var was hire
 	old, connected := "", false
-	_, since, member := e.host.Member(c.Org, c.UserID)
+	_, since, member, _ := e.host.Member(c.Org, c.UserID)
 	err = e.change(c.Org, func(st *orgState) error {
 		was, old, connected = hire{}, "", false
 		cr := st.Creds[c.UserID]
