@@ -70,7 +70,7 @@
   const savedModel = (personal) => {
     const latest = (items) => items.sort((x, y) => (x.at < y.at ? 1 : -1))[0];
     for (const items of savedFor(personal)) {
-      const sub = latest(items.filter((i) => i.subscription && !i.reconnect));
+      const sub = latest(items.filter((i) => i.subscription && !i.reconnect && (i.models || []).length));
       if (sub) return sub;
       const link = creds.dari && items.find((i) => i.kind === "dari-link");
       if (link) return link;

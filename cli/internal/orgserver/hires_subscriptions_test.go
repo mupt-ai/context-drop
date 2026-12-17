@@ -488,6 +488,14 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 		t.Fatalf("a hire made with no model named: %d %+v", code, made.Model)
 	}
 
+	// Renewed onto a plan that says it serves nothing: that is believed, and the agent says so.
+	s.set(func(s *fakeSubs) { s.serves = []string{} })
+	say(t, l, "three")
+	failedWith(t, l, "subscription does not serve")
+	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); len(got.Models) != 0 || got.Model != "" {
+		t.Fatalf("Ada's subscription once the plan serves nothing: %+v", got)
+	}
+
 	// Signed in to with nothing listed: the sign-in is kept, serves nothing, and no hire is put on it unasked.
 	s.set(func(s *fakeSubs) { s.unlisted, s.lasts = true, 10*24*time.Hour })
 	l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil)

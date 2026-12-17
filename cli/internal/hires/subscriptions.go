@@ -459,7 +459,12 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 	if err == nil {
 		var renewed *savedKey
 		// A renewal that could not say what the subscription serves leaves that as it was.
-		if renewed, err = e.subKey(c.Provider, label, out.Credentials, firstNonEmpty(out.Models, k.Sub.Models)); err == nil {
+		// One that says it serves nothing is believed.
+		models := out.Models
+		if models == nil {
+			models = k.Sub.Models
+		}
+		if renewed, err = e.subKey(c.Provider, label, out.Credentials, models); err == nil {
 			// It is kept before it is used: the provider may have ended the one it replaced.
 			kept, err := e.subKeep(org, c, k.Sealed, func(now *savedKey) {
 				now.Sealed, now.Sub.Expires, now.Sub.Models = renewed.Sealed, renewed.Sub.Expires, renewed.Sub.Models
@@ -468,7 +473,7 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 				now.Sub.Ended = false
 				// What a hire that names no model starts on is one it still serves.
 				if !slices.Contains(now.Sub.Models, now.Model.Model) {
-					now.Model.Model = now.Sub.Models[0]
+					now.Model.Model = renewed.Model.Model
 				}
 			})
 			switch {
@@ -489,15 +494,6 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 		return serves(plain, k.Sub.Models)
 	}
 	return "", fmt.Errorf("%s %s sign-in could not be renewed (%v): try again, or %s", owner, label, subWhy(err), subAgain)
-}
-
-func firstNonEmpty(lists ...[]string) []string {
-	for _, l := range lists {
-		if len(l) > 0 {
-			return l
-		}
-	}
-	return nil
 }
 
 // subKeep changes the subscription a hire thinks with where it is kept, and reports whether it did: not when it
