@@ -174,8 +174,13 @@
 .hire-tool .hire-mark .icon { width: 12px; height: 12px; }
 .hire-tool:hover { border-color: hsl(var(--foreground) / 0.4); color: hsl(var(--foreground)); }
 .hire-tool[aria-pressed="true"] { border-color: transparent; background: hsl(var(--foreground) / 0.15); color: hsl(var(--foreground)); }
+.hire-tool[aria-busy="true"] { border-color: hsl(var(--brand)); border-style: dashed; }
+.hire-advanced { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; background: transparent; border: 0; border-radius: 6px; color: hsl(var(--muted-foreground)); font: 450 12.5px var(--sans); cursor: pointer; }
+.hire-advanced:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.hire-advanced .icon { width: 12px; height: 12px; }
+.hire-advanced[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .hire-tool:disabled { opacity: .45; cursor: default; }
-.hire-tool:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.hire-advanced:focus-visible, .hire-tool:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
 
 /* A notice over a card, with the way to fix what it says. */
 .notice.hire-install { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 7px 12px; }
