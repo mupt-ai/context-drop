@@ -936,7 +936,7 @@
     const myLink = a.can_edit && !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
     const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", kinds, myLink], () => {
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", a.provider === "dari-link" ? a.manage : "", kinds, myLink], () => {
       const whose = a.key_from ? from(a.key_from) + " Saved Key" : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
