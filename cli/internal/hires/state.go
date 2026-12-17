@@ -269,29 +269,25 @@ var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent"
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
 var sandboxTools = []string{"bash", "read", "write", "edit"}
 
-// allTools returns every tool name available in org: core tools plus all registry-declared
-// hire extension tools.
-func (e *Ext) allTools(ctx context.Context, org string) []string {
-	out := slices.Clone(Tools)
-	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires) {
-			if !slices.Contains(out, rt.Tool.Name) {
-				out = append(out, rt.Tool.Name)
-			}
-		}
+// A registry lookup also asks each extension for its connection status. Use one
+// snapshot for a response, never shared across requests or authorization checks.
+type toolCatalog []extensionapi.RegisteredTool
+
+func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
+	if e == nil || e.host == nil {
+		return nil
 	}
-	return out
+	return e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires)
 }
 
-// checkTools returns the names that are not known tools in org.
-func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unknown []string) {
-	known := e.allTools(ctx, org)
-	for _, n := range names {
-		if !slices.Contains(known, n) {
-			unknown = append(unknown, n)
+func (tools toolCatalog) names() []string {
+	names := slices.Clone(Tools)
+	for _, rt := range tools {
+		if !slices.Contains(names, rt.Tool.Name) {
+			names = append(names, rt.Tool.Name)
 		}
 	}
-	return unknown
+	return names
 }
 
 // agentTools returns the tools a hire is allowed to use in org (core tools plus
@@ -299,11 +295,11 @@ func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unkno
 // An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
 // active for this agent when the agent has an installed app of its own at that source.
 func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
+	return e.agentToolsFrom(ctx, org, c, e.catalog(ctx, org))
+}
+
+func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools []extensionapi.RegisteredTool) []string {
 	out := c.tools()
-	if e == nil || e.host == nil {
-		return out
-	}
-	extTools := e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires)
 	extByName := make(map[string]extensionapi.RegisteredTool, len(extTools))
 	for _, rt := range extTools {
 		extByName[rt.Tool.Name] = rt
