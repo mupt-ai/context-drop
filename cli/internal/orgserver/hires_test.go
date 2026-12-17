@@ -45,8 +45,9 @@ type fakeWorker struct {
 	resume  chan struct{}
 	once    sync.Once
 	// down makes the worker refuse that many turns, as a worker that is starting or being replaced does.
-	down     atomic.Int32
-	conflict atomic.Bool
+	down      atomic.Int32
+	conflict  atomic.Bool
+	checkDown atomic.Bool
 	// killed are the computers it was told to throw away, as "hire in key".
 	mu     sync.Mutex
 	killed []string
@@ -246,6 +247,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	case "/v1/forget":
 		send(http.StatusOK, struct{}{})
 	case "/v1/computer/check":
+		if f.checkDown.Swap(false) {
+			send(http.StatusServiceUnavailable, map[string]string{"error": "worker restarting"})
+			return
+		}
 		// One key E2B will not take.
 		failed := ""
 		if in.Key == "e2b-wrong" {

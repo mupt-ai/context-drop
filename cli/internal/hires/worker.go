@@ -253,7 +253,11 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	var model Model
 	var key string
 	if st.Provider == prepaid && r.e.Prepaid != nil {
-		if !st.Sandbox || st.E2BSealed != "" || !r.e.PrepaidAvailable(ctx) {
+		ready, checkErr := r.e.prepaidComputerReady(ctx)
+		if checkErr != nil {
+			return "", checkErr
+		}
+		if !st.Sandbox || st.E2BSealed != "" || !ready {
 			return "prepaid computer unavailable", nil
 		}
 		// Failover can resume a queued message from the durable log. Reserve
@@ -283,7 +287,24 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		e2b, err := r.e.e2bKey(st)
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
 		if st.Provider == prepaid {
-			if err != nil || r.e.PrepaidComputer(ctx, key, "hold", nil) != nil {
+			if err != nil {
+				return "prepaid computer unavailable", nil
+			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			// Wait for a definite hold result even on withdrawal. Only a
+			// confirmed winner may release its grant before worker dispatch.
+			reserve, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			holdErr := r.e.PrepaidComputer(reserve, key, "hold", nil)
+			cancel()
+			if ctx.Err() != nil {
+				if holdErr == nil {
+					r.settlePrepaid(key, 0)
+				}
+				return "", ctx.Err()
+			}
+			if holdErr != nil {
 				return "Could not reserve credits. Keep $0.40 available and check the managed computer in Billing.", nil
 			}
 			req.Computer.Metered = true
@@ -316,6 +337,10 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// ComputerSeconds is how long a metered computer ran for the message.
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
+	if st.Provider == prepaid && ctx.Err() != nil {
+		r.settlePrepaid(key, 0)
+		return "", ctx.Err()
+	}
 	err = r.e.worker(ctx, "turn", req, &res)
 	if st.Provider == prepaid && err != nil {
 		// Preserve the runner's ownership, key withdrawal and timeout handling.
@@ -327,11 +352,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		return "The prepaid worker stopped responding. Check the conversation before sending again. Unreported computer time is released within about two hours.", nil
 	}
 	if st.Provider == prepaid && res.ComputerSeconds != nil {
-		settle, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := r.e.PrepaidComputer(settle, key, "settle", res.ComputerSeconds); err != nil {
-			r.e.host.Log().Warn("prepaid computer settlement pending", "org", r.org, "agent", st.Name)
-		}
+		r.settlePrepaid(key, *res.ComputerSeconds)
 	}
 	if hold != "" {
 		r.counted(hold, res.ComputerSeconds, err)
@@ -340,6 +361,14 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		return "", err
 	}
 	return res.Failed, nil
+}
+
+func (r *runner) settlePrepaid(key string, seconds int64) {
+	settle, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := r.e.PrepaidComputer(settle, key, "settle", &seconds); err != nil {
+		r.log().Warn("prepaid computer settlement pending")
+	}
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the

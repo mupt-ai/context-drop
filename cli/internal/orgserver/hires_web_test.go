@@ -377,6 +377,8 @@ func TestPrepaidAuthorization(t *testing.T) {
 	if n := l.bob.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "spend"}, nil); n < 400 {
 		t.Fatal(n)
 	}
+	// A transient probe failure retries before spending, without a second hold.
+	fakeWorkerOf(t, a).checkDown.Store(true)
 	if n := l.ada.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "run: make"}, nil); n != 202 {
 		t.Fatal(n)
 	}

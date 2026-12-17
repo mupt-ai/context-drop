@@ -771,17 +771,30 @@ func firstOf(values ...string) string {
 
 // PrepaidAvailable checks the managed computer, not the org's Team subscription.
 func (e *Ext) PrepaidAvailable(ctx context.Context) bool {
+	ok, err := e.prepaidComputerReady(ctx)
+	return err == nil && ok
+}
+
+// Keep worker transport failures distinct from a missing capability. Before
+// reservation it is safe to leave a message queued for another attempt.
+func (e *Ext) prepaidComputerReady(ctx context.Context) (bool, error) {
 	if e.Prepaid == nil || e.PrepaidComputer == nil || e.E2BKey == "" || e.off() {
-		return false
+		return false, nil
 	}
 	var result struct {
 		Prepaid bool
 		Failed  string
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := e.worker(ctx, "computer/check", map[string]string{"key": e.E2BKey}, &result)
-	return err == nil && result.Prepaid && result.Failed == ""
+	if err := e.worker(probe, "computer/check", map[string]string{"key": e.E2BKey}, &result); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		// A probe timeout isn't the runner's turn deadline.
+		return false, errors.New("prepaid computer check failed")
+	}
+	return result.Prepaid && result.Failed == "", nil
 }
 
 // PrepaidReady verifies both the worker and the path to the prepaid ledger.
