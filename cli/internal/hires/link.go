@@ -608,13 +608,13 @@ func (e *Ext) linked(org string, c hire) bool {
 	return c.Provider == dariLink && err == nil && sealed != ""
 }
 
-// linkWhere is where a person connects the grant a hire thinks with: their saved credentials, or
-// for one with a grant of its own, its Model tab.
-func linkWhere(c hire) string {
+// linkWhere is how a person connects the grant a hire thinks with, as the console names it: the button to
+// click, and where it is. That is their saved credentials, or for one with a grant of its own, its Model tab.
+func linkWhere(c hire) (button, place string) {
 	if c.ModelFrom != "" {
-		return "under Credentials in the console"
+		return "Connect Subscription", "under Credentials in the console"
 	}
-	return "on the hire's Model tab"
+	return "Connect With Dari", "on the hire's Model tab"
 }
 
 // linkRefresh asks Dari for a fresh access token from the grant's refresh token, and with it what the grant
@@ -626,7 +626,8 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 		return linkGrant{}, err
 	}
 	if sealed == "" {
-		return linkGrant{}, errors.New("it isn't connected with Dari: Connect With Dari " + linkWhere(c))
+		button, place := linkWhere(c)
+		return linkGrant{}, errors.New("it isn't connected with Dari: " + button + " " + place)
 	}
 	refresh, err := e.host.Unseal(sealed)
 	if err != nil {
@@ -638,7 +639,8 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 	case errors.As(err, &le) && le.Code == "invalid_grant":
 		// Ended at Dari: no longer connected, so the console offers Connect With Dari again.
 		e.linkKeep(org, c, sealed, "")
-		return linkGrant{}, errors.New("its Dari connection was ended at Dari: Connect With Dari again " + linkWhere(c))
+		button, place := linkWhere(c)
+		return linkGrant{}, errors.New("its Dari connection was ended at Dari: " + button + " again " + place)
 	case err != nil:
 		return linkGrant{}, err
 	}
@@ -658,7 +660,8 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c hire) (Model, string
 	m, token, err := e.linkServes(ctx, org, c)
 	if err != nil && c.ModelFrom != "" {
 		// Its connection is the person's, which they connect again in their credentials, not on its Model tab.
-		err = errors.New(strings.ReplaceAll(err.Error(), "on the hire's Model tab", linkWhere(c)))
+		_, place := linkWhere(c)
+		err = errors.New(strings.ReplaceAll(err.Error(), "on the hire's Model tab", place))
 	}
 	return m, token, err
 }

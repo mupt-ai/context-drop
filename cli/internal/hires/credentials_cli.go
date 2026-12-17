@@ -148,7 +148,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	connect := &cobra.Command{
 		Use:   "connect",
 		Short: "Connect with Dari, to share your own plans with the agents you make",
-		Long: "Opens your saved credentials in the console, where Connect With Dari sends you to Dari to choose which of your\n" +
+		Long: "Opens your saved credentials in the console, where Connect Subscription sends you to Dari to choose which of your\n" +
 			"plans, such as ChatGPT, to share with Context Drop. You approve once: every agent you make after thinks with\n" +
 			"the same connection, and you change what it shares, or end it, at link.dari.dev.",
 		Args: cobra.NoArgs,
@@ -177,7 +177,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), link)
 				return nil
 			}
-			fmt.Fprintln(cmd.ErrOrStderr(), "Opened your saved credentials in the console: click Connect With Dari there. If nothing opened, use this link in the next couple of minutes:")
+			fmt.Fprintln(cmd.ErrOrStderr(), "Opened your saved credentials in the console: click Connect Subscription there. If nothing opened, use this link in the next couple of minutes:")
 			fmt.Fprintln(cmd.OutOrStdout(), link)
 			return nil
 		},

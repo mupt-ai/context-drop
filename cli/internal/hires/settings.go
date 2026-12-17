@@ -462,7 +462,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 		}
 		return Model{Provider: dariLink, Model: pick}, "", who, true
 	case move:
-		bad(w, "you have no connection with Dari saved: Connect With Dari under Credentials in the console")
+		bad(w, "you have no subscription connected: Connect Subscription under Credentials in the console")
 	case model.Model != "" && model.Model != dariRouter:
 		bad(w, "connect with Dari first: an agent on Dari Link thinks with a model of the plans you share, or Dari's router")
 	case was.Provider == dariLink:

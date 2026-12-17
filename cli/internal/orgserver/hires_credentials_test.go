@@ -138,7 +138,7 @@ func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing
 		t.Fatalf("Ada's credentials after she removed her connection: %+v", left)
 	}
 	say(t, l, "and tomorrow?")
-	failedWith(t, l, "Connect With Dari under Credentials")
+	failedWith(t, l, "Connect Subscription under Credentials")
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.OwnKey {
 		t.Fatalf("ops after Ada ended her connection: %+v, want not connected", ops.Status)
 	}

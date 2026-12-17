@@ -75,7 +75,7 @@
     return null;
   };
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
-  const savedName = (i) => (i.kind === "dari-link" ? "Your Dari Connection" : "Saved " + keyName(i.kind) + " Key");
+  const savedName = (i) => (i.kind === "dari-link" ? "Your Subscription" : "Saved " + keyName(i.kind) + " Key");
   // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
   const from = (id) => (id === "org" ? "The Org's" : id + "'s");
 
@@ -124,7 +124,7 @@
     history.replaceState(null, "", location.pathname + location.search + "#" + (agent ? back[1] : "credentials"));
     if (back[2] === "connected") return;
     const why = agent ? LINK_REFUSED : { ...LINK_REFUSED, cancelled: "It wasn't allowed at Dari, so nothing changed.", forbidden: "You can no longer connect with Dari here." };
-    openDialog("Not Connected With Dari", "", el("p", { class: "dialog-text" }, why[back[2]] || why.failed),
+    openDialog(agent ? "Not Connected With Dari" : "Subscription Not Connected", "", el("p", { class: "dialog-text" }, why[back[2]] || why.failed),
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
   }
 
@@ -1500,18 +1500,18 @@
 
     if (whose === "mine" && creds.dari) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
-      const tip = "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused. Every agent you make can think with it.";
+      const tip = "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
       if (!link) {
-        const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(CREDS, error)) }, "Connect With Dari");
-        cards.push(card("Your Plans, Through Dari", { tip, side: go }, error));
+        const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(CREDS, error)) }, "Connect Subscription");
+        cards.push(card("Bring Your Own Subscription", { tip, side: go }, error));
       } else {
         const ended = dari ? dari.reconnect : "";
         const state = el("span", { class: "status hire-link-state" + (ended ? " ended" : "") }, el("span", { class: "dot" }),
           ended === "no_plan" ? "Shares No Plan" : ended === "device" ? "Kept On Your Computer" : ended ? "Sign-In Ended" : "Connected");
         const again = ended ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(CREDS, error)) }, "Reconnect") : null;
-        cards.push(card("Your Plans, Through Dari", { tip, side: el("span", { class: "hire-acts" }, state,
+        cards.push(card("Bring Your Own Subscription", { tip, side: el("span", { class: "hire-acts" }, state,
           el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again,
-          more("More for your connection with Dari", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect From Dari?", "Disconnect") }])) },
+          more("More for your subscription", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }])) },
         dari && dari.failed ? el("div", { class: "notice error hire-note", role: "alert" }, sentence(dari.failed)) : null, error));
       }
     }
