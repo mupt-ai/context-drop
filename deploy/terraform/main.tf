@@ -4,7 +4,7 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the persistent agents' model and E2B keys, Dari Link, the persistent agents' worker, the mods
+# Google, the hires' model and E2B keys, Dari Link, the hires' worker, the mods
 # service, the billing service, and PostHog and Sentry are on only when their secrets exist.
 
 locals {
@@ -38,7 +38,7 @@ locals {
     openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
     agents    = { CONTEXT_DROP_AGENTS_KEY = "context-drop-agents-key" }
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
-    # The secret the server calls the persistent agents' worker with, and the worker takes calls with.
+    # The secret the server calls the hires' worker with, and the worker takes calls with.
     worker = { CONTEXT_DROP_AGENTS_WORKER_TOKEN = local.worker_token_secret }
     # The secret the server calls the mods service with, and the mods service takes calls with.
     mods = { CONTEXT_DROP_MODS_SECRET = local.mods_secret }
@@ -72,7 +72,7 @@ locals {
     # console. Unset, the server sends neither.
     posthog = { CONTEXT_DROP_POSTHOG_KEY = "context-drop-posthog-key" }
     sentry  = { CONTEXT_DROP_SENTRY_DSN = "context-drop-sentry-dsn" }
-    # The server's app at Dari Link, for persistent agents that think with a person's own plans.
+    # The server's app at Dari Link, for hires that think with a person's own plans.
     dari_link = {
       CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
       CONTEXT_DROP_DARI_LINK_CLIENT_SECRET = "context-drop-dari-link-client-secret"
@@ -215,12 +215,12 @@ resource "google_artifact_registry_repository" "images" {
 # google_sql_database_instance.main; upgrade database_tier and raise database_max_connections together.
 
 locals {
-  # The persistent agents' worker is deployed once its image is given and the secret it takes calls with exists.
+  # The hires' worker is deployed once its image is given and the secret it takes calls with exists.
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
   # The mods service is deployed once its image is given and both its shared secret and its DB DSN secret exist.
   mods = var.mods_image != "" && contains(local.existing_secrets, local.mods_secret) && contains(local.existing_secrets, local.mods_db_secret)
   # The billing service is deployed once its image and the prices it sells are given and all its secrets
-  # exist. With it, the server runs persistent agents' computers on its own E2B account only for orgs on a
+  # exist. With it, the server runs hires' computers on its own E2B account only for orgs on a
   # plan; without it, for every org (or for none, without context-drop-e2b-key).
   billing     = var.billing_image != "" && var.billing_stripe_prices != "" && alltrue([for id in values(local.billing_secrets) : contains(local.existing_secrets, id)])
   billing_url = var.billing_url != "" ? var.billing_url : (local.billing ? module.billing[0].url : "")
@@ -253,8 +253,8 @@ module "public" {
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
 }
 
-# Persistent agents think here: pi-durable, which the server calls for each message and which calls the
-# server back for the persistent agent's log and tools. Only the server may call it.
+# Hires think here: pi-durable, which the server calls for each message and which calls the
+# server back for the hire's log and tools. Only the server may call it.
 module "worker" {
   count  = local.worker ? 1 : 0
   source = "./modules/worker"
@@ -297,7 +297,7 @@ module "mods" {
   depends_on = [google_project_service.apis]
 }
 
-# Billing for persistent agents' computers on the server's E2B account, through Stripe. Its own service,
+# Billing for hires' computers on the server's E2B account, through Stripe. Its own service,
 # identity and database: it reads none of the org server's secrets or data, and asks the org server, with
 # the secret the two share, whether an org is still there.
 module "billing" {

@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // olderKey makes k as a key made before keys had the agent's tools: the server stored none on it.
-func olderKey(t *testing.T, o *staffed, agent string, k persistent.KeyInfo) persistent.KeyInfo {
+func olderKey(t *testing.T, o *staffed, agent string, k hires.KeyInfo) hires.KeyInfo {
 	t.Helper()
 	var st map[string]map[string]map[string]any
-	err := o.server.store.UpdateExtension(context.Background(), persistent.Name, "acme", &st, func() error {
+	err := o.server.store.UpdateExtension(context.Background(), hires.Name, "acme", &st, func() error {
 		keys, _ := st["agents"][agent]["api_keys"].([]any)
 		for _, raw := range keys {
 			if key, _ := raw.(map[string]any); key["id"] == k.ID {
@@ -74,10 +74,10 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	if _, ev := term.read("tty", 0, 100); slices.ContainsFunc(ev.Events, func(e apiEvent) bool { return strings.Contains(e.Text, "billing") }) {
 		t.Fatalf("billing's message reached the terminal's conversation: %+v", ev)
 	}
-	var list struct{ Keys []persistent.KeyInfo }
+	var list struct{ Keys []hires.KeyInfo }
 	if err := o.c.Post(context.Background(), "agents/keys/list", map[string]any{"name": "ops"}, &list); err != nil ||
-		!slices.ContainsFunc(list.Keys, func(k persistent.KeyInfo) bool { return k.Label == "terminal" && k.Tools && k.Key == "" }) ||
-		!slices.ContainsFunc(list.Keys, func(k persistent.KeyInfo) bool { return k.Label == "billing" && !k.Tools }) {
+		!slices.ContainsFunc(list.Keys, func(k hires.KeyInfo) bool { return k.Label == "terminal" && k.Tools && k.Key == "" }) ||
+		!slices.ContainsFunc(list.Keys, func(k hires.KeyInfo) bool { return k.Label == "billing" && !k.Tools }) {
 		t.Fatalf("the keys listed: %+v %v", list.Keys, err)
 	}
 

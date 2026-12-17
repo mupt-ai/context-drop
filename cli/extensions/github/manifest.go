@@ -89,7 +89,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 		APIVersion:  extensionapi.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",
-		Description: "Repository-scoped GitHub read and bounded write access for persistent agents and mods.",
+		Description: "Repository-scoped GitHub read and bounded write access for hires and mods.",
 		Features: []extensionapi.Feature{
 			extensionapi.FeatureTools,
 			extensionapi.FeatureBackground,
@@ -145,7 +145,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"prefix": schemaStr("Branch prefix"),
 					"limit":  schemaNum("1 to 100"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_pr", Label: "Read PRs", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
@@ -155,12 +155,12 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"view":   schemaStr("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
 					"cursor": schemaStr("Cursor from the previous page of this view"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
-				Audience:    []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, RequiresRepos: true,
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires}, RequiresRepos: true,
 			},
 			{
 				Name: "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
@@ -168,7 +168,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":  schemaStr("owner/repo"),
 					"issue": schemaNum("Issue number"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_file", Label: "Read Files", Description: "Read a file or list a directory.",
@@ -177,7 +177,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"path": schemaStr("Repository-relative path, empty for root"),
 					"ref":  schemaStr("Branch, tag or commit"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_list_runs", Label: "List Runs", Description: "List Actions runs and optionally their jobs.",
@@ -187,7 +187,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"run_id":       schemaNum("One run ID"),
 					"include_jobs": map[string]any{"type": "boolean"},
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_job_log", Label: "Read Job Logs", Description: "Read the end of an Actions job log.",
@@ -196,7 +196,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"job_id": schemaNum("Actions job ID"),
 					"tail":   schemaNum("Last 1 to 2000 lines (default 100)"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_issue", Label: "Manage Issues", Description: "Create, update or close an issue.",
@@ -207,7 +207,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"title":  schemaStr("Issue title"),
 					"body":   schemaStr("Issue body"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_comment", Label: "Comment", Description: "Comment on an issue or PR.",
@@ -216,7 +216,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"number": schemaNum("Issue or PR number"),
 					"body":   schemaStr("Comment text"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_close_pr", Label: "Close PRs", Description: "Close an open PR.",
@@ -224,7 +224,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo": schemaStr("owner/repo"),
 					"pr":   schemaNum("PR number"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_delete_branch", Label: "Delete Branches", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
@@ -232,7 +232,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"branch": schemaStr("Branch name"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rebase_pr", Label: "Rebase PRs", Description: "Request a rebase of the PR head onto its base.",
@@ -241,7 +241,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"pr":       schemaNum("PR number"),
 					"head_sha": schemaStr("Expected full PR head SHA"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rerun_failed_ci", Label: "Rerun Failed CI", Description: "Rerun failed jobs of one Actions run.",
@@ -249,7 +249,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"run_id": schemaNum("Workflow run ID"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_squash_merge_pr", Label: "Squash-Merge PRs", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
@@ -260,7 +260,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"subject":  schemaStr("Squash commit title"),
 					"body":     schemaStr("Squash commit message"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudiencePersistent}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 		},
 		Summary:  &extensionapi.SummaryDescriptor{Title: "GitHub", Icon: "github", Setup: "cdrop github install"},

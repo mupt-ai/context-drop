@@ -173,21 +173,21 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 }
 
-// A bot made for a persistent agent by its name speaks for the one agent that has the name, by its full ID, so
+// A bot made for a hire by its name speaks for the one agent that has the name, by its full ID, so
 // it speaks for no other made under the name later. There is none for a name no agent has.
-func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
+func TestABotCanSpeakForAHireByName(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: "ops"}).Bots[0]
 	if made.Agent != ops {
-		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, ops)
+		t.Fatalf("bot speaks for %q, want the hire %q", made.Agent, ops)
 	}
-	err := o.c.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "create", Name: "Ghost", Persistent: "ghost"}, nil)
+	err := o.c.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "create", Name: "Ghost", Hire: "ghost"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
-		t.Fatalf("a bot for a persistent agent there is not: %v", err)
+		t.Fatalf("a bot for a hire there is not: %v", err)
 	}
 }
 
@@ -298,17 +298,17 @@ func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 	}
 }
 
-// A persistent agent with a bot of its own is told what its tools take, as through the org's app: a DM at the
+// A hire with a bot of its own is told what its tools take, as through the org's app: a DM at the
 // top of the conversation is answered at the top, a reply in a DM's thread in that thread, and a mention in a
 // thread under it.
-func TestAPersistentAgentsBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.T) {
+func TestAHiresBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	ctx := context.Background()
 	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -451,7 +451,7 @@ func (o *staffed) fetched() []string {
 	return out
 }
 
-// botFor makes the persistent agent ops a bot of its own, installed, on an org whose server's worker is w.
+// botFor makes the hire ops a bot of its own, installed, on an org whose server's worker is w.
 func botFor(t *testing.T) (*staffed, slack.BotView, *fakeWorker) {
 	t.Helper()
 	agents := newAgents(t, "")
@@ -460,7 +460,7 @@ func botFor(t *testing.T) (*staffed, slack.BotView, *fakeWorker) {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -468,7 +468,7 @@ func botFor(t *testing.T) (*staffed, slack.BotView, *fakeWorker) {
 	return o, made, fakeWorkerOf(t, agents)
 }
 
-func TestAPersistentAgentsBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
+func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 	o, made, w := botFor(t)
 	shotPNG := pngBytes(t)
 	want := []workerImage{{Data: base64.StdEncoding.EncodeToString(shotPNG), MimeType: "image/png", Name: "screen shot.png"}}
@@ -615,7 +615,7 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -669,7 +669,7 @@ func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgent
 			t.Fatalf("install %d: %s", code, page)
 		}
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Hire: "ops"}).Bots[0]
 	if m := o.slack.called("apps.manifest.create"); !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
 		t.Fatal("a new bot's app is made without files:read")
 	}

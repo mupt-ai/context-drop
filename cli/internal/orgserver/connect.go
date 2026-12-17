@@ -227,8 +227,8 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 	s.sendToProvider(w, r, nonce, link)
 }
 
-// handleWebConnectItem answers a click on Connect for one thing an extension keeps, such as a persistent
-// agent, with where to approve it at the provider. The extension says who may.
+// handleWebConnectItem answers a click on Connect for one thing an extension keeps, such as a hire,
+// with where to approve it at the provider. The extension says who may.
 func (s *Server) handleWebConnectItem(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, role, ok := s.webOrg(w, r, c)
 	if !ok {

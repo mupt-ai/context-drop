@@ -1,10 +1,10 @@
-# The persistent agents' worker on Cloud Run: pi-durable behind a small HTTP API (agents-worker). It keeps nothing a
-# persistent agent needs, so it scales on its own and may stop at any time. Only the server calls it, as its service
+# The hires' worker on Cloud Run: pi-durable behind a small HTTP API (agents-worker). It keeps nothing a
+# hire needs, so it scales on its own and may stop at any time. Only the server calls it, as its service
 # account.
 
 resource "google_service_account" "worker" {
   account_id   = var.name
-  display_name = "Context Drop persistent agents' worker"
+  display_name = "Context Drop hires' worker"
 }
 
 resource "google_cloud_run_v2_service" "this" {

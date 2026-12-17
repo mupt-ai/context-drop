@@ -10,7 +10,7 @@ import (
 // an agent's ID; their name may change or be shared, so it is never taken for them. The org's extensions say how
 // a message to them reaches them (a Slack DM, say): the server routes it over the first of their ways, which is
 // the one they prefer when they chose one that reaches them. The agents a person owns are the ones on the machines they added,
-// the ones started for them from elsewhere, and the persistent agents they made.
+// the ones started for them from elsewhere, and the hires they made.
 
 // MayBePerson reports whether a send target could be meant for a person (their ID, or a name or email, which
 // is refused with a pointer to their ID): it is no agent's ID, no session's (nor shaped like one), and no place
@@ -33,7 +33,7 @@ type Person struct {
 	You bool `json:"you,omitempty"`
 	// Machines are the machines they added to the org.
 	Machines []string `json:"machines"`
-	// Agents are the main agents that are theirs, persistent agents among them.
+	// Agents are the main agents that are theirs, hires among them.
 	Agents []Owned `json:"agents"`
 	// Reach is the ways a message reaches them, the one a send to them takes first.
 	Reach []Reach `json:"reach"`

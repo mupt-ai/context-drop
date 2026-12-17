@@ -69,7 +69,7 @@ func newListCommand() *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("started-by") && (strings.TrimSpace(startedBy) == "" || startedBy == "me") {
-				return fmt.Errorf("--started-by takes an explicit agent ID, persistent agent name, or machine name")
+				return fmt.Errorf("--started-by takes an explicit agent ID, hire name, or machine name")
 			}
 			view := pool.View{All: all, Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
@@ -179,7 +179,7 @@ func newListCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, persistent agent name, or machine in the org")
+	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, hire name, or machine in the org")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
 	filter.register(cmd, "only show")

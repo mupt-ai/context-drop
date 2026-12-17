@@ -33,8 +33,8 @@ var (
 	ErrNoOrg  = errors.New("the server has no such org")
 )
 
-// Computers holds, settles and bills the time persistent agents' computers on the server's E2B account
-// run. It is what persistent.Ext's Computers is, on a server that bills orgs for them. Make one with New.
+// Computers holds, settles and bills the time hires' computers on the server's E2B account
+// run. It is what hires.Ext's Computers is, on a server that bills orgs for them. Make one with New.
 type Computers struct {
 	Billing *Client
 	Ledger  *managed.Store

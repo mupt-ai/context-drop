@@ -12,12 +12,12 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// stallingStaff is an org whose persistent agents' worker hangs on the first message that says "stall
+// stallingStaff is an org whose hires' worker hangs on the first message that says "stall
 // once", until the test calls resume: an agent busy with something while what it overheard waits.
 func stallingStaff(t *testing.T, installed bool) (o *staffed, w *fakeWorker, resume func()) {
 	t.Helper()
@@ -31,7 +31,7 @@ func stallingStaff(t *testing.T, installed bool) (o *staffed, w *fakeWorker, res
 	return o, w, resume
 }
 
-// busy has a persistent agent start on a message it hangs on, so what it is handed next waits.
+// busy has a hire start on a message it hangs on, so what it is handed next waits.
 func (o *staffed) busy(t *testing.T, w *fakeWorker, agent string) {
 	t.Helper()
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
@@ -72,8 +72,8 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		return true, "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	o.busy(t, w, ops)
 	event := func(id, text, ts string) {
@@ -160,8 +160,8 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	o := newStaffed(t, true)
 	prompt := "You watch deploys."
-	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	// The agent the message names is removed while the model weighs it, so it can't be handed over.
 	o.ext.Relevant = func(ctx context.Context, l extensionapi.Listener, text string) (bool, string, error) {
@@ -187,7 +187,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	none := slackTS(2)
 	event("E2", "remove watch, the deploy is failing", none)
 	waitFor(t, "watch to be removed", func() bool {
-		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == persistent.Machine("watch") })
+		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == hires.Machine("watch") })
 	})
 	time.Sleep(3 * orgserver.ReadSlow())
 	if got := append(o.slack.reactions("add", none), o.slack.reactions("remove", none)...); len(got) != 0 {
@@ -210,7 +210,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	hear := func(id, text, ts string) {
 		t.Helper()

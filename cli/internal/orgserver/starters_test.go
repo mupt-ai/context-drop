@@ -251,7 +251,7 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 	list(c, "agent-ops", "/work", map[string]string{main: self, helper: exited, subsChild: sub})
 	list(c, old, "", nil)
 	if _, _, err := o.server.CallTool(t.Context(), c, "list_agents", json.RawMessage(`{"started_by":"me"}`)); err == nil {
-		t.Fatal("me accepted without a persistent caller")
+		t.Fatal("me accepted from a caller that is no hire")
 	}
 }
 

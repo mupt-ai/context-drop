@@ -17,10 +17,10 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/linear"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -178,11 +178,11 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 	}
 }
 
-func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T) {
+func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
 	ctx := context.Background()
-	var st persistent.Status
-	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	var st hires.Status
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
@@ -195,7 +195,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T)
 	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call message_linear {"issue":"ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	orgtest.WaitFor(t, "the persistent agent's comment", func() bool {
+	orgtest.WaitFor(t, "the hire's comment", func() bool {
 		fl.mu.Lock()
 		defer fl.mu.Unlock()
 		return len(fl.comments) == 2
@@ -208,7 +208,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T)
 		t.Fatalf("webhook status %d", code)
 	}
 	if got := orgtest.Said(t, c, ops, "Linear comment from Sam"); !strings.Contains(got, "us-east-1, please") || strings.Contains(got, pool.StyleNote(style)) {
-		t.Fatalf("the persistent agent got %q, want the comment without the org's style", got)
+		t.Fatalf("the hire got %q, want the comment without the org's style", got)
 	}
 	orgtest.WaitFor(t, "the comment to reach the laptop's agent", func() bool {
 		laptop.Mu.Lock()
@@ -579,13 +579,13 @@ func TestPreMoveBundledLinearStateUnchanged(t *testing.T) {
 	}
 }
 
-func TestPersistentLinearTickets(t *testing.T) {
+func TestHireLinearTickets(t *testing.T) {
 	o, fl, _, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
 	ctx := context.Background()
-	start := func(settings persistent.Settings) string {
+	start := func(settings hires.Settings) string {
 		t.Helper()
 		settings.Key = "sk-ant-right"
-		var st persistent.Status
+		var st hires.Status
 		if err := c.Post(ctx, "agents/create", settings, &st); err != nil {
 			t.Fatal(err)
 		}
@@ -606,8 +606,8 @@ func TestPersistentLinearTickets(t *testing.T) {
 		}
 		t.Log(command, got)
 	}
-	reader := start(persistent.Settings{Name: "reader", Deny: []string{"linear_issue"}})
-	writer := start(persistent.Settings{Name: "writer", Allow: []string{"linear_create_issue", "linear_update_issue"}})
+	reader := start(hires.Settings{Name: "reader", Deny: []string{"linear_issue"}})
+	writer := start(hires.Settings{Name: "writer", Allow: []string{"linear_create_issue", "linear_update_issue"}})
 	create := `call linear_create_issue {"team":"ENG","title":"Flaky deploy"}`
 	update := `call linear_update_issue {"id":"ENG-1","assignee":"me","state":"In Progress","labels":["Bug"],"priority":2}`
 	fl.mu.Lock()

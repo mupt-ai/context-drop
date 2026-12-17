@@ -18,16 +18,16 @@ async function check(browser, mobile) {
       body: fs.readFileSync(asset, "utf8").replace(/\nstart\(\);\s*$/, "") });
     return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
-  await page.goto("https://console.invalid/#persistent/atlas/permissions");
+  await page.goto("https://console.invalid/#hires/atlas/permissions");
   await page.evaluate(async () => {
     me = { user: { id: "ada" } };
     state = { keeps_agents: true, machines: Array.from({ length: 20 }, (_, i) => ({ name: `desk-${i}` })) };
-    $("app").hidden = $("v-persistent").hidden = false;
+    $("app").hidden = $("v-hires").hidden = false;
     api = async () => ({ providers: [], tools: [], sandbox_tools: [], agents: [{
       name: "atlas", can_edit: true, tools: [], machines: [], denied: [],
       sources: [{ kind: "chat", title: "Chat", apps: [] }],
     }] });
-    persistentHooks.render();
+    hireHooks.render();
     await document.fonts.ready;
   });
   const nav = page.locator(".pa-tabs");

@@ -12,7 +12,7 @@ import (
 )
 
 // People stand beside agents in an org (see pool.Person). A person owns agents: the ones on the machines they
-// added, the ones started for them from another machine (starters.go), and the persistent agents they made,
+// added, the ones started for them from another machine (starters.go), and the hires they made,
 // which the extension that keeps those knows (an extensionapi.Keeper). They are reached through the org's
 // extensions, which each say how they reach whom (an extensionapi.Contacter): a message to a person, by their
 // ID, goes over the first way that reaches them. The core knows no extension by name.
@@ -36,7 +36,7 @@ func (s *Store) MachineOwners(org string) (map[string]string, error) {
 }
 
 // owners returns who each agent in an org belongs to, by user ID ("" for nobody), reading what it needs once:
-// a persistent agent's person; else whoever it, or the agent it runs inside, was started for from another
+// a hire's person; else whoever it, or the agent it runs inside, was started for from another
 // machine, which a start for nobody makes nobody; else whoever added its machine.
 func (s *Server) owners(org string) func(a pool.Agent) string {
 	kept := map[string]string{}
