@@ -414,6 +414,10 @@ func (g linkGrant) firstModel(had Model, connected bool) string {
 	if had.Provider == dariLink && had.Model != "" && (had.Model != dariRouter || connected) && g.serves(had.Model) {
 		return had.Model
 	}
+	if g.app.own {
+		// The operator's gateway has no router: none until the plan offers a model.
+		return g.firstOffered()
+	}
 	return firstOf(g.firstOffered(), dariRouter)
 }
 
@@ -754,16 +758,16 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 	case err != nil:
 		return linkGrant{}, err
 	}
-	if app.own {
-		// What the gateway shares is looked at whenever it is asked: only the one plan that was approved.
-		if _, err := g.ownPlan(on.Plan); err != nil {
-			return linkGrant{}, fmt.Errorf("its subscription can't be used as it is shared now (%w): %s again %s", err, button, place)
-		}
-	}
 	if g.RefreshToken != "" && g.RefreshToken != refresh {
 		// A token that turns over is kept, so the next message has it, even when this one is refused.
 		if turned, err := e.host.Seal(g.RefreshToken); err == nil {
 			e.linkKeep(org, c, sealed, turned)
+		}
+	}
+	if app.own {
+		// What the gateway shares is looked at whenever it is asked: only the one plan that was approved.
+		if _, err := g.ownPlan(on.Plan); err != nil {
+			return linkGrant{}, fmt.Errorf("its subscription can't be used as it is shared now (%w): %s again %s", err, button, place)
 		}
 	}
 	return g, nil

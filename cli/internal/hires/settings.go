@@ -513,7 +513,10 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 		}
 		pick := model.Model
 		if pick == "" {
-			pick = g.firstModel(was.Model, false)
+			if pick = g.firstModel(was.Model, false); pick == "" {
+				bad(w, "your subscription offers no model now: try again once it does")
+				return Model{}, "", "", false
+			}
 		} else if !e.grantServes(w, g, pick, "") {
 			return Model{}, "", "", false
 		}

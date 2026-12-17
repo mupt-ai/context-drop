@@ -48,7 +48,13 @@ type fakeGateway struct {
 	revoked   []string
 	minted    int
 	access    string
+	// refresh is the grant's refresh token now, gatewayRefresh when empty; turnTo, set, is what the next
+	// refresh turns it over to.
+	refresh, turnTo string
 }
+
+// current is the grant's refresh token now.
+func (g *fakeGateway) current() string { return firstOf(g.refresh, gatewayRefresh) }
 
 // chatgpt is a ChatGPT plan the gateway keeps, under id, serving two models.
 func chatgpt(id string) map[string]any {
@@ -158,9 +164,12 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(g.approved, r.FormValue("code"))
 	case "refresh_token":
-		if r.FormValue("refresh_token") != gatewayRefresh || slices.Contains(g.revoked, gatewayRefresh) {
+		if r.FormValue("refresh_token") != g.current() || slices.Contains(g.revoked, g.current()) {
 			refuse("invalid_grant", "revoked")
 			return
+		}
+		if g.turnTo != "" {
+			g.refresh, g.turnTo = g.turnTo, ""
 		}
 	case "urn:ietf:params:oauth:grant-type:token-exchange":
 		// A child is bound to the grant's one plan, its kind and one model, as the real gateway binds it.
@@ -188,7 +197,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	for _, m := range g.models {
 		models = append(models, map[string]any{"id": m, "name": m, "client": nil})
 	}
-	body := map[string]any{"access_token": g.access, "token_type": "Bearer", "expires_in": 3600, "refresh_token": gatewayRefresh,
+	body := map[string]any{"access_token": g.access, "token_type": "Bearer", "expires_in": 3600, "refresh_token": g.current(),
 		"grant_id": "lgr_1", "scope": "route", "state": state, "plans": g.plans, "models": models, "routes": true,
 		"routers": []map[string]any{{"id": "team", "name": "Team", "endpoint": g.URL + "/team/v1", "model": "dari/routing", "serves": true}}}
 	maps.Copy(body, g.extra)
@@ -529,5 +538,38 @@ func TestAConnectionWithDariKeepsServingBesideAGatewayUntilItIsConnectedAgain(t 
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
 	if got := w.given()[1]; !strings.HasPrefix(got.Key, "dlk_ct_plan~") || got.Model.BaseURL != g.URL+"/v1" {
 		t.Fatalf("the worker was given %+v", got)
+	}
+}
+
+// A refresh token the gateway turned over is kept even when the grant is refused as it is shared then: the
+// connection serves again once it is shared as approved.
+func TestATurnedOverRefreshTokenIsKeptWhenTheGrantIsRefused(t *testing.T) {
+	l, g, _, w := gatewayLab(t)
+	subscribed(t, l, g)
+	g.set(func(g *fakeGateway) { g.plans, g.turnTo = []map[string]any{chatgpt("p2")}, "dlk_rt_turned" })
+	say(t, l, "with another account")
+	failedWith(t, l, "another account than the one approved")
+	g.set(func(g *fakeGateway) { g.plans = []map[string]any{chatgpt("p1")} })
+	say(t, l, "as approved")
+	waitFor(t, "ops to be given the message on the turned-over token", func() bool { return len(w.given()) == 1 })
+}
+
+// The operator's gateway has no router: a hire put on a subscription that offers no model now, at its limit, is not saved on
+// Dari's router in its place.
+func TestAHireIsNotPutOnARouterTheGatewayDoesNotHave(t *testing.T) {
+	l, g, _, _ := gatewayLab(t)
+	subscribed(t, l, g)
+	limited := chatgpt("p1")
+	limited["state"] = "unavailable"
+	g.set(func(g *fakeGateway) { g.plans, g.models, g.state = []map[string]any{limited}, nil, "unavailable" })
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("Ada making scout while her subscription is at its limit: %d, want 400", code)
+	}
+	g.set(func(g *fakeGateway) {
+		g.plans, g.models, g.state = []map[string]any{chatgpt("p1")}, []string{sol, luna}, ""
+	})
+	var made consoleAgent
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout"}, &made); code != http.StatusCreated || made.Model != (hires.Model{Provider: "dari-link", Model: sol}) {
+		t.Fatalf("Ada making scout once it offers one: %d %+v", code, made.Model)
 	}
 }
