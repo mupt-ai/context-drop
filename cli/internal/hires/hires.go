@@ -90,6 +90,9 @@ type Ext struct {
 	rateMu sync.Mutex
 	rates  map[string]rate
 
+	// refreshing holds one lock for each saved grant being refreshed, by where it is kept (see linkRefresh).
+	refreshing sync.Map
+
 	mu      sync.Mutex
 	runners map[string]*runner // by org and hire, as runnerKey makes them
 	cache   map[string]cached  // the org's hires, as last read, by org

@@ -49,8 +49,10 @@ type fakeGateway struct {
 	minted    int
 	access    string
 	// refresh is the grant's refresh token now, gatewayRefresh when empty; turnTo, set, is what the next
-	// refresh turns it over to.
+	// refresh turns it over to, and with rotates every refresh turns it over.
 	refresh, turnTo string
+	rotates         bool
+	turns           int
 }
 
 // current is the grant's refresh token now.
@@ -170,6 +172,9 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.turnTo != "" {
 			g.refresh, g.turnTo = g.turnTo, ""
+		} else if g.rotates {
+			g.turns++
+			g.refresh = fmt.Sprintf("dlk_rt_turn-%d", g.turns)
 		}
 	case "urn:ietf:params:oauth:grant-type:token-exchange":
 		// A child is bound to the grant's one plan, its kind and one model, as the real gateway binds it.
@@ -603,5 +608,38 @@ func TestAHireIsNotPutOnARouterTheGatewayDoesNotHave(t *testing.T) {
 	var made consoleAgent
 	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout"}, &made); code != http.StatusCreated || made.Model != (hires.Model{Provider: "dari-link", Model: sol}) {
 		t.Fatalf("Ada making scout once it offers one: %d %+v", code, made.Model)
+	}
+}
+
+// Refreshes of one subscription at once, from the console and a hire's message, take turns: a gateway that
+// turns the token over at every refresh refuses none of them for the token another just replaced, and the
+// subscription stays connected.
+func TestConcurrentRefreshesOfASubscriptionKeepItConnected(t *testing.T) {
+	l, g, _, w := gatewayLab(t)
+	subscribed(t, l, g)
+	g.set(func(g *fakeGateway) { g.rotates = true })
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	for i := range codes {
+		wg.Go(func() {
+			var out hires.Credentials
+			codes[i] = l.ada.call("GET", "agent-credentials?org=lab&models", true, nil, &out)
+			if out.Mine == nil {
+				codes[i] = -1
+			} else if link := item(*out.Mine, "dari-link"); link.Kind == "" || link.Failed != "" {
+				codes[i] = -1
+			}
+		})
+	}
+	say(t, l, "while the console asks")
+	wg.Wait()
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("asking what the subscription serves, %d: %d", i, code)
+		}
+	}
+	if link := item(*credentials(t, l.ada, "&models").Mine, "dari-link"); link.Failed != "" || len(link.Models) == 0 {
+		t.Fatalf("Ada's subscription after refreshes at once: %+v", link)
 	}
 }

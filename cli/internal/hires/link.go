@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
@@ -723,6 +724,23 @@ func linkWhere(c hire) (button, place string) {
 // shares and serves now. A refresh token that turns over is kept; one Dari ended leaves the agent, and every
 // other on the same connection, unconnected.
 func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, error) {
+	// Refreshes of one saved grant take turns on this server: one that turns the token over keeps the new one
+	// before the next reads it, so none is sent with the token it replaced.
+	where := org + "\x00hire\x00" + c.Name
+	if c.ModelFrom != "" {
+		where = org + "\x00creds\x00" + c.ModelFrom
+	}
+	mu, _ := e.refreshing.LoadOrStore(where, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	return e.linkRefreshWith(ctx, org, c, true)
+}
+
+// refusedSettle is how long a refresh refused as ended waits for another server that may have just turned the
+// token over to keep the new one.
+const refusedSettle = time.Second
+
+func (e *Ext) linkRefreshWith(ctx context.Context, org string, c hire, again bool) (linkGrant, error) {
 	sealed, on, err := e.linkKept(org, c)
 	if err != nil {
 		return linkGrant{}, err
@@ -749,6 +767,16 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 	var le *linkError
 	switch {
 	case errors.As(err, &le) && le.Code == "invalid_grant":
+		// Another server refreshing the same grant may have turned the token over: refused with the one it
+		// replaced, the grant is asked again with the one kept now, and is ended only when that is refused too.
+		if again {
+			if !pause(ctx, refusedSettle) {
+				return linkGrant{}, ctx.Err()
+			}
+			if now, _, err := e.linkKept(org, c); err == nil && now != "" && now != sealed {
+				return e.linkRefreshWith(ctx, org, c, false)
+			}
+		}
 		// Ended at Dari: no longer connected, so the console offers Connect With Dari again.
 		e.linkKeep(org, c, sealed, "")
 		if app.own {
