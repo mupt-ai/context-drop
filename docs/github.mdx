@@ -18,6 +18,10 @@ cdrop hire edit reviewer --repos none
 
 In the Console, open **Hires → Permissions → GitHub Repositories**. Choose **Picked** for individual repositories. **Every Repository** follows the connected catalog, including repositories added later. Org owners manage org agents. Members manage their own personal agents.
 
+New hires can list items, read issues and PRs (including patches), list runs and watch PRs in attached repositories. Reading arbitrary files or job logs through direct tools requires an explicit grant, for example `cdrop hire edit reviewer --allow github_read_file,github_read_job_log`. Existing hires keep their settings, including implicit access.
+
+Turning off a direct tool doesn't revoke repository access. The [computer](#copies-on-an-e2b-computer) can still get repository copies with a GitHub App installation. A hire with `call_mod` can also use mods with their own GitHub capabilities within the attached repositories.
+
 | Tool | What it reads |
 | --- | --- |
 | `github_list` | Pull requests, issues, commits or branches with filters |

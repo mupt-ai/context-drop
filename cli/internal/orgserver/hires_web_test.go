@@ -316,3 +316,51 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 		}
 	}
 }
+
+// A pending chip edit belongs to one hire, not whoever has its name when the PUT arrives.
+func TestConsoleToolEditsTargetOneHire(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	ops := consoleAgents(t, l.ada)["ops"]
+	edit := func(id string, body map[string][]string) consoleAgent {
+		var out consoleAgent
+		code := l.ada.call("PUT", "agents/ops?org=lab&agent="+id, true, body, &out)
+		if id != ops.Agent && code != http.StatusConflict || id == ops.Agent && code != http.StatusOK {
+			t.Fatalf("edit %s: %d", id, code)
+		}
+		return out
+	}
+	edit("agent-ops/pi-old", map[string][]string{"deny": {"list_agents"}})
+	edit(ops.Agent, map[string][]string{"deny": {"ask_agent", "stop_agent"}})
+	got := edit(ops.Agent, map[string][]string{"allow": {"ask_agent"}, "deny": {"start_agent"}})
+	for _, a := range []consoleAgent{got, consoleAgents(t, l.ada)["ops"]} {
+		if !slices.Equal(a.Denied, []string{"start_agent", "stop_agent"}) || !slices.Contains(a.Tools, "ask_agent") || slices.Contains(a.Tools, "start_agent") {
+			t.Fatalf("tool edit: denied %v, tools %v", a.Denied, a.Tools)
+		}
+	}
+}
+
+func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
+	ext := &followExt{newFakeExt("demo", "Demo")}
+	ext.connected["lab"] = true
+	l := newLab(t, ext, newAgents(t, ""))
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	check := func(on bool) {
+		t.Helper()
+		a := consoleAgents(t, l.bob)["bob"]
+		if slices.Contains(a.Denied, "demo_read") == on || slices.Contains(a.Tools, "demo_read") != on || !slices.Contains(a.Denied, "demo_watch") {
+			t.Fatalf("on=%t, tools=%v denied=%v", on, a.Tools, a.Denied)
+		}
+	}
+	check(false)
+	if err := desk.Post(t.Context(), "agents/edit", hires.Settings{Name: "bob", Allow: []string{"demo_read"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if code := l.bob.call("PUT", "agents/bob?org=lab", true, hires.Settings{Deny: []string{"demo_read"}}, nil); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	check(false)
+}

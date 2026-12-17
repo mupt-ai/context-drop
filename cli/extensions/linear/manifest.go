@@ -169,6 +169,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 			Safe:     true,
 		},
 		{
+			HireDefault: true,
 			Name:        "linear_issue",
 			Label:       "Get issue",
 			Description: "Get one Linear issue with its description, state, assignee, labels and parent. For comments use read_linear or linear_read.",
@@ -274,6 +275,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 			Sends:    true,
 		},
 		{
+			HireDefault: true,
 			Name:        "read_linear",
 			Label:       "Read",
 			Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",

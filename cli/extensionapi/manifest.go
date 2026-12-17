@@ -233,6 +233,9 @@ type ToolSpec struct {
 	Method string `json:"method,omitempty"`
 	// Safe reports whether the tool is read-only / idempotent (hires may retry it after a restart).
 	Safe bool `json:"safe,omitempty"`
+	// HireDefault includes this tool in a new hire’s initial permissions. Only compiled
+	// extensions can set it; remote manifests cannot grant their own tools.
+	HireDefault bool `json:"-"`
 	// DefaultDenied marks high-privilege tools (such as writes) that hires must opt into explicitly.
 	DefaultDenied bool `json:"default_denied,omitempty"`
 	// Capability is an optional capability guard required to invoke the tool (e.g. "github:write").

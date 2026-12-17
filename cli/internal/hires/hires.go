@@ -591,11 +591,17 @@ type List struct {
 
 // status is a hire as it is shown. One on saved credentials asks whose they are.
 func (e *Ext) status(org string, c hire) Status {
+	ctx := context.Background()
+	return e.statusWithTools(ctx, org, c, e.catalog(ctx, org))
+}
+
+// statusWithTools is status with the org's tools as tools has them.
+func (e *Ext) statusWithTools(ctx context.Context, org string, c hire, tools toolCatalog) Status {
 	var st orgState
 	if c.ModelFrom != "" || c.E2BFrom != "" {
 		st, _ = e.all(org)
 	}
-	return e.statusIn(st, org, c)
+	return e.statusIn(ctx, st, org, c, tools)
 }
 
 // from names whose saved credentials an agent is on, for Status: "org", or the person's name.
@@ -606,11 +612,11 @@ func from(st orgState, id string) string {
 	return id
 }
 
-// statusIn is status, with the org's saved credentials as st has them.
-func (e *Ext) statusIn(st orgState, org string, c hire) Status {
+// statusIn is status, with the org's saved credentials as st has them and its tools as tools has them.
+func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
 	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
-		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
-		Denied: e.deniedTools(context.Background(), org, c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
+		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
+		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}
@@ -639,8 +645,10 @@ func (e *Ext) list(org, revoke string) (List, error) {
 		return List{}, err
 	}
 	out := List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	ctx := context.Background()
+	tools := e.catalog(ctx, org)
 	for _, c := range st.Agents {
-		out.Agents = append(out.Agents, e.statusIn(st, org, *c))
+		out.Agents = append(out.Agents, e.statusIn(ctx, st, org, *c, tools))
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
 	return out, nil

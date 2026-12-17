@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -52,31 +51,24 @@ func (e *Ext) normalizeRepo(raw string) (string, error) {
 	return n, nil
 }
 
-func (e *Ext) defaultDeniedTools(ctx context.Context, org string) map[string]bool {
+func (c hire) defaultDeniedTools(tools toolCatalog) map[string]bool {
 	out := map[string]bool{}
-	if e == nil || e.host == nil {
-		return out
-	}
-	for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires) {
-		if rt.Tool.DefaultDenied {
+	for _, rt := range tools {
+		if c.needsGrant(rt.Tool) {
 			out[rt.Tool.Name] = true
 		}
 	}
 	return out
 }
 
-func (e *Ext) deniedTools(ctx context.Context, org string, c hire) []string {
-	defDenied := e.defaultDeniedTools(ctx, org)
+func (tools toolCatalog) denied(c hire) []string {
+	defDenied := c.defaultDeniedTools(tools)
 	var denied []string
-	for _, t := range e.allTools(ctx, org) {
+	for _, t := range tools.names() {
 		if slices.Contains(c.Denied, t) || (defDenied[t] && !slices.Contains(c.EnabledWrites, t)) {
 			denied = append(denied, t)
 		}
 	}
 	slices.Sort(denied)
 	return denied
-}
-
-func (e *Ext) availableTools(org string, c hire) []string {
-	return e.agentTools(context.Background(), org, c)
 }

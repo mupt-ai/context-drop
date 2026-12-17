@@ -105,6 +105,8 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.Contains(q, "teams"):
 		data = map[string]any{"teams": map[string]any{"nodes": []any{map[string]any{"id": "team-1", "key": "ENG", "name": "Engineering", "first": in.Variables["first"], "states": map[string]any{"nodes": []any{map[string]string{"name": "Todo"}, map[string]string{"name": "In Progress"}}}}}}}
+	case strings.Contains(q, "comments(last:"):
+		data = map[string]any{"issue": map[string]any{"comments": map[string]any{"nodes": []any{map[string]string{"body": "Waiting for checks"}}}}}
 	case strings.Contains(q, "issue("):
 		data = map[string]any{"issue": linearIssue("ENG-1")}
 	}
@@ -182,7 +184,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
 	ctx := context.Background()
 	var st hires.Status
-	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
@@ -607,12 +609,15 @@ func TestHireLinearTickets(t *testing.T) {
 		t.Log(command, got)
 	}
 	reader := start(hires.Settings{Name: "reader", Deny: []string{"linear_issue"}})
-	writer := start(hires.Settings{Name: "writer", Allow: []string{"linear_create_issue", "linear_update_issue"}})
+	writer := start(hires.Settings{Name: "writer", Allow: []string{"linear_create_issue", "linear_update_issue", "linear_teams", "linear_issues"}})
 	create := `call linear_create_issue {"team":"ENG","title":"Flaky deploy"}`
 	update := `call linear_update_issue {"id":"ENG-1","assignee":"me","state":"In Progress","labels":["Bug"],"priority":2}`
 	fl.mu.Lock()
 	before := len(fl.vars)
 	fl.mu.Unlock()
+	call(reader, `force call linear_teams {}`, "you were not given linear_teams")
+	call(reader, `force call linear_issues {}`, "you were not given linear_issues")
+	call(reader, `force call message_linear {"issue":"ENG-1","text":"hi"}`, "you were not given message_linear")
 	call(reader, create, "no such tool")
 	call(reader, "force "+update, "you were not given linear_update_issue")
 	call(reader, `force call linear_issue {"id":"ENG-1"}`, "you were not given linear_issue")
@@ -623,8 +628,9 @@ func TestHireLinearTickets(t *testing.T) {
 	if after != before {
 		t.Fatal("denied call reached Linear")
 	}
-	call(reader, `call linear_teams {}`, "Engineering")
-	call(reader, `call linear_issues {"query":"deploy"}`, "ENG-1")
+	call(writer, `call linear_teams {}`, "Engineering")
+	call(writer, `call linear_issues {"query":"deploy"}`, "ENG-1")
+	call(reader, `call read_linear {"issue":"ENG-1"}`, "Waiting for checks")
 	call(writer, `call linear_issue {"id":"ENG-1"}`, "Flaky deploy")
 	call(writer, create, "https://linear.app/acme/issue/ENG-2")
 	call(writer, update, "https://linear.app/acme/issue/ENG-1")
@@ -637,5 +643,5 @@ func TestHireLinearTickets(t *testing.T) {
 	if err := c.Post(ctx, "linear/uninstall", struct{}{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	call(writer, `force call linear_teams {}`, "you were not given linear_teams")
+	call(writer, `force call read_linear {"issue":"ENG-1"}`, "you were not given read_linear")
 }

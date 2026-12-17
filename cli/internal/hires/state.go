@@ -89,7 +89,8 @@ type hire struct {
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
-	Denied        []string `json:"denied,omitempty"`
+	Denied []string `json:"denied,omitempty"`
+	// EnabledWrites also holds explicit grants for opt-in reads. Keep the stored key.
 	EnabledWrites []string `json:"enabled_writes,omitempty"`
 	// Prompt is what whoever made it told it to do and be, added to its system prompt.
 	Prompt string `json:"prompt,omitempty"`
@@ -275,29 +276,25 @@ var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent"
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
 var sandboxTools = []string{"bash", "read", "write", "edit"}
 
-// allTools returns every tool name available in org: core tools plus all registry-declared
-// hire extension tools.
-func (e *Ext) allTools(ctx context.Context, org string) []string {
-	out := slices.Clone(Tools)
-	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires) {
-			if !slices.Contains(out, rt.Tool.Name) {
-				out = append(out, rt.Tool.Name)
-			}
-		}
+// A registry lookup also asks each extension for its connection status. Use one
+// snapshot for a response, never shared across requests or authorization checks.
+type toolCatalog []extensionapi.RegisteredTool
+
+func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
+	if e == nil || e.host == nil {
+		return nil
 	}
-	return out
+	return e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires)
 }
 
-// checkTools returns the names that are not known tools in org.
-func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unknown []string) {
-	known := e.allTools(ctx, org)
-	for _, n := range names {
-		if !slices.Contains(known, n) {
-			unknown = append(unknown, n)
+func (tools toolCatalog) names() []string {
+	names := slices.Clone(Tools)
+	for _, rt := range tools {
+		if !slices.Contains(names, rt.Tool.Name) {
+			names = append(names, rt.Tool.Name)
 		}
 	}
-	return unknown
+	return names
 }
 
 // agentTools returns the tools a hire is allowed to use in org (core tools plus
@@ -305,11 +302,11 @@ func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unkno
 // An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
 // active for this agent when the agent has an installed app of its own at that source.
 func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
+	return e.agentToolsFrom(ctx, org, c, e.catalog(ctx, org))
+}
+
+func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools []extensionapi.RegisteredTool) []string {
 	out := c.tools()
-	if e == nil || e.host == nil {
-		return out
-	}
-	extTools := e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires)
 	extByName := make(map[string]extensionapi.RegisteredTool, len(extTools))
 	for _, rt := range extTools {
 		extByName[rt.Tool.Name] = rt
@@ -337,7 +334,7 @@ func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
 	filtered := out[:0]
 	for _, name := range out {
 		if rt, managed := extByName[name]; managed {
-			if !extActive(rt) || (rt.Tool.RequiresRepos && len(c.Repos) == 0) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+			if !extActive(rt) || !c.permitsExtension(rt.Tool) {
 				continue
 			}
 		}
@@ -350,7 +347,7 @@ func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
 		if slices.Contains(out, name) || !extActive(rt) {
 			continue
 		}
-		if (rt.Tool.RequiresRepos && len(c.Repos) == 0) || slices.Contains(c.Denied, name) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+		if !c.permitsExtension(rt.Tool) {
 			continue
 		}
 		out = append(out, name)
@@ -380,9 +377,18 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c hire, tool string)
 	return false
 }
 
+// Store the creation catalog alongside the denials so a server running the old
+// schema preserves both when it rewrites the org. A colon cannot occur in a tool
+// name. The marker alone represents an empty catalog; no marker means legacy.
+const appCatalog = "app:"
+
+func (c hire) needsGrant(t extensionapi.ToolSpec) bool {
+	return t.DefaultDenied || (slices.Contains(c.Denied, appCatalog) && !slices.Contains(c.Denied, appCatalog+t.Name))
+}
+
 func (c hire) permitsExtension(t extensionapi.ToolSpec) bool {
 	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
-		(!t.DefaultDenied || slices.Contains(c.EnabledWrites, t.Name))
+		(!c.needsGrant(t) || slices.Contains(c.EnabledWrites, t.Name))
 }
 
 // tools are the core tools a hire has: the ones not taken away, and those of a computer only with one.

@@ -41,7 +41,7 @@ func fakeRepoTools() []extensionapi.RegisteredTool {
 			Tool: extensionapi.ToolSpec{
 				Name: "git_list", Description: "List items", InputSchema: schema,
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
-				Safe:     true, RequiresRepos: true,
+				Safe:     true, RequiresRepos: true, HireDefault: true,
 			},
 		},
 		{
@@ -49,7 +49,7 @@ func fakeRepoTools() []extensionapi.RegisteredTool {
 			Tool: extensionapi.ToolSpec{
 				Name: "git_read_pr", Description: "Read PR", InputSchema: schema,
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
-				Safe:     true, RequiresRepos: true,
+				Safe:     true, RequiresRepos: true, HireDefault: true,
 			},
 		},
 		{
@@ -74,12 +74,12 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 		t.Fatal(c.Repos)
 	}
 	// Disconnected repo extension hides its tools even when repos are granted.
-	if slices.Contains(e.availableTools("org", c), "git_list") {
+	if slices.Contains(e.agentTools(context.Background(), "org", c), "git_list") {
 		t.Fatal("git_list exposed while disconnected")
 	}
 	// Connected repo extension exposes read tools (safe) and hides default-denied writes.
 	h.connected = true
-	avail := e.availableTools("org", c)
+	avail := e.agentTools(context.Background(), "org", c)
 	if !slices.Contains(avail, "git_list") || !slices.Contains(avail, "git_read_pr") || slices.Contains(avail, "git_comment") {
 		t.Fatalf("unexpected tools when connected: %v", avail)
 	}
@@ -113,13 +113,13 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		tool := "git_comment"
-		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.deniedTools(ctx, "org", c), tool) {
+		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal(fresh, tool)
 		}
 		if err := e.apply("org", &c, Settings{Allow: []string{tool}}, fresh); err != nil {
 			t.Fatal(err)
 		}
-		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.deniedTools(ctx, "org", c), tool) {
+		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal("not enabled", tool)
 		}
 		if err := e.apply("org", &c, Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
@@ -128,8 +128,60 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 		if err := e.apply("org", &c, Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("deny must win")
 		}
-		if !slices.Contains(e.deniedTools(ctx, "org", c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
+		if !slices.Contains(e.catalog(ctx, "org").denied(c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
 			t.Fatal("existing tool settings changed")
+		}
+	}
+}
+
+func TestAppDefaultsSurviveReload(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		h := &fakeRepoHost{tools: fakeRepoTools()}
+		h.tools[0].Tool.HireDefault = false
+		h.tools[1].Tool.HireDefault = false
+		e := Ext{E2BKey: "test", host: h}
+		c := hire{Repos: []string{"team/docs"}}
+		if err := e.apply("org", &c, Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A server from before the change reads the row, checks its old policy,
+		// then writes it back without preserving any new fields.
+		var old struct {
+			Denied        []string `json:"denied"`
+			EnabledWrites []string `json:"enabled_writes"`
+			Repos         []string `json:"repos"`
+			Sandbox       bool     `json:"sandbox"`
+		}
+		if err := json.Unmarshal(b, &old); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(old.Denied, "git_list") != fresh || !slices.Contains(old.Denied, "git_read_pr") || !slices.Contains(old.EnabledWrites, "git_comment") {
+			t.Fatalf("legacy policy: %+v", old)
+		}
+		b, err = json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved hire
+		if err := json.Unmarshal(b, &saved); err != nil {
+			t.Fatal(err)
+		}
+		h.connected = true
+		h.tools[0].Tool.HireDefault = true
+		next := h.tools[0]
+		next.Tool.Name = "git_new"
+		h.tools = append(h.tools, next)
+		if err := e.apply("org", &saved, Settings{People: PeopleOwner}, false); err != nil {
+			t.Fatal(err)
+		}
+		for tool, want := range map[string]bool{"git_list": !fresh, "git_new": !fresh, "git_comment": true, "git_read_pr": false, "call_mod": true, "bash": true} {
+			if e.agentHas(t.Context(), "org", saved, tool) != want || e.agentPermits(t.Context(), "org", saved, tool) != want {
+				t.Errorf("fresh=%t %s: want %t after reload", fresh, tool, want)
+			}
 		}
 	}
 }
