@@ -65,7 +65,53 @@ async function check(browser, mobile) {
   }
   await page.waitForSelector('.hire-stack[data-tab="atlas/messaging"]');
   await checkRow();
+  await checkTools(page);
   assert.deepEqual(errors, []);
+}
+
+// Keep writes under manual control so a refresh, a reversal and a failure can
+// all arrive while the first click is outstanding, without relying on timers.
+async function checkTools(page) {
+  await page.evaluate(() => {
+    state.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }];
+    const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
+      repos: ["team/demo"], denied: ["merge", "watch"], tools: ["ask_agent"] };
+    window.writes = [];
+    api = async (method, path, body) => {
+      if (path.startsWith("repos")) return { repos: hire.repos };
+      if (method === "PUT") return new Promise((resolve, reject) => writes.push({ body, reject, save() {
+        hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
+        hire.tools = ["merge", "watch", "ask_agent"].filter(t => !hire.denied.includes(t));
+        resolve(structuredClone(hire));
+      } }));
+      return { agents: [structuredClone(hire)], providers: [], sandbox_tools: [], tools: ["ask_agent", "watch", "merge"],
+        extension_tools: ["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" })) };
+    };
+    location.hash = "#hires/atlas/permissions";
+  });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const watch = button("Code: watch"), merge = button("Code: merge"), advanced = button("Code: Advanced");
+  await watch.waitFor();
+  assert.ok(await merge.isHidden());
+  await advanced.focus();
+  await page.keyboard.press("Enter");
+  await merge.click();
+  await advanced.click();
+  assert.equal(await merge.getAttribute("aria-pressed"), "true");
+  await watch.click();
+  await watch.click();
+  await button("Agents: Ask").click();
+  await page.evaluate(() => hireHooks.render());
+  assert.equal(await watch.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.evaluate(() => writes.length), 1);
+  await page.evaluate(() => writes[0].save());
+  assert.deepEqual(await page.evaluate(() => writes[1].body), { allow: [], deny: ["watch", "ask_agent"] });
+  await page.evaluate(() => writes[1].reject(new Error("Not allowed")));
+  await page.getByRole("alert").filter({ hasText: "Not allowed" }).waitFor();
+  assert.equal(await button("Agents: Ask").getAttribute("aria-pressed"), "true");
+  assert.equal(await merge.getAttribute("aria-pressed"), "true");
+  assert.equal(await advanced.getAttribute("aria-expanded"), "false");
+  assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 
 (async () => {

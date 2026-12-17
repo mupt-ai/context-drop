@@ -89,7 +89,9 @@
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
   }
 
+  let loading = false;
   async function load() {
+    loading = true;
     const mine = ++loads;
     try {
       const res = await api("GET", inOrg("agents"));
@@ -105,6 +107,8 @@
       }
       if (onPage()) fail("Couldn't load the hires: " + e.message);
       return;
+    } finally {
+      if (mine === loads) loading = false;
     }
     draw();
     hear();
@@ -482,6 +486,7 @@
     $("n-hires").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
+    for (const id of toolEdits.keys()) if (!list.agents.some(x => x.agent === id)) toolEdits.delete(id);
     const [name, tab] = at();
     const a = name ? named(name) : null;
     // Old bookmarks and Dari callbacks still point at the same agent.
@@ -1137,6 +1142,52 @@
       row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
   }
 
+  // Only this card sees pending choices. Machines, repository grants and the
+  // other tabs always read the server's confirmed tools. One PUT per hire at
+  // a time; clicks during it become one delta with the last choice per tool.
+  const toolEdits = new Map();
+  addEventListener("beforeunload", event => {
+    if ([...toolEdits.values()].some(edit => edit.saving)) event.preventDefault();
+  });
+
+  async function saveTools(id, edit) {
+    while (edit.next.size && toolEdits.get(id) === edit) {
+      const a = list?.agents.find(x => x.agent === id);
+      if (!a?.can_edit) {
+        edit.next.clear();
+        edit.error = "No longer allowed to change these tools";
+        draw();
+        return;
+      }
+      edit.saving = edit.next;
+      edit.next = new Map();
+      const body = { allow: [], deny: [] };
+      for (const [tool, on] of edit.saving) (on ? body.allow : body.deny).push(tool);
+      const url = path(a), before = list;
+      try {
+        const saved = await api("PUT", url + (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(id), body);
+        if (toolEdits.get(id) !== edit) return;
+        if (saved?.agent !== id || !Array.isArray(saved.denied) || !Array.isArray(saved.tools)) throw new Error("Reload to check permissions");
+        const current = list?.agents.find(x => x.agent === id);
+        if (current) {
+          current.denied = saved.denied;
+          current.tools = saved.tools;
+          places.delete(current.name);
+        }
+        // A list fetch that started before commit could overwrite the reply.
+        if (loading || before !== list) load();
+      } catch (e) {
+        if (toolEdits.get(id) !== edit) return;
+        const labels = [...edit.saving.keys()].map(t => edit.labels.get(t) || t);
+        edit.error = "Couldn't confirm changes to " + labels.join(", ") + ": " + e.message;
+        // A lost response need not mean the change failed. Read back, never retry a grant.
+        load();
+      }
+      edit.saving = null;
+      draw();
+    }
+  }
+
   function permissions(a) {
     const connection = (state.integrations || []).find(i => i.repos_endpoint);
     const catalog = connection ? repositories(connection) : null;
@@ -1194,7 +1245,9 @@
     if (connection && catalog) {
       cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
     }
-    cards.push(part(a, "tools", [a.denied, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
+    if (!toolEdits.has(a.agent)) toolEdits.set(a.agent, { next: new Map(), labels: new Map() });
+    const changes = toolEdits.get(a.agent);
+    const toolCard = part(a, "tools", [a.agent, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
       // An extension's tools go under its connection's title, in the order the Connections page lists them.
       const titles = new Map(connections().map((i) => [i.name, i.title]));
@@ -1208,24 +1261,69 @@
       const allGroups = [...TOOLS, ...extGroups.entries()];
       const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
       const groups = [...allGroups, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
-      // Each tool is pressed in or out, and saved as it is pressed.
-      const one = (t, words, group) => {
-        const on = available(t) && !a.denied.includes(t);
-        const press = el("button", { type: "button", class: "hire-tool", "aria-pressed": String(on), "data-hold": "tool:" + t,
-          title: group + ": " + words + " (" + t + ")", "aria-label": group + ": " + words },
-          el("span", { class: "hire-mark" }, icon("check")), words);
-        // The tools of a computer are no use without one.
-        press.disabled = !a.can_edit || !available(t);
-        press.addEventListener("click", () => edit(a, press, error, on ? { deny: [t] } : { allow: [t] }));
-        return press;
-      };
-      const on = tools.filter(t => available(t) && !a.denied.includes(t)).length;
-      return card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: el("span", { class: "hire-count" }, on + " of " + tools.length) },
+      const count = el("span", { class: "hire-count", role: "status" });
+      const buttons = new Map();
+      const disclosures = [];
+      const grid = card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: count },
         ...groups.flatMap(([title, words]) => {
           const has = Object.entries(words).filter(([t]) => tools.includes(t));
-          return has.length ? [row(title, el("div", { class: "hire-tools" }, has.map(([t, w]) => one(t, w, title))))] : [];
+          if (!has.length) return [];
+          const chips = el("div", { class: "hire-tools" });
+          const advanced = [];
+          for (const [t, label] of has) {
+            const press = el("button", { type: "button", class: "hire-tool", title: title + ": " + label + " (" + t + ")",
+              "aria-label": title + ": " + label }, el("span", { class: "hire-mark" }, icon("check")), label);
+            press.disabled = !a.can_edit || !available(t);
+            press.addEventListener("click", () => {
+              if (!changes.saving) changes.error = "";
+              changes.next.set(t, press.getAttribute("aria-pressed") !== "true");
+              if (!changes.saving) saveTools(a.agent, changes);
+              draw();
+            });
+            changes.labels.set(t, title + ": " + label);
+            buttons.set(t, press);
+            chips.append(press);
+            const et = extByName.get(t);
+            if (et?.requires_repos && et.default_denied) advanced.push(t);
+          }
+          if (advanced.length) {
+            const toggle = el("button", { type: "button", class: "hire-advanced", "aria-label": title + ": Advanced",
+              "aria-expanded": "false" }, "Advanced", icon("down"));
+            toggle.addEventListener("click", () => {
+              toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
+              draw();
+            });
+            disclosures.push({ toggle, advanced });
+            buttons.get(advanced[0]).before(toggle);
+          }
+          return [row(title, chips)];
         }), error);
-    }));
+      grid.update = denied => {
+        const pending = new Map([...(changes.saving || []), ...changes.next]);
+        let on = 0;
+        for (const [t, press] of buttons) {
+          const pressed = available(t) && (pending.get(t) ?? !denied.includes(t));
+          press.setAttribute("aria-pressed", String(pressed));
+          press.setAttribute("aria-busy", String(pending.has(t)));
+          if (pressed) on++;
+        }
+        for (const { toggle, advanced } of disclosures) {
+          for (const t of advanced) {
+            const press = buttons.get(t);
+            const hide = toggle.getAttribute("aria-expanded") === "false" && denied.includes(t) && !pending.has(t);
+            if (hide && press === document.activeElement) toggle.focus();
+            press.hidden = hide;
+          }
+        }
+        const text = (pending.size ? "Saving… · " : "") + on + " of " + tools.length;
+        if (count.textContent !== text) count.textContent = text;
+        if (changes.error) said(error, changes.error);
+        else error.hidden = true;
+      };
+      return grid;
+    });
+    toolCard.update(a.denied);
+    cards.push(toolCard);
     return cards;
   }
 
@@ -1313,6 +1411,8 @@
     asked = false;
     loads++;
     parts.clear();
+    toolEdits.clear();
+    loading = false;
   };
   addEventListener("hashchange", () => {
     if (!state || !onPage()) return;
