@@ -659,14 +659,15 @@ func (e *Ext) linkToken(ctx context.Context, app linkApp, form url.Values) (link
 // connections were a person's. Empty is none.
 func (e *Ext) linkKept(org string, c hire) (string, *linkBound, error) {
 	if c.ModelFrom == "" {
-		// As it is kept now, not as c was read: another refresh may have kept a newer token since.
+		// As it is kept now, not as c was read: another refresh may have kept a newer token since. Only while it
+		// is still the same hire on a grant of its own: a key given it since is no grant.
 		now, err := e.get(org, c.Name)
 		switch {
 		case errors.Is(err, errNoAgent):
 			return c.KeySealed, nil, nil
 		case err != nil:
 			return "", nil, err
-		case now.Session == c.Session && now.ModelFrom == "":
+		case now.Session == c.Session && now.ModelFrom == "" && now.Provider == dariLink:
 			return now.KeySealed, nil, nil
 		}
 		return c.KeySealed, nil, nil
@@ -687,7 +688,7 @@ func (e *Ext) linkKept(org string, c hire) (string, *linkBound, error) {
 func (e *Ext) linkKeep(org string, c hire, was, now string) {
 	if c.ModelFrom == "" {
 		_ = e.update(org, c.Name, func(p *hire) error {
-			if p.ModelFrom != "" || p.KeySealed != was {
+			if p.ModelFrom != "" || p.Provider != dariLink || p.KeySealed != was {
 				return errNoChange
 			}
 			p.KeySealed = now
