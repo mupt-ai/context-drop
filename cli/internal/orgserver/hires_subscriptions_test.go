@@ -1,7 +1,9 @@
 package orgserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // fakeSubs stands in for Dari's SDK in the hires' worker, and for the one provider behind it: it signs a
@@ -395,5 +398,46 @@ func TestAWorkerBuiltWithoutSubscriptionsOffersNone(t *testing.T) {
 	}
 	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusBadRequest {
 		t.Fatalf("an agent on a subscription nobody can connect: %d, want 400", code)
+	}
+}
+
+func TestAPersonSignsInFromTheirMachineAsTheyDoInTheConsole(t *testing.T) {
+	l, s, _ := subsLab(t)
+	ctx := context.Background()
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	ask := map[string]string{"kind": "xai_grok"}
+
+	var has hires.Credentials
+	if err := laptop.Post(ctx, "agents/credentials/list", struct{}{}, &has); err != nil || len(has.Subscriptions) != 2 {
+		t.Fatalf("the subscriptions Ada's machine is told of: %+v %v", has.Subscriptions, err)
+	}
+	var start hires.SubConnect
+	if err := laptop.Post(ctx, "agents/credentials/connect", ask, &start); err != nil || start.Code == "" || start.URL == "" || start.Kind != "xai_grok" {
+		t.Fatalf("starting from a machine: %+v %v", start, err)
+	}
+	var done hires.SubFinished
+	if err := laptop.Post(ctx, "agents/credentials/connect/finish", ask, &done); err != nil || done.Status != "pending" {
+		t.Fatalf("before Ada approves: %+v %v", done, err)
+	}
+	s.set(func(s *fakeSubs) { s.approved = true })
+	if err := laptop.Post(ctx, "agents/credentials/connect/finish", ask, &done); err != nil || done.Status != "connected" || done.Account != "ada@example.com" {
+		t.Fatalf("once Ada approved: %+v %v", done, err)
+	}
+	// It is the same credential the console shows, and hers: a hire she makes from the machine is on it.
+	if got := item(*credentials(t, l.ada, "").Mine, "xai_grok"); !got.Subscription || got.Name != "Grok" {
+		t.Fatalf("Ada's credentials in the console: %+v", got)
+	}
+	var made hires.Status
+	if err := laptop.Post(ctx, "agents/create", hires.Settings{Name: "scout", Personal: true}, &made); err != nil || made.Model.Provider != "xai_grok" || made.KeyFrom != "Ada Lovelace" {
+		t.Fatalf("a hire made from her machine: %+v %v", made, err)
+	}
+	// Bob's machine has none of it.
+	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	var perr *pool.Error
+	if err := bobbox.Post(ctx, "agents/credentials/connect/finish", ask, &done); !errors.As(err, &perr) || perr.Code != "expired" {
+		t.Fatalf("Bob's machine finishing a sign-in he did not start: %v", err)
+	}
+	if err := bobbox.Post(ctx, "agents/credentials/list", struct{}{}, &has); err != nil || len(*has.Mine) != 0 {
+		t.Fatalf("Bob's credentials: %+v %v", has.Mine, err)
 	}
 }
