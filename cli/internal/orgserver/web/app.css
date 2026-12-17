@@ -625,7 +625,7 @@ dialog.intro-dialog { max-width: 680px; }
   .shell { display: block; }
   .topbar {
     position: sticky; top: 0; z-index: var(--z-topbar); display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
+    height: 56px; padding: 0 16px 0 12px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
   .sidebar { position: fixed; z-index: var(--z-drawer); top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
