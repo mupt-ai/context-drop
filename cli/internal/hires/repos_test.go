@@ -148,6 +148,24 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A server from before the change reads the row, checks its old policy,
+		// then writes it back without preserving any new fields.
+		var old struct {
+			Denied        []string `json:"denied"`
+			EnabledWrites []string `json:"enabled_writes"`
+			Repos         []string `json:"repos"`
+			Sandbox       bool     `json:"sandbox"`
+		}
+		if err := json.Unmarshal(b, &old); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(old.Denied, "git_list") != fresh || !slices.Contains(old.Denied, "git_read_pr") || !slices.Contains(old.EnabledWrites, "git_comment") {
+			t.Fatalf("legacy policy: %+v", old)
+		}
+		b, err = json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var saved hire
 		if err := json.Unmarshal(b, &saved); err != nil {
 			t.Fatal(err)

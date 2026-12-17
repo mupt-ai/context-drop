@@ -84,9 +84,6 @@ type hire struct {
 	Repos        []string `json:"repos,omitempty"`
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
-	// AppDefaults snapshots the extension tools granted at creation, even for disconnected
-	// apps. A missing/null list keeps legacy manifest defaults; [] grants nothing implicitly.
-	AppDefaults []string `json:"app_defaults"`
 	// Denied are the tools taken away from it.
 	Denied []string `json:"denied,omitempty"`
 	// EnabledWrites also holds explicit grants for opt-in reads. Keep the stored key.
@@ -378,8 +375,13 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c hire, tool string)
 	return false
 }
 
+// Store the creation catalog alongside the denials so a server running the old
+// schema preserves both when it rewrites the org. A colon cannot occur in a tool
+// name. The marker alone represents an empty catalog; no marker means legacy.
+const appCatalog = "app:"
+
 func (c hire) needsGrant(t extensionapi.ToolSpec) bool {
-	return t.DefaultDenied || (c.AppDefaults != nil && !slices.Contains(c.AppDefaults, t.Name))
+	return t.DefaultDenied || (slices.Contains(c.Denied, appCatalog) && !slices.Contains(c.Denied, appCatalog+t.Name))
 }
 
 func (c hire) permitsExtension(t extensionapi.ToolSpec) bool {

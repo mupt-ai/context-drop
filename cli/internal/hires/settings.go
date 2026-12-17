@@ -161,7 +161,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
 	}
 	if fresh {
-		c.AppDefaults = []string{}
+		c.Denied = append(c.Denied, appCatalog)
 		if e.host != nil {
 			c.setAppDefaults(e.host.ExtensionTools(context.Background(), org, extensionapi.AudienceHires))
 		}
@@ -205,8 +205,13 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 
 func (c *hire) setAppDefaults(tools []extensionapi.RegisteredTool) {
 	for _, rt := range tools {
-		if rt.Tool.HireDefault && !rt.Tool.DefaultDenied {
-			c.AppDefaults = append(c.AppDefaults, rt.Tool.Name)
+		if rt.Tool.DefaultDenied {
+			continue
+		}
+		// Older servers enforce the literal denials and ignore the catalog entries.
+		c.Denied = append(c.Denied, appCatalog+rt.Tool.Name)
+		if !rt.Tool.HireDefault {
+			c.Denied = append(c.Denied, rt.Tool.Name)
 		}
 	}
 }
