@@ -9,7 +9,7 @@ import (
 )
 
 // A machine's list of who may start agents on it is one of its daemon's flags, which setup chooses. These
-// change one entry of it for a command that lets someone in, as `cdrop agent start-here` does.
+// change one entry of it for a command that lets someone in, as `cdrop hire start-here` does.
 
 // starters is this machine's list of who may start agents on it, and whether it has a daemon installed
 // whose list a command can change.

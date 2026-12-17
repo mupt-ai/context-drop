@@ -785,7 +785,7 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 	// A hire is let in by its full ID, which is that one agent's alone; one its name made, from
 	// before agents had sessions of their own, stays as the list names it.
 	for _, a := range agents {
-		it := &checkItem{label: a.Name, note: "the org's hire, in the folders you share or name with `cdrop agent start-here`"}
+		it := &checkItem{label: a.Name, note: "the org's hire, in the folders you share or name with `cdrop hire start-here`"}
 		if a.Personal {
 			it.note = a.Owner + "'s hire"
 		}

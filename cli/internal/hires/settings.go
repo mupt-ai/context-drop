@@ -417,7 +417,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	if cur, err := e.lookup(org, in.Name); err == nil {
-		extensionapi.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a hire named %s already (%s); change it with `cdrop agent edit %s`", in.Name, Machine(cur.Name), in.Name))
+		extensionapi.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a hire named %s already (%s); change it with `cdrop hire edit %s`", in.Name, Machine(cur.Name), in.Name))
 		return false
 	} else if !errors.Is(err, errNoAgent) {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -512,7 +512,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 	}
 	cur, err := e.lookup(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop agent list`)", in.Name))
+		extensionapi.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", in.Name))
 		return
 	} else if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

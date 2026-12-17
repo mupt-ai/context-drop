@@ -221,7 +221,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 
 	botsCreateFlags := append([]extensionapi.FlagSpec{
 		{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
-		{Name: "hire", Type: "string", Description: "a hire it speaks for (see cdrop agent), instead of an agent session"},
+		{Name: "hire", Type: "string", Description: "a hire it speaks for (see cdrop hire), instead of an agent session"},
 		{Name: "no-open", Type: "bool", Description: "print the install link without opening it"},
 	}, broughtFlags...)
 
@@ -233,7 +233,7 @@ func declarativeCommands() []extensionapi.CommandSpec {
 			Long: "The org's one Slack setup. You generate an app configuration token at https://api.slack.com/apps and\n" +
 				"paste its refresh token; the server keeps it (sealed, renewed before it expires) and makes every Slack\n" +
 				"app the org has with it: the org's own app, which this makes (--name) or takes from one you already\n" +
-				"have (--app), and each hire's bot (`cdrop agent slack`). Then it opens Slack to install the app.\n\n" +
+				"have (--app), and each hire's bot (`cdrop hire slack`). Then it opens Slack to install the app.\n\n" +
 				"Run again, it does what is left: it installs an app that was made and never approved, and otherwise takes\n" +
 				"a fresh token for the app the org keeps, as when the server says Slack no longer takes the one it has.",
 			Flags: setupFlags,

@@ -397,7 +397,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 // where in the multiplexer the agent opens, how long it waits, and a launcher by name, never a command
 // line: that runs whatever it says. Arguments of its own, which can take an agent outside the folders it
 // was given (another directory, another sandbox) or to another model, it gives only where the machine's
-// owner let it (`cdrop agent start-here NAME --args`). A start on local inference is held to that alone:
+// owner let it (`cdrop hire start-here NAME --args`). A start on local inference is held to that alone:
 // the launcher's flag and model, and nothing that could choose another model or provider.
 func (s Shared) agentOptions(origin *Origin, o StartOptions) error {
 	name := strings.TrimPrefix(origin.Machine, AgentPrefix)
@@ -414,7 +414,7 @@ func (s Shared) agentOptions(origin *Origin, o StartOptions) error {
 		return nil
 	}
 	if (len(o.LauncherArgs) > 0 || len(o.Args) > 0) && !s.startArgs(origin) {
-		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop agent start-here %s --args`", s.Machine, name, name)
+		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop hire start-here %s --args`", s.Machine, name, name)
 	}
 	return nil
 }
@@ -443,7 +443,7 @@ func (s Shared) startDir(o *Origin, dir string) (string, error) {
 	name := strings.TrimPrefix(o.Machine, AgentPrefix)
 	given := s.startFolders(o).Folders
 	if len(given) == 0 {
-		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
+		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop hire start-here %s DIR` there", s.Machine, name, name)
 	}
 	if dir == "" {
 		return given[0], nil

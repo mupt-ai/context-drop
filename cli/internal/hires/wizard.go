@@ -15,7 +15,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// The pages `cdrop agent create` and `cdrop agent edit` ask with when a person runs them at a terminal and
+// The pages `cdrop hire create` and `cdrop hire edit` ask with when a person runs them at a terminal and
 // leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, and an E2B key for its
 // computer where the server has no account.
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
@@ -259,7 +259,7 @@ func send(w clikit.Wizard, c pool.Client, title, path string, in Settings) (Stat
 }
 
 // errLeft is a person leaving while the server worked. What they asked for may have been done.
-var errLeft = errors.New("you left before the server answered; `cdrop agent list` shows what it did")
+var errLeft = errors.New("you left before the server answered; `cdrop hire list` shows what it did")
 
 // modelPages asks for a model, and asks again over the answers it left the first time: a second model's
 // pages take the first one's out of the checklist, which would otherwise name a provider and a key that
@@ -395,7 +395,7 @@ func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Cl
 	if err != nil {
 		return st, err
 	}
-	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
+	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop hire list`.", st.Name, st.Agent))
 	for _, a := range st.Apps {
 		if a.InstallURL == "" {
 			continue
@@ -410,7 +410,7 @@ func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Cl
 	if starts != nil {
 		// The agent is made first: a machine lets in only one there is.
 		if _, err := h.let(st, starts); err != nil {
-			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
+			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop hire start-here %s", c.Machine, err, st.Name))
 		}
 	}
 	return st, nil
@@ -514,7 +514,7 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 		}
 	}
 	if was == nil {
-		return Status{}, fmt.Errorf("the org has no hire named %s; `cdrop agent list` shows the ones it has", name)
+		return Status{}, fmt.Errorf("the org has no hire named %s; `cdrop hire list` shows the ones it has", name)
 	}
 	in := Settings{Name: name}
 	model := &modelPages{w: w, serverModel: l.ServerModel, was: was}

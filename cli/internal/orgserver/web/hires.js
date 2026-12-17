@@ -2,7 +2,7 @@
 
 // Hires: the org's hires in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
-// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop agent`
+// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop hire`
 // does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
@@ -1061,7 +1061,7 @@
   }
 
   function placesCard(a, got, starts) {
-    const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop agent start-here " + a.name + "` there.";
+    const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop hire start-here " + a.name + "` there.";
     if (!got || !got.list) {
       return card("Machines", { tip }, got && got.error ? el("div", { class: "notice error hire-note", role: "alert" }, "Can't ask the machines: " + got.error)
         : el("p", { class: "hire-none", role: "status" }, "Asking the machines…"));
@@ -1070,7 +1070,7 @@
     // The ones it starts agents on first, then the ones it reaches, then the rest.
     const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
     const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
-    const command = "cdrop agent start-here " + a.name;
+    const command = "cdrop hire start-here " + a.name;
     // The command for a machine's owner to run there, copied when pressed; shown, so it can be selected too.
     const copyable = (m, text) => copyCell("start-here/" + a.name + "/" + m.name, text, text, "hire-command");
     const where = (m) => {
@@ -1231,7 +1231,7 @@
 
   // ———— A new agent ————
 
-  // newAgent asks what `cdrop agent create` asks: a name, whom it is for, its model where the server has
+  // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where the server has
   // none or another is wanted, a key for its computer where the server has no account, and its prompt.
   function newAgent() {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
