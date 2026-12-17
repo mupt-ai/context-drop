@@ -41,7 +41,7 @@ func fakeRepoTools() []extensionapi.RegisteredTool {
 			Tool: extensionapi.ToolSpec{
 				Name: "git_list", Description: "List items", InputSchema: schema,
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
-				Safe:     true, RequiresRepos: true,
+				Safe:     true, RequiresRepos: true, HireDefault: true,
 			},
 		},
 		{
@@ -49,7 +49,7 @@ func fakeRepoTools() []extensionapi.RegisteredTool {
 			Tool: extensionapi.ToolSpec{
 				Name: "git_read_pr", Description: "Read PR", InputSchema: schema,
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
-				Safe:     true, RequiresRepos: true,
+				Safe:     true, RequiresRepos: true, HireDefault: true,
 			},
 		},
 		{
@@ -130,6 +130,40 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 		}
 		if !slices.Contains(e.deniedTools(ctx, "org", c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
 			t.Fatal("existing tool settings changed")
+		}
+	}
+}
+
+func TestAppDefaultsSurviveReload(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		h := &fakeRepoHost{tools: fakeRepoTools()}
+		h.tools[0].Tool.HireDefault = false
+		h.tools[1].Tool.HireDefault = false
+		e := Ext{E2BKey: "test", host: h}
+		c := hire{Repos: []string{"team/docs"}}
+		if err := e.apply("org", &c, Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved hire
+		if err := json.Unmarshal(b, &saved); err != nil {
+			t.Fatal(err)
+		}
+		h.connected = true
+		h.tools[0].Tool.HireDefault = true
+		next := h.tools[0]
+		next.Tool.Name = "git_new"
+		h.tools = append(h.tools, next)
+		if err := e.apply("org", &saved, Settings{People: PeopleOwner}, false); err != nil {
+			t.Fatal(err)
+		}
+		for tool, want := range map[string]bool{"git_list": !fresh, "git_new": !fresh, "git_comment": true, "git_read_pr": false, "call_mod": true, "bash": true} {
+			if e.agentHas(t.Context(), "org", saved, tool) != want || e.agentPermits(t.Context(), "org", saved, tool) != want {
+				t.Errorf("fresh=%t %s: want %t after reload", fresh, tool, want)
+			}
 		}
 	}
 }

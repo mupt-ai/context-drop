@@ -75,6 +75,9 @@ func TestFollowUp(t *testing.T) {
 			o, h := start()
 			c := o.join(&fakeMachine{name: "laptop"})
 			id := staff(t, c)
+			if err := c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"demo_watch", "demo_read"}}, nil); err != nil {
+				t.Fatal(err)
+			}
 			grants := func(repos, denied []string) {
 				t.Helper()
 				var st struct {

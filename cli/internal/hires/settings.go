@@ -160,7 +160,13 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 	if unknown := e.checkTools(context.Background(), org, append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
 		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
 	}
-	applyToolChanges(c, in, e.defaultDeniedTools(context.Background(), org))
+	if fresh {
+		c.AppDefaults = []string{}
+		if e.host != nil {
+			c.setAppDefaults(e.host.ExtensionTools(context.Background(), org, extensionapi.AudienceHires))
+		}
+	}
+	applyToolChanges(c, in, e.defaultDeniedTools(context.Background(), org, *c))
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(p); n > MaxPrompt {
@@ -195,6 +201,14 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 	// One made before every agent had a computer, on a server with no E2B account, stays as it is until it is
 	// given a key.
 	return nil
+}
+
+func (c *hire) setAppDefaults(tools []extensionapi.RegisteredTool) {
+	for _, rt := range tools {
+		if rt.Tool.HireDefault && !rt.Tool.DefaultDenied {
+			c.AppDefaults = append(c.AppDefaults, rt.Tool.Name)
+		}
+	}
 }
 
 func applyToolChanges(c *hire, in Settings, defDenied map[string]bool) {
@@ -550,7 +564,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			draft.E2BSealed = cur.E2BSealed
 		}
 	}
-	defDenied := e.defaultDeniedTools(r.Context(), org)
+	defDenied := e.defaultDeniedTools(r.Context(), org, cur)
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *hire) error {

@@ -52,13 +52,13 @@ func (e *Ext) normalizeRepo(raw string) (string, error) {
 	return n, nil
 }
 
-func (e *Ext) defaultDeniedTools(ctx context.Context, org string) map[string]bool {
+func (e *Ext) defaultDeniedTools(ctx context.Context, org string, c hire) map[string]bool {
 	out := map[string]bool{}
 	if e == nil || e.host == nil {
 		return out
 	}
 	for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires) {
-		if rt.Tool.DefaultDenied {
+		if c.needsGrant(rt.Tool) {
 			out[rt.Tool.Name] = true
 		}
 	}
@@ -66,7 +66,7 @@ func (e *Ext) defaultDeniedTools(ctx context.Context, org string) map[string]boo
 }
 
 func (e *Ext) deniedTools(ctx context.Context, org string, c hire) []string {
-	defDenied := e.defaultDeniedTools(ctx, org)
+	defDenied := e.defaultDeniedTools(ctx, org, c)
 	var denied []string
 	for _, t := range e.allTools(ctx, org) {
 		if slices.Contains(c.Denied, t) || (defDenied[t] && !slices.Contains(c.EnabledWrites, t)) {
