@@ -81,6 +81,9 @@ type linkStart struct {
 	By       string    `json:"by"`
 	Until    time.Time `json:"until"`
 	Agent    string    `json:"agent,omitempty"`
+	// Taken is a person's connection whose code is being traded at Dari: the same state finishes nothing
+	// twice, and the grant is theirs only if the start is still there when Dari has answered.
+	Taken bool `json:"taken,omitempty"`
 }
 
 // is reports whether state is the one the connection was started with, and it has not run out.

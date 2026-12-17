@@ -40,6 +40,8 @@ type fakeDari struct {
 	revoked []string
 	// refresh is the grant's refresh token now.
 	refresh string
+	// trading runs once, while a code is being traded and before Dari answers.
+	trading func()
 }
 
 const (
@@ -127,6 +129,12 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(d.approved, r.FormValue("code"))
 		d.refresh = dariRefresh
+		if during := d.trading; during != nil {
+			d.trading = nil
+			d.mu.Unlock()
+			during()
+			d.mu.Lock()
+		}
 	case "refresh_token":
 		if r.FormValue("refresh_token") != d.refresh || slices.Contains(d.revoked, d.refresh) {
 			refuse("invalid_grant", "revoked")

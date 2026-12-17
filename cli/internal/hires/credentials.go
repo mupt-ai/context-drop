@@ -67,31 +67,28 @@ func (c *creds) empty() bool {
 }
 
 // saved returns whose credentials: the org's, or a person's while they are in the org as they were when they
-// saved them. Nil is none.
+// saved them. Nil is none, and so is the store not answering: they are not known to be theirs still, so they
+// serve nothing for now.
 func (e *Ext) saved(st orgState, org, whose string) *creds {
-	cr := st.Creds[whose]
-	if cr == nil || whose == CredsOrg {
-		return cr
-	}
-	// With the store not answering they are not known to be theirs still, so they serve nothing for now.
-	if _, since, ok, _ := e.host.Member(org, whose); !ok || since != cr.Since {
-		return nil
-	}
+	cr, _ := e.read(st, org, whose)
 	return cr
 }
 
-// known is an error when it cannot be told whether the people of scopes are in the org still. What they saved
+// read is saved, with an error when it cannot be told whether the person is in the org still. What they saved
 // is then neither there nor gone, and a hire is not made or changed as if it were gone.
-func (e *Ext) known(org string, scopes []string) error {
-	for _, whose := range scopes {
-		if whose == CredsOrg || whose == "" {
-			continue
-		}
-		if _, _, _, err := e.host.Member(org, whose); err != nil {
-			return fmt.Errorf("saved credentials could not be read, try again: %w", err)
-		}
+func (e *Ext) read(st orgState, org, whose string) (*creds, error) {
+	cr := st.Creds[whose]
+	if cr == nil || whose == CredsOrg {
+		return cr, nil
 	}
-	return nil
+	_, since, ok, err := e.host.Member(org, whose)
+	if err != nil {
+		return nil, fmt.Errorf("saved credentials could not be read, try again: %w", err)
+	}
+	if !ok || since != cr.Since {
+		return nil, nil
+	}
+	return cr, nil
 }
 
 // errNotMember is someone who is not in the org having credentials saved.
@@ -174,6 +171,10 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 // key whose has saved now reaches too is kept, as both are keys to one E2B account: that is the key saved as
 // this runs, which another save may have put there since the one this follows. The worker does it, as it is
 // the one that reaches E2B.
+//
+// It is tried once, as throwAway is for one hire's computer, and the save it follows stands whether it works
+// or not: the old key is gone from here, so there is nothing to try again with. A computer it missed is one
+// E2B has paused or pauses once idle, in an account its owner still has the key to.
 func (e *Ext) dropComputers(org, whose, sealed string) {
 	if sealed == "" {
 		return
@@ -234,20 +235,23 @@ type found struct {
 
 // pick finds what an agent thinks with among the credentials of scopes, in order: the provider's, or with none
 // named, a connection with Dari before the key saved last.
-func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (found, bool) {
+func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (found, bool, error) {
 	for _, whose := range scopes {
-		cr := e.saved(st, org, whose)
+		cr, err := e.read(st, org, whose)
+		if err != nil {
+			return found{}, false, err
+		}
 		if cr == nil {
 			continue
 		}
 		if (provider == "" || provider == dariLink) && cr.Link != "" && whose != CredsOrg && e.linkOn() {
-			return found{whose: whose, link: true}, true
+			return found{whose: whose, link: true}, true, nil
 		}
 		switch {
 		case provider == dariLink:
 		case provider != "":
 			if k := cr.Keys[provider]; k != nil {
-				return found{whose: whose, key: k}, true
+				return found{whose: whose, key: k}, true, nil
 			}
 		default:
 			var last *savedKey
@@ -257,11 +261,11 @@ func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (f
 				}
 			}
 			if last != nil {
-				return found{whose: whose, key: last}, true
+				return found{whose: whose, key: last}, true, nil
 			}
 		}
 	}
-	return found{}, false
+	return found{}, false, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -274,13 +278,17 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // pickE2B finds whose saved E2B key an agent's computer is on, among scopes in order.
-func (e *Ext) pickE2B(st orgState, org string, scopes []string) (string, bool) {
+func (e *Ext) pickE2B(st orgState, org string, scopes []string) (string, bool, error) {
 	for _, whose := range scopes {
-		if cr := e.saved(st, org, whose); cr != nil && cr.E2B != "" {
-			return whose, true
+		cr, err := e.read(st, org, whose)
+		if err != nil {
+			return "", false, err
+		}
+		if cr != nil && cr.E2B != "" {
+			return whose, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // whose names whose saved credentials an agent is on, as people read it: "the org's", or "Ada's".
@@ -300,7 +308,10 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cr := e.saved(st, org, c.ModelFrom)
+	cr, err := e.read(st, org, c.ModelFrom)
+	if err != nil {
+		return "", err
+	}
 	if cr == nil || cr.Keys[c.Provider] == nil {
 		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
 	}
@@ -313,7 +324,10 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cr := e.saved(st, org, c.E2BFrom)
+	cr, err := e.read(st, org, c.E2BFrom)
+	if err != nil {
+		return "", err
+	}
 	if cr == nil || cr.E2B == "" {
 		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.preferred())
 	}
@@ -733,32 +747,54 @@ func (e *Ext) connectCreds(c extensionapi.WebCaller, agent, state string) (strin
 // ended, and every agent on their connection thinks with this one. agent, where the connection was started
 // for one, is put on it.
 func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, state, code string) string {
-	// The verifier is taken first, so the same state finishes nothing twice.
+	// The start is marked as taken first, so the same state finishes nothing twice. It stays where it is while
+	// Dari is asked: a connection removed meanwhile takes it away, and the grant is then not theirs.
 	var start *linkStart
 	err := e.changeCreds(c.Org, c.UserID, "", func(cr *creds) error {
 		s := cr.LinkStart
-		if s == nil || s.By != c.UserID || s.Agent != agent || !s.is(state) {
+		if s == nil || s.Taken || s.By != c.UserID || s.Agent != agent || !s.is(state) {
 			return errNoChange
 		}
-		start, cr.LinkStart = s, nil
+		taken := *s
+		taken.Taken = true
+		start, cr.LinkStart = s, &taken
 		return nil
 	})
 	if err != nil || start == nil {
 		return extensionapi.ItemExpired
 	}
+	// mine reports whether the start taken is still the one in their credentials.
+	mine := func(cr *creds) bool {
+		return cr != nil && cr.LinkStart != nil && cr.LinkStart.Taken && cr.LinkStart.State == start.State
+	}
 	log := e.host.Log().With("org", c.Org, "person", c.UserID, "agent", agent)
 	g, sealed, refused := e.linkTrade(r.Context(), start, code, log)
+	// dropped is nothing having come of it: the start is done with.
+	dropped := func() {
+		_ = e.changeCreds(c.Org, c.UserID, "", func(cr *creds) error {
+			if !mine(cr) {
+				return errNoChange
+			}
+			cr.LinkStart = nil
+			return nil
+		})
+	}
 	if refused != "" {
+		dropped()
 		return refused
 	}
 	var was hire
-	old, connected := "", false
+	old, connected, kept := "", false, false
 	_, since, member, _ := e.host.Member(c.Org, c.UserID)
 	err = e.change(c.Org, func(st *orgState) error {
-		was, old, connected = hire{}, "", false
+		was, old, connected, kept = hire{}, "", false, false
 		cr := st.Creds[c.UserID]
 		if !member || (cr != nil && cr.Since != since) {
 			return errNotMember
+		}
+		// They removed their connection, or started another, while Dari was asked: this one is not kept.
+		if !mine(cr) {
+			return errNoChange
 		}
 		var p *hire
 		if agent != "" {
@@ -767,13 +803,7 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 				return errNoAgent
 			}
 		}
-		if cr == nil {
-			if st.Creds == nil {
-				st.Creds = map[string]*creds{}
-			}
-			cr = &creds{Since: since}
-			st.Creds[c.UserID] = cr
-		}
+		cr.LinkStart = nil
 		if p != nil {
 			// Whether it was connected before, on a grant of its own or on a person's connection.
 			was = *p
@@ -787,13 +817,15 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 			// Why its last message failed was before this connection.
 			p.Failed = ""
 		}
+		kept = true
 		return nil
 	})
-	if err != nil {
+	if err != nil || !kept {
 		e.revokeLink(g.RefreshToken)
 		if errors.Is(err, errNotMember) {
 			return extensionapi.ItemForbidden
 		}
+		dropped()
 		return extensionapi.ItemExpired
 	}
 	// The grant they had before, and one the agent had to itself, are done with.

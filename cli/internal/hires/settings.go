@@ -297,7 +297,8 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		return unread != nil
 	}
 	saved := func(provider string, scopes []string) bool {
-		if unread = e.known(org, scopes); unread != nil {
+		// Once something saved could not be read, nothing else is looked for in its place.
+		if unread != nil {
 			return false
 		}
 		st, err := e.all(org)
@@ -305,7 +306,11 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			unread = err
 			return false
 		}
-		f, ok := e.pick(st, org, scopes, provider)
+		f, ok, err := e.pick(st, org, scopes, provider)
+		if err != nil {
+			unread = err
+			return false
+		}
 		if !ok {
 			return false
 		}
@@ -315,6 +320,8 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		plain, err := e.host.Unseal(f.key.Sealed)
 		if err != nil {
+			// A key that is saved and cannot be opened is not a key that was never saved.
+			unread = fmt.Errorf("the saved %s key could not be read, try again: %w", f.key.Provider, err)
 			return false
 		}
 		key, from = plain, f.whose
@@ -337,10 +344,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		// With no model named, it stays on the one it has where a key is saved for its provider.
 		stays := false
 		if !named && was.Provider != "" && was.Provider != dariLink {
-			if model = was.Model; !saved(was.Provider, scopesFor(was, who)) {
-				model = Model{}
-			} else {
+			if model = was.Model; saved(was.Provider, scopesFor(was, who)) {
 				stays = true
+			} else {
+				model = Model{}
 			}
 		}
 		if !stays && !saved(model.Provider, scopesFor(was, who)) {
@@ -517,11 +524,12 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
-	if err := e.known(org, scopesFor(*draft, who)); err != nil {
+	from, ok, err := e.pickE2B(st, org, scopesFor(*draft, who))
+	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
-	if from, ok := e.pickE2B(st, org, scopesFor(*draft, who)); ok {
+	if ok {
 		draft.E2BFrom, draft.E2BSealed = from, ""
 	} else if in.E2BSaved {
 		bad(w, "no E2B key is saved for its computer: save one with `cdrop hire credentials set --e2b-key KEY`")

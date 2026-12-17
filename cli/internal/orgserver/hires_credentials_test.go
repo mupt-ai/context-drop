@@ -146,6 +146,52 @@ func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing
 
 // An agent connected before connections were a person's has a grant of its own, sealed on it, and thinks with
 // it until someone connects it again: then it is on that person's, and its own is ended.
+func TestAConnectionRemovedWhileDariIsAskedIsNotBroughtBack(t *testing.T) {
+	l, d, _ := linkLab(t)
+	callback := l.srv.URL + "/v1/agents/dari-link"
+	_, at := connectDariLink(t, l.ada, "~credentials")
+	d.approve("c1", at.Query().Get("code_challenge"))
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+
+	// She connects again, and removes her connection while Dari is still answering for the new one.
+	_, again := connectDariLink(t, l.ada, "~credentials")
+	d.approve("c2", again.Query().Get("code_challenge"))
+	removed := 0
+	d.set(func(d *fakeDari) {
+		d.trading = func() {
+			removed = l.ada.call("DELETE", "agent-credentials/mine/dari-link?org=lab", true, nil, nil)
+		}
+	})
+	end := providerReturns(t, l.ada, callback, url.Values{"code": {"c2"}, "state": {again.Query().Get("state")}})
+	if removed != http.StatusOK {
+		t.Fatalf("Ada removing her connection while Dari was asked: %d", removed)
+	}
+	if end.Fragment != "credentials/dari=expired" {
+		t.Fatalf("a connection removed while Dari was asked: %s, want it not kept", end)
+	}
+	if left := credentials(t, l.ada, ""); left.Mine == nil || slices.Contains(kinds(*left.Mine), "dari-link") {
+		t.Fatalf("Ada's credentials after she removed her connection: %+v", left)
+	}
+	if strings.Contains(agentsState(t, l), `"link_start"`) {
+		t.Fatal("a start that came to nothing is still saved")
+	}
+
+	// The same state finishes nothing a second time, and connecting afresh works as before.
+	_, anew := connectDariLink(t, l.ada, "~credentials")
+	d.approve("c3", anew.Query().Get("code_challenge"))
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c3"}, "state": {anew.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
+		t.Fatalf("Ada connecting afresh: %s", end)
+	}
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c3"}, "state": {anew.Query().Get("state")}}); end.Fragment != "credentials/dari=expired" {
+		t.Fatalf("the same state a second time: %s", end)
+	}
+	if strings.Contains(agentsState(t, l), `"link_start"`) {
+		t.Fatal("a start that was finished is still saved")
+	}
+}
+
 func TestAnAgentWithAGrantOfItsOwnKeepsItUntilItIsConnectedAgain(t *testing.T) {
 	l, d, w := linkLab(t)
 	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
@@ -292,6 +338,50 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 	}
 	say(t, l, "and the day after?")
 	waitFor(t, "ops to be given the next message", func() bool { return len(w.given()) == 2 })
+}
+
+func TestASavedKeyThatCannotBeReadIsNotAsIfNothingWereSaved(t *testing.T) {
+	ext := newAgents(t, "")
+	ext.Key = "sk-ant-right" // the server has a model of its own, which a hire with nothing saved thinks with
+	l := newLab(t, ext)
+	var out hires.Credentials
+	if code := l.ada.call("PUT", "agent-credentials?org=lab", true, hires.SaveCredentials{Key: "sk-ant-right"}, &out); code != http.StatusOK {
+		t.Fatalf("Ada saving her key: %d", code)
+	}
+	// The key as it is kept can no longer be opened.
+	var st map[string]any
+	if err := json.Unmarshal([]byte(agentsState(t, l)), &st); err != nil {
+		t.Fatal(err)
+	}
+	spoiled := 0
+	for _, cr := range st["creds"].(map[string]any) {
+		for _, k := range cr.(map[string]any)["keys"].(map[string]any) {
+			k.(map[string]any)["sealed"] = "not-sealed-by-this-server"
+			spoiled++
+		}
+	}
+	data, err := json.Marshal(st)
+	if err != nil || spoiled != 1 {
+		t.Fatalf("spoiling Ada's saved key: %d keys, %v", spoiled, err)
+	}
+	if _, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab'`, string(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	// A hire given only a name is not made on the server's model in its place, and neither is one asked onto
+	// what is saved.
+	for _, in := range []hires.Settings{{Name: "scout"}, {Name: "scout", KeySaved: true}} {
+		if code := l.ada.call("POST", "agents?org=lab", true, in, nil); code != http.StatusInternalServerError {
+			t.Fatalf("making scout (saved=%v) on a saved key that cannot be read: %d, want 500", in.KeySaved, code)
+		}
+	}
+	if _, made := consoleAgents(t, l.ada)["scout"]; made {
+		t.Fatal("scout was made though its saved key could not be read")
+	}
+	// Bob, who has nothing saved, is not held up by Ada's.
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true}, nil); code != http.StatusCreated {
+		t.Fatalf("Bob making a hire on the server's model: %d, want 201", code)
+	}
 }
 
 func TestAnAgentIsMovedOntoSavedKeysAndItsComputerGoesWithItsAccount(t *testing.T) {
