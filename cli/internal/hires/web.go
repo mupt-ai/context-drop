@@ -170,7 +170,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		})
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: e.allTools(r.Context(), c.Org), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: e.allTools(r.Context(), c.Org), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.connects()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
 	}
@@ -372,7 +372,8 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 		extensionapi.WriteError(w, http.StatusBadGateway, "dari", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect()})
+	_, on, _ := e.linkKept(c.Org, cur)
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect(), "manage": manageURL(on)})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {

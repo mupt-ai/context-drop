@@ -72,6 +72,44 @@ type DariLink struct {
 	URL string
 }
 
+// linkApp is the app the server is at whoever keeps a person's plans: Dari, or with own, a gateway the
+// server's operator runs (see gateway.go). A grant is used only with the app it was made with.
+type linkApp struct {
+	url, id, secret string
+	own             bool
+}
+
+func (a linkApp) on() bool { return a.url != "" && a.id != "" && a.secret != "" }
+
+// dariApp is the server's app at Dari.
+func (e *Ext) dariApp() linkApp {
+	return linkApp{url: e.linkURL(), id: e.Link.ClientID, secret: e.Link.ClientSecret}
+}
+
+// connectApp is the app a person connects with now: the operator's gateway where the server has one, which
+// then takes every new connection, and else Dari.
+func (e *Ext) connectApp() linkApp {
+	if own := e.ownApp(); own.on() {
+		return own
+	}
+	return e.dariApp()
+}
+
+// connects reports whether a person can connect their plans here at all.
+func (e *Ext) connects() bool { return e.connectApp().on() }
+
+// appOf is the app a saved grant is with, by what it was bound to when it was made: nothing for Dari, as
+// every grant was before a server could have a gateway of its own. It is not ok where the server is no longer
+// set up with that app: the grant is then of no use here, and is never sent anywhere else.
+func (e *Ext) appOf(on *linkBound) (linkApp, bool) {
+	if on == nil {
+		app := e.dariApp()
+		return app, app.on()
+	}
+	app := e.ownApp()
+	return app, app.on() && *on == e.bound(app, on.Plan)
+}
+
 // linkStart is a connection to Dari Link a person started: the state it was sent with, as a hash, and its
 // PKCE verifier, sealed. It is used once. Agent is the hire it was started for, which is put on
 // the connection once it is made; empty when it was started for the person's credentials alone.
@@ -81,6 +119,8 @@ type linkStart struct {
 	By       string    `json:"by"`
 	Until    time.Time `json:"until"`
 	Agent    string    `json:"agent,omitempty"`
+	// On is the operator's gateway it was started with, for one that was: it is finished only there.
+	On *linkBound `json:"on,omitempty"`
 	// Taken is a person's connection whose code is being traded at Dari: the same state finishes nothing
 	// twice, and the grant is theirs only if the start is still there when Dari has answered.
 	Taken bool `json:"taken,omitempty"`
@@ -102,15 +142,18 @@ func pkce() (verifier, challenge string, err error) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
-// authorizeURL is where a person approves at Dari.
-func (e *Ext) authorizeURL(state, challenge string) string {
-	q := url.Values{"client_id": {e.Link.ClientID}, "redirect_uri": {e.linkRedirect()}, "response_type": {"code"}, "scope": {"route"},
+// authorizeURL is where a person approves, at Dari or at the operator's gateway. That gateway is asked for
+// the one kind of plan it keeps that serves a hire, served from the gateway itself.
+func (e *Ext) authorizeURL(app linkApp, state, challenge string) string {
+	q := url.Values{"client_id": {app.id}, "redirect_uri": {e.linkRedirect()}, "response_type": {"code"}, "scope": {"route"},
 		"state": {state}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
 		"plans": {linkPlans}, "keep": {linkKeep}}
-	return e.linkURL() + "/v1/link/authorize?" + q.Encode()
+	if app.own {
+		q.Set("plans", ownPlanKind)
+		q.Set("inference", "cloud")
+	}
+	return app.url + "/v1/link/authorize?" + q.Encode()
 }
-
-func (e *Ext) linkOn() bool { return e.Link.ClientID != "" && e.Link.ClientSecret != "" }
 
 func (e *Ext) linkURL() string { return strings.TrimRight(firstOf(e.Link.URL, DariURL), "/") }
 
@@ -140,7 +183,7 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, sta
 	if item == credsItem {
 		return e.connectCreds(c, "", state)
 	}
-	if !e.linkOn() {
+	if !e.connects() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its hires can't use Dari Link")
 	}
 	cur, err := e.lookup(c.Org, item)
@@ -160,6 +203,7 @@ const (
 	linkKeys    = "keys"    // the grant shares API keys
 	linkDevice  = "device"  // the grant shares a plan kept on the person's computer
 	linkNoPlans = "noplans" // the grant shares no plan that serves the agent
+	linkOnePlan = "oneplan" // the grant, at the operator's gateway, is not one ChatGPT plan the gateway keeps
 )
 
 // FinishItem implements extensionapi.ItemConnecter: it trades Dari's code for the person's grant, and the
@@ -180,24 +224,40 @@ func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, item, state,
 
 // linkTrade trades the code Dari sent back for a grant, and seals its refresh token. refused is why the grant
 // won't do, when it won't: it is ended at Dari.
-func (e *Ext) linkTrade(ctx context.Context, start *linkStart, code string, log *slog.Logger) (g linkGrant, sealed, refused string) {
+func (e *Ext) linkTrade(ctx context.Context, app linkApp, start *linkStart, code string, log *slog.Logger) (g linkGrant, sealed, refused string) {
 	verifier, err := e.host.Unseal(start.Verifier)
 	if err != nil {
 		return g, "", extensionapi.ItemFailed
 	}
-	g, err = e.linkToken(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {code},
+	if app.own {
+		// The code is sent only to a gateway that still says it is set up as it must be.
+		if err := e.ownCheck(ctx, app); err != nil {
+			log.Warn("hire: the subscription gateway is not set up for this server", "err", err)
+			return g, "", extensionapi.ItemFailed
+		}
+	}
+	g, err = e.linkToken(ctx, app, url.Values{"grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {e.linkRedirect()}, "code_verifier": {verifier}})
 	if err != nil {
 		log.Warn("hire: Dari Link not connected", "err", err)
 		return g, "", extensionapi.ItemFailed
 	}
-	if refused := g.refused(); refused != "" {
+	refused = g.refused()
+	if app.own {
+		// At the operator's gateway one thing is taken, and what is wrong with anything else is one answer.
+		refused = ""
+		if _, err := g.ownPlan(""); err != nil {
+			log.Info("hire: a subscription grant refused", "why", err)
+			refused = linkOnePlan
+		}
+	}
+	if refused != "" {
 		log.Info("hire: a Dari Link grant refused", "why", refused)
-		e.revokeLink(g.RefreshToken)
+		e.revokeLink(app, g.RefreshToken)
 		return g, "", refused
 	}
 	if sealed, err = e.host.Seal(g.RefreshToken); err != nil {
-		e.revokeLink(g.RefreshToken)
+		e.revokeLink(app, g.RefreshToken)
 		return g, "", extensionapi.ItemFailed
 	}
 	return g, sealed, ""
@@ -226,12 +286,23 @@ type linkGrant struct {
 	// request (context_length_exceeded). Zero where Dari doesn't say.
 	RoutingContextWindow int          `json:"routing_context_window"`
 	Routers              []linkRouter `json:"routers"`
+	// Scope is what the grant is for, and Credentials a plan's own sign-in handed to the app, which a grant
+	// whose plans the gateway keeps never carries.
+	Scope       string          `json:"scope"`
+	Credentials json.RawMessage `json:"credentials"`
+	// app is the app the grant is with: the one that was asked for it.
+	app linkApp
 }
 
 // linkPlan is a plan a grant shares.
 type linkPlan struct {
-	Kind  string `json:"kind"`
-	Title string `json:"title"`
+	// ID is the plan as the gateway knows it, and State "ready" for one that can serve now. ModelPrefix is
+	// set for a gateway's key, which serves any model named with it.
+	ID          string `json:"id"`
+	State       string `json:"state"`
+	ModelPrefix string `json:"model_prefix"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
 	// KeptBy is who keeps the plan's sign-in: "dari", "app", or "device" for the person's computer.
 	KeptBy string `json:"kept_by"`
 	// Client is the one client a plan serves, such as claude_code; empty for one that serves any app.
@@ -527,18 +598,18 @@ func (e *linkError) Error() string {
 	return "Dari Link refused: " + e.Code + ": " + e.Description
 }
 
-// linkToken calls Dari Link's token endpoint as the app.
-func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error) {
-	form.Set("client_id", e.Link.ClientID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.linkURL()+"/v1/link/token", strings.NewReader(form.Encode()))
+// linkPost calls an app's token endpoint as the app, and returns what it answered.
+func linkPost(ctx context.Context, app linkApp, form url.Values) ([]byte, error) {
+	form.Set("client_id", app.id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, app.url+"/v1/link/token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return linkGrant{}, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(url.QueryEscape(e.Link.ClientID), url.QueryEscape(e.Link.ClientSecret))
-	res, err := linkHTTP.Do(req)
+	req.SetBasicAuth(url.QueryEscape(app.id), url.QueryEscape(app.secret))
+	res, err := app.http().Do(req)
 	if err != nil {
-		return linkGrant{}, fmt.Errorf("Dari Link did not answer: %w", netErr(err))
+		return nil, fmt.Errorf("Dari Link did not answer: %w", netErr(err))
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -548,16 +619,32 @@ func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error)
 			Description string `json:"error_description"`
 		}
 		_ = json.Unmarshal(raw, &le)
-		return linkGrant{}, &linkError{Code: firstOf(le.Error, res.Status), Description: oneLine(le.Description, 200)}
+		return nil, &linkError{Code: firstOf(le.Error, res.Status), Description: oneLine(le.Description, 200)}
+	}
+	return raw, nil
+}
+
+// linkToken calls an app's token endpoint for a grant's tokens, and what the grant shares now.
+func (e *Ext) linkToken(ctx context.Context, app linkApp, form url.Values) (linkGrant, error) {
+	raw, err := linkPost(ctx, app, form)
+	if err != nil {
+		return linkGrant{}, err
 	}
 	var g linkGrant
 	if err := json.Unmarshal(raw, &g); err != nil || g.AccessToken == "" {
 		return linkGrant{}, errors.New("Dari Link answered with no token")
 	}
+	g.app = app
+	if app.own {
+		// The operator's gateway serves a hire one plan's models and nothing else: no router picks for it.
+		none := false
+		g.Routers, g.Routes = nil, &none
+		return g, nil
+	}
 	// Accept only the Gateway's own /<id>/v1 route, even on refresh.
 	g.Routers = slices.DeleteFunc(g.Routers, func(r linkRouter) bool {
 		return !r.Serves || r.Model != dariRouter || r.ID == "" || r.ID == "." || r.ID == ".." ||
-			strings.ContainsAny(r.ID, `/\%`) || r.Endpoint != e.linkURL()+"/"+url.PathEscape(r.ID)+"/v1"
+			strings.ContainsAny(r.ID, `/\%`) || r.Endpoint != app.url+"/"+url.PathEscape(r.ID)+"/v1"
 	})
 	return g, nil
 }
@@ -565,18 +652,18 @@ func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error)
 // linkKept is the grant a hire thinks with, as it is kept: its refresh token, sealed in the
 // credentials of the person whose connection the agent is on, or on the agent itself for one connected before
 // connections were a person's. Empty is none.
-func (e *Ext) linkKept(org string, c hire) (string, error) {
+func (e *Ext) linkKept(org string, c hire) (string, *linkBound, error) {
 	if c.ModelFrom == "" {
-		return c.KeySealed, nil
+		return c.KeySealed, nil, nil
 	}
 	st, err := e.all(org)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if cr := e.saved(st, org, c.ModelFrom); cr != nil {
-		return cr.Link, nil
+		return cr.Link, cr.LinkOn, nil
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 // linkKeep keeps now in place of was, the grant c thinks with, where it is kept, unless it was changed since:
@@ -597,7 +684,10 @@ func (e *Ext) linkKeep(org string, c hire, was, now string) {
 		if cr == nil || cr.Link != was {
 			return errNoChange
 		}
-		if cr.Link = now; cr.empty() {
+		if cr.Link = now; now == "" {
+			cr.LinkOn = nil
+		}
+		if cr.empty() {
 			delete(st.Creds, c.ModelFrom)
 		}
 		return nil
@@ -607,7 +697,7 @@ func (e *Ext) linkKeep(org string, c hire, was, now string) {
 
 // linked reports whether a hire on Dari Link has a grant to think with.
 func (e *Ext) linked(org string, c hire) bool {
-	sealed, err := e.linkKept(org, c)
+	sealed, _, err := e.linkKept(org, c)
 	return c.Provider == dariLink && err == nil && sealed != ""
 }
 
@@ -624,28 +714,46 @@ func linkWhere(c hire) (button, place string) {
 // shares and serves now. A refresh token that turns over is kept; one Dari ended leaves the agent, and every
 // other on the same connection, unconnected.
 func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, error) {
-	sealed, err := e.linkKept(org, c)
+	sealed, on, err := e.linkKept(org, c)
 	if err != nil {
 		return linkGrant{}, err
 	}
+	button, place := linkWhere(c)
 	if sealed == "" {
-		button, place := linkWhere(c)
 		return linkGrant{}, errors.New("it isn't connected with Dari: " + button + " " + place)
+	}
+	app, ok := e.appOf(on)
+	if !ok {
+		// Connected where this server no longer has its app: the grant stays where it is, and goes nowhere else.
+		return linkGrant{}, errors.New("its subscription was connected where this server is no longer set up to use it: " + button + " again " + place)
 	}
 	refresh, err := e.host.Unseal(sealed)
 	if err != nil {
 		return linkGrant{}, err
 	}
-	g, err := e.linkToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	if app.own {
+		if err := e.ownCheck(ctx, app); err != nil {
+			return linkGrant{}, err
+		}
+	}
+	g, err := e.linkToken(ctx, app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	var le *linkError
 	switch {
 	case errors.As(err, &le) && le.Code == "invalid_grant":
 		// Ended at Dari: no longer connected, so the console offers Connect With Dari again.
 		e.linkKeep(org, c, sealed, "")
-		button, place := linkWhere(c)
+		if app.own {
+			return linkGrant{}, errors.New("its subscription was disconnected: " + button + " again " + place)
+		}
 		return linkGrant{}, errors.New("its Dari connection was ended at Dari: " + button + " again " + place)
 	case err != nil:
 		return linkGrant{}, err
+	}
+	if app.own {
+		// What the gateway shares is looked at whenever it is asked: only the one plan that was approved.
+		if _, err := g.ownPlan(on.Plan); err != nil {
+			return linkGrant{}, fmt.Errorf("its subscription can't be used as it is shared now (%w): %s again %s", err, button, place)
+		}
 	}
 	if g.RefreshToken != "" && g.RefreshToken != refresh {
 		// A token that turns over is kept, so the next message has it, even when this one is refused.
@@ -674,6 +782,16 @@ func (e *Ext) linkServes(ctx context.Context, org string, c hire) (Model, string
 	if err != nil {
 		return Model{}, "", err
 	}
+	m, token, err := e.linkServed(ctx, g, c)
+	if err != nil && g.app.own {
+		// Dari has no part in a connection at the operator's gateway.
+		err = errors.New(strings.NewReplacer("Dari: ", "Your subscription: ", "Dari can't", "Your subscription can't").Replace(err.Error()))
+	}
+	return m, token, err
+}
+
+// linkServed is the model and token a message is served with on the grant as it was just refreshed.
+func (e *Ext) linkServed(ctx context.Context, g linkGrant, c hire) (Model, string, error) {
 	switch g.refused() {
 	case linkKeys:
 		return Model{}, "", errors.New("Dari: this agent's connection now shares an API key, and a hire uses only the plans you share. Stop sharing the key at link.dari.dev")
@@ -689,46 +807,56 @@ func (e *Ext) linkServes(ctx context.Context, org string, c hire) (Model, string
 	if err != nil {
 		return Model{}, "", err
 	}
+	if g.app.own {
+		// The worker is given a token that reaches the one plan for the one model, and nothing else of the grant.
+		child, err := e.ownChild(ctx, g, model)
+		if err != nil {
+			return Model{}, "", err
+		}
+		return Model{Provider: dariLink, Model: model, BaseURL: g.app.url + "/v1", ContextWindow: g.contextWindow(model)}, child, nil
+	}
 	if r, ok := g.router(model); ok {
 		return Model{Provider: dariLink, Model: r.Model, BaseURL: r.Endpoint, ContextWindow: r.ContextWindow}, g.AccessToken, nil
 	}
-	return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1", ContextWindow: g.contextWindow(model)}, g.AccessToken, nil
+	return Model{Provider: dariLink, Model: model, BaseURL: g.app.url + "/v1", ContextWindow: g.contextWindow(model)}, g.AccessToken, nil
 }
 
 // revokeSealed ends the Dari Link grant a hire had to itself, if it had one, as when it is removed
 // or given another model. One on a person's connection has none: that grant is the person's to end.
 func (e *Ext) revokeSealed(was hire) {
 	if was.Provider == dariLink && was.ModelFrom == "" {
-		e.revokeSealedLink(was.KeySealed)
+		e.revokeSealedLink(was.KeySealed, nil)
 	}
 }
 
-// revokeSealedLink ends a grant at Dari by its sealed refresh token; empty is none.
-func (e *Ext) revokeSealedLink(sealed string) {
-	if sealed == "" {
+// revokeSealedLink ends a grant by its sealed refresh token, with the app it is bound to; empty is none. One
+// whose app the server no longer has is left: there is nobody here to end it with.
+func (e *Ext) revokeSealedLink(sealed string, on *linkBound) {
+	app, ok := e.appOf(on)
+	if sealed == "" || !ok {
 		return
 	}
 	if token, err := e.host.Unseal(sealed); err == nil {
-		e.revokeLink(token)
+		e.revokeLink(app, token)
 	}
 }
 
-// revokeLink ends a grant at Dari, in the background: the agent is done with it whatever Dari says.
-func (e *Ext) revokeLink(refresh string) {
-	if !e.linkOn() || refresh == "" {
+// revokeLink ends a grant with its app, in the background: the agent is done with it whatever the app says.
+func (e *Ext) revokeLink(app linkApp, refresh string) {
+	if !app.on() || refresh == "" {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		form := url.Values{"client_id": {e.Link.ClientID}, "token": {refresh}}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.linkURL()+"/v1/link/revoke", strings.NewReader(form.Encode()))
+		form := url.Values{"client_id": {app.id}, "token": {refresh}}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, app.url+"/v1/link/revoke", strings.NewReader(form.Encode()))
 		if err != nil {
 			return
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.SetBasicAuth(url.QueryEscape(e.Link.ClientID), url.QueryEscape(e.Link.ClientSecret))
-		res, err := linkHTTP.Do(req)
+		req.SetBasicAuth(url.QueryEscape(app.id), url.QueryEscape(app.secret))
+		res, err := app.http().Do(req)
 		if err != nil {
 			e.host.Log().Warn("hire: a Dari Link grant was not revoked", "err", netErr(err))
 			return
@@ -739,9 +867,6 @@ func (e *Ext) revokeLink(refresh string) {
 		}
 	}()
 }
-
-// linkHTTP is the client for calls to Dari Link.
-var linkHTTP = &http.Client{Timeout: 30 * time.Second}
 
 // netErr is why a call did not get an answer, without the address it went to.
 func netErr(err error) error {

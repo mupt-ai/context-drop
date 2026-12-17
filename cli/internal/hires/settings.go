@@ -431,7 +431,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire, who string, take, move bool) (Model, string, string, bool) {
 	connected := was.Provider == dariLink && e.linked(org, was) && !(move && was.ModelFrom != who)
 	switch {
-	case !e.linkOn():
+	case !e.connects():
 		bad(w, "this server has no Dari Link app, so its hires can't use Dari Link")
 	case key != "":
 		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the hire's Model tab in the console")
@@ -490,7 +490,12 @@ func (e *Ext) hasLink(org string, c hire, who string) bool {
 		return false
 	}
 	cr := e.saved(st, org, who)
-	return cr != nil && cr.Link != ""
+	if cr == nil || cr.Link == "" {
+		return false
+	}
+	// One made where the server no longer has its app serves nothing: they connect again.
+	_, usable := e.appOf(cr.LinkOn)
+	return usable
 }
 
 // grantServes reports whether the grant serves model now; when not, it has answered with what it does serve.

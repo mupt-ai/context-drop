@@ -103,14 +103,18 @@
     button.disabled = false;
     button.textContent = label;
   }
-  // DARI_MANAGE is where a person manages what they share through Dari, and disconnects it.
+  // DARI_MANAGE is where a person manages what they share through Dari, and disconnects it. A connection made
+  // at a gateway the server's operator runs says where its own page is.
   const DARI_MANAGE = "https://link.dari.dev";
+  // ownGateway is whether subscriptions connect at such a gateway, which takes one ChatGPT plan and nothing else.
+  const ownGateway = () => !!creds && !!creds.gateway;
   const LINK_REFUSED = {
     cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
     expired: "That approval expired or was used already. Connect with Dari again.",
     keys: "That connection shares API keys. A hire uses only the plans you share through Dari: connect again and share only plans.",
     device: "That connection shares a plan kept on your computer, so the agent would stop whenever it is off. Connect again and connect the plan for Dari to keep.",
     noplans: "That connection shares no plan a hire can use. Connect again and share a ChatGPT, Grok, OpenCode Go or Vercel plan.",
+    oneplan: "That connection is not one ChatGPT plan kept by this server's gateway. Connect again and share one ChatGPT plan, and nothing else.",
     forbidden: "You can no longer change this agent.",
     failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
   };
@@ -406,10 +410,10 @@
     // why only Reconnect serves it again, as Dari says: it shares a plan kept on the person's computer ("device"), a plan's
     // sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "", linkEnded = "";
+    let linkChoices = null, linkWhy = "", linkEnded = "", linkManage = DARI_MANAGE;
     if (connected) {
       api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
+        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; linkManage = res.manage || DARI_MANAGE; }, (err) => { linkWhy = err.message; })
         .then(() => draw());
     }
     function draw() {
@@ -429,8 +433,9 @@
           const state = el("span", { class: "status hire-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded === "device" ? "Kept On Your Computer" : linkEnded ? "Sign-In Ended" : "Connected");
           out.push(el("div", { class: "hire-row" },
             el("span", { class: "hire-label" }, "Shared Plans",
-              help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
-            el("div", { class: "hire-value" }, el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
+              help("Shared Plans", linkManage === DARI_MANAGE ? "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."
+                : "It shares one ChatGPT plan, kept by this server's gateway, which answers while your computer is off. You disconnect it there."), state),
+            el("div", { class: "hire-value" }, el("a", { class: "link", href: linkManage, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
           // Why the last message got no answer, such as a plan at its usage limit.
           if (start.failed) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
           if (linkChoices && linkChoices.length) {
@@ -451,8 +456,9 @@
           out.push(row("Your Plans, Through Dari", go), linkError);
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
-          out.push(row("Share a plan you pay for", go,
-            "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
+          out.push(row("Share a plan you pay for", go, ownGateway()
+            ? "This server's gateway asks for one ChatGPT plan to share with Context Drop, and keeps it answering while your computer is off. A connection that shares anything else is refused."
+            : "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
         }
       } else if (p.router) {
         // A router picks the model for each request: what is chosen is which router.
@@ -1500,7 +1506,9 @@
 
     if (whose === "mine" && creds.dari) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
-      const tip = "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
+      const tip = ownGateway()
+        ? "A ChatGPT plan you already pay for, in place of an API key. This server's gateway asks you to share it with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it."
+        : "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
       if (!link) {
         const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(CREDS, error)) }, "Connect Subscription");
         cards.push(card("Bring Your Own Subscription", { tip, side: go }, error));
@@ -1510,7 +1518,7 @@
           ended === "no_plan" ? "Shares No Plan" : ended === "device" ? "Kept On Your Computer" : ended ? "Sign-In Ended" : "Connected");
         const again = ended ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(CREDS, error)) }, "Reconnect") : null;
         cards.push(card("Bring Your Own Subscription", { tip, side: el("span", { class: "hire-acts" }, state,
-          el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again,
+          el("a", { class: "link", href: link.manage || DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again,
           more("More for your subscription", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }])) },
         dari && dari.failed ? el("div", { class: "notice error hire-note", role: "alert" }, sentence(dari.failed)) : null, error));
       }

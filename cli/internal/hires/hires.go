@@ -69,8 +69,10 @@ type Ext struct {
 	API string
 	// HTTP is the client for calls to the worker (default http.DefaultClient).
 	HTTP *http.Client
-	// Link is the server's app at Dari Link, for hires that think with people's own plans.
-	Link DariLink
+	// Link is the server's app at Dari Link, for hires that think with people's own plans, and Gateway its
+	// app at a gateway the server's operator runs to keep those plans instead (see gateway.go).
+	Link    DariLink
+	Gateway Gateway
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
 	TurnTimeout time.Duration
 	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
