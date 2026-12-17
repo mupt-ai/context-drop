@@ -133,7 +133,8 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 		},
 		Tools: []extensionapi.ToolSpec{
 			{
-				Name: "github_list", Label: "List", Description: "List PRs, issues, commits or branches in an attached repository.",
+				HireDefault: true,
+				Name:        "github_list", Label: "List", Description: "List PRs, issues, commits or branches in an attached repository.",
 				InputSchema: schemaObj([]string{"repo", "kind"}, map[string]any{
 					"repo":   schemaStr("owner/repo"),
 					"kind":   map[string]any{"type": "string", "enum": []string{"prs", "issues", "commits", "branches"}},
@@ -148,7 +149,8 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: "github_read_pr", Label: "Read PRs", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
+				HireDefault: true,
+				Name:        "github_read_pr", Label: "Read PRs", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{
 					"repo":   schemaStr("owner/repo"),
 					"pr":     schemaNum("PR number"),
@@ -158,12 +160,14 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
+				HireDefault: true,
+				Name:        watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
 				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires}, RequiresRepos: true,
 			},
 			{
-				Name: "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
+				HireDefault: true,
+				Name:        "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
 				InputSchema: schemaObj([]string{"repo", "issue"}, map[string]any{
 					"repo":  schemaStr("owner/repo"),
 					"issue": schemaNum("Issue number"),
@@ -180,7 +184,8 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: "github_list_runs", Label: "List Runs", Description: "List Actions runs and optionally their jobs.",
+				HireDefault: true,
+				Name:        "github_list_runs", Label: "List Runs", Description: "List Actions runs and optionally their jobs.",
 				InputSchema: schemaObj([]string{"repo"}, map[string]any{
 					"repo":         schemaStr("owner/repo"),
 					"ref":          schemaStr("Branch or commit SHA"),

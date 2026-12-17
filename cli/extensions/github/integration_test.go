@@ -221,3 +221,42 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 		t.Fatalf("GitHub API auth = %q, want Bearer github_pat_pre_move", gotAuth)
 	}
 }
+
+func TestNewHireGitHubGrants(t *testing.T) {
+	p := orgtest.NewAgents(t, "", "")
+	o := orgtest.NewOrg(t, p, &github.Ext{})
+	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
+	var st hires.Status
+	if err := c.Post(t.Context(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st); err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Agents map[string]struct{ Host string }
+	}
+	orgtest.WaitFor(t, "worker", func() bool {
+		_, _ = o.Server.Store().GetExtension(hires.Name, "acme", &state)
+		return state.Agents["ops"].Host != ""
+	})
+	check := func(tool string, want bool) {
+		t.Helper()
+		repos, err := p.AgentRepoScope("acme", "agent-ops", state.Agents["ops"].Host, tool)
+		if (err == nil) != want || want && (len(repos) != 1 || repos[0] != "octo/docs") {
+			t.Errorf("%s: want access=%t, got %v %v", tool, want, repos, err)
+		}
+	}
+	for _, tool := range (&github.Ext{}).Manifest().Tools {
+		switch tool.Name {
+		case "github_list", "github_read_pr", "github_watch_pr", "github_read_issue", "github_list_runs":
+			check(tool.Name, true)
+		default:
+			check(tool.Name, false)
+		}
+	}
+	if err := c.Post(t.Context(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("github_read_file", true)
+	check("github_comment", true)
+	check("github_read_pr", false)
+	check("github_read_job_log", false)
+}

@@ -89,7 +89,8 @@ type hire struct {
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
-	Denied        []string `json:"denied,omitempty"`
+	Denied []string `json:"denied,omitempty"`
+	// EnabledWrites also holds explicit grants for opt-in reads. Keep the stored key.
 	EnabledWrites []string `json:"enabled_writes,omitempty"`
 	// Prompt is what whoever made it told it to do and be, added to its system prompt.
 	Prompt string `json:"prompt,omitempty"`
@@ -333,7 +334,7 @@ func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools [
 	filtered := out[:0]
 	for _, name := range out {
 		if rt, managed := extByName[name]; managed {
-			if !extActive(rt) || (rt.Tool.RequiresRepos && len(c.Repos) == 0) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+			if !extActive(rt) || !c.permitsExtension(rt.Tool) {
 				continue
 			}
 		}
@@ -346,7 +347,7 @@ func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools [
 		if slices.Contains(out, name) || !extActive(rt) {
 			continue
 		}
-		if (rt.Tool.RequiresRepos && len(c.Repos) == 0) || slices.Contains(c.Denied, name) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+		if !c.permitsExtension(rt.Tool) {
 			continue
 		}
 		out = append(out, name)
@@ -376,9 +377,18 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c hire, tool string)
 	return false
 }
 
+// Store the creation catalog alongside the denials so a server running the old
+// schema preserves both when it rewrites the org. A colon cannot occur in a tool
+// name. The marker alone represents an empty catalog; no marker means legacy.
+const appCatalog = "app:"
+
+func (c hire) needsGrant(t extensionapi.ToolSpec) bool {
+	return t.DefaultDenied || (slices.Contains(c.Denied, appCatalog) && !slices.Contains(c.Denied, appCatalog+t.Name))
+}
+
 func (c hire) permitsExtension(t extensionapi.ToolSpec) bool {
 	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
-		(!t.DefaultDenied || slices.Contains(c.EnabledWrites, t.Name))
+		(!c.needsGrant(t) || slices.Contains(c.EnabledWrites, t.Name))
 }
 
 // tools are the core tools a hire has: the ones not taken away, and those of a computer only with one.
