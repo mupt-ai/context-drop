@@ -30,7 +30,7 @@ async function check(browser, mobile) {
     hireHooks.render();
     await document.fonts.ready;
   });
-  const nav = page.locator(".pa-tabs");
+  const nav = page.locator(".hire-tabs");
   async function checkRow() {
     const row = await nav.evaluate(async n => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -60,10 +60,10 @@ async function check(browser, mobile) {
     assert.ok(await nav.evaluate(n => n.scrollWidth <= n.clientWidth));
     await nav.getByText("Messaging").focus();
     await page.keyboard.press("Enter");
-    await page.waitForSelector('.pa-tabs [aria-current][data-title="Messaging"]');
+    await page.waitForSelector('.hire-tabs [aria-current][data-title="Messaging"]');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Messaging");
   }
-  await page.waitForSelector('.pa-stack[data-tab="atlas/messaging"]');
+  await page.waitForSelector('.hire-stack[data-tab="atlas/messaging"]');
   await checkRow();
   assert.deepEqual(errors, []);
 }
