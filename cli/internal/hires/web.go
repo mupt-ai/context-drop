@@ -377,7 +377,10 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if !e.linked(c.Org, cur) {
+	if linked, err := e.linked(c.Org, cur); err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	} else if !linked {
 		extensionapi.WriteError(w, http.StatusConflict, "not_connected", fmt.Sprintf("the hire %s isn't connected with Dari", cur.Name))
 		return
 	}

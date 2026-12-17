@@ -660,10 +660,11 @@ func (e *Ext) linkKept(org string, c hire) (string, *linkBound, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if cr := e.saved(st, org, c.ModelFrom); cr != nil {
-		return cr.Link, cr.LinkOn, nil
+	cr, err := e.read(st, org, c.ModelFrom)
+	if err != nil || cr == nil {
+		return "", nil, err
 	}
-	return "", nil, nil
+	return cr.Link, cr.LinkOn, nil
 }
 
 // linkKeep keeps now in place of was, the grant c thinks with, where it is kept, unless it was changed since:
@@ -695,10 +696,14 @@ func (e *Ext) linkKeep(org string, c hire, was, now string) {
 	e.forget(org)
 }
 
-// linked reports whether a hire on Dari Link has a grant to think with.
-func (e *Ext) linked(org string, c hire) bool {
+// linked reports whether a hire on Dari Link has a grant to think with. An error is not knowing: where it is
+// kept could not be read.
+func (e *Ext) linked(org string, c hire) (bool, error) {
+	if c.Provider != dariLink {
+		return false, nil
+	}
 	sealed, _, err := e.linkKept(org, c)
-	return c.Provider == dariLink && err == nil && sealed != ""
+	return sealed != "", err
 }
 
 // linkWhere is how a person connects the grant a hire thinks with, as the console names it: the button to
