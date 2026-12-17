@@ -31,11 +31,13 @@ type Model struct {
 	ContextWindow int `json:"-"`
 }
 
-// orgState is what the extension saves for an org: its hires, by name.
+// orgState is what the extension saves for an org: its hires, by name, and the credentials saved
+// for them (see credentials.go), by whose they are: a person's ID, or CredsOrg for the org's own.
 type orgState struct {
 	// Only for revoking local grants after removal. Never used to route or authorize.
 	Retired map[string]string `json:"retired,omitempty"`
 	Agents  map[string]*hire  `json:"agents,omitempty"`
+	Creds   map[string]*creds `json:"creds,omitempty"`
 }
 
 // Who a hire may message among people, and who may message it.
@@ -67,13 +69,15 @@ type hire struct {
 	Owner     string `json:"owner,omitempty"`
 	OwnerName string `json:"owner_name,omitempty"`
 	Model
-	// KeySealed is the org's own key for the model's provider. Without one, it uses the server's model
-	// and key; one on Dari Link has none until it is connected, and then this is the grant's refresh token.
+	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
+	// (ModelFrom), or else the server's model and key. One on Dari Link has the refresh token of a grant of its
+	// own here only when it was connected before connections were a person's.
 	KeySealed string `json:"key_sealed,omitempty"`
-	// LinkStart is a connection to Dari Link someone started and has not finished.
-	LinkStart *linkStart `json:"link_start,omitempty"`
-	By        string     `json:"by,omitempty"`
-	At        time.Time  `json:"at,omitzero"`
+	// ModelFrom is whose saved credentials it thinks with, in place of a key or a grant of its own: a person's
+	// ID, or CredsOrg. Model is then what it asks them for.
+	ModelFrom string    `json:"model_from,omitempty"`
+	By        string    `json:"by,omitempty"`
+	At        time.Time `json:"at,omitzero"`
 	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
 	// for a personal one, every one for the org's), or a list, in which All is every machine.
 	Machines []string `json:"machines,omitempty"`
@@ -94,8 +98,10 @@ type hire struct {
 	Front bool `json:"front,omitempty"`
 	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs
 	// one and finds again by the hire's name. E2BSealed is the org's own E2B key.
+	// E2BFrom is whose saved E2B key its computer is on, in place of one of its own.
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
+	E2BFrom   string `json:"e2b_from,omitempty"`
 	// Convos are the Slack conversations people it takes messages from reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`

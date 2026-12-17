@@ -287,7 +287,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
 	}
 
-	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Hire: "bob"}, nil); err != nil {
+	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
@@ -295,6 +295,37 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	}
 	if n := len(fs.called("apps.icon.set")) - made; n != 2 {
 		t.Fatalf("Slack was asked %d times, want the bot now Bob's agent's left alone", n)
+	}
+}
+
+// In an org with an owner, a machine making the org's hire a bot waits for an owner, as any change to the hire
+// does, while the link that approves the bot it already has is given for the asking. Someone else's own hire is
+// not that machine's to give a bot.
+func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
+	l, _, _, laptop, _ := staffedLab(t)
+	ctx := context.Background()
+	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	app := func(c pool.Client, name string) ([]hires.HireApp, error) {
+		var out struct{ Apps []hires.HireApp }
+		return out.Apps, c.Post(ctx, "agents/app", map[string]string{"name": name}, &out)
+	}
+	ask, done := asking(t, laptop.Client, func(c pool.Client) error { _, err := app(c, "ops"); return err })
+	if code := decide(l.Ada, ask, true); code != http.StatusNoContent {
+		t.Fatalf("Ada approving ops's bot: %d", code)
+	}
+	if err := finished(t, "making ops a bot", done); err != nil {
+		t.Fatal(err)
+	}
+	if s := consoleAgents(t, l.Ada)["ops"].Sources; len(s) != 1 || len(s[0].Apps) != 1 || s[0].Apps[0].Name != "ops" {
+		t.Fatalf("ops's bot once approved: %+v", s)
+	}
+	if got, err := app(laptop.Client, "ops"); err != nil || len(got) != 1 || got[0].Made || got[0].InstallURL == "" {
+		t.Fatalf("the link for the bot it has: %+v %v, want it with no owner asked", got, err)
+	}
+	if _, err := app(laptop.Client, "bob"); poolCode(err) != "forbidden" {
+		t.Fatalf("Ada's machine making Bob's own hire a bot: %v, want it refused", err)
 	}
 }
 
@@ -335,7 +366,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	}
 	ctx := context.Background()
 	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
-		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Hire: agent}, nil); err != nil {
+		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent}, nil); err != nil {
 			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
 		}
 	}
@@ -356,7 +387,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployer := botsRes.Bots[slices.IndexFunc(botsRes.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Hire: "ops"}, nil); err != nil {
+	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Agent: "agent-ops"}, nil); err != nil {
 		t.Fatalf("making ops a bot named %s: %v", deployer, err)
 	}
 	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {

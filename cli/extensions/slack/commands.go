@@ -66,6 +66,12 @@ func (e *Ext) openContinuation(tok, org string) (cmdContinuation, error) {
 	return c, nil
 }
 
+// oldHireFlag is a hire named by --hire or --persistent, as a machine that learned the command before
+// `cdrop hire app` sends it.
+func oldHireFlag(flags map[string]any) string {
+	return firstNonEmpty(strings.TrimSpace(flagString(flags, "hire")), strings.TrimSpace(flagString(flags, "persistent")))
+}
+
 func flagString(flags map[string]any, key string) string {
 	if flags == nil {
 		return ""
@@ -956,8 +962,10 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				in.SigningSecret = v
 			}
 		} else {
-			hireName := strings.TrimSpace(flagString(req.Flags, "hire"))
-			name := hireName
+			if old := oldHireFlag(req.Flags); old != "" {
+				return extensionapi.CommandResponse{}, errOldHire(old)
+			}
+			name := ""
 			if len(req.Args) >= 1 {
 				name = req.Args[0]
 			}
@@ -968,7 +976,6 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				Op:            "create",
 				Name:          name,
 				Agent:         flagString(req.Flags, "agent"),
-				Hire:          hireName,
 				App:           strings.TrimSpace(flagString(req.Flags, "app")),
 				ClientID:      strings.TrimSpace(flagString(req.Flags, "client-id")),
 				ClientSecret:  strings.TrimSpace(flagString(req.Flags, "client-secret")),
@@ -1064,10 +1071,12 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 		if len(req.Args) != 1 {
 			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots restart NAME")
 		}
+		if old := oldHireFlag(req.Flags); old != "" {
+			return extensionapi.CommandResponse{}, errOldHire(old)
+		}
 		if err := e.restartBot(ctx, req.Caller, BotsRequest{
 			Name:  req.Args[0],
 			Agent: flagString(req.Flags, "agent"),
-			Hire:  flagString(req.Flags, "hire"),
 		}); err != nil {
 			return extensionapi.CommandResponse{}, mapBotErr(err)
 		}

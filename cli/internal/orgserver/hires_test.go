@@ -225,10 +225,12 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Org, Agent, ID, Text, API, Token, Key, System string
-		Model                                         workerModel
-		Tools                                         []struct{ Name string }
-		Computer                                      *computer
-		Images                                        []workerImage
+		// Unless is the key an agent's computer is on now, when one on another key is to be thrown away.
+		Unless   string
+		Model    workerModel
+		Tools    []struct{ Name string }
+		Computer *computer
+		Images   []workerImage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -252,9 +254,13 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(http.StatusOK, map[string]string{"failed": failed})
 	case "/v1/computer/kill":
-		f.mu.Lock()
-		f.killed = append(f.killed, in.Agent+" in "+in.Key)
-		f.mu.Unlock()
+		// As E2B has it, a key and the one rotated from it ("-rotated") are to one account, whose computers are
+		// kept when the agent is still on it.
+		if in.Unless == "" || strings.TrimSuffix(in.Unless, "-rotated") != strings.TrimSuffix(in.Key, "-rotated") {
+			f.mu.Lock()
+			f.killed = append(f.killed, in.Agent+" in "+in.Key)
+			f.mu.Unlock()
+		}
 		send(http.StatusOK, struct{}{})
 	case "/v1/read":
 		f.reads.Add(1)

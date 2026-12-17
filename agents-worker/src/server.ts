@@ -6,7 +6,7 @@
 //   POST /v1/check  {model, key}                                                             → {failed?}
 //   POST /v1/forget {org, agent}
 //   POST /v1/computer/check {key}                                                           → {failed?}
-//   POST /v1/computer/kill {org, agent, key}
+//   POST /v1/computer/kill {org, agent, key, unless?}
 //   GET  /health
 //
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
@@ -82,7 +82,8 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 	},
 	"/v1/computer/check": async (req) => ({ failed: await checkComputer(need<{ key: string }>(req, "key").key) }),
 	"/v1/computer/kill": async (req) => {
-		await kill(need<Agent & { key: string }>(req, "org", "agent", "key"));
+		const who = need<Agent & { key: string; unless?: unknown }>(req, "org", "agent", "key");
+		await kill(who, typeof who.unless === "string" && who.unless ? who.unless : undefined);
 		return {};
 	},
 };

@@ -6,6 +6,10 @@
 // does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
+//
+// What agents think and work with is saved once, on the Credentials page (#credentials), under Setup: a person's
+// connection with Dari, model keys, and an E2B key, their own or (an owner's to change) the org's. An agent
+// made with no key of its own is on what is saved, so with it saved a new agent takes only a name.
 (() => {
   const DOCS_PAGE = DOCS + "hires";
   // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
@@ -21,7 +25,15 @@
   // Tabs that were once their own, for a link kept from then.
   const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
 
+  // CREDS is a person's own connection with Dari, where an agent's name would be: no agent can be named it.
+  const CREDS = "~credentials";
   let list = null; // what the server last said: the agents, and what any of them can be given
+  // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session), and
+  // dari what the viewer's connection with Dari serves now, asked when the Credentials page opens.
+  let creds = null;
+  let dari = null;
+  let whose = "mine"; // whose credentials the Credentials page shows
+  let dariAsked = false;
   let loads = 0; // only the latest load is drawn
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
@@ -32,6 +44,7 @@
   const apiKeys = new Map();
 
   const onPage = () => page() === "hires";
+  const onCreds = () => page() === "credentials";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
   const href = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + encodeURIComponent(tab) : "");
   const path = (a, rest) => inOrg("agents/" + encodeURIComponent(a.name) + (rest || ""));
@@ -43,12 +56,35 @@
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const linked = (a) => a.provider === "dari-link" && a.own_key;
+  const credsPath = (rest, query) => {
+    const p = inOrg("agent-credentials" + (rest || ""));
+    return query ? p + (p.includes("?") ? "&" : "?") + query : p;
+  };
+  // savedFor are the saved credentials an agent the viewer makes or changes can be put on, in the order the
+  // server looks: the org's and then their own for the org's agent, and only their own for one of theirs.
+  const savedFor = (personal) => (creds ? [personal ? [] : creds.org, creds.mine || []] : []);
+  const savedKind = (personal, kind) => savedFor(personal).flat().find((i) => i.kind === kind);
+  // savedModel is what a new agent given nothing thinks with: their connection with Dari, or the key saved last.
+  const savedModel = (personal) => {
+    for (const items of savedFor(personal)) {
+      const link = creds.dari && items.find((i) => i.kind === "dari-link");
+      if (link) return link;
+      const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b").sort((x, y) => (x.at < y.at ? 1 : -1));
+      if (keys.length) return keys[0];
+    }
+    return null;
+  };
+  const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
+  const savedName = (i) => (i.kind === "dari-link" ? "Your Subscription" : "Saved " + keyName(i.kind) + " Key");
+  // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
+  const from = (id) => (id === "org" ? "The Org's" : id + "'s");
 
   // connectLink sends the browser to Dari to approve an agent thinking with the person's own plans, and says
   // whether it did. Dari sends it back to the agent's Model tab, #hires/NAME/model=OUTCOME.
   async function connectLink(name, error) {
     if (error) error.hidden = true;
     try {
+      // The Credentials page connects the person alone; an agent's name puts that agent on the connection too.
       const res = await api("POST", inOrg("connections/agents/items/" + encodeURIComponent(name) + "/connect"));
       location.href = res.url;
       return true;
@@ -81,11 +117,14 @@
   // linkReturned takes the address Dari's approval comes back to and leaves the agent's Model tab, saying what
   // went wrong, if anything did.
   function linkReturned() {
-    const back = /^#hires\/([^/=]+)\/model=(\w+)$/.exec(location.hash);
+    // Dari comes back to an agent's Model tab, or to the Credentials page.
+    const back = /^#(hires\/[^/=]+\/model|credentials\/dari)=(\w+)$/.exec(location.hash);
     if (!back) return;
-    history.replaceState(null, "", location.pathname + location.search + "#hires/" + back[1] + "/model");
+    const agent = back[1] !== "credentials/dari";
+    history.replaceState(null, "", location.pathname + location.search + "#" + (agent ? back[1] : "credentials"));
     if (back[2] === "connected") return;
-    openDialog("Not Connected With Dari", "", el("p", { class: "dialog-text" }, LINK_REFUSED[back[2]] || LINK_REFUSED.failed),
+    const why = agent ? LINK_REFUSED : { ...LINK_REFUSED, cancelled: "It wasn't allowed at Dari, so nothing changed.", forbidden: "You can no longer connect with Dari here." };
+    openDialog(agent ? "Not Connected With Dari" : "Subscription Not Connected", "", el("p", { class: "dialog-text" }, why[back[2]] || why.failed),
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
   }
 
@@ -94,18 +133,20 @@
     loading = true;
     const mine = ++loads;
     try {
-      const res = await api("GET", inOrg("agents"));
+      // A server from before credentials were saved has none.
+      const [res, saved] = await Promise.all([api("GET", inOrg("agents")), api("GET", credsPath()).catch(() => null)]);
       if (mine !== loads) return;
       list = res;
+      creds = saved;
     } catch (e) {
       if (mine !== loads) return;
       // A server with no hires has no such page.
       if (e.status === 404) {
         list = null;
-        if (onPage()) location.hash = "#agents";
+        if (onPage() || onCreds()) location.hash = "#agents";
         return;
       }
-      if (onPage()) fail("Couldn't load the hires: " + e.message);
+      if (onPage() || onCreds()) fail("Couldn't load the hires: " + e.message);
       return;
     } finally {
       if (mine === loads) loading = false;
@@ -252,11 +293,13 @@
 
   // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
   // the model there already, which the fields open on. first, if given, is a choice before the providers
-  // that names none of them: the server's own model. wrap puts a label to each field.
-  function modelFields({ start, first, wrap }) {
-    const who = el("select", { "aria-label": "Provider" }, first ? el("option", { value: "" }, first) : null,
+  // that names none of them: what is saved, or the server's own model. wrap puts a label to each field.
+  // keysOnly leaves out what takes no key, connecting with Dari.
+  function modelFields({ start, first, wrap, keysOnly }) {
+    const none = el("option", { value: "" }, first || "");
+    const who = el("select", { "aria-label": "Provider" }, first ? none : null,
       shownProviders().map((p) => el("option", { value: p.id }, p.name)));
-    const ways = dariWays(start.provider === "dari" ? "key" : "link");
+    const ways = keysOnly ? null : dariWays(start.provider === "dari" ? "key" : "link");
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
@@ -274,8 +317,9 @@
       // A router picks the model itself: what is chosen is which router.
       whichField.hidden = !p || !p.models.length || p.router || p.link;
       otherField.hidden = !p || p.router || p.link || (p.models.length > 0 && which.value !== "");
-      // Dari Link takes no key: the person approves at Dari once the agent is made.
-      keyField.hidden = !!p && !!p.link;
+      // Dari Link takes no key: the person approves at Dari once the agent is made. Nor does what is saved,
+      // or the server's own model.
+      keyField.hidden = p ? !!p.link : none.parentNode;
       baseField.hidden = !p || !p.custom;
       routerField.hidden = !p || !p.router;
       for (const fn of listen) fn();
@@ -292,7 +336,7 @@
     };
     const reset = () => {
       const was = start.provider === "dari-link" ? "dari" : start.provider;
-      who.value = was && shownProviders().some((p) => p.id === was) ? was : first ? "" : who.options[0].value;
+      who.value = was && shownProviders().some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
       if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       base.value = start.base || "";
       router.value = start.base || "";
@@ -319,12 +363,23 @@
         if (p && !p.custom) out.provider = p.id;
         if (p && (p.custom || p.router) && endpoint().value.trim()) out.base_url = endpoint().value.trim();
         if (model()) out.model = model();
-        // Dari Link takes no key: one typed before choosing it stays out.
-        if (key.value.trim() && !(p && p.link)) out.key = key.value.trim();
+        // What takes no key gets none: one typed before choosing it stays out.
+        if (key.value.trim() && !keyField.hidden) out.key = key.value.trim();
         return out;
       },
       chosen: () => who.value,
       link: () => !!chosen() && !!chosen().link,
+      // setFirst names the choice before the providers, and chooses it, or takes that choice away.
+      setFirst(label) {
+        const had = none.parentNode, on = had && !who.value;
+        none.textContent = label;
+        if (label && !had) who.prepend(none);
+        if (!label && had) none.remove();
+        // One there for the first time is chosen; whoever had chosen it, now gone, is on the first provider.
+        if (label ? had : !on) return typed();
+        who.value = label ? "" : who.options[0].value;
+        offer("");
+      },
     };
   }
 
@@ -394,6 +449,10 @@
           } else if (linkWhy) {
             out.push(el("div", { class: "notice error hire-note", role: "alert" }, sentence(linkWhy)));
           }
+        } else if (start.join) {
+          // Their connection is saved already: the agent is put on it with no approval of its own.
+          const go = el("button", { type: "button", class: "btn primary sm", onclick: () => start.join(go, linkError) }, "Use Your Connection");
+          out.push(row("Your Plans, Through Dari", go), linkError);
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
           out.push(row("Share a plan you pay for", go,
@@ -487,6 +546,12 @@
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
     for (const id of toolEdits.keys()) if (!list.agents.some(x => x.agent === id)) toolEdits.delete(id);
+    // Credentials are there for whoever has some to change: a person their own, an owner the org's.
+    const saves = !!creds && (!!creds.mine || creds.can_org);
+    show("nav-credentials", saves);
+    if (!onCreds()) dariAsked = false;
+    else if (!saves) return void (location.hash = "#agents");
+    else return drawCreds();
     const [name, tab] = at();
     const a = name ? named(name) : null;
     // Old bookmarks and Dari callbacks still point at the same agent.
@@ -859,8 +924,13 @@
   }
 
   function model(a) {
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : ""], () => {
-      const whose = a.own_key ? "The Org's Own" : "The Server's";
+    // What is saved for it: its model may be put on it, and its computer.
+    const onSaved = a.can_edit ? (savedKind(a.personal, a.provider) || savedModel(a.personal)) : null;
+    const myLink = a.can_edit && !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
+    const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
+    const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", kinds, myLink], () => {
+      const whose = a.key_from ? from(a.key_from) + " Saved Key" : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
         return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
@@ -869,30 +939,47 @@
             : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
           a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : row("API Key", whose));
       }
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), failed: a.failed });
       const foot = saving(() => fields.reset());
-      // The key it has is its provider's: another provider's model takes that provider's key, and so
-      // does any model of its own while it runs on the server's.
-      const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider);
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), failed: a.failed,
+        join: myLink ? (button, error) => edit(a, button, error, { provider: "dari-link" }) : null });
+      // The key it has is its provider's: another provider's model takes that provider's key, saved or
+      // typed, and so does any model of its own while it runs on the server's.
+      const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
       const typed = () => {
         const out = fields.body();
-        fields.key.placeholder = needsKey() ? "Your key for this model" : a.own_key ? "Saved" : whose;
+        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
         foot.show(fields.differs() || !!out.key, !!out.model && (!needsKey() || !!out.key));
       };
       fields.onchange(typed);
       typed();
+      // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
+      // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
+      // and any other starts on the model the key was saved with.
+      // So is one whose saved key is gone, as when the person it was left the org.
+      if (onSaved && (!a.key_from || !a.own_key)) {
+        const body = { key_saved: true, provider: onSaved.kind };
+        // A connection with Dari serves its own models: the server keeps the agent's where it serves it.
+        if (a.own_key && onSaved.kind === a.provider && onSaved.kind !== "dari-link") Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
+        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
+        fields.key.after(use);
+      }
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
         side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
-    }), part(a, "computer", [a.sandbox, a.own_e2b, a.can_edit, list.server_sandbox], () => {
-      const account = !a.sandbox ? "None" : a.own_e2b ? "The Org's Own" : "The Server's";
+    }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
+      const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       const facts = [row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account)];
       if (!a.can_edit) return card("Computer", {}, ...facts);
-      const key = text("E2B API Key", a.own_e2b ? "Saved" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
+      const key = text("E2B API Key", a.e2b_from ? account : a.own_e2b ? "Its Own Key" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
       const foot = saving(() => { key.value = ""; typed(); });
       const typed = () => foot.show(!!key.value.trim());
       key.addEventListener("input", typed);
+      const keyRow = row("E2B API Key", key);
+      if (savedE2B && !a.e2b_from) {
+        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, { e2b_saved: true }) }, "Use Saved E2B Key");
+        key.after(use);
+      }
       return card("Computer", { tip: "Where it runs commands and keeps files. Moving it to another E2B account throws away the computer it has, with what is on it.",
-        form: () => edit(a, foot.save, foot.error, { e2b_key: key.value.trim() }) }, ...facts, row("E2B API Key", key), ...foot.nodes);
+        form: () => edit(a, foot.save, foot.error, { e2b_key: key.value.trim() }) }, ...facts, keyRow, ...foot.nodes);
     })];
   }
 
@@ -1329,39 +1416,76 @@
 
   // ———— A new agent ————
 
-  // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where the server has
-  // none or another is wanted, a key for its computer where the server has no account, and its prompt.
+  // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where nothing is saved
+  // and the server has none, or another is wanted, a key for its computer where neither has one, and its prompt.
+  // With credentials saved it asks for a name alone, and keys typed here are saved for the agents made after.
   function newAgent() {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
     const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
-    const fields = modelFields({ start: {}, first: list.server_model ? "The Server's Model" : "", wrap: field });
+    const personal = () => forWhom.value === "me";
+    // What is saved comes before the server's model, as it does on the server.
+    const first = () => (savedModel(personal()) ? savedName(savedModel(personal())) : list.server_model ? "The Server's Model" : "");
+    const fields = modelFields({ start: {}, first: first(), wrap: field });
     const e2b = text("E2B API key", "From e2b.dev", true);
+    const e2bField = field("E2B API Key", e2b);
+    const keep = tick("Save these keys", true);
+    const keepWords = el("span");
+    const keepField = el("label", { class: "hire-check", hidden: "" }, keep, keepWords);
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    // With the person's own plans, making the agent goes on to Dari: that is what the button says.
+    // A person who has connected with Dari makes an agent on that connection; one who has not goes on to Dari
+    // from here, which is what the button says.
+    const myLink = () => !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
+    const toDari = () => fields.link() && !myLink();
+    // An owner making the org's agent saves keys as the org's; anyone else saves them as their own.
+    const asOrg = () => !personal() && !!creds && creds.can_org;
     const typed = () => {
-      fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's";
-      go.textContent = fields.link() ? "Connect With Dari" : "Make Agent";
+      fields.key.placeholder = savedKind(personal(), fields.chosen()) ? "Saved" : "Your key for this model";
+      e2bField.hidden = list.server_sandbox || !!savedKind(personal(), "e2b");
+      const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
+      keepField.hidden = !keys || !creds || (!creds.mine && !asOrg());
+      keepWords.textContent = asOrg() ? "Save These Keys for the Org's Agents" : "Save These Keys for My Agents";
+      go.textContent = toDari() ? "Connect With Dari" : "Make Agent";
     };
     fields.onchange(typed);
+    forWhom.onchange(() => fields.setFirst(first()));
+    e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      const body = { name: name.value.trim(), personal: forWhom.value === "me", ...fields.body() };
-      const link = fields.link();
-      if (!link && !list.server_model && !body.key) return said(error, "This server has no model of its own for hires: choose one and give its key");
-      if (!link && fields.chosen() && !body.key) return said(error, "Choosing its model takes a key of your own for that model");
-      if (e2b.value.trim()) body.e2b_key = e2b.value.trim();
+      const body = { name: name.value.trim(), personal: personal(), ...fields.body() };
+      const link = fields.link(), chosen = fields.chosen();
+      if (!link && !chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (!link && chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
+      if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
+      // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
+      let save = null;
+      if (!keepField.hidden && keep.checked) {
+        save = { ...(asOrg() ? { org: true } : {}), ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
+        if (body.key) {
+          body.provider = body.provider || "custom";
+          Object.assign(save, { key: body.key, provider: body.provider, model: body.model, base_url: body.base_url });
+        }
+      }
+      const make = async () => {
+        if (save) {
+          await api("PUT", credsPath(), save);
+          delete body.key;
+          delete body.e2b_key;
+          save = null;
+        }
+        await api("POST", inOrg("agents"), body);
+      };
       error.hidden = true;
-      if (link) {
+      if (toDari()) {
         // On Dari Link, the person approves at Dari next, and comes back to its Model tab.
         return opening(go, async () => {
           try {
-            await api("POST", inOrg("agents"), body);
+            await make();
           } catch (err) {
             said(error, err.message);
             return false;
@@ -1371,7 +1495,7 @@
       }
       working(go, async () => {
         try {
-          await api("POST", inOrg("agents"), body);
+          await make();
         } catch (err) {
           return said(error, err.message);
         }
@@ -1383,13 +1507,150 @@
     } },
       el("div", { class: "hire-two" }, field("Name", name), field("Works For", forWhom.node)),
       ...fields.nodes,
-      list.server_sandbox ? null : field("E2B API Key", e2b),
+      e2bField,
+      keepField,
       field("Prompt", told),
       error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
     openDialog("New Hire", "The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
     name.focus();
   }
+
+  // ———— Credentials ————
+
+  // askDari asks what the viewer's connection with Dari serves now, which asks Dari: once each time the page opens.
+  async function askDari() {
+    dariAsked = true;
+    let got = null;
+    try {
+      const mine = ((await api("GET", credsPath("", "models"))).mine || []).find((i) => i.kind === "dari-link");
+      if (mine) got = { reconnect: mine.reconnect || "", failed: mine.failed || "" };
+    } catch (e) {
+      got = { reconnect: "", failed: e.message };
+    }
+    dari = got;
+    if (onCreds()) draw();
+  }
+
+  // onIt says which agents are on a saved credential, for whoever is about to take it away.
+  const namesOf = (i) => {
+    const names = i.used_by || [];
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
+  };
+  function onIt(i) {
+    const many = (i.used_by || []).length > 1;
+    if (!namesOf(i)) return "No agent is on it.";
+    // An E2B key is the only way to its account: the computers in it go while there is a key to reach them.
+    const computers = i.kind === "e2b" ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
+    return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers;
+  }
+
+  // saveKey asks for a model key to save, or one to take the place of was.
+  function saveKey(was) {
+    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
+    const fields = modelFields({ start: was ? { provider: was.kind, model: was.model, base: was.base_url } : {}, wrap: field, keysOnly: true });
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary" }, "Save Key");
+    const form = el("form", { class: "form", onsubmit: (e) => {
+      e.preventDefault();
+      const body = fields.body();
+      if (!body.key) return said(error, "Give the key to save");
+      error.hidden = true;
+      go.textContent = "Trying It…";
+      working(go, async () => {
+        try {
+          await api("PUT", credsPath(), { ...body, ...(whose === "org" ? { org: true } : {}) });
+        } catch (err) {
+          return said(error, err.message);
+        } finally {
+          go.textContent = "Save Key";
+        }
+        $("dialog").close();
+        await load();
+      });
+    } }, ...fields.nodes, error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog(was ? "Replace the " + keyName(was.kind) + " Key" : "Save a Model Key", "The key is tried with its model before it is saved, then sealed on the server and never shown again. Every agent on it thinks with the new one from its next message.", form);
+    fields.key.focus();
+  }
+
+  // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.
+  // Each card is one kind: the connection with Dari, model keys, and the E2B key for computers.
+  function drawCreds() {
+    if (!creds.mine) whose = "org";
+    else if (!creds.can_org) whose = "mine";
+    const items = whose === "org" ? creds.org : creds.mine;
+    const link = whose === "mine" && creds.dari ? items.find((i) => i.kind === "dari-link") : null;
+    if (link && !dariAsked) askDari();
+    const box = $("hire-saved"), key = keyOf([creds, dari, whose]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const gone = async () => {
+      dari = null;
+      dariAsked = false;
+      await load();
+    };
+    const remove = (i, title, label) => confirmDo(title, onIt(i), label, "destructive",
+      () => api("DELETE", credsPath("/" + whose + "/" + encodeURIComponent(i.kind))), gone);
+    const more = (label, actions) => el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
+    const cards = [];
+
+    if (whose === "mine" && creds.dari) {
+      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+      const tip = "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
+      if (!link) {
+        const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(CREDS, error)) }, "Connect Subscription");
+        cards.push(card("Bring Your Own Subscription", { tip, side: go }, error));
+      } else {
+        const ended = dari ? dari.reconnect : "";
+        const state = el("span", { class: "status hire-link-state" + (ended ? " ended" : "") }, el("span", { class: "dot" }),
+          ended === "no_plan" ? "Shares No Plan" : ended === "device" ? "Kept On Your Computer" : ended ? "Sign-In Ended" : "Connected");
+        const again = ended ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(CREDS, error)) }, "Reconnect") : null;
+        cards.push(card("Bring Your Own Subscription", { tip, side: el("span", { class: "hire-acts" }, state,
+          el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again,
+          more("More for your subscription", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }])) },
+        dari && dari.failed ? el("div", { class: "notice error hire-note", role: "alert" }, sentence(dari.failed)) : null, error));
+      }
+    }
+
+    const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b");
+    cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
+      ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
+        el("span", { class: "hire-bot" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
+        more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }])))));
+
+    const e2b = items.find((i) => i.kind === "e2b");
+    const typedKey = text("E2B API Key", e2b ? "Saved" : "From e2b.dev", true);
+    const foot = saving(() => { typedKey.value = ""; typed(); });
+    const typed = () => foot.show(!!typedKey.value.trim());
+    typedKey.addEventListener("input", typed);
+    cards.push(card("Computers", { tip: "The E2B account agents' computers run in. An agent moved to another account gets a new computer there, and the one it had is thrown away.",
+      side: e2b ? more("More for the E2B key", [{ icon: "remove", label: "Remove…", run: () => remove(e2b, "Remove the E2B Key?", "Remove Key") }]) : null,
+      form: () => {
+        const put = () => api("PUT", credsPath(), { e2b_key: typedKey.value.trim(), ...(whose === "org" ? { org: true } : {}) });
+        if (!e2b || !namesOf(e2b)) return change(foot.save, foot.error, put);
+        // A key to another account moves the agents on this one: that is said before it is done.
+        const many = e2b.used_by.length > 1;
+        confirmDo("Replace the E2B Key?", namesOf(e2b) + (many ? " are" : " is") + " on it. With a key to another E2B account " + (many ? "they get new computers" : "it gets a new computer")
+          + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
+      } },
+    row("E2B API Key", typedKey), ...foot.nodes));
+
+    const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Mine"], ["org", "The Org's"]], whose) : null;
+    if (pick) pick.onchange(() => {
+      whose = pick.value;
+      drawCreds();
+    });
+    box.replaceChildren(el("div", { class: "page-head" },
+      el("div", { class: "heading page-title" },
+        el("h1", {}, "Credentials"),
+        el("p", { class: "page-sub" }, "Plans, model keys and an E2B key saved once, so a new hire takes only a name.")),
+      el("div", { class: "page-actions" }, pick ? pick.node : null)),
+    el("div", { class: "hire-stack" }, ...cards));
+  }
+
   $("hire-new").addEventListener("click", newAgent);
 
   // The sidebar shows the page on a server that has hires, which the org's state says, so it is
@@ -1398,8 +1659,10 @@
   let asked = false;
   hireHooks.render = () => {
     show("nav-hires", !!state.keeps_agents);
+    // Credentials is in the sidebar from the first load for a person, who always has their own to save.
+    show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
     if (!state.keeps_agents) return void (onPage() && (location.hash = "#agents"));
-    if (asked && !onPage()) return;
+    if (asked && !onPage() && !onCreds()) return;
     asked = true;
     linkReturned();
     draw();
@@ -1407,6 +1670,9 @@
   };
   hireHooks.reset = () => {
     list = null;
+    creds = null;
+    dari = null;
+    dariAsked = false;
     places.clear();
     asked = false;
     loads++;
@@ -1415,7 +1681,7 @@
     loading = false;
   };
   addEventListener("hashchange", () => {
-    if (!state || !onPage()) return;
+    if (!state || !(onPage() || onCreds())) return;
     draw();
     load();
   });

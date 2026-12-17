@@ -113,6 +113,9 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 	mux.HandleFunc("GET /api/agents/{name}/link-models", h.Web(e.handleWebLinkModels))
+	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
+	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))
+	mux.HandleFunc("DELETE /api/agent-credentials/{whose}/{kind}", h.Web(e.handleWebRemoveCreds))
 	e.registerPhoto(mux, h)
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
@@ -275,7 +278,7 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensiona
 		return
 	}
 	in.Name = cur.Name
-	if !e.edit(w, r, c.Org, cur, in, func() bool { return true }) {
+	if !e.edit(w, r, c.Org, cur, in, c.UserID, func() bool { return true }) {
 		return
 	}
 	e.host.Changed(r, c.Org, c.Name, "hire "+cur.Name)
@@ -364,7 +367,10 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if cur.Provider != dariLink || cur.KeySealed == "" {
+	if linked, err := e.linked(c.Org, cur); err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	} else if !linked {
 		extensionapi.WriteError(w, http.StatusConflict, "not_connected", fmt.Sprintf("the hire %s isn't connected with Dari", cur.Name))
 		return
 	}

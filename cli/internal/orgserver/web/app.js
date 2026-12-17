@@ -105,7 +105,7 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -206,6 +206,7 @@ function page() {
   if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
   if (p === "billing" && (!state || !state.billing)) return "agents";
   if (p === "mods" && !me.user) return "agents";
+  if (p === "credentials" && (!state || !state.keeps_agents)) return "agents";
   return PAGES[p] ? p : "agents";
 }
 

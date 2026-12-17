@@ -5,13 +5,15 @@ package hires
 // "dari"). A plan kept on the person's computer serves only while that computer is on, which an agent that is
 // always on can't rely on, so a grant that shares one is refused like one that shares a key. Context Drop never
 // holds a sign-in. The server is an app at
-// Dari Link, a confidential OAuth client with PKCE. A person
-// who may change the agent clicks Connect with Dari Link in the console, approves at Dari, and the server
-// trades the code for the grant's refresh token, which it keeps sealed on the agent. For each message it
-// makes a fresh access token from it, which the worker calls Dari Gateway with; the refresh token
-// never leaves this server, and is no use without the app's secret. The person picks what the agent asks
-// Dari for from what the grant serves: Dari's router, which picks among their plans' models for each
-// request, or one of those models.
+// Dari Link, a confidential OAuth client with PKCE. A person clicks Connect With Dari in the console, approves
+// at Dari, and the server trades the code for the grant's refresh token, which it keeps sealed in that
+// person's saved credentials (see credentials.go): one connection a person, which every agent they put on it
+// thinks with. Dari never turns a confidential client's refresh token over, so any number of agents refresh
+// the one grant at once. For each message the server makes a fresh access token from it, which the worker
+// calls Dari Gateway with; the refresh token never leaves this server, and is no use without the app's
+// secret. The person picks what each agent asks Dari for from what the grant serves: Dari's router, which
+// picks among their plans' models for each request, or one of those models. An agent connected before
+// connections were a person's keeps the grant it has, sealed on itself, until it is connected again.
 //
 // A grant can also share API keys the person added at Dari, which Dari's servers call providers with. A
 // hire on Dari Link takes plans only: a grant that shares a key is refused when it is connected
@@ -30,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -70,12 +73,41 @@ type DariLink struct {
 }
 
 // linkStart is a connection to Dari Link a person started: the state it was sent with, as a hash, and its
-// PKCE verifier, sealed. It is used once.
+// PKCE verifier, sealed. It is used once. Agent is the hire it was started for, which is put on
+// the connection once it is made; empty when it was started for the person's credentials alone.
 type linkStart struct {
 	State    string    `json:"state"`
 	Verifier string    `json:"verifier"`
 	By       string    `json:"by"`
 	Until    time.Time `json:"until"`
+	Agent    string    `json:"agent,omitempty"`
+	// Taken is a person's connection whose code is being traded at Dari: the same state finishes nothing
+	// twice, and the grant is theirs only if the start is still there when Dari has answered.
+	Taken bool `json:"taken,omitempty"`
+}
+
+// is reports whether state is the one the connection was started with, and it has not run out.
+func (s *linkStart) is(state string) bool {
+	return !time.Now().After(s.Until) && subtle.ConstantTimeCompare([]byte(s.State), []byte(stateHash(state))) == 1
+}
+
+// pkce makes a PKCE verifier and the challenge Dari is sent.
+func pkce() (verifier, challenge string, err error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	verifier = base64.RawURLEncoding.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// authorizeURL is where a person approves at Dari.
+func (e *Ext) authorizeURL(state, challenge string) string {
+	q := url.Values{"client_id": {e.Link.ClientID}, "redirect_uri": {e.linkRedirect()}, "response_type": {"code"}, "scope": {"route"},
+		"state": {state}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+		"plans": {linkPlans}, "keep": {linkKeep}}
+	return e.linkURL() + "/v1/link/authorize?" + q.Encode()
 }
 
 func (e *Ext) linkOn() bool { return e.Link.ClientID != "" && e.Link.ClientSecret != "" }
@@ -95,41 +127,32 @@ func (e *Ext) handleLinkCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // ItemPage implements extensionapi.ItemConnecter.
-func (e *Ext) ItemPage(name string) string { return "hires/" + url.PathEscape(name) + "/model" }
+func (e *Ext) ItemPage(item string) string {
+	if item == credsItem {
+		return "credentials/dari"
+	}
+	return "hires/" + url.PathEscape(item) + "/model"
+}
 
-// ConnectItem implements extensionapi.ItemConnecter: where the person approves the hire named
-// name thinking with their plans through Dari Link.
-func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, name, state string) (string, error) {
+// ConnectItem implements extensionapi.ItemConnecter: where a person approves their connection with Dari. item
+// is their saved credentials, or a hire they may change, which is put on the connection too.
+func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, state string) (string, error) {
+	if item == credsItem {
+		return e.connectCreds(c, "", state)
+	}
 	if !e.linkOn() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its hires can't use Dari Link")
 	}
-	cur, err := e.lookup(c.Org, name)
+	cur, err := e.lookup(c.Org, item)
 	if errors.Is(err, errNoAgent) {
-		return "", pool.Errorf("not_found", "%s has no hire named %s", c.Org, name)
+		return "", pool.Errorf("not_found", "%s has no hire named %s", c.Org, item)
 	} else if err != nil {
 		return "", err
 	}
 	if !mayEdit(c, cur) {
-		return "", pool.Errorf("forbidden", "only whoever may change the hire %s connects it", name)
+		return "", pool.Errorf("forbidden", "only whoever may change the hire %s connects it", item)
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	verifier := base64.RawURLEncoding.EncodeToString(raw)
-	sealed, err := e.host.Seal(verifier)
-	if err != nil {
-		return "", err
-	}
-	start := &linkStart{State: stateHash(state), Verifier: sealed, By: c.UserID, Until: time.Now().Add(linkTTL)}
-	if err := e.update(c.Org, cur.Name, func(p *hire) error { p.LinkStart = start; return nil }); err != nil {
-		return "", err
-	}
-	challenge := sha256.Sum256([]byte(verifier))
-	q := url.Values{"client_id": {e.Link.ClientID}, "redirect_uri": {e.linkRedirect()}, "response_type": {"code"}, "scope": {"route"},
-		"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
-		"plans": {linkPlans}, "keep": {linkKeep}}
-	return e.linkURL() + "/v1/link/authorize?" + q.Encode(), nil
+	return e.connectCreds(c, cur.Name, state)
 }
 
 // What FinishItem tells the dashboard of a grant it would not take.
@@ -139,68 +162,45 @@ const (
 	linkNoPlans = "noplans" // the grant shares no plan that serves the agent
 )
 
-// FinishItem implements extensionapi.ItemConnecter: it trades Dari's code for the grant, and the hire
-// thinks with it from its next message.
-func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, name, state, code string) string {
-	cur, err := e.lookup(c.Org, name)
+// FinishItem implements extensionapi.ItemConnecter: it trades Dari's code for the person's grant, and the
+// agents on their connection think with it from their next message.
+func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, item, state, code string) string {
+	if item == credsItem {
+		return e.finishCreds(r, c, "", state, code)
+	}
+	cur, err := e.lookup(c.Org, item)
 	if err != nil {
 		return extensionapi.ItemExpired
 	}
 	if !mayEdit(c, cur) {
 		return extensionapi.ItemForbidden
 	}
-	// The verifier is taken off the agent first, so the same state finishes nothing twice.
-	var start *linkStart
-	err = e.update(c.Org, cur.Name, func(p *hire) error {
-		s := p.LinkStart
-		if s == nil || s.By != c.UserID || time.Now().After(s.Until) || subtle.ConstantTimeCompare([]byte(s.State), []byte(stateHash(state))) != 1 {
-			return errNoChange
-		}
-		start, p.LinkStart = s, nil
-		return nil
-	})
-	if err != nil || start == nil {
-		return extensionapi.ItemExpired
-	}
+	return e.finishCreds(r, c, cur.Name, state, code)
+}
+
+// linkTrade trades the code Dari sent back for a grant, and seals its refresh token. refused is why the grant
+// won't do, when it won't: it is ended at Dari.
+func (e *Ext) linkTrade(ctx context.Context, start *linkStart, code string, log *slog.Logger) (g linkGrant, sealed, refused string) {
 	verifier, err := e.host.Unseal(start.Verifier)
 	if err != nil {
-		return extensionapi.ItemFailed
+		return g, "", extensionapi.ItemFailed
 	}
-	log := e.host.Log().With("org", c.Org, "agent", name)
-	g, err := e.linkToken(r.Context(), url.Values{"grant_type": {"authorization_code"}, "code": {code},
+	g, err = e.linkToken(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {e.linkRedirect()}, "code_verifier": {verifier}})
 	if err != nil {
 		log.Warn("hire: Dari Link not connected", "err", err)
-		return extensionapi.ItemFailed
+		return g, "", extensionapi.ItemFailed
 	}
 	if refused := g.refused(); refused != "" {
 		log.Info("hire: a Dari Link grant refused", "why", refused)
 		e.revokeLink(g.RefreshToken)
-		return refused
+		return g, "", refused
 	}
-	sealed, err := e.host.Seal(g.RefreshToken)
-	if err != nil {
+	if sealed, err = e.host.Seal(g.RefreshToken); err != nil {
 		e.revokeLink(g.RefreshToken)
-		return extensionapi.ItemFailed
+		return g, "", extensionapi.ItemFailed
 	}
-	var was hire
-	err = e.update(c.Org, cur.Name, func(p *hire) error {
-		was = *p
-		p.Model, p.KeySealed = Model{Provider: dariLink, Model: g.firstModel(p.Model, p.KeySealed != "")}, sealed
-		// Why its last message failed was before this connection.
-		p.Failed = ""
-		return nil
-	})
-	if err != nil {
-		e.revokeLink(g.RefreshToken)
-		return extensionapi.ItemExpired
-	}
-	e.revokeSealed(was)
-	e.forget(c.Org)
-	e.wake()
-	e.host.Connection(r, c.Org, firstOf(c.Name, c.UserID), "Hire "+name, dariLink, true)
-	log.Info("hire connected to Dari Link", "by", c.UserID)
-	return ""
+	return g, sealed, ""
 }
 
 func stateHash(state string) string {
@@ -562,13 +562,82 @@ func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error)
 	return g, nil
 }
 
-// linkRefresh asks Dari for a fresh access token from the grant's refresh token, and with it what the grant
-// shares and serves now. A refresh token that turns over is kept; one Dari ended leaves the agent unconnected.
-func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, error) {
-	if c.KeySealed == "" {
-		return linkGrant{}, errors.New("it isn't connected with Dari: Connect With Dari on the hire's Model tab in the console")
+// linkKept is the grant a hire thinks with, as it is kept: its refresh token, sealed in the
+// credentials of the person whose connection the agent is on, or on the agent itself for one connected before
+// connections were a person's. Empty is none.
+func (e *Ext) linkKept(org string, c hire) (string, error) {
+	if c.ModelFrom == "" {
+		return c.KeySealed, nil
 	}
-	refresh, err := e.host.Unseal(c.KeySealed)
+	st, err := e.all(org)
+	if err != nil {
+		return "", err
+	}
+	cr, err := e.read(st, org, c.ModelFrom)
+	if err != nil || cr == nil {
+		return "", err
+	}
+	return cr.Link, nil
+}
+
+// linkKeep keeps now in place of was, the grant c thinks with, where it is kept, unless it was changed since:
+// empty is a grant that ended.
+func (e *Ext) linkKeep(org string, c hire, was, now string) {
+	if c.ModelFrom == "" {
+		_ = e.update(org, c.Name, func(p *hire) error {
+			if p.ModelFrom != "" || p.KeySealed != was {
+				return errNoChange
+			}
+			p.KeySealed = now
+			return nil
+		})
+		return
+	}
+	_ = e.change(org, func(st *orgState) error {
+		cr := st.Creds[c.ModelFrom]
+		if cr == nil || cr.Link != was {
+			return errNoChange
+		}
+		if cr.Link = now; cr.empty() {
+			delete(st.Creds, c.ModelFrom)
+		}
+		return nil
+	})
+	e.forget(org)
+}
+
+// linked reports whether a hire on Dari Link has a grant to think with. An error is not knowing: where it is
+// kept could not be read.
+func (e *Ext) linked(org string, c hire) (bool, error) {
+	if c.Provider != dariLink {
+		return false, nil
+	}
+	sealed, err := e.linkKept(org, c)
+	return sealed != "", err
+}
+
+// linkWhere is how a person connects the grant a hire thinks with, as the console names it: the button to
+// click, and where it is. That is their saved credentials, or for one with a grant of its own, its Model tab.
+func linkWhere(c hire) (button, place string) {
+	if c.ModelFrom != "" {
+		return "Connect Subscription", "under Credentials in the console"
+	}
+	return "Connect With Dari", "on the hire's Model tab"
+}
+
+// linkRefresh asks Dari for a fresh access token from the grant's refresh token, and with it what the grant
+// shares and serves now. A refresh token that turns over is kept; one Dari ended leaves the agent, and every
+// other on the same connection, unconnected.
+func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, error) {
+	sealed, err := e.linkKept(org, c)
+	if err != nil {
+		return linkGrant{}, err
+	}
+	if sealed == "" {
+		button, place := linkWhere(c)
+		return linkGrant{}, errors.New("it isn't connected with Dari: " + button + " " + place)
+	}
+	refresh, err := e.host.Unseal(sealed)
 	if err != nil {
 		return linkGrant{}, err
 	}
@@ -576,26 +645,17 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 	var le *linkError
 	switch {
 	case errors.As(err, &le) && le.Code == "invalid_grant":
-		// Ended at Dari: the agent is no longer connected, so its Model tab offers Connect With Dari again.
-		_ = e.update(org, c.Name, func(p *hire) error {
-			if p.KeySealed == c.KeySealed {
-				p.KeySealed = ""
-			}
-			return nil
-		})
-		return linkGrant{}, errors.New("its Dari connection was ended at Dari: Connect With Dari again on the hire's Model tab")
+		// Ended at Dari: no longer connected, so the console offers Connect With Dari again.
+		e.linkKeep(org, c, sealed, "")
+		button, place := linkWhere(c)
+		return linkGrant{}, errors.New("its Dari connection was ended at Dari: " + button + " again " + place)
 	case err != nil:
 		return linkGrant{}, err
 	}
 	if g.RefreshToken != "" && g.RefreshToken != refresh {
 		// A token that turns over is kept, so the next message has it, even when this one is refused.
-		if sealed, err := e.host.Seal(g.RefreshToken); err == nil {
-			_ = e.update(org, c.Name, func(p *hire) error {
-				if p.KeySealed == c.KeySealed {
-					p.KeySealed = sealed
-				}
-				return nil
-			})
+		if turned, err := e.host.Seal(g.RefreshToken); err == nil {
+			e.linkKeep(org, c, sealed, turned)
 		}
 	}
 	return g, nil
@@ -605,6 +665,16 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c hire) (linkGrant, e
 // grant still shares only plans and can serve it now, and the model the message asks Dari for, with the largest
 // prompt Dari takes for it where Dari says. Anything else is why the message gets no answer, worded for the person.
 func (e *Ext) linkAccess(ctx context.Context, org string, c hire) (Model, string, error) {
+	m, token, err := e.linkServes(ctx, org, c)
+	if err != nil && c.ModelFrom != "" {
+		// Its connection is the person's, which they connect again in their credentials, not on its Model tab.
+		_, place := linkWhere(c)
+		err = errors.New(strings.ReplaceAll(err.Error(), "on the hire's Model tab", place))
+	}
+	return m, token, err
+}
+
+func (e *Ext) linkServes(ctx context.Context, org string, c hire) (Model, string, error) {
 	g, err := e.linkRefresh(ctx, org, c)
 	if err != nil {
 		return Model{}, "", err
@@ -630,13 +700,20 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c hire) (Model, string
 	return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1", ContextWindow: g.contextWindow(model)}, g.AccessToken, nil
 }
 
-// revokeSealed ends the Dari Link grant a hire had, if it had one, as when it is removed or
-// given another model.
+// revokeSealed ends the Dari Link grant a hire had to itself, if it had one, as when it is removed
+// or given another model. One on a person's connection has none: that grant is the person's to end.
 func (e *Ext) revokeSealed(was hire) {
-	if was.Provider != dariLink || was.KeySealed == "" {
+	if was.Provider == dariLink && was.ModelFrom == "" {
+		e.revokeSealedLink(was.KeySealed)
+	}
+}
+
+// revokeSealedLink ends a grant at Dari by its sealed refresh token; empty is none.
+func (e *Ext) revokeSealedLink(sealed string) {
+	if sealed == "" {
 		return
 	}
-	if token, err := e.host.Unseal(was.KeySealed); err == nil {
+	if token, err := e.host.Unseal(sealed); err == nil {
 		e.revokeLink(token)
 	}
 }

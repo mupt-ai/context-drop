@@ -9,7 +9,7 @@
 .hire-source .chip { margin: 0; }
 
 /* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
-#hire-detail { max-width: 760px; margin: 0 auto; }
+#hire-detail, #hire-saved { max-width: 760px; margin: 0 auto; }
 #hire-detail .page-head { margin-bottom: 16px; }
 #hire-detail .page-head .heading { gap: 10px; }
 .hire-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid hsl(var(--border)); }
@@ -97,13 +97,14 @@
 .hire-prompt-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
 .hire-prompt { margin: 0; padding: 14px 16px; border-top: 1px solid hsl(var(--border)); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* A new agent's fields that go together, two to a row. */
+.hire-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
 /* Leave room for all seven links before the sidebar becomes a drawer. */
 @media (min-width: 861px) and (max-width: 960px) {
   .hire-tabs { gap: 8px; }
 }
 
-/* A new agent's fields that go together, two to a row. */
-.hire-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 860px) {
   .hire-two { grid-template-columns: minmax(0, 1fr); }
   .hire-tabs { gap: 16px; }
@@ -223,3 +224,11 @@
 .hire-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
 .hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
+
+/* Saved credentials: a key by whose it is and the model it starts agents on, and beside a key's box the way
+   onto the saved one. */
+.hire-saved-key { min-height: 52px; }
+.hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+.hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
+.hire-value > .input + .btn { flex-shrink: 0; }
+.hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }

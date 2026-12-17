@@ -24,8 +24,11 @@ type Settings struct {
 	Name string `json:"name"`
 	// Personal makes one that works for the person who added the machine making it. Only on create.
 	Personal bool `json:"personal,omitempty"`
-	// Key is a key for the model, sealed once tried; without one the server's model is used.
-	Key string `json:"key,omitempty"`
+	// Key is a key of its own for the model, sealed once tried. Without one, a new agent thinks with saved
+	// credentials (see credentials.go), or else the server's model. KeySaved puts one that has a key of its own,
+	// or the server's model, on saved credentials: the provider's named, or the first there is.
+	Key      string `json:"key,omitempty"`
+	KeySaved bool   `json:"key_saved,omitempty"`
 	Model
 	// Machines are the machines whose agents it reads and messages: ["*"] for every one, ["mine"] for
 	// its person's, or their names.
@@ -47,8 +50,10 @@ type Settings struct {
 	Front *bool `json:"front,omitempty"`
 	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own. Sandbox is
 	// from when a hire could be without a computer: false is refused.
-	Sandbox *bool  `json:"sandbox,omitempty"`
-	E2BKey  string `json:"e2b_key,omitempty"`
+	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
+	Sandbox  *bool  `json:"sandbox,omitempty"`
+	E2BKey   string `json:"e2b_key,omitempty"`
+	E2BSaved bool   `json:"e2b_saved,omitempty"`
 }
 
 // MaxPrompt is the most characters a hire's prompt may have.
@@ -192,7 +197,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		if err != nil {
 			return err
 		}
-		c.E2BSealed = sealed
+		c.E2BSealed, c.E2BFrom = sealed, ""
 	}
 	// Every hire has a computer of its own, in the server's E2B account or one the org brings: it
 	// is where it does its work. None is made without one, and none gives its up.
@@ -200,7 +205,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		return errors.New("every hire has a computer of its own; it cannot be without one")
 	}
 	switch {
-	case e.E2BKey != "" || c.E2BSealed != "":
+	case e.E2BKey != "" || c.E2BSealed != "" || c.E2BFrom != "":
 		c.Sandbox = true
 	case fresh || in.Sandbox != nil:
 		return errNeedsComputer
@@ -271,7 +276,7 @@ func noWorker(w http.ResponseWriter) {
 }
 
 // errNeedsComputer is a hire with no E2B account to have its computer in.
-var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key")
+var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key, or save one for every agent with `cdrop hire credentials set --e2b-key KEY`")
 
 // refused answers a create or edit whose settings will not do. One that only lacks an E2B key has a code of
 // its own, so a person at a terminal is asked for the key.
@@ -283,101 +288,304 @@ func refused(w http.ResponseWriter, err error) {
 	bad(w, "%v", err)
 }
 
-// model works out the model a hire runs with from what it asks for: a key of its own, the key it was
-// given before, or the server's. It tries the model, so a wrong key fails here and not on the first
-// message. It returns the model and the sealed key, empty for the server's.
-func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was hire) (Model, string, bool) {
+// model works out the model a hire runs with from what it asks for: a key of its own, the key it
+// had before, saved credentials, or the server's. who is the person asking, whose saved credentials it may be
+// put on beside the org's (see scopesFor), and fresh is set for one being made. It tries the model, so a wrong
+// key fails here and not on the first message. It returns the model, the sealed key (empty for none of its
+// own), and whose saved credentials it thinks with (empty for none).
+func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Settings, was hire, who string, fresh bool) (Model, string, string, bool) {
 	key, model := strings.TrimSpace(in.Key), in.Model
-	if key == "" && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
+	if key != "" && in.KeySaved {
+		bad(w, "give it a key of its own or put it on saved credentials, not both")
+		return Model{}, "", "", false
+	}
+	if key == "" && !in.KeySaved && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
 		// Nothing, or a model alone, on one on Dari Link is one of what its grant serves.
 		model.Provider = dariLink
 	}
 	if model.Provider == dariLink {
-		return e.linkModel(w, r, org, model, key, was)
+		return e.linkModel(w, r, org, model, key, was, who, fresh || in.KeySaved || in.Model.Provider == dariLink, in.KeySaved)
 	}
 	named := model != Model{}
 	// What Dari Link keeps sealed is its grant's refresh token, never a key for another provider.
-	wasKey := was.KeySealed
+	wasKey, wasFrom := was.KeySealed, was.ModelFrom
 	if was.Provider == dariLink {
-		wasKey = ""
+		wasKey, wasFrom = "", ""
+	}
+	// from is whose saved key it comes to think with, and tried whether that key answered as the model before.
+	from, tried := "", false
+	// unread is what was saved not being readable when it was looked for: nothing is then decided as if
+	// nothing were saved, and unreadable answers for it.
+	var unread error
+	unreadable := func() bool {
+		if unread != nil {
+			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", unread.Error())
+		}
+		return unread != nil
+	}
+	saved := func(provider string, scopes []string) bool {
+		// Once something saved could not be read, nothing else is looked for in its place.
+		if unread != nil {
+			return false
+		}
+		st, err := e.all(org)
+		if err != nil {
+			unread = err
+			return false
+		}
+		f, ok, err := e.pick(st, org, scopes, provider)
+		if err != nil {
+			unread = err
+			return false
+		}
+		if !ok {
+			return false
+		}
+		if f.link {
+			from = dariLink
+			return true
+		}
+		plain, err := e.host.Unseal(f.key.Sealed)
+		if err != nil {
+			// A key that is saved and cannot be opened is not a key that was never saved.
+			unread = fmt.Errorf("the saved %s key could not be read, try again: %w", f.key.Provider, err)
+			return false
+		}
+		key, from = plain, f.whose
+		if model.Provider == "" {
+			model.Provider = f.key.Provider
+		}
+		if model.BaseURL == "" && model.Provider == f.key.Provider {
+			model.BaseURL = f.key.BaseURL
+		}
+		if model.Model == "" {
+			model.Model = f.key.Model.Model
+		}
+		tried = model == f.key.Model
+		return true
 	}
 	var err error
 	switch {
-	case key == "" && !named && (wasKey != "" || e.Key != ""):
+	case key != "":
+	case in.KeySaved:
+		// With no model named, it stays on the one it has where a key is saved for its provider.
+		stays := false
+		if !named && was.Provider != "" && was.Provider != dariLink {
+			if model = was.Model; saved(was.Provider, scopesFor(was, who)) {
+				stays = true
+			} else {
+				model = Model{}
+			}
+		}
+		if !stays && !saved(model.Provider, scopesFor(was, who)) {
+			if unreadable() {
+				return Model{}, "", "", false
+			}
+			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --key KEY`, or connect with Dari under Credentials in the console")
+			return Model{}, "", "", false
+		}
+	case !named && (wasKey != "" || wasFrom != ""):
 		// Nothing about the model changes.
-		return was.Model, wasKey, true
-	case key == "" && wasKey != "":
+		return was.Model, wasKey, wasFrom, true
+	case !named && fresh && saved("", scopesFor(was, who)):
+		// A new agent given nothing thinks with what was saved.
+	case !named && e.Key != "":
+		if unreadable() {
+			return Model{}, "", "", false
+		}
+		return was.Model, "", "", true
+	case !named:
+		if unreadable() {
+			return Model{}, "", "", false
+		}
+		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop hire credentials set --key KEY`")
+		return Model{}, "", "", false
+	case wasKey != "":
 		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return Model{}, "", false
+			return Model{}, "", "", false
 		}
-	case key == "" && named:
-		bad(w, "choosing a model takes a key of your own for it: add --key")
-		return Model{}, "", false
-	case key == "":
-		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key")
-		return Model{}, "", false
+	case wasFrom != "" && firstOf(model.Provider, was.Provider) == was.Provider && saved(was.Provider, []string{wasFrom}):
+		// Another model of the provider whose saved key it thinks with.
+	case saved(model.Provider, scopesFor(was, who)):
+		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
+	default:
+		if unreadable() {
+			return Model{}, "", "", false
+		}
+		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --key KEY`")
+		return Model{}, "", "", false
 	}
-	if !named && was.Provider != dariLink {
+	if from == dariLink {
+		// What was saved is a connection with Dari, which the person asking has.
+		return e.linkModel(w, r, org, Model{Provider: dariLink, Model: in.Model.Model}, "", was, who, true, true)
+	}
+	if !named && from == "" && was.Provider != dariLink {
 		// A key alone on one that was on Dari Link is a key for its own provider.
 		model = was.Model
 	}
 	if model, err = model.complete(key); err != nil {
 		bad(w, "%v", err)
-		return Model{}, "", false
+		return Model{}, "", "", false
 	}
 	if e.off() {
 		noWorker(w)
-		return Model{}, "", false
+		return Model{}, "", "", false
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-	if err := e.check(r.Context(), model, key); err != nil {
-		extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
-		return Model{}, "", false
+	if !tried {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+		if err := e.check(r.Context(), model, key); err != nil {
+			extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
+			return Model{}, "", "", false
+		}
+	}
+	if from != "" {
+		return model, "", from, true
 	}
 	sealed, err := e.host.Seal(key)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return Model{}, "", false
+		return Model{}, "", "", false
 	}
-	return model, sealed, true
+	return model, sealed, "", true
 }
 
-// linkModel is a hire's model when it is to think with Dari Link. A person connects the grant
-// at Dari from the console; until then it has none, and its messages say so. Once connected, it thinks with
-// Dari's router or one of the models the grant serves, as Dari says when it is chosen.
-func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire) (Model, string, bool) {
-	connected := was.Provider == dariLink && was.KeySealed != ""
+// linkModel is a hire's model when it is to think with Dari Link. A person connects with Dari from
+// the console, once, and each agent they put on their connection thinks with Dari's router or one of the
+// models the grant serves, as Dari says when it is chosen. One that is not on a connection yet is put on that
+// of who asks, when they have one and take is set: it is being made, or Dari was asked for by name. Until it
+// is on one it has none, and its messages say so. move puts one with a grant of its own on who's connection.
+func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire, who string, take, move bool) (Model, string, string, bool) {
 	switch {
 	case !e.linkOn():
 		bad(w, "this server has no Dari Link app, so its hires can't use Dari Link")
+		return Model{}, "", "", false
 	case key != "":
 		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the hire's Model tab in the console")
+		return Model{}, "", "", false
 	case model.BaseURL != "":
 		bad(w, "Dari Link supplies the router endpoint: leave out --base-url")
-	case model.Model != "" && model.Model != dariRouter && !connected:
-		bad(w, "connect with Dari first: an agent on Dari Link thinks with a model of the plans you share, or Dari's router")
-	case model.Model != "" && model.Model != was.Model.Model && connected:
+		return Model{}, "", "", false
+	}
+	// What is saved and cannot be read is not taken for nothing saved: the request fails with it. Each is read
+	// only where it decides what happens.
+	unread := func(err error) (Model, string, string, bool) {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return Model{}, "", "", false
+	}
+	connected, has := false, false
+	if !(move && was.ModelFrom != who) {
+		var err error
+		if connected, err = e.linked(org, was); err != nil {
+			return unread(err)
+		}
+	}
+	if take && !connected {
+		var err error
+		if has, err = e.hasLink(org, was, who); err != nil {
+			return unread(err)
+		}
+	}
+	switch {
+	case connected && (model.Model == "" || model.Model == was.Model.Model):
+		return was.Model, was.KeySealed, was.ModelFrom, true
+	case connected:
 		g, err := e.linkRefresh(r.Context(), org, was)
 		if err != nil {
 			extensionapi.WriteError(w, http.StatusBadGateway, "model", err.Error())
-			return Model{}, "", false
+			return Model{}, "", "", false
 		}
-		if !g.serves(model.Model) {
-			ids := []string{}
-			for _, c := range g.choices(was.Model.Model) {
-				ids = append(ids, c.ID)
-			}
-			bad(w, "the plans this agent shares through Dari don't serve %s now; they serve %s", model.Model, firstOf(strings.Join(ids, ", "), "nothing"))
-			return Model{}, "", false
+		if !e.grantServes(w, g, model.Model, was.Model.Model) {
+			return Model{}, "", "", false
 		}
-		return Model{Provider: dariLink, Model: model.Model}, was.KeySealed, true
+		return Model{Provider: dariLink, Model: model.Model}, was.KeySealed, was.ModelFrom, true
+	case has:
+		// The connection of whoever asks: no approval of its own, and no grant of its own.
+		on := hire{Name: was.Name, Model: Model{Provider: dariLink}, ModelFrom: who}
+		g, err := e.linkRefresh(r.Context(), org, on)
+		if err != nil {
+			extensionapi.WriteError(w, http.StatusBadGateway, "model", err.Error())
+			return Model{}, "", "", false
+		}
+		if refused := g.refused(); refused != "" {
+			bad(w, "your connection with Dari won't serve a hire now (%s): connect again under Credentials in the console", refused)
+			return Model{}, "", "", false
+		}
+		pick := model.Model
+		if pick == "" {
+			pick = g.firstModel(was.Model, false)
+		} else if !e.grantServes(w, g, pick, "") {
+			return Model{}, "", "", false
+		}
+		return Model{Provider: dariLink, Model: pick}, "", who, true
+	case move:
+		bad(w, "you have no subscription connected: Connect Subscription under Credentials in the console")
+	case model.Model != "" && model.Model != dariRouter:
+		bad(w, "connect with Dari first: an agent on Dari Link thinks with a model of the plans you share, or Dari's router")
 	case was.Provider == dariLink:
-		return was.Model, was.KeySealed, true
+		return was.Model, was.KeySealed, was.ModelFrom, true
 	default:
-		return Model{Provider: dariLink, Model: dariRouter}, "", true
+		return Model{Provider: dariLink, Model: dariRouter}, "", "", true
 	}
-	return Model{}, "", false
+	return Model{}, "", "", false
+}
+
+// hasLink reports whether who has a connection with Dari saved that the agent may be put on.
+func (e *Ext) hasLink(org string, c hire, who string) (bool, error) {
+	if who == "" || !slices.Contains(scopesFor(c, who), who) {
+		return false, nil
+	}
+	st, err := e.all(org)
+	if err != nil {
+		return false, err
+	}
+	cr, err := e.read(st, org, who)
+	return cr != nil && cr.Link != "", err
+}
+
+// grantServes reports whether the grant serves model now; when not, it has answered with what it does serve.
+func (e *Ext) grantServes(w http.ResponseWriter, g linkGrant, model, current string) bool {
+	if g.serves(model) {
+		return true
+	}
+	ids := []string{}
+	for _, c := range g.choices(current) {
+		ids = append(ids, c.ID)
+	}
+	bad(w, "the plans this agent shares through Dari don't serve %s now; they serve %s", model, firstOf(strings.Join(ids, ", "), "nothing"))
+	return false
+}
+
+// computer works out whose saved E2B key an agent's computer is on, where it is to be on one: a new agent given
+// no key of its own, or one moved there. It reports whether it could; when not, it has answered.
+func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settings, who string, fresh bool) bool {
+	if strings.TrimSpace(in.E2BKey) != "" {
+		if in.E2BSaved {
+			bad(w, "give its computer a key of its own or put it on the saved one, not both")
+			return false
+		}
+		return true
+	}
+	if !fresh && !in.E2BSaved {
+		return true
+	}
+	st, err := e.all(org)
+	if err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return false
+	}
+	from, ok, err := e.pickE2B(st, org, scopesFor(*draft, who))
+	if err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return false
+	}
+	if ok {
+		draft.E2BFrom, draft.E2BSealed = from, ""
+	} else if in.E2BSaved {
+		bad(w, "no E2B key is saved for its computer: save one with `cdrop hire credentials set --e2b-key KEY`")
+		return false
+	}
+	return true
 }
 
 // mayChange reports whether the caller may make a change to a hire, and when not, has answered: a
@@ -451,6 +659,9 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	draft := &hire{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
+	if !e.computer(w, org, draft, in, m.user, true) {
+		return false
+	}
 	if err := e.apply(org, draft, in, true); err != nil {
 		refused(w, err)
 		return false
@@ -461,12 +672,12 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	if !allowed(*draft) {
 		return false
 	}
-	model, sealed, ok := e.model(w, r, org, in.Name, in, hire{})
+	model, sealed, from, ok := e.model(w, r, org, in, hire{Name: in.Name, Personal: draft.Personal, Owner: draft.Owner}, m.user, true)
 	if !ok {
 		return false
 	}
-	draft.KeySealed = sealed
-	if sealed != "" || model.Provider == dariLink {
+	draft.KeySealed, draft.ModelFrom = sealed, from
+	if sealed != "" || from != "" || model.Provider == dariLink {
 		draft.Model = model
 	}
 	err := e.change(org, func(st *orgState) error {
@@ -545,16 +756,21 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	if e.edit(w, r, c.Org, cur, in, func() bool { return e.mayChange(w, r, c, cur, "edit", in) }) {
+	who, _ := e.host.Person(c.Org, c.Machine)
+	if e.edit(w, r, c.Org, cur, in, who, func() bool { return e.mayChange(w, r, c, cur, "edit", in) }) {
 		e.answer(w, c.Org, cur.Name)
 	}
 }
 
-// edit changes cur, one of the org's hires, by in, once allowed says whoever asks may. It
-// reports whether it did; when not, it has answered the request.
-func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire, in Settings, allowed func() bool) bool {
+// edit changes cur, one of the org's hires, by in, once allowed says whoever asks may. who is the
+// person asking, whose saved credentials it may be put on. It reports whether it did; when not, it has answered
+// the request.
+func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire, in Settings, who string, allowed func() bool) bool {
 	draft := cur
 	draft.Machines, draft.Channels = slices.Clone(cur.Machines), slices.Clone(cur.Channels)
+	if !e.computer(w, org, &draft, in, who, false) {
+		return false
+	}
 	if err := e.apply(org, &draft, in, false); err != nil {
 		refused(w, err)
 		return false
@@ -565,17 +781,32 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if !allowed() {
 		return false
 	}
-	model, sealed, ok := e.model(w, r, org, cur.Name, in, cur)
+	model, sealed, from, ok := e.model(w, r, org, in, cur, who, false)
 	if !ok {
 		return false
 	}
 	// The same E2B key given again seals differently each time, and is no move to another account.
-	if draft.E2BSealed != cur.E2BSealed && cur.E2BSealed != "" {
+	if draft.E2BSealed != cur.E2BSealed && cur.E2BSealed != "" && draft.E2BSealed != "" {
 		was, err1 := e.host.Unseal(cur.E2BSealed)
 		now, err2 := e.host.Unseal(draft.E2BSealed)
 		if err1 == nil && err2 == nil && was == now {
 			draft.E2BSealed = cur.E2BSealed
 		}
+	}
+	// Its computer moves when the key it is on is another one, wherever each is kept: its own, a saved one, or
+	// the server's.
+	moved := draft.E2BSealed != cur.E2BSealed || draft.E2BFrom != cur.E2BFrom
+	if moved {
+		was, err1 := e.e2bKey(org, cur)
+		now, err2 := e.e2bKey(org, draft)
+		// A key that could not be read may be the same one: the computer is not thrown away for it.
+		for _, err := range []error{err1, err2} {
+			if errors.Is(err, errUnread) {
+				extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+				return false
+			}
+		}
+		moved = !(err1 == nil && err2 == nil && was == now)
 	}
 	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
 	// A computer taken away, or moved to another E2B account, is thrown away.
@@ -586,12 +817,12 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
-		pending, convos, failed, host, keyNow, linkNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed, ch.Provider == dariLink
+		pending, convos, failed, host, keyNow, fromNow, linkNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed, ch.ModelFrom, ch.Provider == dariLink
 		if model.Provider == dariLink && cur.Provider == dariLink && !linkNow {
 			return errModelMoved
 		}
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
-		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
+		drop = ch.Sandbox && (!draft.Sandbox || moved)
 		if in.Repos == nil {
 			draft.Repos = ch.Repos
 		}
@@ -601,14 +832,15 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
-		ch.KeySealed = sealed
-		if model.Provider == dariLink && cur.Provider == dariLink {
-			// Still on Dari Link, it keeps the grant the row has: its refresh token may have turned over since cur
-			// was read, as when Dari was asked whether it serves the model picked, or it was connected again.
-			ch.KeySealed = keyNow
+		ch.KeySealed, ch.ModelFrom = sealed, from
+		if model.Provider == dariLink && cur.Provider == dariLink && from == cur.ModelFrom {
+			// Still on Dari Link where it was, it keeps the grant the row has: its refresh token may have turned
+			// over since cur was read, as when Dari was asked whether it serves the model picked, or it was
+			// connected again.
+			ch.KeySealed, ch.ModelFrom = keyNow, fromNow
 		}
 		ch.Model = Model{}
-		if sealed != "" || model.Provider == dariLink {
+		if sealed != "" || from != "" || model.Provider == dariLink {
 			ch.Model = model
 		}
 		return nil
@@ -617,7 +849,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		e.host.ForgetRepoAgent(org, cur.workerKey())
 	}
 	if err == nil && sealed != cur.KeySealed {
-		// Given another model, it is done with the Dari Link grant it had.
+		// Given another model, or put on a person's connection, it is done with the grant it had to itself.
 		e.revokeSealed(cur)
 	}
 	if err == nil && drop {

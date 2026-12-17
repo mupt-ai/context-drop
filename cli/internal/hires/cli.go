@@ -25,11 +25,13 @@ func Command(env clikit.CLI) *cobra.Command {
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
+			"What it thinks and works with is saved once, with `cdrop hire credentials`: a connection with Dari, model keys,\n" +
+			"and an E2B key. After that `cdrop hire create NAME` asks for nothing.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(renameCommand(env))
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), keyCommand(env), removeCommand(env))
+	cmd.AddCommand(renameCommand(env), appCommand(env))
+	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), credentialsCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }
 
@@ -43,7 +45,7 @@ type flags struct {
 
 func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
-	fs.StringVar(&f.key, "key", "", "an API key for the model (default: the server's model, or asks)")
+	fs.StringVar(&f.key, "key", "", "an API key of its own for the model, or `saved` for saved credentials (default: saved credentials, then the server's model, or asks)")
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
@@ -60,7 +62,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	}
 	fs.StringVar(&f.prompt, "prompt", "", promptHelp)
 	fs.StringVar(&f.promptFile, "prompt-file", "", "read its prompt from a file, or from standard input with -")
-	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for its computer, an E2B sandbox (default: the server's account, where it has one)")
+	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key of its own for its computer, an E2B sandbox, or `saved` for the saved one (default: the saved key, then the server's account)")
 }
 
 // settings turns the flags that were given into Settings, resolving Slack channel names to IDs.
@@ -68,6 +70,13 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	fs := cmd.Flags()
 	in := Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
 		Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
+	// `saved` in place of a key puts it on saved credentials (see credentials.go).
+	if strings.EqualFold(in.Key, savedWord) {
+		in.Key, in.KeySaved = "", true
+	}
+	if strings.EqualFold(in.E2BKey, savedWord) {
+		in.E2BKey, in.E2BSaved = "", true
+	}
 	if fs.Changed("repos") && len(f.repos) == 0 {
 		return in, errors.New("give --repos owner/repo, all or none")
 	}
@@ -127,7 +136,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 	}
 	if w := wizardFor(env, cmd); w != nil {
 		defer w.Close()
-		return sendAsking(w, c, "Setting Up "+in.Name, path, in, &modelPages{w: w})
+		return sendAsking(w, in, &modelPages{w: w}, func(in Settings) (Status, error) { return send(w, c, "Setting Up "+in.Name, path, in) })
 	}
 	if !clikit.StdinIsTerminal(cmd) {
 		return st, err
@@ -138,7 +147,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev).")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --e2b-key KEY` saves one for every agent.")
 			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
@@ -146,7 +155,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 				return st, errors.New("no key given")
 			}
 		case perr != nil && perr.Code == "key_required":
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop hire credentials set --key KEY` saves one for every agent.")
 			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
@@ -175,7 +184,8 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			"Makes a hire named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
-			"On a server with a model of its own for hires, that is all. Otherwise you bring the model: an API key from\n" +
+			"With credentials saved (`cdrop hire credentials`), or on a server with a model of its own for hires,\n" +
+			"that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
 			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
 			"--key). The server tries the model first, and keeps the key sealed.",
@@ -386,9 +396,9 @@ func describe(w io.Writer, st Status, starts string) {
 	switch {
 	case st.Model.Provider == "":
 	case st.Model.Provider == dariLink && st.OwnKey && st.Model.Model != "" && st.Model.Model != dariRouter:
-		model = st.Model.Model + ", of a person's own plans, through Dari Link"
+		model = st.Model.Model + ", of " + plansOf(st.KeyFrom) + ", through Dari Link"
 	case st.Model.Provider == dariLink && st.OwnKey:
-		model = "a person's own plans, through Dari Link"
+		model = plansOf(st.KeyFrom) + ", through Dari Link"
 	case st.Model.Provider == dariLink:
 		model = "Dari Link, not connected yet: connect it on its Model tab in the console"
 	case st.Model.Provider == dari:
@@ -403,6 +413,8 @@ func describe(w io.Writer, st Status, starts string) {
 			at = u.Host
 		}
 		model += " (at " + at + ")"
+	case st.KeyFrom != "":
+		model += " (" + st.Model.Provider + ", " + savedOf(st.KeyFrom) + " saved key)"
 	case st.OwnKey:
 		model += " (" + st.Model.Provider + ", the org's key)"
 	default:
@@ -416,6 +428,9 @@ func describe(w io.Writer, st Status, starts string) {
 	computer := fmt.Sprintf("none yet; give it one with `cdrop hire edit %s --e2b-key KEY`", st.Name)
 	if st.Sandbox {
 		computer = "an E2B sandbox, made when it first needs one"
+		if st.E2BFrom != "" {
+			computer += ", on " + savedOf(st.E2BFrom) + " saved E2B key"
+		}
 	}
 	rows := [][2]string{
 		{"id", st.Agent},
@@ -453,6 +468,23 @@ func describe(w io.Writer, st Status, starts string) {
 		rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
 	}
 	table(w, rows)
+}
+
+// savedOf is whose saved credentials an agent is on, as a possessive: from is "org" or a person's name.
+func savedOf(from string) string {
+	if from == CredsOrg {
+		return "the org's"
+	}
+	return from + "'s"
+}
+
+// plansOf is whose plans an agent on Dari Link thinks with: those of the person whose connection it is on, by
+// name, or of a person not named for one that keeps a grant of its own.
+func plansOf(from string) string {
+	if from == "" || from == CredsOrg {
+		return "a person's own plans"
+	}
+	return from + "'s plans"
 }
 
 // promptSummary is the start of a prompt, on one line.

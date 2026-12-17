@@ -86,10 +86,9 @@ type BotsRequest struct {
 	Op      string `json:"op"` // create, list, install, rename, restart, archive, delete
 	Name    string `json:"name,omitempty"`
 	NewName string `json:"new_name,omitempty"`
-	// Agent is machine/session, or a session on the calling machine.
+	// Agent is machine/session, a session on the calling machine, or a hire by its machine (agent-NAME): a
+	// hire's ID never changes, so its bot never needs restarting.
 	Agent string `json:"agent,omitempty"`
-	// Hire names a hire instead: its ID never changes, so the bot never needs restarting.
-	Hire string `json:"hire,omitempty"`
 	// App, with its credentials, is an app the org already has, for create to use instead of making one.
 	App           string `json:"app_id,omitempty"`
 	ClientID      string `json:"client_id,omitempty"`
@@ -97,6 +96,29 @@ type BotsRequest struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// DeleteApp has delete remove a brought app from Slack too.
 	DeleteApp bool `json:"delete_app,omitempty"`
+	// oldHire is a hire named the way machines did before `cdrop hire app`. It is refused: taken without it,
+	// the bot would speak for nothing.
+	oldHire string
+}
+
+// UnmarshalJSON keeps a hire named under "hire" or "persistent", as older machines send it, to refuse it by.
+func (b *BotsRequest) UnmarshalJSON(data []byte) error {
+	type plain BotsRequest
+	in := struct {
+		*plain
+		Hire       string `json:"hire"`
+		Persistent string `json:"persistent"`
+	}{plain: (*plain)(b)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	b.oldHire = firstNonEmpty(strings.TrimSpace(in.Hire), strings.TrimSpace(in.Persistent))
+	return nil
+}
+
+// errOldHire tells a machine that named a bot's hire the old way how it is named now.
+func errOldHire(name string) error {
+	return pool.Errorf("bad_request", "a bot's hire is named as its agent now: `--agent agent-%s`, or `cdrop hire app %s` to give the hire its own bot; update cdrop (`cdrop update`)", name, name)
 }
 
 // BotsResult is what an operation returns.
@@ -301,6 +323,10 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensionapi.
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
 	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
+	if in.oldHire != "" && (in.Op == "create" || in.Op == "restart") {
+		fail(errOldHire(in.oldHire))
+		return
+	}
 	var err error
 	var views []BotView
 	switch in.Op {
@@ -408,10 +434,24 @@ func appOf(v BotView) extensionapi.App {
 	return extensionapi.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
-// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does.
+// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does. A bot of that
+// name the agent had, archived, is brought back instead, as `slack bots restart` does: the name is still its.
 func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensionapi.App, error) {
+	st, err := e.get(org)
+	if err != nil {
+		return extensionapi.App{}, err
+	}
+	for _, b := range st.Bots {
+		if b.Agent == agent && b.Archived && strings.EqualFold(b.Name, name) {
+			if err := e.withBot(org, b.AppID, func(b *Bot) error { b.Archived, b.EndedSaid = false, nil; return nil }); err != nil {
+				return extensionapi.App{}, err
+			}
+			b.Archived = false
+			return appOf(e.view(org, b, false)), nil
+		}
+	}
 	var v BotView
-	err := e.renewing(ctx, org, func() (err error) {
+	err = e.renewing(ctx, org, func() (err error) {
 		v, err = e.createBot(ctx, extensionapi.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
 		return err
 	})
@@ -554,11 +594,8 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 }
 
 // agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
-// or a hire, by its name, as the one that has the name now.
-func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, hireName string) (string, error) {
-	if hireName = strings.TrimSpace(hireName); hireName != "" {
-		a = pool.AgentPrefix + hireName
-	}
+// or a hire by its machine (agent-NAME), as the one that has the name now.
+func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a string) (string, error) {
 	a = strings.TrimSpace(a)
 	if a == "" {
 		return "", nil
@@ -570,9 +607,7 @@ func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, hireName st
 	if perr != nil {
 		return "", perr
 	}
-	if _, _, ok := pool.SplitID(id); !ok && hireName != "" {
-		return "", fmt.Errorf("the org has no hire named %s", hireName)
-	} else if !ok {
+	if _, _, ok := pool.SplitID(id); !ok {
 		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
 	}
 	return id, nil
@@ -603,7 +638,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -813,7 +848,7 @@ func (e *Ext) botView(org, name string) (BotView, error) {
 }
 
 func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequest) error {
-	agent, err := e.agentID(ctx, c, in.Agent, in.Hire)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return err
 	}

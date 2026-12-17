@@ -132,6 +132,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/rename", h.Authed(e.handleRename))
 	mux.HandleFunc("POST /v1/{org}/agents/edit", h.Authed(e.handleEdit))
 	mux.HandleFunc("POST /v1/{org}/agents/remove", h.Authed(e.handleRemove))
+	mux.HandleFunc("POST /v1/{org}/agents/app", h.Authed(e.handleApp))
 	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
@@ -140,6 +141,9 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/keys/create", h.Authed(e.handleKeyCreate))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/list", h.Authed(e.handleKeyList))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/revoke", h.Authed(e.handleKeyRevoke))
+	mux.HandleFunc("POST /v1/{org}/agents/credentials/list", h.Authed(e.handleCredsList))
+	mux.HandleFunc("POST /v1/{org}/agents/credentials/set", h.Authed(e.handleCredsSet))
+	mux.HandleFunc("POST /v1/{org}/agents/credentials/remove", h.Authed(e.handleCredsRemove))
 	// Apps call these with an API key of the hire's, not a machine's credential (see api.go).
 	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
 	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)
@@ -473,7 +477,7 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 			model = dariRouter
 		}
 		return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1"}, nil
-	case c.KeySealed != "":
+	case c.KeySealed != "" || c.ModelFrom != "":
 		return c.Model, nil
 	case e.Key == "":
 		return Model{}, errors.New("this server has no model of its own for hires; give a key with `cdrop hire edit NAME --key`")
@@ -491,17 +495,29 @@ func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, er
 	if err != nil {
 		return Model{}, "", err
 	}
-	if c.KeySealed != "" {
+	switch {
+	case c.KeySealed != "":
 		key, err := e.host.Unseal(c.KeySealed)
+		return m, key, err
+	case c.ModelFrom != "":
+		key, err := e.savedKey(org, c)
 		return m, key, err
 	}
 	return m, e.Key, nil
 }
 
-// e2bKey is the key of the E2B account a hire's computer is in: the org's own, or else the server's.
-func (e *Ext) e2bKey(c hire) (string, error) {
+// ownE2B reports whether a hire's computer is on a key the org brought, its own or a saved one,
+// and not on the server's account.
+func (c hire) ownE2B() bool { return c.E2BSealed != "" || c.E2BFrom != "" }
+
+// e2bKey is the key of the E2B account a hire's computer is in: its own, a saved one, or else the
+// server's.
+func (e *Ext) e2bKey(org string, c hire) (string, error) {
 	if c.E2BSealed != "" {
 		return e.host.Unseal(c.E2BSealed)
+	}
+	if c.E2BFrom != "" {
+		return e.savedE2B(org, c)
 	}
 	if e.E2BKey == "" {
 		return "", errors.New("this server has no E2B account for hires' computers; give a key with `cdrop hire edit NAME --e2b-key`")
@@ -531,8 +547,11 @@ type Status struct {
 	Personal bool   `json:"personal"`
 	Owner    string `json:"owner,omitempty"`
 	Model
-	// OwnKey is set when the org gave its own key for the model.
-	OwnKey bool `json:"own_key"`
+	// OwnKey is set when it has what it thinks with from the org and not the server: a key of its own, or saved
+	// credentials, and for one on Dari Link a connection. KeyFrom is whose saved credentials those are: "org",
+	// or a person's name; empty for a key of its own.
+	OwnKey  bool   `json:"own_key"`
+	KeyFrom string `json:"key_from,omitempty"`
 	// Machines are the machines it reads and messages agents on: "*" for every one, "mine" for its
 	// person's.
 	Machines []string `json:"machines"`
@@ -545,8 +564,10 @@ type Status struct {
 	Prompt   string   `json:"prompt,omitempty"`
 	Front    bool     `json:"front"`
 	// Sandbox is set when it has a computer of its own.
-	Sandbox bool `json:"sandbox"`
-	OwnE2B  bool `json:"own_e2b"`
+	// OwnE2B is set when it is on an E2B key the org brought, and E2BFrom whose saved key that is, as KeyFrom.
+	Sandbox bool   `json:"sandbox"`
+	OwnE2B  bool   `json:"own_e2b"`
+	E2BFrom string `json:"e2b_from,omitempty"`
 	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
 	// the last one, if it could not.
 	Waiting int         `json:"waiting"`
@@ -566,15 +587,34 @@ type List struct {
 	Agents        []Status `json:"agents"`
 }
 
+// status is a hire as it is shown. One on saved credentials asks whose they are.
 func (e *Ext) status(org string, c hire) Status {
 	ctx := context.Background()
 	return e.statusWithTools(ctx, org, c, e.catalog(ctx, org))
 }
 
+// statusWithTools is status with the org's tools as tools has them.
 func (e *Ext) statusWithTools(ctx context.Context, org string, c hire, tools toolCatalog) Status {
+	var st orgState
+	if c.ModelFrom != "" || c.E2BFrom != "" {
+		st, _ = e.all(org)
+	}
+	return e.statusIn(ctx, st, org, c, tools)
+}
+
+// from names whose saved credentials an agent is on, for Status: "org", or the person's name.
+func from(st orgState, id string) string {
+	if cr := st.Creds[id]; id != "" && id != CredsOrg && cr != nil && cr.Name != "" {
+		return cr.Name
+	}
+	return id
+}
+
+// statusIn is status, with the org's saved credentials as st has them and its tools as tools has them.
+func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
 	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
-		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
-		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
+		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}
@@ -588,7 +628,7 @@ func (e *Ext) statusWithTools(ctx context.Context, org string, c hire, tools too
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && e.Key != "" && c.Provider != dariLink {
+	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" && c.Provider != dariLink {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
@@ -603,8 +643,10 @@ func (e *Ext) list(org, revoke string) (List, error) {
 		return List{}, err
 	}
 	out := List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	ctx := context.Background()
+	tools := e.catalog(ctx, org)
 	for _, c := range st.Agents {
-		out.Agents = append(out.Agents, e.status(org, *c))
+		out.Agents = append(out.Agents, e.statusIn(ctx, st, org, *c, tools))
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
 	return out, nil
@@ -721,7 +763,7 @@ func (e *Ext) unhost(org, name string) {
 // throwAway kills a hire's computer, if it has made one, in the E2B account c had it in. The worker
 // does it: it is the one that reaches E2B.
 func (e *Ext) throwAway(org string, c hire) {
-	key, err := e.e2bKey(c)
+	key, err := e.e2bKey(org, c)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "agent": c.workerKey(), "key": key}, nil)

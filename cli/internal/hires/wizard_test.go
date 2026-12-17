@@ -124,7 +124,9 @@ type agentsServer struct {
 	list   List
 	sent   []Settings
 	refuse []*pool.Error
-	url    string
+	// removed are the saved credentials the commands asked to take away.
+	removed []RemoveCredentials
+	url     string
 	// by is the machine the server records as having made an agent.
 	by string
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
@@ -139,6 +141,18 @@ type agentsServer struct {
 	args []string
 	// apps are pending source apps returned by /agents/create.
 	apps []StatusApp
+	// hireApps is what /agents/app answers, and appAsked what it was asked.
+	hireApps []HireApp
+	appAsked []appRequest
+	// creds are the saved credentials it lists, nil for a server from before there were any, and saved the keys
+	// it was sent to save.
+	creds *Credentials
+	saved []SaveCredentials
+}
+
+// hasSaved reports whether the person's saved credentials have one of a kind.
+func (a *agentsServer) hasSaved(kind string) bool {
+	return a.creds != nil && a.creds.Mine != nil && hasKind(*a.creds.Mine, kind)
 }
 
 // keepsList gives the machine a list of who may start agents on it that the commands change, as the
@@ -173,12 +187,41 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop", AddedBy: a.owner}, {Name: "ci-runner"}, {Name: "devbox"}})
 		case "/v1/acme/agents/remove":
 			_ = json.NewEncoder(w).Encode(struct{}{})
+		case "/v1/acme/agents/app":
+			var in appRequest
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.appAsked = append(a.appAsked, in)
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": in.Name, "apps": a.hireApps})
+		case "/v1/acme/agents/credentials/remove":
+			var in RemoveCredentials
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.removed = append(a.removed, in)
+			_ = json.NewEncoder(w).Encode(a.creds)
+		case "/v1/acme/agents/credentials/list", "/v1/acme/agents/credentials/set":
+			if a.creds == nil {
+				http.NotFound(w, r)
+				return
+			}
+			var in SaveCredentials
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if strings.HasSuffix(r.URL.Path, "/set") {
+				a.saved = append(a.saved, in)
+				mine := *a.creds.Mine
+				if in.Key != "" {
+					mine = append(mine, SavedItem{Kind: in.Provider, Model: in.Model.Model, At: time.Now()})
+				}
+				if in.E2BKey != "" {
+					mine = append(mine, SavedItem{Kind: KindE2B, At: time.Now()})
+				}
+				a.creds.Mine = &mine
+			}
+			_ = json.NewEncoder(w).Encode(a.creds)
 		case "/v1/acme/agents/create", "/v1/acme/agents/edit":
 			var in Settings
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			a.sent = append(a.sent, in)
 			// As the server does: a computer first, then anything the test has it refuse.
-			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" {
+			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" && !a.hasSaved(KindE2B) {
 				extensionapi.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
 				return
 			}
@@ -297,6 +340,181 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	// A server with no model of its own offers none, and every provider's models are there to pick.
 	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[0], "server") {
 		t.Fatalf("offered %v", o)
+	}
+}
+
+// With credentials saved, a new agent is asked for no key: the model page offers what is saved first, and its
+// computer is on the saved E2B key.
+func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerModel: true})
+	srv.creds = &Credentials{Mine: &[]SavedItem{{Kind: "anthropic", Model: "claude-opus-5-5"}, {Kind: KindE2B}}, Org: []SavedItem{}}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"Saved"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+	}}
+	out, err := srv.run(t, s, "create")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := (Settings{Name: "ops", Personal: true, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("made %+v, want %+v", srv.sent, want)
+	}
+	if s.done["Model"] != "claude-opus-5-5 (anthropic, your saved key)" || s.done["Computer"] != "an E2B sandbox, on your saved E2B key" {
+		t.Fatalf("the checklist says %v", s.done)
+	}
+	// What is saved comes before the server's model, so that is not offered beside it.
+	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+2 || strings.Contains(o[1], "server") {
+		t.Fatalf("offered %v", o)
+	}
+	if len(srv.saved) != 0 {
+		t.Fatalf("saved %+v, with nothing typed", srv.saved)
+	}
+}
+
+// The keys a person types making their first agent are saved as theirs where they say so, once, and the agent
+// is made on the saved ones: the next asks for none.
+func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	srv.creds = &Credentials{Mine: &[]SavedItem{}, Org: []SavedItem{}}
+	first := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"Anthropic"},
+		"Which Anthropic Model?":     {"Claude Opus 5.5"},
+		"Anthropic API Key":          {"sk-ant-secret"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+		"E2B API Key":                {"e2b_my_key"},
+		"Save Your Keys?":            {"Save them"},
+	}}
+	if out, err := srv.run(t, first, "create"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	model := Model{Provider: "anthropic", Model: "claude-opus-5-5"}
+	if want := []SaveCredentials{{Key: "sk-ant-secret", Model: model, E2BKey: "e2b_my_key"}}; !reflect.DeepEqual(srv.saved, want) {
+		t.Fatalf("saved %+v, want %+v", srv.saved, want)
+	}
+	// The agent holds no key: it names the model, and the server finds the saved key for it.
+	if want := (Settings{Name: "ops", Personal: true, Model: model, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("made %+v, want %+v", srv.sent, want)
+	}
+	if first.done["Keys"] != "saved as yours" || !slices.Contains(first.forgot, "Save Your Keys?") {
+		t.Fatalf("the checklist says %v, having forgotten %v", first.done, first.forgot)
+	}
+	second := &script{answers: map[string][]any{
+		"Name It":                    {"docs"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"Saved"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+	}}
+	if out, err := srv.run(t, second, "create"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := (Settings{Name: "docs", Personal: true, Machines: []string{"mine"}}); len(srv.sent) != 2 || !reflect.DeepEqual(srv.sent[1], want) {
+		t.Fatalf("made %+v, want %+v", srv.sent[1:], want)
+	}
+	if len(srv.saved) != 1 {
+		t.Fatalf("saved again: %+v", srv.saved)
+	}
+}
+
+// Keys kept only for the agent are sent with it, as before there was anything to save.
+func TestKeysTypedInTheWizardCanBeTheAgentsOwn(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerSandbox: true})
+	srv.creds = &Credentials{Mine: &[]SavedItem{}, Org: []SavedItem{}}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"The org"},
+		"Which Model?":               {"Anthropic"},
+		"Which Anthropic Model?":     {"Claude Opus 5.5"},
+		"Anthropic API Key":          {"sk-ant-secret"},
+		"Which Agents Can It Reach?": {"Every machine"},
+		"Save Your Keys?":            {"Only for ops"},
+	}}
+	if out, err := srv.run(t, s, "create"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(srv.saved) != 0 || len(srv.sent) != 1 || srv.sent[0].Key != "sk-ant-secret" {
+		t.Fatalf("saved %+v, made %+v", srv.saved, srv.sent)
+	}
+}
+
+// `--key saved` and `--e2b-key saved` put an agent on saved credentials, and the list says whose it is on.
+func TestSavedInPlaceOfAKeyPutsAnAgentOnSavedCredentials(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerSandbox: true})
+	out, err := srv.run(t, &script{}, "edit", "ops", "--key", "saved", "--e2b-key", "saved")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := (Settings{Name: "ops", KeySaved: true, E2BSaved: true}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("sent %+v, want %+v", srv.sent, want)
+	}
+	var said bytes.Buffer
+	describe(&said, Status{Name: "ops", Agent: "agent-ops", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}, OwnKey: true, KeyFrom: "Sam",
+		Sandbox: true, OwnE2B: true, E2BFrom: CredsOrg}, "")
+	for _, want := range []string{"claude-opus-5-5 (anthropic, Sam's saved key)", "on the org's saved E2B key"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("it says\n%s\nwithout %q", said.String(), want)
+		}
+	}
+}
+
+// `hire credentials` lists what is saved and the agents on each, saves keys, and never shows one.
+func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{{Kind: dariLink, UsedBy: []string{"ops"}, Models: []LinkChoice{{ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol"}}}},
+		Org: []SavedItem{{Kind: KindE2B, UsedBy: []string{"ops", "docs"}}}, Dari: true}
+	out, err := srv.run(t, &script{}, "credentials")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"Sam\n", "your plans, through Dari Link: GPT-6.2 Sol  (ops)", "Org acme\n", "an E2B key, for agents' computers  (ops, docs)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("it says\n%s\nwithout %q", out, want)
+		}
+	}
+	out, err = srv.run(t, &script{}, "credentials", "set", "--key", "sk-ant-secret", "--model", "claude-opus-5-5", "--provider", "anthropic")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := []SaveCredentials{{Key: "sk-ant-secret", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}}}; !reflect.DeepEqual(srv.saved, want) {
+		t.Fatalf("saved %+v, want %+v", srv.saved, want)
+	}
+	if strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "anthropic") {
+		t.Fatalf("it says\n%s", out)
+	}
+}
+
+// `hire credentials remove` takes away what is named as it is listed: dari is a Dari router's key where one is
+// saved, and the connection only where there is no such key.
+func TestRemovingDariTakesTheRouterKeyWhereOneIsSaved(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	link, key := SavedItem{Kind: dariLink}, SavedItem{Kind: dari, Model: "routing"}
+	for _, c := range []struct {
+		mine []SavedItem
+		args []string
+		want RemoveCredentials
+	}{
+		{[]SavedItem{link, key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
+		{[]SavedItem{link, key}, []string{"dari-link"}, RemoveCredentials{Kind: dariLink}},
+		{[]SavedItem{link}, []string{"dari"}, RemoveCredentials{Kind: dariLink}},
+		{[]SavedItem{key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
+		{[]SavedItem{link, key}, []string{"dari", "--org"}, RemoveCredentials{Kind: dari, Org: true}},
+	} {
+		srv.creds, srv.removed = &Credentials{Name: "Sam", Mine: &c.mine, Dari: true}, nil
+		if out, err := srv.run(t, &script{}, append([]string{"credentials", "remove"}, c.args...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !reflect.DeepEqual(srv.removed, []RemoveCredentials{c.want}) {
+			t.Errorf("remove %v with %v saved took away %+v, want %+v", c.args, c.mine, srv.removed, c.want)
+		}
+	}
+	// The connection is listed under the name that takes it away.
+	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{link, key}, Dari: true}
+	out, err := srv.run(t, &script{}, "credentials")
+	if err != nil || !strings.Contains(out, "dari-link your plans, through Dari Link") || !strings.Contains(out, "dari      routing") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
