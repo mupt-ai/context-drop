@@ -153,7 +153,7 @@ func TestSetupUploadsToMainServerWithoutToken(t *testing.T) {
 			t.Errorf("config missing %s:\n%s", want, saved)
 		}
 	}
-	if !strings.Contains(screen, "✓ Checking https://contextdrop.dev") {
+	if !strings.Contains(screen, "◇  Checking https://contextdrop.dev") {
 		t.Errorf("screen = %s", screen)
 	}
 }
