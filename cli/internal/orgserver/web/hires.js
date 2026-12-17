@@ -174,12 +174,18 @@
   const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
   // Dari Link is Dari with the person's subscriptions, as people choose it.
-  const providerName = (a) => (a.provider === "dari-link" ? linkName() : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  const providerName = (a) => (a.provider === "dari-link" ? linkName(a) : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // linkName is what the agent's model is on, connected with the person's subscription: Dari's, or one at the
   // server's own gateway.
-  const linkName = () => (gatewayLink() ? "Subscription" : "Dari");
+  // atGateway is whether a connection, by where it is managed, is at the server's own gateway: one made with Dari
+  // before the server had a gateway is Dari's until it is connected again. One not made yet will be at the gateway
+  // where the server has one.
+  const atGateway = (manage) => (manage ? manage !== DARI_MANAGE : gatewayLink());
+  const linkName = (a) => (atGateway(a.manage) ? "Subscription" : "Dari");
+  // savedManage is where the viewer's own saved connection is managed, if they have one.
+  const savedManage = () => ((creds && creds.mine) || []).filter((i) => i.kind === "dari-link").map((i) => i.manage)[0] || "";
   // shownLinkID is a subscription's model as it is shown: at the server's own gateway, without Dari's prefix.
-  const shownLinkID = (id) => (gatewayLink() ? id.replace(/^dari\/model\//, "") : id);
+  const shownLinkID = (id, manage) => (atGateway(manage) ? id.replace(/^dari\/model\//, "") : id);
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
   // linkModel is what an agent on Dari Link thinks with: Dari's router, over all the plans it shares, or one
@@ -187,7 +193,7 @@
   const linkModel = (a) => (!a.model || a.model === "dari/routing" ? "" : a.model.slice(a.model.lastIndexOf("/") + 1));
   const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? linkModel(a) || "Your Subscriptions" : a.model) : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || linkName() : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
+  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || linkName(a) : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -408,7 +414,7 @@
   function modelPicker(start) {
     const was = () => (start.provider === "dari-link" && !gatewayLink() ? "dari" : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
-      shownProviders().map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
+      shownProviders().map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.own && start.provider === "dari-link" && !atGateway(start.manage) ? "Dari Subscription" : p.name)));
     const ways = dariWays(start.provider === "dari" ? "key" : "link");
     const waysRow = ways ? row("Use", ways.node, "Your subscriptions: you connect with Dari and choose which plans to share with Context Drop. A Dari API key: you paste a key, and Dari's hosted router answers on your Dari account, with no subscription of yours.") : null;
     let picked = start.model || ""; // a model of the list; any other is typed in other
@@ -465,7 +471,7 @@
                 picked = m.id;
                 draw();
                 changed();
-              } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, shownLinkID(m.id))), el("span", { class: "hire-plan" }, m.plan || "Every Plan")));
+              } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, shownLinkID(m.id, linkManage))), el("span", { class: "hire-plan" }, m.plan || "Every Plan")));
             }
           } else if (linkWhy) {
             out.push(el("div", { class: "notice error hire-note", role: "alert" }, sentence(linkWhy)));
@@ -473,7 +479,7 @@
         } else if (start.join) {
           // Their connection is saved already: the agent is put on it with no approval of its own.
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => start.join(go, linkError) }, "Use Your Connection");
-          out.push(row(gatewayLink() ? "Your Subscription" : "Your Plans, Through Dari", go), linkError);
+          out.push(row(atGateway(savedManage()) ? "Your Subscription" : "Your Plans, Through Dari", go), linkError);
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, gatewayLink() ? "Connect Subscription" : "Connect With Dari");
           out.push(row("Share a plan you pay for", go, ownGateway()
@@ -951,7 +957,7 @@
     const myLink = a.can_edit && !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
     const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", a.provider === "dari-link" ? a.manage : "", kinds, myLink], () => {
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", a.provider === "dari-link" ? a.manage : "", kinds, myLink, myLink ? savedManage() : ""], () => {
       const whose = a.key_from ? from(a.key_from) + " Saved Key" : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
