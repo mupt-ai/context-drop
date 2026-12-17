@@ -452,7 +452,7 @@ func TestAPersonWhoLeavesTakesTheirSavedCredentials(t *testing.T) {
 }
 
 // A hire left on a provider this server no longer takes says so when it is messaged, sends what was kept for
-// it nowhere, and answers again once it is given a key.
+// it nowhere, and stays there through a change to anything else. It answers again once it is given a key.
 func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *testing.T) {
 	l, _, w := subsLab(t)
 	changeAgentsState(t, l, func(st map[string]any) {
@@ -460,6 +460,15 @@ func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *test
 	})
 	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Model.Provider == "dari-link" })
 	say(t, l, "anyone there?")
+	failedWith(t, l, "which this server does not take")
+	brief := "be brief"
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a prompt: %d", code)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Prompt != "be brief" || ops.Model.Provider != "dari-link" {
+		t.Fatalf("ops after a new prompt: prompt %q on %q, want it where it was", ops.Prompt, ops.Model.Provider)
+	}
+	say(t, l, "and with a prompt?")
 	failedWith(t, l, "which this server does not take")
 	if given := w.given(); len(given) != 0 {
 		t.Fatalf("the worker was given %+v for a provider the server does not take", given)
@@ -472,4 +481,32 @@ func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *test
 	}
 	say(t, l, "and now?")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+}
+
+// One left there with nothing kept for it, as one that was never connected, is not moved to the server's own
+// model: it says the same, and a change to anything else leaves it there.
+func TestAHireLeftOnAnUntakenProviderWithNoKeyDoesNotThinkWithTheServers(t *testing.T) {
+	agents := newAgents(t, "")
+	agents.Key, agents.Default = "sk-ant-right", hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}
+	l, w := newLab(t, agents), fakeWorkerOf(t, agents)
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops"}, nil); code != http.StatusCreated {
+		t.Fatalf("Ada making ops on the server's model: %d", code)
+	}
+	changeAgentsState(t, l, func(st map[string]any) {
+		ops := st["agents"].(map[string]any)["ops"].(map[string]any)
+		ops["provider"], ops["model"] = "dari-link", "dari/routing"
+	})
+	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Model.Provider == "dari-link" })
+	brief := "be brief"
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a prompt: %d", code)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Prompt != "be brief" || ops.Model.Provider != "dari-link" {
+		t.Fatalf("ops after a new prompt: prompt %q on %q, want it where it was", ops.Prompt, ops.Model.Provider)
+	}
+	say(t, l, "anyone there?")
+	failedWith(t, l, "which this server does not take")
+	if given := w.given(); len(given) != 0 {
+		t.Fatalf("the worker was given %+v on the server's key", given)
+	}
 }

@@ -46,6 +46,13 @@ var subPlans = []string{"openai_codex", "xai_grok", "opencode_go"}
 // isSub reports whether a provider is a kind of subscription, and not one a key is for.
 func isSub(provider string) bool { return slices.Contains(subPlans, provider) }
 
+// untaken reports whether a hire was saved on a provider this server does not take, as one made when it took
+// others was. Such a hire answers nothing and says so, and stays as it is until it is given another model.
+func untaken(provider string) bool {
+	_, keyed := defaultModels[provider]
+	return provider != "" && !keyed && !isSub(provider)
+}
+
 // refusedSettle is how long a renewal refused as ended waits for another server that may have just renewed the
 // same sign-in to keep the new one.
 const refusedSettle = time.Second

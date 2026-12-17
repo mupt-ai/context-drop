@@ -305,7 +305,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	_, wasKeyed := defaultModels[was.Provider]
 	wasTaken := wasKeyed || isSub(was.Provider)
 	wasKey, wasFrom := was.KeySealed, was.ModelFrom
-	if was.Provider != "" && !wasTaken {
+	if untaken(was.Provider) {
 		wasKey, wasFrom = "", ""
 	}
 	// from is whose saved key it comes to think with, and tried whether that key answered as the model before.
@@ -386,9 +386,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --key KEY`, or sign in to a plan you pay for with `cdrop hire credentials connect`")
 			return Model{}, "", "", false
 		}
-	case !named && (wasKey != "" || wasFrom != ""):
-		// Nothing about the model changes.
-		return was.Model, wasKey, wasFrom, true
+	case !named && (was.KeySealed != "" || was.ModelFrom != "" || untaken(was.Provider)):
+		// Nothing about the model changes, on a provider this server does not take either: it stays there,
+		// saying so, until it is given another.
+		return was.Model, was.KeySealed, was.ModelFrom, true
 	case !named && fresh && saved("", scopesFor(was, who)):
 		// A new agent given nothing thinks with what was saved.
 	case !named && e.Key != "":
@@ -743,7 +744,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed, ch.ModelFrom = sealed, from
 		ch.Model = Model{}
-		if sealed != "" || from != "" {
+		if sealed != "" || from != "" || untaken(model.Provider) {
 			ch.Model = model
 		}
 		return nil

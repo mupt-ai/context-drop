@@ -480,6 +480,9 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 	case c.ModelFrom != "" && isSub(c.Provider):
 		// As the worker serves a subscription's model, whatever kind it is.
 		return Model{Provider: subWorker, Model: c.Model.Model}, nil
+	case untaken(c.Provider):
+		// Its conversation is still read, as a model the worker opens and never calls: config refuses its messages.
+		return Model{Provider: subWorker, Model: c.Model.Model}, nil
 	case c.KeySealed != "" || c.ModelFrom != "":
 		return c.Model, nil
 	case e.Key == "":
@@ -494,8 +497,8 @@ func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, er
 	if c.ModelFrom != "" && isSub(c.Provider) {
 		return e.subAccess(ctx, org, c)
 	}
-	if _, known := defaultModels[c.Provider]; !known && (c.KeySealed != "" || c.ModelFrom != "") {
-		// Saved on a provider this server does not take: what it kept for it is sent nowhere.
+	if untaken(c.Provider) {
+		// What it kept for that provider is sent nowhere, and it is not moved to the server's model unasked.
 		return Model{}, "", fmt.Errorf("it thinks with %s, which this server does not take: give it another model with `cdrop hire edit %s --key KEY`, or on its Model tab in the console", c.Provider, c.preferred())
 	}
 	m, err := e.modelOf(c)
@@ -635,7 +638,7 @@ func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, too
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" {
+	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" && !untaken(c.Provider) {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
