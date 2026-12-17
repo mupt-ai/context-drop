@@ -24,8 +24,6 @@ type consoleAgent struct {
 	CanMessage bool                       `json:"can_message"`
 	Sources    []extensionapi.AgentSource `json:"sources"`
 	Photo      string                     `json:"photo"`
-	Manage     string                     `json:"manage"`
-	LinkAt     string                     `json:"link_at"`
 }
 
 // staffedLab is the lab with a messaging extension and hires on its server, a machine of Ada's

@@ -487,7 +487,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 // is on one it has none, and its messages say so. move puts one with a grant of its own on who's connection.
 func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire, who string, take, move bool) (Model, string, string, bool) {
 	switch {
-	case !e.connects():
+	case !e.linkOn():
 		bad(w, "this server has no Dari Link app, so its hires can't use Dari Link")
 		return Model{}, "", "", false
 	case key != "":
@@ -543,10 +543,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 		}
 		pick := model.Model
 		if pick == "" {
-			if pick = g.firstModel(was.Model, false); pick == "" {
-				bad(w, "your subscription offers no model now: try again once it does")
-				return Model{}, "", "", false
-			}
+			pick = g.firstModel(was.Model, false)
 		} else if !e.grantServes(w, g, pick, "") {
 			return Model{}, "", "", false
 		}
@@ -573,12 +570,7 @@ func (e *Ext) hasLink(org string, c hire, who string) (bool, error) {
 		return false, err
 	}
 	cr, err := e.read(st, org, who)
-	if err != nil || cr == nil || cr.Link == "" {
-		return false, err
-	}
-	// One made where the server no longer has its app serves nothing: they connect again.
-	_, usable := e.appOf(cr.LinkOn)
-	return usable, nil
+	return cr != nil && cr.Link != "", err
 }
 
 // grantServes reports whether the grant serves model now; when not, it has answered with what it does serve.
