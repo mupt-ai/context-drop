@@ -229,6 +229,10 @@
    onto the saved one. */
 .hire-saved-key { min-height: 52px; }
 .hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+/* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
+.hire-signin > .btn { justify-self: start; }
+.hire-signin > .hire-link-state { margin-left: 0; }
+.hire-signin .command .text { font-size: 18px; letter-spacing: 0.08em; }
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
 .hire-value > .input + .btn { flex-shrink: 0; }
 .hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }

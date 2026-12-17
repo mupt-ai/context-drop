@@ -46,7 +46,7 @@ type flags struct {
 func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key of its own for the model, or `saved` for saved credentials (default: saved credentials, then the server's model, or asks)")
-	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
+	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key); or a subscription you connected, as `cdrop hire credentials` lists it, which takes no key")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")

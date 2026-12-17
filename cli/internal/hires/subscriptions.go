@@ -119,7 +119,8 @@ func (e *Ext) subKinds(ctx context.Context) []SubKind {
 			Authorization string `json:"authorization"`
 		} `json:"providers"`
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// Pages that list them wait on this, so not for long.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := e.worker(ctx, "subscriptions/providers", struct{}{}, &out); err != nil {
 		// A worker from before subscriptions has no such call. What was known stands for a little longer.
@@ -235,11 +236,14 @@ func subWhy(err error) error {
 // have. When there is nothing to say of it, it has answered: the sign-in ran out, or was refused.
 func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, kind string) (SubFinished, bool) {
 	kind = strings.TrimSpace(kind)
-	defer e.subLock(org, who, kind)()
 	gone := func() (SubFinished, bool) {
 		extensionapi.WriteError(w, http.StatusGone, "expired", "that sign-in ran out or was finished already: start it again")
 		return SubFinished{}, false
 	}
+	if !isSub(kind) {
+		return gone()
+	}
+	defer e.subLock(org, who, kind)()
 	st, err := e.all(org)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

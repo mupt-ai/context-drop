@@ -234,9 +234,9 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Provider, State string
 		Credentials     json.RawMessage
 		Model           workerModel
-		Tools    []struct{ Name string }
-		Computer *computer
-		Images   []workerImage
+		Tools           []struct{ Name string }
+		Computer        *computer
+		Images          []workerImage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
