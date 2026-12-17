@@ -35,7 +35,6 @@
       { "group": "Self-Hosting", "pages": ["server"] }
     ]
   },
-  "redirects": [{ "source": "/persistent-agents", "destination": "/hires" }],
   "footer": {
     "socials": { "github": "https://github.com/mupt-ai/context-drop", "website": "https://dari.dev" }
   }
