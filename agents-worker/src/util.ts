@@ -9,4 +9,15 @@ export function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
 	return run;
 }
 
+/** HttpError is a call the worker refuses, with the status it answers and, where the server tells them apart, a code. */
+export class HttpError extends Error {
+	status: number;
+	code?: string;
+	constructor(status: number, message: string, code?: string) {
+		super(message);
+		this.status = status;
+		this.code = code;
+	}
+}
+
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

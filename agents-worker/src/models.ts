@@ -1,6 +1,6 @@
 // The model an agent thinks with. The key comes with each request and is held for that request only: the worker serves
 // many orgs, so none can come from its environment.
-import { createModels, createProvider, type Models } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type Models, type ProviderStreams } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
@@ -8,6 +8,7 @@ import { metaProvider } from "@earendil-works/pi-ai/providers/meta";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { SUBSCRIPTION, SUBSCRIPTION_URL, served } from "./subscriptions.ts";
 import type { Model } from "./types.ts";
 
 // pi-ai's own providers, each with the environment variable it reads its key from.
@@ -27,7 +28,8 @@ for (const [make] of Object.values(PROVIDERS)) catalog.setProvider(make());
 
 function dariAcceptsImages(model: string): boolean {
 	if (model === "dari/routing") return true;
-	const named = /^dari\/model\/([^/]+)\/(.+)$/.exec(model);
+	// A subscription's models are named <provider>/<id>, without Link's prefix.
+	const named = /^(?:dari\/model\/)?([^/]+)\/(.+)$/.exec(model);
 	if (!named) return false;
 	return catalog.getModel(named[1], named[2])?.input.includes("image") ?? false;
 }
@@ -55,6 +57,15 @@ export function openModels({ provider, model, base_url, context_window }: Model,
 			compat: { sendSessionAffinityHeaders: true },
 		});
 	}
+	if (provider === SUBSCRIPTION) {
+		// A person's own subscription: the key is what its provider gave them, and the SDK serves the model with it,
+		// in this process. The address is never called.
+		return openAICompatible(provider, "Subscription", SUBSCRIPTION_URL, model, "subscription", {
+			contextWindow: dariContextWindow({ provider, model, context_window }),
+			maxTokens: 32000,
+			through: (api) => served(api, model, key),
+		});
+	}
 	if (!(provider in PROVIDERS)) throw new Error(`no such provider: ${provider}`);
 	const [make, env] = PROVIDERS[provider as keyof typeof PROVIDERS];
 	const models = createModels({ authContext: { env: async (name) => (name === env ? key : undefined), fileExists: async () => false } });
@@ -80,8 +91,9 @@ function openAICompatible(
 	baseUrl: string,
 	model: string,
 	key: string,
-	limits: { contextWindow: number; maxTokens: number; compat?: { sendSessionAffinityHeaders: boolean } },
+	{ through, ...limits }: { contextWindow: number; maxTokens: number; compat?: { sendSessionAffinityHeaders: boolean }; through?: (api: ProviderStreams) => ProviderStreams },
 ): Models {
+	const api = openAICompletionsApi();
 	const models = createModels();
 	models.setProvider(
 		createProvider({
@@ -97,12 +109,12 @@ function openAICompatible(
 					provider,
 					baseUrl,
 					reasoning: false,
-					input: (provider === "dari" || provider === "dari-link") && dariAcceptsImages(model) ? ["text", "image"] : ["text"],
+					input: provider !== "custom" && dariAcceptsImages(model) ? ["text", "image"] : ["text"],
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					...limits,
 				},
 			],
-			api: openAICompletionsApi(),
+			api: through ? through(api) : api,
 		}),
 	);
 	return models;

@@ -90,8 +90,14 @@ type Ext struct {
 	rateMu sync.Mutex
 	rates  map[string]rate
 
-	// refreshing holds one lock for each saved grant being refreshed, by where it is kept (see linkRefresh).
+	// refreshing holds one lock for each saved grant or subscription being refreshed, by where it is kept (see
+	// linkRefresh and subLock).
 	refreshing sync.Map
+
+	// subs are the kinds of subscription the worker signs people in to, as it last said, until subUntil.
+	subMu    sync.Mutex
+	subs     []SubKind
+	subUntil time.Time
 
 	mu      sync.Mutex
 	runners map[string]*runner // by org and hire, as runnerKey makes them
@@ -149,6 +155,8 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/list", h.Authed(e.handleCredsList))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/set", h.Authed(e.handleCredsSet))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/remove", h.Authed(e.handleCredsRemove))
+	mux.HandleFunc("POST /v1/{org}/agents/credentials/connect", h.Authed(e.handleSubConnect))
+	mux.HandleFunc("POST /v1/{org}/agents/credentials/connect/finish", h.Authed(e.handleSubFinish))
 	// Apps call these with an API key of the hire's, not a machine's credential (see api.go).
 	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
 	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)
@@ -482,6 +490,9 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 			model = dariRouter
 		}
 		return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1"}, nil
+	case c.ModelFrom != "" && isSub(c.Provider):
+		// As the worker serves a subscription's model, whatever kind it is.
+		return Model{Provider: subWorker, Model: c.Model.Model}, nil
 	case c.KeySealed != "" || c.ModelFrom != "":
 		return c.Model, nil
 	case e.Key == "":
@@ -491,10 +502,14 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 }
 
 // config is the model and key one message of a hire's runs with. On Dari Link, the key is an
-// access token made for the message, and the model the one Dari serves it.
+// access token made for the message, and the model the one Dari serves it. On a person's subscription, the
+// key is what its provider gave them, renewed where it was running out.
 func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, error) {
 	if c.Provider == dariLink {
 		return e.linkAccess(ctx, org, c)
+	}
+	if c.ModelFrom != "" && isSub(c.Provider) {
+		return e.subAccess(ctx, org, c)
 	}
 	m, err := e.modelOf(c)
 	if err != nil {

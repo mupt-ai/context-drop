@@ -1,8 +1,8 @@
 package hires
 
 // Credentials are what hires think and work with, saved once and used by every agent made after:
-// a person's connection with Dari (see link.go), keys for model providers, and an E2B key for their
-// computers. A person saves their own, and an owner the org's. An agent made with no key of its own takes
+// a person's subscriptions (see subscriptions.go) and their connection with Dari (see link.go), keys for model
+// providers, and an E2B key for their computers. A person saves their own, and an owner the org's. An agent made with no key of its own takes
 // what is saved: one of the org's the org's first and then its maker's, and a person's own agent only that
 // person's. It holds no copy: it names whose it uses (hires.ModelFrom, E2BFrom), so a key saved again
 // reaches every agent on it with its next message, and one taken away stops them, with why.
@@ -49,23 +49,26 @@ type creds struct {
 	LinkOn    *linkBound `json:"link_on,omitempty"`
 	LinkAt    time.Time  `json:"link_at,omitzero"`
 	LinkStart *linkStart `json:"link_start,omitempty"`
-	// Keys are model keys, by provider.
-	Keys map[string]*savedKey `json:"keys,omitempty"`
+	// Keys are model keys, by provider, and a person's subscriptions, by their kind where a provider would be.
+	// SubStart is a sign-in to one that they started and have not finished.
+	Keys     map[string]*savedKey `json:"keys,omitempty"`
+	SubStart *subStart            `json:"sub_start,omitempty"`
 	// E2B is an E2B key, sealed.
 	E2B   string    `json:"e2b,omitempty"`
 	E2BAt time.Time `json:"e2b_at,omitzero"`
 }
 
 // savedKey is a key for a model provider, sealed, with the model it was tried with: what an agent that names
-// no other starts on.
+// no other starts on. With Sub it is a person's subscription: what is sealed is what its provider gave them.
 type savedKey struct {
 	Model
 	Sealed string    `json:"sealed"`
 	At     time.Time `json:"at,omitzero"`
+	Sub    *subInfo  `json:"sub,omitempty"`
 }
 
 func (c *creds) empty() bool {
-	return c.Link == "" && c.LinkStart == nil && len(c.Keys) == 0 && c.E2B == ""
+	return c.Link == "" && c.LinkStart == nil && len(c.Keys) == 0 && c.SubStart == nil && c.E2B == ""
 }
 
 // saved returns whose credentials: the org's, or a person's while they are in the org as they were when they
@@ -240,8 +243,19 @@ type found struct {
 }
 
 // pick finds what an agent thinks with among the credentials of scopes, in order: the provider's, or with none
-// named, a connection with Dari before the key saved last.
+// named, a subscription that is signed in, then a connection with Dari, then the key saved last.
 func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (found, bool, error) {
+	// last is the one saved last among a person's subscriptions that still serve, or among keys.
+	last := func(cr *creds, subs bool) *savedKey {
+		var out *savedKey
+		for _, id := range sortedKeys(cr.Keys) {
+			k := cr.Keys[id]
+			if (k.Sub != nil) == subs && (k.Sub == nil || (!k.Sub.Ended && len(k.Sub.Models) > 0)) && (out == nil || k.At.After(out.At)) {
+				out = k
+			}
+		}
+		return out
+	}
 	for _, whose := range scopes {
 		cr, err := e.read(st, org, whose)
 		if err != nil {
@@ -249,6 +263,11 @@ func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (f
 		}
 		if cr == nil {
 			continue
+		}
+		if provider == "" && whose != CredsOrg {
+			if k := last(cr, true); k != nil {
+				return found{whose: whose, key: k}, true, nil
+			}
 		}
 		if _, usable := e.appOf(cr.LinkOn); usable && (provider == "" || provider == dariLink) && cr.Link != "" && whose != CredsOrg {
 			return found{whose: whose, link: true}, true, nil
@@ -260,14 +279,8 @@ func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (f
 				return found{whose: whose, key: k}, true, nil
 			}
 		default:
-			var last *savedKey
-			for _, id := range sortedKeys(cr.Keys) {
-				if k := cr.Keys[id]; last == nil || k.At.After(last.At) {
-					last = k
-				}
-			}
-			if last != nil {
-				return found{whose: whose, key: last}, true, nil
+			if k := last(cr, false); k != nil {
+				return found{whose: whose, key: k}, true, nil
 			}
 		}
 	}
@@ -318,7 +331,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if cr == nil || cr.Keys[c.Provider] == nil {
+	if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub != nil {
 		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
 	}
 	return e.host.Unseal(cr.Keys[c.Provider].Sealed)
@@ -358,16 +371,22 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 
 // SavedItem is one saved credential, as it is shown: never the key.
 type SavedItem struct {
-	// Kind is dari-link for a connection with Dari, e2b for an E2B key, or a model provider's ID for its key,
-	// with the model a new agent starts on and, for an endpoint or a Dari router, where it is.
-	Kind    string    `json:"kind"`
+	// Kind is dari-link for a connection with Dari, e2b for an E2B key, a model provider's ID for its key, with
+	// the model a new agent starts on and, for an endpoint or a Dari router, where it is, or for a person's
+	// subscription (Subscription), its kind, with what it is called and whose account it is there.
+	Kind         string `json:"kind"`
+	Subscription bool   `json:"subscription,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Account      string `json:"account,omitempty"`
+
 	Model   string    `json:"model,omitempty"`
 	BaseURL string    `json:"base_url,omitempty"`
 	At      time.Time `json:"at,omitzero"`
 	// UsedBy are the agents on it, by name.
 	UsedBy []string `json:"used_by"`
-	// Models are what a connection with Dari serves now, where that was asked for, and Reconnect why only
-	// connecting again would serve it (see linkGrant.reconnect).
+	// Models are what a connection with Dari serves now, where that was asked for, or a subscription's, and
+	// Reconnect why only connecting again would serve it (see linkGrant.reconnect): for a subscription,
+	// "sign_in" once its provider ended the sign-in.
 	Models    []LinkChoice `json:"models,omitempty"`
 	Reconnect string       `json:"reconnect,omitempty"`
 	// Failed is why Dari could not be asked.
@@ -383,6 +402,8 @@ type Credentials struct {
 	Dari bool `json:"dari"`
 	// Gateway is whether they connect at a gateway of the operator's, which takes one ChatGPT plan.
 	Gateway bool `json:"gateway,omitempty"`
+	// Subscriptions are the kinds of subscription a person signs in to here, which the server then keeps.
+	Subscriptions []SubKind `json:"subscriptions,omitempty"`
 	// Mine are the asker's own, nil for a machine no person added. Name is what they are called.
 	Mine *[]SavedItem `json:"mine,omitempty"`
 	Name string       `json:"name,omitempty"`
@@ -413,6 +434,10 @@ func (e *Ext) items(st orgState, org, id string) []SavedItem {
 	}
 	for _, p := range sortedKeys(cr.Keys) {
 		k := cr.Keys[p]
+		if k.Sub != nil {
+			out = append(out, subItem(p, k, used(true, p)))
+			continue
+		}
 		out = append(out, SavedItem{Kind: p, Model: k.Model.Model, BaseURL: k.BaseURL, At: k.At, UsedBy: used(true, p)})
 	}
 	if cr.E2B != "" {
@@ -432,6 +457,7 @@ func (e *Ext) credentials(ctx context.Context, org, who, name string, models boo
 	if who == "" {
 		return out, nil
 	}
+	out.Subscriptions = e.subKinds(ctx)
 	mine := e.items(st, org, who)
 	for i := range mine {
 		if mine[i].Kind != dariLink || !models {
@@ -562,6 +588,10 @@ func (e *Ext) unsave(org, id, kind string) error {
 			e2b, cr.E2B, cr.E2BAt = cr.E2B, "", time.Time{}
 		case cr.Keys[kind] != nil:
 			delete(cr.Keys, kind)
+			// A sign-in to it that they started and have not finished does not bring it back.
+			if cr.SubStart != nil && cr.SubStart.Provider == kind {
+				cr.SubStart = nil
+			}
 		default:
 			return errNoCredential
 		}

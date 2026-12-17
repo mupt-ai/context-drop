@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -25,7 +26,8 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Use:     "credentials",
 		Aliases: []string{"creds"},
 		Short:   "Save what hires think and work with once, for every agent made after",
-		Long: "Saved credentials are a connection with Dari, keys for model providers, and an E2B key for agents' computers.\n" +
+		Long: "Saved credentials are a plan you pay for, such as ChatGPT, keys for model providers, and an E2B key for agents'\n" +
+			"computers.\n" +
 			"You save your own, and an owner saves the org's (--org). An agent made with no key of its own takes what is\n" +
 			"saved: the org's agent the org's first and then yours, and your own agent only yours. So once they are saved,\n" +
 			"`cdrop hire create NAME` asks for nothing.\n\n" +
@@ -114,8 +116,9 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	remove := &cobra.Command{
 		Use:     "remove KIND",
 		Aliases: []string{"rm"},
-		Short:   "Take a saved credential away: dari-link, e2b, or a model provider",
-		Long: "Takes one saved credential away, by its kind as `cdrop hire credentials` lists it: dari-link for your\n" +
+		Short:   "Take a saved credential away: a subscription, e2b, or a model provider",
+		Long: "Takes one saved credential away, by its kind as `cdrop hire credentials` lists it: a subscription, such as\n" +
+			"openai_codex, which is deleted from the server (you are not signed out at its provider); dari-link for a\n" +
 			"connection with Dari, which is ended at Dari too; e2b; or a model provider, such as anthropic, or dari for a\n" +
 			"Dari router's key. The agents on it get no answer until they are given another, and say why. Removing the\n" +
 			"E2B key throws away the computers of the agents on it, with what is on them.",
@@ -147,14 +150,19 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 
 	var printOnly bool
 	connect := &cobra.Command{
-		Use:   "connect",
-		Short: "Connect with Dari, to share your own plans with the agents you make",
-		Long: "Opens your saved credentials in the console, where Connect Subscription sends you to Dari, or to a gateway this\n" +
-			"server's operator runs, to choose which of your plans, such as ChatGPT, to share with Context Drop. You approve\n" +
-			"once: every agent you make after thinks with the same connection, and Manage, beside it, opens where you change\n" +
-			"what it shares or end it.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:   "connect [KIND]",
+		Short: "Sign in to a plan you pay for, such as ChatGPT, for the agents you make to think with",
+		Long: "Signs you in to a subscription of your own, in place of an API key. It prints a link and a code: open the\n" +
+			"link, type the code, and approve. The server keeps the sign-in, sealed, as one of your saved credentials, and\n" +
+			"every agent you make after thinks with it. Signing in again takes the place of the sign-in before.\n" +
+			"`cdrop hire credentials remove KIND` deletes it from the server; it does not sign you out at the provider.\n\n" +
+			"KIND is which subscription, as `cdrop hire credentials` lists the ones this server takes; it is asked for\n" +
+			"where there is more than one. On a server that takes none, this opens your saved credentials in the console,\n" +
+			"to connect with Dari there.",
+		Example: "  cdrop hire credentials connect\n" +
+			"  cdrop hire credentials connect openai_codex",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			c, _, err := env.Client(cmd)
 			if err != nil {
 				return err
@@ -163,8 +171,15 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			if err := c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &has); err != nil {
 				return err
 			}
+			if len(has.Subscriptions) > 0 {
+				kind, err := subKindAsked(cmd, has.Subscriptions, args)
+				if err != nil {
+					return err
+				}
+				return signIn(cmd, c, kind, printOnly)
+			}
 			if !has.Dari {
-				return errors.New("this server has no app at Dari, so its agents can't think with your plans; save a key instead with `cdrop hire credentials set --key KEY`")
+				return errors.New("this server's agents can't think with a subscription of yours; save a key instead with `cdrop hire credentials set --key KEY`")
 			}
 			link, err := c.WebLogin(cmd.Context())
 			if err != nil {
@@ -190,6 +205,97 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	return cmd
 }
 
+// subKindAsked is the kind of subscription to sign in to: the one named, the only one there is, or at a
+// terminal the one chosen.
+func subKindAsked(cmd *cobra.Command, kinds []SubKind, args []string) (string, error) {
+	ids := make([]string, len(kinds))
+	for i, k := range kinds {
+		ids[i] = k.ID
+	}
+	want := ""
+	switch {
+	case len(args) == 1:
+		want = strings.ToLower(strings.TrimSpace(args[0]))
+	case len(kinds) == 1:
+		return kinds[0].ID, nil
+	case !clikit.StdinIsTerminal(cmd):
+		return "", fmt.Errorf("say which subscription to connect: %s", strings.Join(ids, ", "))
+	default:
+		for _, k := range kinds {
+			fmt.Fprintf(cmd.ErrOrStderr(), "  %-18s %s\n", k.ID, k.Name)
+		}
+		fmt.Fprint(cmd.ErrOrStderr(), "Which subscription: ")
+		line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if err != nil && line == "" {
+			return "", err
+		}
+		want = strings.ToLower(strings.TrimSpace(line))
+	}
+	for _, k := range kinds {
+		// By its kind, or by what it is called.
+		if want == k.ID || want == strings.ToLower(k.Name) {
+			return k.ID, nil
+		}
+	}
+	return "", fmt.Errorf("this server takes no %q subscription: it takes %s", want, strings.Join(ids, ", "))
+}
+
+// subTick is the unit the provider's waits are counted in: a second, and less in a test.
+var subTick = time.Second
+
+// signIn signs the person in to a kind of subscription: it shows where to go and the code to type there, and
+// waits until they have, or the sign-in runs out.
+func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) error {
+	var start SubConnect
+	if err := c.Post(cmd.Context(), "agents/credentials/connect", subAsk{Kind: kind}, &start); err != nil {
+		return err
+	}
+	errs := cmd.ErrOrStderr()
+	fmt.Fprintf(errs, "Sign in to %s:\n\n  1. Open %s\n  2. Enter the code %s\n\n", start.Name, start.URL, start.Code)
+	if !printOnly && openLink(start.URL) == nil {
+		fmt.Fprintln(errs, "Opened it in your browser.")
+	}
+	fmt.Fprintln(errs, "Waiting for you to approve…")
+	wait, told := start.Interval, false
+	for {
+		select {
+		case <-cmd.Context().Done():
+			return cmd.Context().Err()
+		case <-time.After(time.Duration(max(wait, 1)) * subTick):
+		}
+		var out SubFinished
+		err := c.Post(cmd.Context(), "agents/credentials/connect/finish", subAsk{Kind: kind}, &out)
+		var perr *pool.Error
+		switch {
+		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
+			// The provider could not be asked just now, which says nothing of the sign-in: it is asked again.
+			if !told {
+				fmt.Fprintln(errs, sentenceCase(perr.Message)+". Still waiting…")
+				told = true
+			}
+		case err != nil:
+			return err
+		case out.Status == "connected":
+			who := ""
+			if out.Account != "" {
+				who = " as " + out.Account
+			}
+			fmt.Fprintf(errs, "Connected %s%s. `cdrop hire create NAME` takes it from here.\n", firstOf(out.Name, start.Name), who)
+			return nil
+		default:
+			wait = out.RetryAfter
+		}
+	}
+}
+
+// sentenceCase starts a message with a capital, as a line of its own does.
+func sentenceCase(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
 func hasKind(items []SavedItem, kind string) bool {
 	for _, i := range items {
 		if i.Kind == kind {
@@ -213,7 +319,10 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 	}
 	if c.Mine != nil {
 		none := "nothing saved; save a key with `cdrop hire credentials set`"
-		if c.Dari {
+		switch {
+		case len(c.Subscriptions) > 0:
+			none += ", or sign in to a plan you pay for with `cdrop hire credentials connect`"
+		case c.Dari:
 			none += ", or connect with Dari with `cdrop hire credentials connect`"
 		}
 		section(firstOf(c.Name, "You"), *c.Mine, none)
@@ -240,6 +349,16 @@ func savedLine(i SavedItem) string {
 			what += ": connect again with `cdrop hire credentials connect`"
 		case len(names) > 0:
 			what += ": " + strings.Join(names, ", ")
+		}
+	case i.Subscription:
+		what = fmt.Sprintf("%-9s your %s subscription", i.Kind, firstOf(i.Name, i.Kind))
+		if i.Account != "" {
+			what += ", " + i.Account
+		}
+		if i.Reconnect != "" {
+			what += ": its sign-in ended, sign in again with `cdrop hire credentials connect " + i.Kind + "`"
+		} else if i.Model != "" {
+			what += ": " + i.Model
 		}
 	case i.Kind == KindE2B:
 		what = "e2b       an E2B key, for agents' computers"
@@ -274,7 +393,9 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 		}{*c.Mine, "your"})
 	}
 	for _, s := range scopes {
-		var last *SavedItem
+		// As the server looks: a subscription that is signed in and serves a model, then a connection with Dari, then the key saved last.
+		var sub, last *SavedItem
+		link := false
 		for n := range s.items {
 			i := &s.items[n]
 			switch {
@@ -282,14 +403,23 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 				if computer == "" {
 					computer = "an E2B sandbox, on " + s.whose + " saved E2B key"
 				}
-			case model != "":
-			case i.Kind == dariLink && c.Dari:
-				model = "your plans, through your connection with Dari"
-			case i.Kind != dariLink && (last == nil || i.At.After(last.At)):
+			case i.Subscription:
+				if i.Reconnect == "" && len(i.Models) > 0 && (sub == nil || i.At.After(sub.At)) {
+					sub = i
+				}
+			case i.Kind == dariLink:
+				link = c.Dari
+			case last == nil || i.At.After(last.At):
 				last = i
 			}
 		}
-		if model == "" && last != nil {
+		switch {
+		case model != "":
+		case sub != nil:
+			model = sub.Model + " (your " + firstOf(sub.Name, sub.Kind) + " subscription)"
+		case link:
+			model = "your plans, through your connection with Dari"
+		case last != nil:
 			model = last.Model + " (" + last.Kind + ", " + s.whose + " saved key)"
 		}
 	}

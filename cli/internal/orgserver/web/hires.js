@@ -8,7 +8,8 @@
 // hireHooks.
 //
 // What agents think and work with is saved once, on the Credentials page (#credentials), under Setup: a person's
-// connection with Dari, model keys, and an E2B key, their own or (an owner's to change) the org's. An agent
+// subscriptions, which they sign in to here with a code, model keys, and an E2B key, their own or (an owner's to
+// change) the org's. An agent
 // made with no key of its own is on what is saved, so with it saved a new agent takes only a name.
 (() => {
   const DOCS_PAGE = DOCS + "hires";
@@ -64,18 +65,25 @@
   // server looks: the org's and then their own for the org's agent, and only their own for one of theirs.
   const savedFor = (personal) => (creds ? [personal ? [] : creds.org, creds.mine || []] : []);
   const savedKind = (personal, kind) => savedFor(personal).flat().find((i) => i.kind === kind);
-  // savedModel is what a new agent given nothing thinks with: their connection with Dari, or the key saved last.
+  // savedModel is what a new agent given nothing thinks with, as the server looks: a subscription that is signed
+  // in, then their connection with Dari, then the key saved last.
   const savedModel = (personal) => {
+    const latest = (items) => items.sort((x, y) => (x.at < y.at ? 1 : -1))[0];
     for (const items of savedFor(personal)) {
+      const sub = latest(items.filter((i) => i.subscription && !i.reconnect && (i.models || []).length));
+      if (sub) return sub;
       const link = creds.dari && items.find((i) => i.kind === "dari-link");
       if (link) return link;
-      const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b").sort((x, y) => (x.at < y.at ? 1 : -1));
-      if (keys.length) return keys[0];
+      const key = latest(items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b" && !i.subscription));
+      if (key) return key;
     }
     return null;
   };
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
-  const savedName = (i) => (i.kind === "dari-link" ? "Your Subscription" : "Saved " + keyName(i.kind) + " Key");
+  const subName = (i) => i.name || keyName(i.kind);
+  const savedName = (i) => (i.kind === "dari-link" ? "Your Subscription" : i.subscription ? "Your " + subName(i) + " Subscription" : "Saved " + keyName(i.kind) + " Key");
+  // subKinds are the kinds of subscription a person signs in to on this server, which then keeps the sign-in.
+  const subKinds = () => (creds && creds.subscriptions) || [];
   // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
   const from = (id) => (id === "org" ? "The Org's" : id + "'s");
 
@@ -265,7 +273,8 @@
   // server with an app there; shownProviders are the ones a person picks from.
   // At the server's own gateway a subscription is a provider of its own, beside Dari's API key.
   const linkProvider = () => list.providers.find((p) => p.link);
-  const shownProviders = (keysOnly) => list.providers.filter((p) => !p.link || (p.own && !keysOnly));
+  // A kind of subscription is offered once the viewer has signed in to one, or where it is the one an agent is on.
+  const shownProviders = (keysOnly, on) => list.providers.filter((p) => (p.sub ? !keysOnly && (p.models.length > 0 || p.id === on) : !p.link || (p.own && !keysOnly)));
   // dariWays is the choice between the two, where both are offered; null where only a key is.
   const dariWays = (start) => (linkProvider() && !gatewayLink()
     ? choice("Use", [["link", "Your Subscriptions"], ["key", "A Dari API Key"]], start === "key" ? "key" : "link")
@@ -343,10 +352,10 @@
       waysField.hidden = who.value !== "dari" || !ways;
       // A router picks the model itself: what is chosen is which router.
       whichField.hidden = !p || !p.models.length || p.router || p.link;
-      otherField.hidden = !p || p.router || p.link || (p.models.length > 0 && which.value !== "");
-      // Dari Link takes no key: the person approves at Dari once the agent is made. Nor does what is saved,
-      // or the server's own model.
-      keyField.hidden = p ? !!p.link : none.parentNode;
+      otherField.hidden = !p || p.router || p.link || p.sub || (p.models.length > 0 && which.value !== "");
+      // Dari Link takes no key: the person approves at Dari once the agent is made. Nor does a subscription,
+      // what is saved, or the server's own model.
+      keyField.hidden = p ? !!p.link || !!p.sub : none.parentNode;
       baseField.hidden = !p || !p.custom;
       routerField.hidden = !p || !p.router;
       for (const fn of listen) fn();
@@ -355,7 +364,8 @@
     // one typed by its ID. With none asked for, it is the provider's usual one, its first.
     const offer = (want) => {
       const p = chosen() || { models: [] };
-      which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name)), el("option", { value: "" }, "Another Model…"));
+      // A subscription serves the models it lists, and no other.
+      which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name)), p.sub ? null : el("option", { value: "" }, "Another Model…"));
       const listed = p.models.some((m) => m.id === want);
       which.value = want ? (listed ? want : "") : p.models.length ? p.models[0].id : "";
       other.value = want && !listed ? want : "";
@@ -416,7 +426,7 @@
   function modelPicker(start) {
     const was = () => (start.provider === "dari-link" && !gatewayLink() ? "dari" : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
-      shownProviders().map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.own && start.provider === "dari-link" && !atGateway(start.link_at) ? "Dari Subscription" : p.name)));
+      shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.own && start.provider === "dari-link" && !atGateway(start.link_at) ? "Dari Subscription" : p.name)));
     const ways = dariWays(start.provider === "dari" ? "key" : "link");
     const waysRow = ways ? row("Use", ways.node, "Your subscriptions: you connect with Dari and choose which plans to share with Context Drop. A Dari API key: you paste a key, and Dari's hosted router answers on your Dari account, with no subscription of yours.") : null;
     let picked = start.model || ""; // a model of the list; any other is typed in other
@@ -448,7 +458,7 @@
       const p = chosen(), out = [];
       base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
       base.setAttribute("aria-label", p.router ? "Router" : "Endpoint");
-      keyRow.hidden = !!p.link;
+      keyRow.hidden = !!p.link || !!p.sub;
       if (who.value === "dari" && waysRow) out.push(waysRow);
       if (!who.value) {
         out.push(row("Model", "The Server's"));
@@ -487,6 +497,18 @@
           out.push(row("Share a plan you pay for", go, ownGateway()
             ? "This server's gateway asks for one ChatGPT plan to share with Context Drop, and keeps it answering while your computer is off. A connection that shares anything else is refused."
             : "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
+        }
+      } else if (p.sub) {
+        // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
+        // have signed in to one, and else only the one the agent is on, of someone else's.
+        if (start.failed && start.provider === p.id) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
+        if (!p.models.length) out.push(row("Model", el("code", { class: "id" }, picked)));
+        for (const m of p.models) {
+          out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
+            picked = m.id;
+            draw();
+            changed();
+          } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, m.id))));
         }
       } else if (p.router) {
         // A router picks the model for each request: what is chosen is which router.
@@ -549,8 +571,8 @@
         if (who.value && !p.custom) out.provider = p.id;
         if ((p.custom || p.router) && base.value.trim()) out.base_url = base.value.trim();
         if (model()) out.model = model();
-        // Dari Link takes no key: one typed before choosing it stays out.
-        if (key.value.trim() && !(p && p.link)) out.key = key.value.trim();
+        // Dari Link and a subscription take no key: one typed before choosing it stays out.
+        if (key.value.trim() && !(p && (p.link || p.sub))) out.key = key.value.trim();
         return out;
       },
       chosen: () => chosen().id,
@@ -959,15 +981,16 @@
     const myLink = a.can_edit && !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
     const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : "", a.provider === "dari-link" ? [a.manage, a.link_at] : "", kinds, myLink, myLink ? savedManage() : ""], () => {
-      const whose = a.key_from ? from(a.key_from) + " Saved Key" : a.own_key ? "The Org's Own" : "The Server's";
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" || provider(a.provider).sub ? a.failed : "", a.provider === "dari-link" ? [a.manage, a.link_at] : "", kinds, myLink, myLink ? savedManage() : ""], () => {
+      const onSub = !!provider(a.provider).sub;
+      const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
         return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
           m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
           provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
             : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
-          a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : row("API Key", whose));
+          a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
       const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), manage: a.manage, link_at: a.link_at, failed: a.failed,
@@ -1569,10 +1592,12 @@
   };
   function onIt(i) {
     const many = (i.used_by || []).length > 1;
-    if (!namesOf(i)) return "No agent is on it.";
+    // Taking a subscription away deletes what the server keeps, and leaves the sign-in at its provider as it is.
+    const kept = i.subscription ? " It is deleted from this server. You stay signed in at " + subName(i) + ", where you can end the sign-in too." : "";
+    if (!namesOf(i)) return "No agent is on it." + kept;
     // An E2B key is the only way to its account: the computers in it go while there is a key to reach them.
     const computers = i.kind === "e2b" ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
-    return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers;
+    return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers + kept;
   }
 
   // saveKey asks for a model key to save, or one to take the place of was.
@@ -1604,6 +1629,56 @@
     fields.key.focus();
   }
 
+  // signIn signs the viewer in to a kind of subscription. The server asks its provider for a code, which is
+  // shown with where to type it, and is asked whether they have until they have, it runs out, or the dialog
+  // is closed.
+  async function signIn(kind, error) {
+    if (error) error.hidden = true;
+    let start;
+    try {
+      start = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(kind.id)));
+    } catch (e) {
+      return error ? said(error, e.message) : fail("Couldn't start the sign-in: " + e.message);
+    }
+    const state = el("span", { class: "status hire-link-state" }, el("span", { class: "dot" }), "Waiting for You to Approve");
+    const wrong = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const again = el("button", { type: "button", class: "btn outline", hidden: "", onclick: () => signIn(kind) }, "Start Again");
+    openDialog("Sign In to " + start.name, "The sign-in is sealed on the server, and every hire you put on it thinks with your plan. Removing it here deletes it from the server, and does not sign you out at " + start.name + ".",
+      el("div", { class: "form hire-signin" },
+        copyRow(start.code, "Your Code"),
+        el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
+        state, wrong,
+        el("div", { class: "actions" }, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"))));
+    // It is this sign-in's dialog only while its state is on the page: closed, or replaced, nothing more is asked.
+    // The button that started it is not held while it waits.
+    asking(kind, start.interval, state, wrong, again);
+  }
+  async function asking(kind, wait, state, wrong, again) {
+    while (true) {
+      await new Promise((done) => setTimeout(done, Math.max(wait, 1) * 1000));
+      if (!$("dialog").open || !state.isConnected) return;
+      try {
+        const res = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(kind.id) + "/finish"));
+        if (!state.isConnected) return;
+        wrong.hidden = true;
+        if (res.status === "connected") {
+          $("dialog").close();
+          return load();
+        }
+        wait = res.retry_after || wait;
+      } catch (e) {
+        if (!state.isConnected) return;
+        said(wrong, e.message);
+        // Its provider not answering says nothing of the sign-in, which is asked about again. Anything else ends it.
+        if (e.status !== 502) {
+          state.hidden = true;
+          again.hidden = false;
+          return;
+        }
+      }
+    }
+  }
+
   // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.
   // Each card is one kind: the connection with Dari, model keys, and the E2B key for computers.
   function drawCreds() {
@@ -1626,7 +1701,38 @@
       onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
     const cards = [];
 
-    if (whose === "mine" && creds.dari) {
+    if (whose === "mine" && subKinds().length) {
+      // Each kind the server takes is signed in to here, once. A connection made with Dari before is listed
+      // with them until it is disconnected.
+      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+      const mine = items.filter((i) => i.subscription);
+      const kindOf = (i) => subKinds().find((k) => k.id === i.kind) || { id: i.kind, name: subName(i) };
+      const rows = mine.map((i) => {
+        const again = i.reconnect ? el("button", { type: "button", class: "btn outline sm", onclick: () => working(again, () => signIn(kindOf(i), error)) }, "Sign In Again") : null;
+        return el("div", { class: "hire-row hire-saved-key" },
+          el("span", { class: "hire-bot" }, subName(i), i.account ? el("span", { class: "id" }, i.account) : null),
+          el("span", { class: "hire-acts" },
+            el("span", { class: "status hire-link-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected"), again,
+            more("More for your " + subName(i) + " subscription", [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), error) }, null,
+              { icon: "remove", label: "Disconnect…", run: () => remove(i, "Disconnect Your " + subName(i) + " Subscription?", "Disconnect") }])));
+      });
+      if (link) {
+        const ended = dari ? dari.reconnect : "";
+        rows.push(el("div", { class: "hire-row hire-saved-key" },
+          el("span", { class: "hire-bot" }, "Through Dari"),
+          el("span", { class: "hire-acts" },
+            el("span", { class: "status hire-link-state" + (ended ? " ended" : "") }, el("span", { class: "dot" }), ended ? "Sign-In Ended" : "Connected"),
+            el("a", { class: "link", href: link.manage || DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")),
+            more("More for your connection with Dari", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }]))));
+      }
+      const left = subKinds().filter((k) => !mine.some((i) => i.kind === k.id));
+      const go = !left.length ? null : left.length === 1
+        ? el("button", { type: "button", class: "btn primary sm", onclick: () => working(go, () => signIn(left[0], error)) }, "Connect " + left[0].name)
+        : el("button", { type: "button", class: "btn primary sm", "aria-haspopup": "menu", "aria-expanded": "false",
+          onclick: (e) => itemMenu(e.currentTarget, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") }, "Connect Subscription");
+      cards.push(card("Bring Your Own Subscription", { tip: "A plan you already pay for, such as ChatGPT, in place of an API key. You sign in with a code, the server keeps the sign-in sealed, and every hire you make can think with it.", side: go },
+        ...rows, error));
+    } else if (whose === "mine" && creds.dari) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
       // A connection made with Dari before the server had a gateway is still Dari's until it is connected again.
       const tip = (link ? !!link.manage && link.manage !== DARI_MANAGE : ownGateway())
@@ -1647,7 +1753,7 @@
       }
     }
 
-    const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b");
+    const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b" && !i.subscription);
     cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-bot" }, keyName(i.kind), el("code", { class: "id" }, i.model)),

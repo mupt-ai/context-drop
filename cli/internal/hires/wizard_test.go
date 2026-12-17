@@ -148,6 +148,10 @@ type agentsServer struct {
 	// it was sent to save.
 	creds *Credentials
 	saved []SaveCredentials
+	// signIns are the kinds of subscription a sign-in was started for, and finishes what asking whether it is
+	// done answers, in order: an error, or how it stands.
+	signIns  []string
+	finishes []any
 }
 
 // hasSaved reports whether the person's saved credentials have one of a kind.
@@ -197,6 +201,19 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			a.removed = append(a.removed, in)
 			_ = json.NewEncoder(w).Encode(a.creds)
+		case "/v1/acme/agents/credentials/connect":
+			var in subAsk
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.signIns = append(a.signIns, in.Kind)
+			_ = json.NewEncoder(w).Encode(SubConnect{Kind: in.Kind, Name: "ChatGPT", URL: "https://auth.example.com/device", Code: "WXYZ-1234", Interval: 1, Expires: time.Now().Add(time.Minute)})
+		case "/v1/acme/agents/credentials/connect/finish":
+			next := a.finishes[0]
+			a.finishes = a.finishes[1:]
+			if e, ok := next.(*pool.Error); ok {
+				extensionapi.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(next)
 		case "/v1/acme/agents/credentials/list", "/v1/acme/agents/credentials/set":
 			if a.creds == nil {
 				http.NotFound(w, r)
@@ -483,6 +500,52 @@ func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	}
 	if strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "anthropic") {
 		t.Fatalf("it says\n%s", out)
+	}
+}
+
+// `hire credentials connect` signs a person in to a plan of their own: it shows the link and the code, and waits
+// through the provider not answering until they have approved.
+func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
+	oldOpen, oldTick := openLink, subTick
+	var opened []string
+	openLink, subTick = func(link string) error { opened = append(opened, link); return nil }, time.Millisecond
+	t.Cleanup(func() { openLink, subTick = oldOpen, oldTick })
+
+	srv := newAgentsServer(t, List{})
+	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{}, Subscriptions: []SubKind{{ID: "openai_codex", Name: "ChatGPT"}}}
+	srv.finishes = []any{SubFinished{Status: "pending", RetryAfter: 1}, &pool.Error{Code: "provider", Message: "ChatGPT could not be asked whether you signed in: it could not be reached"},
+		SubFinished{Status: "connected", Name: "ChatGPT", Account: "sam@example.com"}}
+	out, err := srv.run(t, &script{}, "credentials", "connect")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"Open https://auth.example.com/device", "Enter the code WXYZ-1234", "Still waiting", "Connected ChatGPT as sam@example.com"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("it says\n%s\nwithout %q", out, want)
+		}
+	}
+	if !slices.Equal(srv.signIns, []string{"openai_codex"}) || !slices.Equal(opened, []string{"https://auth.example.com/device"}) || len(srv.finishes) != 0 {
+		t.Fatalf("signed in to %v, opened %v, with %d answers unasked", srv.signIns, opened, len(srv.finishes))
+	}
+
+	// With more than one kind and nobody to ask, it says which there are; one that ran out is said as it is.
+	srv.creds.Subscriptions = append(srv.creds.Subscriptions, SubKind{ID: "xai_grok", Name: "Grok"})
+	if out, err := srv.run(t, &script{}, "credentials", "connect"); err == nil || !strings.Contains(err.Error(), "openai_codex, xai_grok") {
+		t.Fatalf("with two kinds and none named: %v\n%s", err, out)
+	}
+	srv.finishes = []any{&pool.Error{Code: "expired", Message: "that sign-in ran out or was finished already: start it again"}}
+	if out, err := srv.run(t, &script{}, "credentials", "connect", "grok"); err == nil || !strings.Contains(err.Error(), "ran out") || srv.signIns[1] != "xai_grok" {
+		t.Fatalf("a sign-in that ran out: %v\n%s", err, out)
+	}
+
+	// What is listed says whose account a subscription is, and when it must be signed in to again.
+	srv.creds.Mine = &[]SavedItem{{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Account: "sam@example.com", Model: "openai/gpt-6.3-astra", UsedBy: []string{"ops"}},
+		{Kind: "xai_grok", Subscription: true, Name: "Grok", Reconnect: "sign_in"}}
+	out, err = srv.run(t, &script{}, "credentials")
+	for _, want := range []string{"your ChatGPT subscription, sam@example.com: openai/gpt-6.3-astra  (ops)", "your Grok subscription: its sign-in ended, sign in again with `cdrop hire credentials connect xai_grok`"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("%v: it says\n%s\nwithout %q", err, out, want)
+		}
 	}
 }
 
@@ -978,5 +1041,19 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 	}
 	if len(opened) != 0 {
 		t.Fatalf("wizard --no-open opened browser: %v", opened)
+	}
+}
+
+// A sign-in that serves no model is not what a new agent starts on, as the server skips it: the wizard names
+// what the server will use.
+func TestTheWizardNamesNoSubscriptionThatServesNothing(t *testing.T) {
+	bare := SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT"}
+	key := SavedItem{Kind: "anthropic", Model: "claude-sonnet-5-5"}
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "anthropic") {
+		t.Fatalf("with a sign-in that serves nothing and a saved key: %q, want the key", model)
+	}
+	bare.Models, bare.Model = []LinkChoice{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}, "openai/gpt-6.3-astra"
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "ChatGPT") {
+		t.Fatalf("with a sign-in that serves a model: %q, want the subscription", model)
 	}
 }

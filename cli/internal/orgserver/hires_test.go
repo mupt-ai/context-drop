@@ -55,6 +55,9 @@ type fakeWorker struct {
 	// until it is closed, as a worker that has to be sent a long log does.
 	reads atomic.Int32
 	held  chan struct{}
+	// subs stands in for Dari's SDK, which signs people in to their subscriptions. Nil is a worker built without
+	// it, which has none.
+	subs *fakeSubs
 }
 
 // hold makes the worker's reads wait until the returned func lets them go.
@@ -226,17 +229,25 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Org, Agent, ID, Text, API, Token, Key, System string
 		// Unless is the key an agent's computer is on now, when one on another key is to be thrown away.
-		Unless   string
-		Model    workerModel
-		Tools    []struct{ Name string }
-		Computer *computer
-		Images   []workerImage
+		Unless string
+		// A sign-in to a subscription: which, the state it is asked with, and what the provider gave.
+		Provider, State string
+		Credentials     json.RawMessage
+		Model           workerModel
+		Tools           []struct{ Name string }
+		Computer        *computer
+		Images          []workerImage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
 	log := &logAt{api: in.API, org: in.Org, token: in.Token}
+	if what, ok := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); ok {
+		code, out := f.subs.serve(what, in.Provider, in.State, in.Credentials)
+		send(code, out)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/check":
 		if strings.Contains(in.Key, "wrong") {

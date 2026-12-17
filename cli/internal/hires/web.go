@@ -76,12 +76,15 @@ type webExtTool struct {
 // takes no key: a person connects it at Dari, or with Own at the gateway the server's operator runs, where
 // it is a subscription of theirs and not Dari's.
 type webProvider struct {
-	ID     string     `json:"id"`
-	Name   string     `json:"name"`
-	Custom bool       `json:"custom,omitempty"`
-	Router bool       `json:"router,omitempty"`
-	Link   bool       `json:"link,omitempty"`
-	Own    bool       `json:"own,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Custom bool   `json:"custom,omitempty"`
+	Router bool   `json:"router,omitempty"`
+	Link   bool   `json:"link,omitempty"`
+	Own    bool   `json:"own,omitempty"`
+	// Sub is a kind of subscription a person signs in to here (see subscriptions.go). Its models are those of
+	// the viewer's own, and none until they have connected one.
+	Sub    bool       `json:"sub,omitempty"`
 	Models []webModel `json:"models"`
 }
 
@@ -127,6 +130,8 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
 	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))
 	mux.HandleFunc("DELETE /api/agent-credentials/{whose}/{kind}", h.Web(e.handleWebRemoveCreds))
+	mux.HandleFunc("POST /api/agent-credentials/subscriptions/{kind}", h.Web(e.handleWebSubConnect))
+	mux.HandleFunc("POST /api/agent-credentials/subscriptions/{kind}/finish", h.Web(e.handleWebSubFinish))
 	e.registerPhoto(mux, h)
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
@@ -193,8 +198,20 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 			Connected:     rt.Connected,
 		})
 	}
+	// A person's subscriptions come first among the providers, as they do where an agent is given nothing.
+	providers := []webProvider{}
+	mine := e.saved(st, c.Org, c.UserID)
+	for _, k := range e.subKinds(r.Context()) {
+		p := webProvider{ID: k.ID, Name: k.Name, Sub: true, Models: []webModel{}}
+		if mine != nil && mine.Keys[k.ID] != nil && mine.Keys[k.ID].Sub != nil {
+			for _, m := range mine.Keys[k.ID].Sub.Models {
+				p.Models = append(p.Models, webModel{ID: m, Name: shortModel(m)})
+			}
+		}
+		providers = append(providers, p)
+	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.connects(), e.connectApp().own), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders(e.connects(), e.connectApp().own)...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
 	}

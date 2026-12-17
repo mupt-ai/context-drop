@@ -85,6 +85,8 @@ type computerSpec struct {
 type workerError struct {
 	Status  int
 	Message string
+	// Code says which refusal it is, where the worker tells them apart (see its subscriptions.ts).
+	Code string
 	// Written says another server writes the hire's conversation.
 	Written bool
 }
@@ -140,10 +142,11 @@ func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if res.StatusCode != http.StatusOK {
 		var fail struct {
 			Error   string `json:"error"`
+			Code    string `json:"code"`
 			Written bool   `json:"written"`
 		}
 		_ = json.Unmarshal(raw, &fail)
-		return &workerError{Status: res.StatusCode, Message: oneLine(firstOf(fail.Error, string(raw)), 300), Written: fail.Written}
+		return &workerError{Status: res.StatusCode, Message: oneLine(firstOf(fail.Error, string(raw)), 300), Code: fail.Code, Written: fail.Written}
 	}
 	if out == nil {
 		return nil
