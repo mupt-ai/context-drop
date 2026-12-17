@@ -239,25 +239,45 @@ func subscribed(t *testing.T, l lab, g *fakeGateway) {
 // rebind changes what Ada's saved grant is bound to, as it is in the database.
 func rebind(t *testing.T, l lab, change func(on map[string]any, cr map[string]any)) {
 	t.Helper()
-	var st map[string]any
-	if err := json.Unmarshal([]byte(agentsState(t, l)), &st); err != nil {
-		t.Fatal(err)
-	}
-	changed := 0
-	for _, cr := range st["creds"].(map[string]any) {
-		cr := cr.(map[string]any)
-		if on, ok := cr["link_on"].(map[string]any); ok {
-			change(on, cr)
-			changed++
+	changeAgentsState(t, l, func(st map[string]any) {
+		changed := 0
+		for _, cr := range st["creds"].(map[string]any) {
+			cr := cr.(map[string]any)
+			if on, ok := cr["link_on"].(map[string]any); ok {
+				change(on, cr)
+				changed++
+			}
+		}
+		if changed != 1 {
+			t.Fatalf("changing what Ada's grant is bound to: %d grants", changed)
+		}
+	})
+}
+
+// changeAgentsState changes the org's hires as they are in the database, only over what it read: a hire's
+// server writing meanwhile, such as finishing a message, is not undone, and the change is made again on that.
+func changeAgentsState(t *testing.T, l lab, change func(st map[string]any)) {
+	t.Helper()
+	for range 50 {
+		was := agentsState(t, l)
+		var st map[string]any
+		if err := json.Unmarshal([]byte(was), &st); err != nil {
+			t.Fatal(err)
+		}
+		change(st)
+		data, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab' AND data = ?`, string(data), was)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return
 		}
 	}
-	data, err := json.Marshal(st)
-	if err != nil || changed != 1 {
-		t.Fatalf("changing what Ada's grant is bound to: %d grants, %v", changed, err)
-	}
-	if _, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab'`, string(data)); err != nil {
-		t.Fatal(err)
-	}
+	t.Fatal("the hires' state kept changing while it was changed")
 }
 
 func TestAPersonConnectsASubscriptionAtTheOperatorsGatewayAndAHireThinksWithIt(t *testing.T) {
@@ -492,19 +512,13 @@ func TestAGrantIsUsedOnlyWithTheGatewayItWasMadeWith(t *testing.T) {
 		_, at := connectDariLink(t, l.bob, "~credentials")
 		g.approve("c-bob", at.Query().Get("code_challenge"))
 		d.approve("c-bob", at.Query().Get("code_challenge"))
-		var st map[string]any
-		if err := json.Unmarshal([]byte(agentsState(t, l)), &st); err != nil {
-			t.Fatal(err)
-		}
-		for _, cr := range st["creds"].(map[string]any) {
-			if start, ok := cr.(map[string]any)["link_start"].(map[string]any); ok {
-				change(start)
+		changeAgentsState(t, l, func(st map[string]any) {
+			for _, cr := range st["creds"].(map[string]any) {
+				if start, ok := cr.(map[string]any)["link_start"].(map[string]any); ok {
+					change(start)
+				}
 			}
-		}
-		data, _ := json.Marshal(st)
-		if _, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab'`, string(data)); err != nil {
-			t.Fatal(err)
-		}
+		})
 		if end := providerReturns(t, l.bob, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c-bob"}, "state": {at.Query().Get("state")}}); end.Fragment != "credentials/dari=expired" {
 			t.Fatalf("Bob finishing a connection started with %s: %s", name, end)
 		}
@@ -531,6 +545,10 @@ func TestAConnectionWithDariKeepsServingBesideAGatewayUntilItIsConnectedAgain(t 
 	if link := item(*credentials(t, l.ada, "").Mine, "dari-link"); link.Manage != "https://link.dari.dev" || consoleAgents(t, l.ada)["ops"].Manage != link.Manage {
 		t.Fatalf("where Ada manages a connection with Dari: %q", link.Manage)
 	}
+	// Everyone who sees ops sees that it is on a connection at Dari; only who may change it, where it is managed.
+	if ada, bob := consoleAgents(t, l.ada)["ops"], consoleAgents(t, l.bob)["ops"]; ada.LinkAt != "dari" || bob.LinkAt != "dari" || bob.Manage != "" {
+		t.Fatalf("where ops's connection is kept: Ada sees %q, Bob %q (manage %q)", ada.LinkAt, bob.LinkAt, bob.Manage)
+	}
 
 	// Connecting again goes to the gateway, and ends the one at Dari there.
 	_, at := connectDariLink(t, l.ada, "~credentials")
@@ -544,6 +562,9 @@ func TestAConnectionWithDariKeepsServingBesideAGatewayUntilItIsConnectedAgain(t 
 	waitFor(t, "the grant at Dari to be revoked", func() bool { return d.wasRevoked(gatewayRefresh) })
 	if g.wasRevoked(gatewayRefresh) {
 		t.Fatal("the grant at Dari was ended at the gateway")
+	}
+	if bob := consoleAgents(t, l.bob)["ops"]; bob.LinkAt != "gateway" {
+		t.Fatalf("where ops's connection is kept once Ada connected again, as Bob sees it: %q", bob.LinkAt)
 	}
 	say(t, l, "from the gateway")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
