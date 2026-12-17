@@ -456,24 +456,37 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 // of who asks, when they have one and take is set: it is being made, or Dari was asked for by name. Until it
 // is on one it has none, and its messages say so. move puts one with a grant of its own on who's connection.
 func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire, who string, take, move bool) (Model, string, string, bool) {
-	// What is saved and cannot be read is not taken for nothing saved.
-	linked, err := e.linked(org, was)
-	has := false
-	if err == nil && take {
-		has, err = e.hasLink(org, was, who)
-	}
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return Model{}, "", "", false
-	}
-	connected := linked && !(move && was.ModelFrom != who)
 	switch {
 	case !e.connects():
 		bad(w, "this server has no Dari Link app, so its hires can't use Dari Link")
+		return Model{}, "", "", false
 	case key != "":
 		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the hire's Model tab in the console")
+		return Model{}, "", "", false
 	case model.BaseURL != "":
 		bad(w, "Dari Link supplies the router endpoint: leave out --base-url")
+		return Model{}, "", "", false
+	}
+	// What is saved and cannot be read is not taken for nothing saved: the request fails with it. Each is read
+	// only where it decides what happens.
+	unread := func(err error) (Model, string, string, bool) {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return Model{}, "", "", false
+	}
+	connected, has := false, false
+	if !(move && was.ModelFrom != who) {
+		var err error
+		if connected, err = e.linked(org, was); err != nil {
+			return unread(err)
+		}
+	}
+	if take && !connected {
+		var err error
+		if has, err = e.hasLink(org, was, who); err != nil {
+			return unread(err)
+		}
+	}
+	switch {
 	case connected && (model.Model == "" || model.Model == was.Model.Model):
 		return was.Model, was.KeySealed, was.ModelFrom, true
 	case connected:
