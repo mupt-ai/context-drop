@@ -83,13 +83,17 @@ func (e *Ext) read(st orgState, org, whose string) (*creds, error) {
 	}
 	_, since, ok, err := e.host.Member(org, whose)
 	if err != nil {
-		return nil, fmt.Errorf("saved credentials could not be read, try again: %w", err)
+		return nil, fmt.Errorf("%w: %w", errUnread, err)
 	}
 	if !ok || since != cr.Since {
 		return nil, nil
 	}
 	return cr, nil
 }
+
+// errUnread is saved credentials that could not be read: neither there nor gone, so nothing is decided as if
+// they were gone.
+var errUnread = errors.New("saved credentials could not be read, try again")
 
 // errNotMember is someone who is not in the org having credentials saved.
 var errNotMember = errors.New("only someone in the org saves credentials of their own")
@@ -322,7 +326,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	st, err := e.all(org)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errUnread, err)
 	}
 	cr, err := e.read(st, org, c.E2BFrom)
 	if err != nil {

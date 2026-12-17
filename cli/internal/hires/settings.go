@@ -456,7 +456,17 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 // of who asks, when they have one and take is set: it is being made, or Dari was asked for by name. Until it
 // is on one it has none, and its messages say so. move puts one with a grant of its own on who's connection.
 func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was hire, who string, take, move bool) (Model, string, string, bool) {
-	connected := was.Provider == dariLink && e.linked(org, was) && !(move && was.ModelFrom != who)
+	// What is saved and cannot be read is not taken for nothing saved.
+	linked, err := e.linked(org, was)
+	has := false
+	if err == nil && take {
+		has, err = e.hasLink(org, was, who)
+	}
+	if err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return Model{}, "", "", false
+	}
+	connected := linked && !(move && was.ModelFrom != who)
 	switch {
 	case !e.linkOn():
 		bad(w, "this server has no Dari Link app, so its hires can't use Dari Link")
@@ -476,7 +486,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 			return Model{}, "", "", false
 		}
 		return Model{Provider: dariLink, Model: model.Model}, was.KeySealed, was.ModelFrom, true
-	case take && e.hasLink(org, was, who):
+	case has:
 		// The connection of whoever asks: no approval of its own, and no grant of its own.
 		on := hire{Name: was.Name, Model: Model{Provider: dariLink}, ModelFrom: who}
 		g, err := e.linkRefresh(r.Context(), org, on)
@@ -508,16 +518,16 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 }
 
 // hasLink reports whether who has a connection with Dari saved that the agent may be put on.
-func (e *Ext) hasLink(org string, c hire, who string) bool {
+func (e *Ext) hasLink(org string, c hire, who string) (bool, error) {
 	if who == "" || !slices.Contains(scopesFor(c, who), who) {
-		return false
+		return false, nil
 	}
 	st, err := e.all(org)
 	if err != nil {
-		return false
+		return false, err
 	}
-	cr := e.saved(st, org, who)
-	return cr != nil && cr.Link != ""
+	cr, err := e.read(st, org, who)
+	return cr != nil && cr.Link != "", err
 }
 
 // grantServes reports whether the grant serves model now; when not, it has answered with what it does serve.
@@ -776,6 +786,13 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if moved {
 		was, err1 := e.e2bKey(org, cur)
 		now, err2 := e.e2bKey(org, draft)
+		// A key that could not be read may be the same one: the computer is not thrown away for it.
+		for _, err := range []error{err1, err2} {
+			if errors.Is(err, errUnread) {
+				extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+				return false
+			}
+		}
 		moved = !(err1 == nil && err2 == nil && was == now)
 	}
 	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
