@@ -272,13 +272,6 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		bad(w, "give it a key of its own or put it on saved credentials, not both")
 		return Model{}, "", "", false
 	}
-	if key == "" {
-		// With no key of its own it may be put on what is saved, which has to be readable to say so.
-		if err := e.known(org, scopesFor(was, who)); err != nil {
-			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return Model{}, "", "", false
-		}
-	}
 	if key == "" && !in.KeySaved && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
 		// Nothing, or a model alone, on one on Dari Link is one of what its grant serves.
 		model.Provider = dariLink
@@ -294,9 +287,22 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	}
 	// from is whose saved key it comes to think with, and tried whether that key answered as the model before.
 	from, tried := "", false
+	// unread is what was saved not being readable when it was looked for: nothing is then decided as if
+	// nothing were saved, and unreadable answers for it.
+	var unread error
+	unreadable := func() bool {
+		if unread != nil {
+			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", unread.Error())
+		}
+		return unread != nil
+	}
 	saved := func(provider string, scopes []string) bool {
+		if unread = e.known(org, scopes); unread != nil {
+			return false
+		}
 		st, err := e.all(org)
 		if err != nil {
+			unread = err
 			return false
 		}
 		f, ok := e.pick(st, org, scopes, provider)
@@ -338,6 +344,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			}
 		}
 		if !stays && !saved(model.Provider, scopesFor(was, who)) {
+			if unreadable() {
+				return Model{}, "", "", false
+			}
 			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --key KEY`, or connect with Dari under Credentials in the console")
 			return Model{}, "", "", false
 		}
@@ -347,8 +356,14 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	case !named && fresh && saved("", scopesFor(was, who)):
 		// A new agent given nothing thinks with what was saved.
 	case !named && e.Key != "":
+		if unreadable() {
+			return Model{}, "", "", false
+		}
 		return was.Model, "", "", true
 	case !named:
+		if unreadable() {
+			return Model{}, "", "", false
+		}
 		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop hire credentials set --key KEY`")
 		return Model{}, "", "", false
 	case wasKey != "":
@@ -361,6 +376,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	case saved(model.Provider, scopesFor(was, who)):
 		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
 	default:
+		if unreadable() {
+			return Model{}, "", "", false
+		}
 		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --key KEY`")
 		return Model{}, "", "", false
 	}
