@@ -70,13 +70,15 @@ type webExtTool struct {
 // webProvider is a provider as the console offers it. One with no models is asked for a model's ID; Custom
 // is an endpoint of the org's own, which is asked for its address too; Router is Dari's, whose one model is
 // a router, which is asked for the router's endpoint, if not the account's default; Link is Dari Link, which
-// takes no key: a person connects it at Dari.
+// takes no key: a person connects it at Dari, or with Own at the gateway the server's operator runs, where
+// it is a subscription of theirs and not Dari's.
 type webProvider struct {
 	ID     string     `json:"id"`
 	Name   string     `json:"name"`
 	Custom bool       `json:"custom,omitempty"`
 	Router bool       `json:"router,omitempty"`
 	Link   bool       `json:"link,omitempty"`
+	Own    bool       `json:"own,omitempty"`
 	Models []webModel `json:"models"`
 }
 
@@ -89,10 +91,13 @@ type webModel struct {
 }
 
 // webProviders are the providers `hire create` offers, from the same catalog, and Dari Link on a server with
-// an app there.
-func webProviders(link bool) []webProvider {
+// an app there: own when that app is at the operator's gateway.
+func webProviders(link, own bool) []webProvider {
 	out := make([]webProvider, 0, len(providerChoices)+2)
-	if link {
+	switch {
+	case link && own:
+		out = append(out, webProvider{ID: dariLink, Name: "Subscription", Link: true, Own: true, Models: []webModel{}})
+	case link:
 		out = append(out, webProvider{ID: dariLink, Name: "Dari Link", Link: true, Models: []webModel{}})
 	}
 	for _, p := range providerChoices {
@@ -180,7 +185,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		})
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.connects()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.connects(), e.connectApp().own), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
 	}

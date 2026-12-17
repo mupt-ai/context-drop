@@ -294,6 +294,17 @@ func TestAPersonConnectsASubscriptionAtTheOperatorsGatewayAndAHireThinksWithIt(t
 	if !mine.Dari || !mine.Gateway || !slices.Equal(ids, []string{sol, luna}) || link.Manage != g.URL+"/v1/link/connections" || link.Failed != "" {
 		t.Fatalf("Ada's subscription: %+v", link)
 	}
+	// The console offers it as a subscription of hers, not as Dari.
+	var page struct {
+		Providers []struct {
+			ID, Name  string
+			Link, Own bool
+		}
+	}
+	l.ada.call("GET", "agents?org=lab", true, nil, &page)
+	if len(page.Providers) == 0 || page.Providers[0].ID != "dari-link" || !page.Providers[0].Own || page.Providers[0].Name != "Subscription" {
+		t.Fatalf("the console's providers: %+v, want her subscription first", page.Providers)
+	}
 
 	// A hire she makes with only a name is on it, and one she puts on it is too. A router is not a model here.
 	var made consoleAgent
