@@ -4,7 +4,7 @@
 
 resource "google_service_account" "worker" {
   account_id   = var.name
-  display_name = "Context Drop hires' worker"
+  display_name = "Context Drop persistent agents' worker"
 }
 
 resource "google_cloud_run_v2_service" "this" {
