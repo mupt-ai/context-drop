@@ -313,7 +313,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		wasKey, wasFrom = "", ""
 	}
 	// from is whose saved key it comes to think with, and tried whether that key answered as the model before.
+	// sub is the subscription of theirs it comes to think with instead, where that is what was found.
 	from, tried := "", false
+	var sub *savedKey
 	// unread is what was saved not being readable when it was looked for: nothing is then decided as if
 	// nothing were saved, and unreadable answers for it.
 	var unread error
@@ -343,6 +345,14 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		if f.link {
 			from = dariLink
+			return true
+		}
+		if f.key.Sub != nil {
+			// A subscription is not opened here: it is named, and its sign-in goes with each message.
+			sub, from, model.Provider = f.key, f.whose, f.key.Provider
+			if model.Model == "" {
+				model.Model = f.key.Model.Model
+			}
 			return true
 		}
 		plain, err := e.host.Unseal(f.key.Sealed)
@@ -400,7 +410,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop hire credentials set --key KEY`")
 		return Model{}, "", "", false
-	case wasKey != "":
+	case wasKey != "" && !isSub(model.Provider):
 		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", "", false
@@ -409,6 +419,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		// Another model of the provider whose saved key it thinks with.
 	case saved(model.Provider, scopesFor(was, who)):
 		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
+	case isSub(model.Provider):
+		if unreadable() {
+			return Model{}, "", "", false
+		}
+		bad(w, "you have no %s subscription connected: connect one under Credentials in the console, or with `cdrop hire credentials connect`", e.subName(r.Context(), model.Provider))
+		return Model{}, "", "", false
 	default:
 		if unreadable() {
 			return Model{}, "", "", false
@@ -420,8 +436,22 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		// What was saved is a connection with Dari, which the person asking has.
 		return e.linkModel(w, r, org, Model{Provider: dariLink, Model: in.Model.Model}, "", was, who, true, true)
 	}
-	if !named && from == "" && was.Provider != dariLink {
-		// A key alone on one that was on Dari Link is a key for its own provider.
+	if sub != nil {
+		// A subscription serves the models it lists, and is not tried: nothing is spent on a plan to make a hire.
+		switch {
+		case sub.Sub.Ended:
+			bad(w, "that %s sign-in ended: %s", sub.Sub.Name, subAgain)
+		case model.BaseURL != "":
+			bad(w, "a subscription has no endpoint: leave out --base-url")
+		case !slices.Contains(sub.Sub.Models, model.Model):
+			bad(w, "that %s subscription does not serve %s; it serves %s", sub.Sub.Name, model.Model, strings.Join(sub.Sub.Models, ", "))
+		default:
+			return Model{Provider: sub.Provider, Model: model.Model}, "", from, true
+		}
+		return Model{}, "", "", false
+	}
+	if !named && from == "" && was.Provider != dariLink && !isSub(was.Provider) {
+		// A key alone on one that was on Dari Link, or on a subscription, is a key for its own provider.
 		model = was.Model
 	}
 	if model, err = model.complete(key); err != nil {

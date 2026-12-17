@@ -413,6 +413,8 @@ func describe(w io.Writer, st Status, starts string) {
 			at = u.Host
 		}
 		model += " (at " + at + ")"
+	case st.KeyFrom != "" && isSub(st.Model.Provider):
+		model += " (" + savedOf(st.KeyFrom) + " " + st.Model.Provider + " subscription)"
 	case st.KeyFrom != "":
 		model += " (" + st.Model.Provider + ", " + savedOf(st.KeyFrom) + " saved key)"
 	case st.OwnKey:

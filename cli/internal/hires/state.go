@@ -465,6 +465,8 @@ func (m Model) complete(key string) (Model, error) {
 	switch {
 	case m.Provider == dariLink:
 		return m, errors.New("Dari Link connects at Dari, not with a key: choose Dari Link on the hire's Model tab in the console")
+	case isSub(m.Provider):
+		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
 	case m.Provider == "":
 		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:

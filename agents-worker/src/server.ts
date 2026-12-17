@@ -7,6 +7,7 @@
 //   POST /v1/forget {org, agent}
 //   POST /v1/computer/check {key}                                                           → {failed?}
 //   POST /v1/computer/kill {org, agent, key, unless?}
+//   POST /v1/subscriptions/…  a person's own subscription: sign-in and renewal (subscriptions.ts)
 //   GET  /health
 //
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
@@ -19,7 +20,8 @@ import { check as checkComputer, kill } from "./sandbox/index.ts";
 import { check, forget, read, turn } from "./session.ts";
 import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
-import { messageOf } from "./util.ts";
+import { subscriptionRoutes } from "./subscriptions.ts";
+import { HttpError, messageOf } from "./util.ts";
 
 const secret = process.env.AGENTS_WORKER_TOKEN ?? "";
 if (!secret) {
@@ -29,14 +31,6 @@ if (!secret) {
 
 // maxBody fits a message's images: up to 10 MB of them, as base64 (see the server's hires/attachments.go).
 const maxBody = 16 << 20;
-
-class HttpError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
 
 function allowed(header: string | string[] | undefined) {
 	const given = Buffer.from(String(header ?? ""));
@@ -86,6 +80,7 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 		await kill(who, typeof who.unless === "string" && who.unless ? who.unless : undefined);
 		return {};
 	},
+	...subscriptionRoutes,
 };
 
 export const server = createServer(async (req, res) => {
@@ -101,7 +96,8 @@ export const server = createServer(async (req, res) => {
 	} catch (error) {
 		if (stopped.signal.aborted) return;
 		const written = writtenIn(error);
-		reply(res, error instanceof HttpError ? error.status : written ? 409 : 500, { error: messageOf(error), written });
+		const refused = error instanceof HttpError ? error : undefined;
+		reply(res, refused ? refused.status : written ? 409 : 500, { error: messageOf(error), written, ...(refused?.code ? { code: refused.code } : {}) });
 	}
 });
 
