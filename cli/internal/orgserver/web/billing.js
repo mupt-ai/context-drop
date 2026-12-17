@@ -44,7 +44,7 @@
       loaded = want;
       draw();
       // Back from Stripe's checkout, the subscription arrives with Stripe's word, in a moment.
-      if (!st.subscribed && st.checkout_plan) again();
+      if ((!st.subscribed && st.checkout_plan) || (st.inference_microusd != null && waits > 7)) again();
     } catch (e) {
       if (want !== org || mine !== seq) return;
       drawError(e.message);
@@ -76,6 +76,57 @@
     const body = $("billing-body");
     body.replaceChildren(st.subscribed ? subscribed(st) : offer(st));
     if (st.subscribed) body.append(month(st), limit(st));
+    if (st.inference_microusd != null) body.prepend(inference(st));
+  }
+
+  // Only an explicit trip from the composer to Billing saves a draft. It stays
+  // in this tab and is never sent to Stripe, put in a URL or sent automatically.
+  const draftKey = () => JSON.stringify(["prepaid", org, me.user.id]);
+  function draft() {
+    try {
+      const d = JSON.parse(sessionStorage.getItem(draftKey()));
+      if (d && d.until > Date.now()) return d;
+      sessionStorage.removeItem(draftKey());
+    } catch {}
+  }
+  billingHooks.saveDraft = (a, text) => {
+    try {
+      sessionStorage.setItem(draftKey(), JSON.stringify({ agent: a.agent, name: a.name, text, until: Date.now() + 1800000 }));
+    } catch {}
+  };
+  billingHooks.takeDraft = (a) => {
+    const d = draft();
+    if (d?.agent !== a.agent) return "";
+    sessionStorage.removeItem(draftKey());
+    return d.text;
+  };
+  billingHooks.credits = async () => {
+    const st = await call("status");
+    if (!st.inference_ready || !st.inference_computer || !Number.isSafeInteger(st.inference_microusd)) throw new Error("Prepaid service unavailable. Check Billing.");
+    return st.inference_microusd;
+  };
+
+  function inference(st) {
+    const back = draft();
+    const usd = (n) => (n / 1e6).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+    const buy = el("button", { type: "button", class: "btn primary", "data-stripe": "" }, "Add $10 via Stripe");
+    buy.disabled = leaving;
+    buy.addEventListener("click", go("inference"));
+    return el("section", { class: "settings-card", "aria-label": "Prepaid credits" },
+      el("div", { class: "plan-top" }, el("h2", {}, "Prepaid credits"),
+        el("p", { class: "plan-price" }, el("span", { class: "plan-amount" }, usd(st.inference_microusd)), el("span", { class: "plan-per" }, "available"))),
+      el("p", {}, "One balance for prepaid hires. No Team plan, provider keys or automatic top-ups."),
+      el("p", { class: "plan-per" }, "GPT-6 Luna · Per million tokens: $0.10 input, $0.01 cached, $0.125 cache write, $0.50 output. Above 272,000 input tokens: $0.20, $0.02, $0.25 and $0.75 respectively. Each call holds $0.265572 and returns the unused amount on settlement."),
+      el("p", { class: "plan-per" }, "Computer · $0.20 per running hour, by the second. No charge while paused. Each message holds up to $0.133334 for computer time."),
+      back ? el("a", { class: "btn outline", href: "#hires/" + encodeURIComponent(back.name) }, "Return to " + back.name) : null,
+      st.prepaid ? el("dl", { class: "bill" },
+        el("div", {}, el("dt", {}, "Org inference to date"), el("dd", {}, usd(st.prepaid.inference))),
+        el("div", {}, el("dt", {}, "Org computer time to date"), el("dd", {}, usd(st.prepaid.computer))),
+        el("div", {}, el("dt", {}, "Org funds on hold"), el("dd", {}, usd(st.prepaid.held)))) : null,
+      !st.inference_computer ? el("p", {}, "Managed computers are unavailable. Top-ups are paused.") :
+        !st.inference_ready ? el("p", {}, "Inference is unavailable. Top-ups are paused.") :
+          el("div", { class: "prepaid-actions" }, buy, !back && st.inference_microusd >= 398906 ?
+            el("button", { type: "button", class: "btn outline", onclick: () => hireHooks.newPrepaid() }, "Create prepaid hire") : null));
   }
 
   // go sends the owner to one of Stripe's pages.

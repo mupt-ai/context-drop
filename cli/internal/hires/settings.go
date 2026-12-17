@@ -18,10 +18,16 @@ import (
 	"contextdrop.dev/context-drop/extensionapi"
 )
 
+const prepaid = "cdrop-prepaid"
+const prepaidModel = "gpt-6-luna"
+
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
-	Name string `json:"name"`
+	Spend         bool `json:"spend_prepaid_credits,omitempty"`
+	SharedSpend   bool `json:"allow_shared_spending,omitempty"`
+	ownerApproved bool
+	Name          string `json:"name"`
 	// Personal makes one that works for the person who added the machine making it. Only on create.
 	Personal bool `json:"personal,omitempty"`
 	// Key is a key for the model, sealed once tried; without one the server's model is used.
@@ -271,6 +277,32 @@ func refused(w http.ResponseWriter, err error) {
 // message. It returns the model and the sealed key, empty for the server's.
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was hire) (Model, string, bool) {
 	key, model := strings.TrimSpace(in.Key), in.Model
+	if model.Provider == prepaid || in.Spend || in.SharedSpend {
+		if !in.Personal && !in.SharedSpend || in.Personal && (in.SharedSpend || in.People == PeopleOrg || len(in.Machines) > 0 || len(in.Channels) > 0) {
+			bad(w, "confirm who may spend org credits")
+			return Model{}, "", false
+		}
+		if !in.ownerApproved || !in.Spend || in.E2BKey != "" || key != "" || model != (Model{Provider: prepaid}) {
+			bad(w, "only an org owner can authorize prepaid credits with a managed computer")
+			return Model{}, "", false
+		}
+		if !e.PrepaidReady(r.Context(), org) {
+			bad(w, "prepaid inference or the managed computer is unavailable")
+			return Model{}, "", false
+		}
+		return Model{Provider: prepaid, Model: prepaidModel}, "", true
+	}
+	if was.Provider == prepaid && model == (Model{}) && key == "" {
+		if was.Personal && (in.People == PeopleOrg || len(in.Machines) > 0 && !slices.Equal(in.Machines, []string{"mine"}) || len(in.Channels) > 0 && !slices.Equal(in.Channels, []string{None})) {
+			bad(w, "make a shared prepaid hire to allow others to spend org credits")
+			return Model{}, "", false
+		}
+		if in.E2BKey != "" {
+			bad(w, "prepaid hires use the managed computer")
+			return Model{}, "", false
+		}
+		return was.Model, "", true
+	}
 	if key == "" && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
 		// Nothing, or a model alone, on one on Dari Link is one of what its grant serves.
 		model.Provider = dariLink
@@ -301,7 +333,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key")
 		return Model{}, "", false
 	}
-	if !named && was.Provider != dariLink {
+	if !named && was.Provider != prepaid && was.Provider != dariLink {
 		// A key alone on one that was on Dari Link is a key for its own provider.
 		model = was.Model
 	}
@@ -449,7 +481,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	draft.KeySealed = sealed
-	if sealed != "" || model.Provider == dariLink {
+	if sealed != "" || model.Provider == prepaid || model.Provider == dariLink {
 		draft.Model = model
 	}
 	err := e.change(org, func(st *orgState) error {
@@ -564,7 +596,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *hire) error {
-		if ch.Session != cur.Session {
+		if ch.Session != cur.Session || (ch.Provider == prepaid) != (cur.Provider == prepaid) {
 			return errRemade // what was changed is gone
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
@@ -591,7 +623,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			ch.KeySealed = keyNow
 		}
 		ch.Model = Model{}
-		if sealed != "" || model.Provider == dariLink {
+		if sealed != "" || model.Provider == prepaid || model.Provider == dariLink {
 			ch.Model = model
 		}
 		return nil

@@ -106,14 +106,15 @@ export interface Ran {
 
 // turn gives an agent one message and waits for the end of it.
 export async function turn(req: TurnRequest, signal?: AbortSignal): Promise<Ran> {
-	const use: sandbox.Use = {};
 	const c = req.computer;
+	if (req.model.provider === "cdrop-prepaid" && (!c?.prepaid || !c.metered || !c.key)) throw new Error("missing prepaid computer hold");
+	const use: sandbox.Use = c?.prepaid ? { deadline: Date.now() + 20 * 60_000 } : {};
 	try {
 		const failed = await run(req, use, signal);
 		return c?.metered ? { failed, computer_seconds: await sandbox.done({ org: req.org, agent: req.agent, ...c }, use) } : { failed };
 	} catch (error) {
-		// Paused all the same: the server, told nothing of its time, counts the most it allowed.
-		if (c?.metered) await sandbox.done({ org: req.org, agent: req.agent, ...c }, use);
+		// No usage report on failure. Prepaid holds then wait for reconciliation.
+		if (c?.metered && !use.closed) await sandbox.done({ org: req.org, agent: req.agent, ...c }, use);
 		throw error;
 	}
 }

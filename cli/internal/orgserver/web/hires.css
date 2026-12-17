@@ -223,3 +223,11 @@
 .hire-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
 .hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
+
+@media (max-width: 560px) {
+  .hire-table :is(th, td):nth-child(n + 3):not(:nth-child(4)) { display: none; }
+  .hire-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: 6px; }
+  .hire-table .hire-name { white-space: normal; }
+  .hire-table { table-layout: fixed; width: 100%; min-width: 0; }
+}
+.hire-funding-fields:not([hidden]) { display: contents; }

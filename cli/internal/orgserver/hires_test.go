@@ -45,7 +45,9 @@ type fakeWorker struct {
 	resume  chan struct{}
 	once    sync.Once
 	// down makes the worker refuse that many turns, as a worker that is starting or being replaced does.
-	down atomic.Int32
+	down      atomic.Int32
+	conflict  atomic.Bool
+	checkDown atomic.Bool
 	// killed are the computers it was told to throw away, as "hire in key".
 	mu     sync.Mutex
 	killed []string
@@ -245,12 +247,16 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	case "/v1/forget":
 		send(http.StatusOK, struct{}{})
 	case "/v1/computer/check":
+		if f.checkDown.Swap(false) {
+			send(http.StatusServiceUnavailable, map[string]string{"error": "worker restarting"})
+			return
+		}
 		// One key E2B will not take.
 		failed := ""
 		if in.Key == "e2b-wrong" {
 			failed = "401: Invalid API key"
 		}
-		send(http.StatusOK, map[string]string{"failed": failed})
+		send(http.StatusOK, map[string]any{"failed": failed, "prepaid": true})
 	case "/v1/computer/kill":
 		f.mu.Lock()
 		f.killed = append(f.killed, in.Agent+" in "+in.Key)
@@ -276,6 +282,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(http.StatusOK, map[string]any{"entries": out})
 	case "/v1/turn":
+		if f.conflict.Swap(false) {
+			send(http.StatusConflict, map[string]any{"written": true, "error": "other writer"})
+			return
+		}
 		if f.down.Add(-1) >= 0 {
 			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
 			return

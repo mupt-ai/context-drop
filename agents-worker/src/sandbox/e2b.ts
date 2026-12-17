@@ -26,15 +26,20 @@ async function find(who: Who, state: ("running" | "paused")[] = ["running", "pau
 // Every instance takes the oldest E2B lists that is still there, so all of them use the same one; the one this
 // instance made comes after those, for while E2B does not list it yet. E2B goes on listing a killed sandbox for a
 // few seconds, which connecting finds gone.
-async function connect(who: Who, aliveMs: number): Promise<Box> {
-	const opts = { apiKey: who.key, timeoutMs: IDLE + aliveMs };
+async function connect(who: Who, aliveMs: number, deadline?: number): Promise<Box> {
+	// A prepaid turn can open for 20 minutes, with at most 20 more even
+	// after losing the worker. Recheck after listing, before each start.
+	const options = () => {
+		if (who.prepaid && (!deadline || Date.now() >= deadline)) throw new Error("prepaid computer time expired");
+		return { apiKey: who.key, timeoutMs: who.prepaid ? 20 * 60_000 : IDLE + aliveMs };
+	};
 	const key = keyOf(who);
 	const ids = await find(who);
 	const mine = known.get(key);
 	if (mine && !ids.includes(mine)) ids.push(mine);
 	for (const id of ids) {
 		try {
-			const box = await Box.connect(id, opts);
+			const box = await Box.connect(id, options());
 			known.set(key, id);
 			return box;
 		} catch (error) {
@@ -43,7 +48,7 @@ async function connect(who: Who, aliveMs: number): Promise<Box> {
 		}
 	}
 	try {
-		const make = { ...opts, metadata: tagsOf(who), lifecycle: { onTimeout: "pause" as const } };
+		const make = { ...options(), metadata: tagsOf(who), lifecycle: { onTimeout: "pause" as const } };
 		const box = await (who.template ? Box.create(who.template, make) : Box.create(make));
 		known.set(key, box.sandboxId);
 		return box;
@@ -95,8 +100,8 @@ export const e2b: Provider = {
 	check: async (key) => {
 		await Box.list({ apiKey: key, limit: 1 }).nextItems();
 	},
-	open: async (who, aliveMs) => {
-		const box = await connect(who, aliveMs);
+	open: async (who, aliveMs, deadline) => {
+		const box = await connect(who, aliveMs, deadline);
 		const sandbox = wrap(box);
 		if (who.github) await prepareRepos(sandbox, box.sandboxId, who.github);
 		return sandbox;
@@ -106,15 +111,21 @@ export const e2b: Provider = {
 	// became of the others, and the one this instance used even when E2B cannot be listed.
 	pause: async (who) => {
 		const failed: string[] = [];
+		const active = known.get(keyOf(who));
+		let stopped = false;
 		const listed = await find(who, ["running"]).catch((error) => {
 			failed.push(`not listed: ${messageOf(error)}`);
 			return [];
 		});
 		const ids = new Set([known.get(keyOf(who)), ...listed].filter((id): id is string => Boolean(id)));
 		for (const id of ids) {
-			await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || failed.push(`${id}: ${messageOf(error)}`));
+			const paused = await Box.pause(id, { apiKey: who.key }).catch((error) => {
+				if (!(error instanceof NotFoundError)) failed.push(`${id}: ${messageOf(error)}`);
+			});
+			if (id === active) stopped = paused === true;
 		}
 		if (failed.length) throw new Error(`not paused: ${failed.join("; ")}`);
+		return stopped;
 	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {

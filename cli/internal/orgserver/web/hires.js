@@ -112,15 +112,19 @@
     }
     draw();
     hear();
+    if (onPage() && openPrepaid) {
+      openPrepaid = false;
+      if (list.prepaid && list.can_make) newAgent(true);
+    }
   }
 
   // ———— Small pieces ————
 
   // standing is how an agent is doing, as a status and the words for it.
-  const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
+  const standing = (a) => (a.failed ? ["blocked", a.provider === "cdrop-prepaid" ? (a.failed.startsWith("Could not reserve credits") ? "Check Billing" : "Message Failed") : "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
   // Dari Link is Dari with the person's subscriptions, as people choose it.
-  const providerName = (a) => (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  const providerName = (a) => a.provider === "cdrop-prepaid" ? "Org credits" : (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
   // linkModel is what an agent on Dari Link thinks with: Dari's router, over all the plans it shares, or one
@@ -128,7 +132,7 @@
   const linkModel = (a) => (!a.model || a.model === "dari/routing" ? "" : a.model.slice(a.model.lastIndexOf("/") + 1));
   const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? linkModel(a) || "Your Subscriptions" : a.model) : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
+  const modelLabel = (a) => a.provider === "cdrop-prepaid" ? "GPT-6 Luna" : (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -696,10 +700,10 @@
   // activity is an agent's conversation, as the Agents page shows any agent's, with a box to message it
   // in for whoever it hears from.
   function activity(a) {
-    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
+    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Last message failed: " + a.failed)) : null;
     const log = part(a, "heard", [a.agent], () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
       loadingLog()));
-    return [failed, log, a.can_message ? part(a, "say", [a.name], () => composer(a)) : null];
+    return [failed, log, a.can_message ? part(a, "say", [a.agent, a.provider, ownsOrg()], () => composer(a)) : null];
   }
 
   // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
@@ -725,25 +729,63 @@
     const fit = () => {
       box.style.height = "auto";
       box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
-      go.disabled = !box.value.trim();
+      go.disabled = box.readOnly || !box.value.trim();
     };
+    const funded = a.provider === "cdrop-prepaid";
+    const payer = funded && ownsOrg();
+    const help = funded ? el("div", { class: "muted", role: "status" }) : null;
+    const hint = (words) => {
+      help.replaceChildren(words + " ");
+      if (payer) help.append(el("a", { href: "#billing", onclick: () => {
+        billingHooks.saveDraft(a, box.value);
+        parts.delete(a.name + "/say");
+      } }, "Billing & top-up"));
+    };
+    if (funded) hint(payer ? "Keep $0.40 available to start." : "Uses org credits. Ask an owner to top up if needed.");
+    if (payer) {
+      box.value = billingHooks.takeDraft(a);
+      requestAnimationFrame(fit);
+      billingHooks.credits().then((n) => {
+        if (n < 398906) hint("Not enough credits. Keep $0.40 available to start.");
+      }).catch(() => {});
+    }
     box.addEventListener("input", fit);
     const send = () => {
-      if (!box.value.trim() || go.disabled) return;
+      if (!box.value.trim() || go.disabled || box.readOnly) return;
+      if (funded) {
+        box.readOnly = true;
+        help.hidden = true;
+      }
       error.hidden = true;
       working(go, async () => {
         try {
-          await api("POST", path(a, "/messages"), { text: box.value });
+          const text = box.value;
+          if (payer) {
+            const n = await billingHooks.credits();
+            if (!box.isConnected || text !== box.value) return;
+            if (n < 398906) return hint("Not sent. Keep $0.40 available to start, then press Send again.");
+          }
+          await api("POST", path(a, "/messages"), { text });
+          if (box.value === text) box.value = "";
         } catch (e) {
           return said(error, e.message);
         }
-        box.value = "";
         fit();
         follow = true;
         await hear(true);
         // Its answer comes in a few seconds; the page reads it again before the next poll.
         setTimeout(hear, 2500);
-      }).then(fit);
+        if (funded) {
+          if (payer) hint("Keep $0.40 available to start.");
+          setTimeout(load, 1800);
+        }
+      }).finally(() => {
+        if (funded) {
+          box.readOnly = false;
+          help.hidden = false;
+        }
+        fit();
+      });
     };
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -751,7 +793,7 @@
         send();
       }
     });
-    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, el("div", { class: "hire-say-row" }, box, go));
+    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, help, el("div", { class: "hire-say-row" }, box, go));
   }
 
   // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
@@ -860,6 +902,7 @@
 
   function model(a) {
     return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : ""], () => {
+      if (a.provider === "cdrop-prepaid") return card("Model", {}, row("Model", "GPT-6 Luna"), row("Payment", "Org credits", "All messages to this hire can spend the org’s available credits. Includes running computer time."));
       const whose = a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
@@ -884,6 +927,7 @@
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
         side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
     }), part(a, "computer", [a.sandbox, a.own_e2b, a.can_edit, list.server_sandbox], () => {
+      if (a.provider === "cdrop-prepaid") return card("Computer", {}, row("Managed E2B", "$0.20 per running hour · Org credits"));
       const account = !a.sandbox ? "None" : a.own_e2b ? "The Org's Own" : "The Server's";
       const facts = [row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account)];
       if (!a.can_edit) return card("Computer", {}, ...facts);
@@ -1331,29 +1375,52 @@
 
   // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where the server has
   // none or another is wanted, a key for its computer where the server has no account, and its prompt.
-  function newAgent() {
+  let openPrepaid = false;
+  hireHooks.newPrepaid = () => {
+    openPrepaid = true;
+    location.hash = "#hires";
+  };
+  function newAgent(withCredits) {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
     const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
+    const spend = el("input", { type: "checkbox" });
+    spend.checked = withCredits === true && !!list.prepaid;
+    if (spend.checked) forWhom.set("me");
+    const share = el("input", { type: "checkbox" });
+    const shared = el("label", {}, share, " Allow everyone in this org to spend credits through this hire");
+    const authorize = el("div", { class: "field left" }, el("label", {}, spend, " Use org credits for this hire and its computer"),
+      shared,
+      el("p", { class: "plan-per" }, "Only Me starts private. Anyone given access can spend the shared balance. GPT-6 Luna costs $0.10 input, $0.01 cached, $0.125 cache write and $0.50 output per million tokens. Above 272,000 input tokens the rates are $0.20/$0.02/$0.25/$0.75. Computer time costs $0.20 per running hour. Keep at least $0.40 available for the first call. ", el("a", { href: "#billing", onclick: () => $("dialog").close() }, "Balance, rates and computer setup")));
     const fields = modelFields({ start: {}, first: list.server_model ? "The Server's Model" : "", wrap: field });
     const e2b = text("E2B API key", "From e2b.dev", true);
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
-    const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
+    const go = el("button", { type: "submit", class: "btn primary" }, "Make Hire");
+    const modelBox = el("div", { class: "hire-funding-fields" }, ...fields.nodes);
     // With the person's own plans, making the agent goes on to Dari: that is what the button says.
     const typed = () => {
       fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's";
-      go.textContent = fields.link() ? "Connect With Dari" : "Make Agent";
+      shared.hidden = !spend.checked || forWhom.value !== "org";
+      if (shared.hidden) share.checked = false;
+      modelBox.hidden = spend.checked;
+      go.textContent = spend.checked ? "Make Hire with Credits" : fields.link() ? "Connect With Dari" : "Make Hire";
     };
     fields.onchange(typed);
+    spend.addEventListener("change", () => {
+      if (spend.checked) forWhom.set("me");
+      typed();
+    });
+    forWhom.onchange(typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      const body = { name: name.value.trim(), personal: forWhom.value === "me", ...fields.body() };
-      const link = fields.link();
-      if (!link && !list.server_model && !body.key) return said(error, "This server has no model of its own for hires: choose one and give its key");
-      if (!link && fields.chosen() && !body.key) return said(error, "Choosing its model takes a key of your own for that model");
+      if (spend.checked && forWhom.value === "org" && !share.checked) return said(error, "Confirm shared spending or choose Only Me");
+      const body = { name: name.value.trim(), personal: forWhom.value === "me", ...(spend.checked ? { provider: "cdrop-prepaid", spend_prepaid_credits: true, allow_shared_spending: share.checked } : fields.body()) };
+      const link = !spend.checked && fields.link();
+      if (!spend.checked && !link && !list.server_model && !body.key) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (!spend.checked && !link && fields.chosen() && !body.key) return said(error, "Choosing its model takes a key of your own for that model");
       if (e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
       error.hidden = true;
@@ -1382,7 +1449,8 @@
       });
     } },
       el("div", { class: "hire-two" }, field("Name", name), field("Works For", forWhom.node)),
-      ...fields.nodes,
+      list.prepaid ? authorize : null,
+      modelBox,
       list.server_sandbox ? null : field("E2B API Key", e2b),
       field("Prompt", told),
       error,
@@ -1406,6 +1474,7 @@
     load();
   };
   hireHooks.reset = () => {
+    openPrepaid = false;
     list = null;
     places.clear();
     asked = false;

@@ -41,3 +41,86 @@ It is a Go module of its own. Nothing in `cli/` imports it, and it imports nothi
 ## Tests
 
 `go test -race ./...` runs against a fake Stripe (`internal/billing/stripetest`) and fake identity. Set `BILLING_TEST_POSTGRES` to also run the billing tests on Postgres.
+
+## Prepaid hires (off by default)
+
+An owner can opt a **new** agent into the org wallet. Only Me is the default;
+sharing requires a separate confirmation. Anyone allowed to message it can use
+the remaining wallet. There is no auto-refill or per-agent allowance. The owner
+who approved it must still own the org at dispatch. Other agents keep using
+Team, BYOK or Link as before. A prepaid hire needs none of them. The normal
+billing-server settings above are still required to run the existing service.
+
+### Operator prerequisites
+
+1. Use a **separate Context Drop Stripe account**, not Dari or Mupt. Set
+   `BILLING_INFERENCE_STRIPE_ACCOUNT=acct_…`, `BILLING_INFERENCE_STRIPE_KEY`
+   (`sk_test_…` or `sk_live_…`) and `BILLING_INFERENCE_WEBHOOK_SECRET` for a
+   dedicated account webhook at `POST /v1/inference/stripe`. Subscribe to
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `charge.refunded` and `charge.dispute.created`. Use distinct databases for
+   test and live. Startup verifies the account and pins account + mode to the
+   ledger. No shared products, prices, customers, meters or subscriptions.
+   Only signed events verified again with that account's API key for a locally
+   recorded, paid $10 USD card Checkout grant credits. Redirects grant nothing.
+2. Require prepaid mode from `mupt-ai/dari-mono#1557` on
+   `https://routing.dari.dev/v1/chat/completions` (operation UUID and cost
+   ceiling headers), with capabilities and receipts at `/v1/prepaid`. Verify
+   the dedicated key rejects ordinary inference without both prepaid headers.
+   Set `BILLING_INFERENCE_GATEWAY_KEY`
+   only on billing, using a dedicated allowlisted platform org. Rotate only
+   within that same org: another org cannot see or fence existing requests.
+   No Dari end-user billing. The pinned capability fixture is
+   `internal/billing/testdata/prepaid.json`. Verify the published GPT-6 Luna
+   tariff matches the console before enabling. Text and function tools only.
+3. Use the updated agents-worker with managed `CONTEXT_DROP_E2B_KEY` and the
+   existing worker service credentials on Context Drop. Configure HTTPS billing
+   and the identity token pair above. Provide the same new random secret (at
+   least 32 bytes) as `BILLING_INFERENCE_SIGNING_KEY` on billing and
+   `CONTEXT_DROP_INFERENCE_SIGNING_KEY` on Context Drop. Do not expose keys in
+   the browser, sandbox or CLI. Workers get a short-lived scoped grant.
+4. Set `BILLING_PREPAID_COMPUTER_CENTS_PER_HOUR=20` and explicitly opt in with
+   `BILLING_INFERENCE_ENABLED=true` only after verifying all prerequisites.
+   Checkout needs the worker check, signing probe and matching gateway limits.
+   Confirm using isolated test infrastructure first. To stop new purchases and
+   dispatches, remove the Context Drop signing key first; keep billing, the
+   gateway, reconciliation and the Stripe webhook running for outstanding work.
+
+### Accounting and recovery
+
+Amounts are integer micro-USD per org ID **and creation timestamp**. A message
+requires $0.398906 available ($0.40 rounded up). Computer time reserves $0.133334
+for up to 40 minutes: opens permitted for 20 minutes, sandbox auto-pause set
+on creation and a 20-minute timeout on create/resume even if the worker dies.
+A confirmed running interval costs $0.20/hour by the second, rounded up once.
+No tool use costs zero. No Team meter event is emitted. Each inference call
+reserves $0.265572 before dispatch and settles at the gateway receipt cost;
+unused funds return to the wallet. The worker gets a buffered stream only
+after settlement. Tool loops can need multiple reservations.
+
+Monitor `inference_calls` where `cost IS NULL` (oldest `opened` first, Unix
+seconds). The billing loop reads receipts, never resubmits inference. A missing
+operation after ten minutes needs an atomic upstream cancel fence. Only a
+terminal receipt releases funds; unknown, over-limit or malformed responses
+remain held. Investigate persistent holds against the same gateway org and
+operation UUID, restoring connectivity rather than manually replaying charges.
+A rejected or waived receipt costs zero. A lost worker response stops the
+prepaid turn instead of funding an automatic retry. Check the conversation
+before manually sending a new message. On server failover, a queued turn can
+resume from the log with a separate computer reservation if funds permit.
+The original reservation still protects any outstanding work, and identical
+inference requests retain their operation ID. Missing computer reports are waived
+after two hours at platform expense, never converted into a maximum charge.
+Refunds reverse cumulative amounts, disputes quarantine the whole pack for
+manual review (no automatic reinstatement), and debt blocks further spend.
+Check Stripe deliveries against `inference_checkouts` and `inference_payments`;
+redelivery is safe. Never credit from usage telemetry or a browser redirect.
+
+For 30 minutes, billing keeps an AES-GCM-encrypted copy of the winning
+completion in `inference_replies`. Only the identical operation with a valid
+grant and open computer hold can replay it. This covers disconnects between
+billing and the worker; a receipt alone cannot reconstruct a completion lost
+upstream. Expired copies are swept every minute. Drain active turns before
+rotating the signing secret, which also protects the short-lived replies.
+Private prepaid hires cannot add shared access or app keys; use a separately
+authorized shared hire instead.

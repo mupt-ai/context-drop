@@ -24,21 +24,23 @@ const MaxAssertionLife = 5 * time.Minute
 
 // Server serves billing.
 type Server struct {
-	billing *billing.Service
-	db      *db.DB
-	owners  identity.Assertions
-	callers identity.Callers
-	console string // Context Drop's console origin, where owners come from and go back to
-	now     func() time.Time
-	log     *slog.Logger
+	inference *billing.Inference
+	billing   *billing.Service
+	db        *db.DB
+	owners    identity.Assertions
+	callers   identity.Callers
+	console   string // Context Drop's console origin, where owners come from and go back to
+	now       func() time.Time
+	log       *slog.Logger
 }
 
 // Config is what a server is made with. Owners and Callers left nil refuse everything.
 type Config struct {
-	Billing *billing.Service
-	DB      *db.DB
-	Owners  identity.Assertions
-	Callers identity.Callers
+	Inference *billing.Inference
+	Billing   *billing.Service
+	DB        *db.DB
+	Owners    identity.Assertions
+	Callers   identity.Callers
 	// Console is the origin of Context Drop's console, such as https://console.contextdrop.dev.
 	Console string
 	Now     func() time.Time
@@ -60,7 +62,7 @@ func New(c Config) (*Server, error) {
 	if err := c.DB.Migrate(schema); err != nil {
 		return nil, err
 	}
-	s := &Server{billing: c.Billing, db: c.DB, owners: c.Owners, callers: c.Callers, console: strings.TrimRight(c.Console, "/"), now: c.Now, log: c.Log}
+	s := &Server{inference: c.Inference, billing: c.Billing, db: c.DB, owners: c.Owners, callers: c.Callers, console: strings.TrimRight(c.Console, "/"), now: c.Now, log: c.Log}
 	if s.owners == nil {
 		s.owners = identity.Unwired{}
 	}
@@ -89,6 +91,47 @@ func OrgExists(orgs identity.Orgs) func(ctx context.Context, key string) (bool, 
 
 // Register adds the routes to mux.
 func (s *Server) Register(mux *http.ServeMux) {
+	if i := s.inference; i != nil {
+		mux.HandleFunc("POST /v1/inference/chat/completions", i.Chat)
+		mux.HandleFunc("POST /v1/inference/computer", func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := s.caller(w, r); !ok {
+				return
+			}
+			var in struct {
+				Grant, Action string
+				Seconds       *int64
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil || i.Computer(r.Context(), in.Grant, in.Action, in.Seconds) != nil {
+				writeError(w, 409, "computer", "Prepaid computer unavailable")
+				return
+			}
+			w.WriteHeader(204)
+		})
+		mux.HandleFunc("POST /v1/inference/stripe", func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			if err != nil {
+				http.Error(w, "invalid event", 400)
+				return
+			}
+			if i.Webhook(r.Context(), body, r.Header.Get("Stripe-Signature"), s.now()) != nil {
+				http.Error(w, "event not applied", 500)
+				return
+			}
+			w.WriteHeader(204)
+		})
+		mux.HandleFunc("POST /v1/owner/inference", s.owner(func(w http.ResponseWriter, r *http.Request, _ request, o identity.Owner) {
+			if o.Computer != "managed" {
+				writeError(w, 409, "computer_required", "Managed computers are unavailable.")
+				return
+			}
+			link, err := i.Checkout(r.Context(), o.Org, s.back(o.Org))
+			if err != nil {
+				writeError(w, 503, "unavailable", "Inference checkout is unavailable.")
+				return
+			}
+			writeJSON(w, 200, map[string]string{"url": link})
+		}))
+	}
 	mux.HandleFunc("POST /v1/owner/status", s.owner(s.handleStatus))
 	mux.HandleFunc("POST /v1/owner/checkout", s.owner(s.handleCheckout))
 	mux.HandleFunc("POST /v1/owner/portal", s.owner(s.handlePortal))
@@ -227,6 +270,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, _ request,
 	if err != nil {
 		billingError(w, err)
 		return
+	}
+	if i := s.inference; i != nil && o.Computer != "" {
+		st.InferenceComputer = o.Computer == "managed"
+		if balance, err := i.Balance(r.Context(), o.Org); err == nil {
+			st.InferenceBalance = &balance
+			if spent, err := i.Spending(r.Context(), o.Org); err == nil {
+				st.Prepaid = &spent
+				st.InferenceReady = i.Ready(r.Context())
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, st)
 }
