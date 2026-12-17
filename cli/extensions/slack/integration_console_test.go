@@ -72,6 +72,9 @@ func TestAnOwnerSetsSlackUpFromTheConsole(t *testing.T) {
 	if i.Connected || i.Connect || len(i.Form) != 2 || i.Form[0].Value != "Drop" || !i.Form[1].Secret || i.FormLink == "" || i.Setup != "cdrop slack setup" {
 		t.Fatalf("Slack before: %+v, want a form to fill in, and the command", i)
 	}
+	if i.Link != "" || i.AppsURL != "" || i.LinkNote != "" {
+		t.Fatal("unexpected app links before setup")
+	}
 	setUp := func(values map[string]string) int {
 		return a.Call("POST", "connections/slack/setup?org=acme", true, map[string]any{"values": values}, nil)
 	}
@@ -121,6 +124,12 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	i := integration(t, a, "acme", "slack")
 	if !i.Connected || i.Connect || !strings.HasPrefix(i.Detail, "Acme · “Lab Agents”") {
 		t.Fatalf("Slack after: %+v", i)
+	}
+	if i.LinkText != "Edit App" || i.Link != "https://api.slack.com/apps/A0000001/general" || i.AppsURL != "https://api.slack.com/apps" {
+		t.Fatalf("app links: %q %q %q", i.LinkText, i.Link, i.AppsURL)
+	}
+	if !strings.Contains(i.LinkNote, "Lab Agents") || !strings.Contains(i.LinkNote, "A0000001") || !strings.Contains(i.LinkNote, "collaborator") {
+		t.Fatalf("missing app identity or access instructions: %q", i.LinkNote)
 	}
 	if want := []extensionapi.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
