@@ -256,7 +256,9 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		if !st.Sandbox || st.E2BSealed != "" || !r.e.PrepaidAvailable(ctx) {
 			return "prepaid computer unavailable", nil
 		}
-		model, key, err = r.e.Prepaid(r.org, st.Owner, st.workerKey(), j.ID, holdID(r.org, st.workerKey(), j.ID, try))
+		// One prepaid computer grant per message, even after server failover.
+		// A repeated hold is refused; never fund another sandbox on an ambiguous result.
+		model, key, err = r.e.Prepaid(r.org, st.Owner, st.workerKey(), j.ID, holdID(r.org, st.workerKey(), j.ID, 1))
 	} else {
 		model, key, err = r.e.config(ctx, r.org, st)
 	}
@@ -314,7 +316,12 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
 	err = r.e.worker(ctx, "turn", req, &res)
-	if st.Provider == prepaid && err == nil && res.ComputerSeconds != nil {
+	if st.Provider == prepaid && err != nil {
+		// Do not schedule an automatic paid retry. The worker may still be
+		// running, so only reconciliation may release the unresolved hold.
+		return "The prepaid worker stopped responding. Check the conversation before sending again. Unreported computer time is released within about two hours.", nil
+	}
+	if st.Provider == prepaid && res.ComputerSeconds != nil {
 		settle, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := r.e.PrepaidComputer(settle, key, "settle", res.ComputerSeconds); err != nil {

@@ -724,7 +724,7 @@
     const fit = () => {
       box.style.height = "auto";
       box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
-      go.disabled = !box.value.trim();
+      go.disabled = box.readOnly || !box.value.trim();
     };
     const funded = a.provider === "cdrop-prepaid";
     const payer = funded && ownsOrg();
@@ -746,7 +746,11 @@
     }
     box.addEventListener("input", fit);
     const send = () => {
-      if (!box.value.trim() || go.disabled) return;
+      if (!box.value.trim() || go.disabled || box.readOnly) return;
+      if (funded) {
+        box.readOnly = true;
+        help.hidden = true;
+      }
       error.hidden = true;
       working(go, async () => {
         try {
@@ -757,11 +761,10 @@
             if (n < 398906) return hint("Not sent. Keep $0.40 available to start, then press Send again.");
           }
           await api("POST", path(a, "/messages"), { text });
-          if (box.value !== text) return;
+          if (box.value === text) box.value = "";
         } catch (e) {
           return said(error, e.message);
         }
-        box.value = "";
         fit();
         follow = true;
         await hear(true);
@@ -771,7 +774,13 @@
           if (payer) hint("Keep $0.40 available to start.");
           setTimeout(load, 1800);
         }
-      }).then(fit);
+      }).finally(() => {
+        if (funded) {
+          box.readOnly = false;
+          help.hidden = false;
+        }
+        fit();
+      });
     };
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

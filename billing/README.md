@@ -104,7 +104,9 @@ operation after ten minutes needs an atomic upstream cancel fence. Only a
 terminal receipt releases funds; unknown, over-limit or malformed responses
 remain held. Investigate persistent holds against the same gateway org and
 operation UUID, restoring connectivity rather than manually replaying charges.
-A rejected or waived receipt costs zero. Missing computer reports are waived
+A rejected or waived receipt costs zero. A lost worker response stops the
+prepaid turn instead of funding an automatic retry. Check the conversation
+before manually sending a new message. Missing computer reports are waived
 after two hours at platform expense, never converted into a maximum charge.
 Refunds reverse cumulative amounts, disputes quarantine the whole pack for
 manual review (no automatic reinstatement), and debt blocks further spend.

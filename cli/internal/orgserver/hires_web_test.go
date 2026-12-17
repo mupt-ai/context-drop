@@ -320,7 +320,7 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 func TestPrepaidAuthorization(t *testing.T) {
 	a := newAgents(t, "")
 	a.Prepaid = func(org, owner, hire, job, hold string) (hires.Model, string, error) {
-		return hires.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna"}, "synthetic", nil
+		return hires.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna"}, hold, nil
 	}
 	team, prepaid := &meter{}, &meter{}
 	a.Computers = team
@@ -386,5 +386,17 @@ func TestPrepaidAuthorization(t *testing.T) {
 	}
 	if h, s, c := team.state(); len(h)+len(s)+len(c) != 0 {
 		t.Fatal("also billed Team")
+	}
+
+	// A transport failure is not proof the sandbox never started. Don't
+	// retry the paid turn or settle an unknown duration as actual usage.
+	worker := fakeWorkerOf(t, a)
+	worker.down.Store(1)
+	if n := l.ada.call("POST", "agents/shared/messages?org=lab", true, map[string]string{"text": "worker unavailable"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "unresolved prepaid turn", func() bool { return strings.Contains(consoleAgents(t, l.ada)["shared"].Failed, "stopped responding") })
+	if h, s, c := prepaid.state(); len(h) != 2 || len(s) != 1 || len(c) != 0 || worker.down.Load() != 0 {
+		t.Fatalf("retried or settled unknown computer time: %v %v %v", h, s, c)
 	}
 }
