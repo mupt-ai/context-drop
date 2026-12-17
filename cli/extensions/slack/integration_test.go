@@ -1059,7 +1059,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 				t.Fatalf("console says %q", f.Value)
 			}
 			if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Relevance Model Unavailable)" {
-				t.Fatalf("console says persistent agents' channels are %q", f.Value)
+				t.Fatalf("console says hires' channels are %q", f.Value)
 			}
 		}
 	}

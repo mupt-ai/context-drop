@@ -68,7 +68,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 			InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 			Method:      "last",
 			Capability:  "example",
-			Audience:    []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudiencePersistent},
+			Audience:    []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
 		}},
 		Capabilities: []extensionapi.CapabilitySpec{{
 			Name:        "example",

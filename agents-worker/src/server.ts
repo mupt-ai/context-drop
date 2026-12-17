@@ -27,7 +27,7 @@ if (!secret) {
 	process.exit(1);
 }
 
-// maxBody fits a message's images: up to 10 MB of them, as base64 (see the server's persistent/attachments.go).
+// maxBody fits a message's images: up to 10 MB of them, as base64 (see the server's hires/attachments.go).
 const maxBody = 16 << 20;
 
 class HttpError extends Error {

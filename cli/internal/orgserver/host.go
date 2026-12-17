@@ -133,7 +133,7 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 		files[i].Source = h.ext
 	}
 	// A person, not a machine, sent it: only a machine that accepts the whole org takes it. Who they are, when
-	// the extension knows, goes to a persistent agent, to bind to the turn the message starts.
+	// the extension knows, goes to a hire, to bind to the turn the message starts.
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
@@ -209,7 +209,7 @@ func (h host) Sources(ctx context.Context, org, agent string) []extensionapi.Age
 	return out
 }
 
-// source is the extension named kind that persistent agents hear people through, or the first
+// source is the extension named kind that hires hear people through, or the first
 // registered Source when kind is empty.
 func (h host) source(kind string) (extensionapi.Source, error) {
 	for _, e := range h.s.Extensions {

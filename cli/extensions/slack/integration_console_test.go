@@ -15,7 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -177,7 +177,7 @@ func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 	}
 }
 
-func TestAPersistentAgentIsNotToldTheOrgsStyle(t *testing.T) {
+func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	ctx := context.Background()
@@ -208,7 +208,7 @@ func TestAPersistentAgentIsNotToldTheOrgsStyle(t *testing.T) {
 	}
 	for _, e := range res.Entries {
 		if strings.Contains(e.Text, pool.StyleNote(style)) {
-			t.Fatalf("the persistent agent was told the org's style: %q", e.Text)
+			t.Fatalf("the hire was told the org's style: %q", e.Text)
 		}
 	}
 
@@ -287,7 +287,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
 	}
 
-	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Persistent: "bob"}, nil); err != nil {
+	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Hire: "bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
@@ -298,7 +298,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	}
 }
 
-func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
+func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	l, _, fs, laptop, _ := staffedLab(t)
 	slackOf := func(a consoleAgent) extensionapi.AgentSource {
 		t.Helper()
@@ -335,7 +335,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	}
 	ctx := context.Background()
 	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
-		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Persistent: agent}, nil); err != nil {
+		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Hire: agent}, nil); err != nil {
 			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
 		}
 	}
@@ -356,7 +356,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployer := botsRes.Bots[slices.IndexFunc(botsRes.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Persistent: "ops"}, nil); err != nil {
+	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Hire: "ops"}, nil); err != nil {
 		t.Fatalf("making ops a bot named %s: %v", deployer, err)
 	}
 	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {
@@ -376,7 +376,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	}
 }
 
-func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
+func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	l, ext, _, laptop, _ := staffedLab(t)
 	slackOf := func() extensionapi.AgentSource {
 		t.Helper()
@@ -447,7 +447,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 		}
 		return a.Sources[0].Apps
 	}
-	if code := l.Ada.Call("POST", "agents?org=lab", true, persistent.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("making triage: %d", code)
 	}
 	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
@@ -457,7 +457,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	fs.mu.Lock()
 	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
 	fs.mu.Unlock()
-	if code := l.Ada.Call("POST", "agents?org=lab", true, persistent.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("making scout with Slack refusing apps: %d, want it made", code)
 	}
 	if got := apps("scout"); len(got) != 0 {

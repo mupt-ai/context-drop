@@ -41,8 +41,8 @@ func TestManifestValidatesAndMatchesContract(t *testing.T) {
 		}
 	}
 	if toolAudiences["slack_read"] != extensionapi.AudienceAgents ||
-		toolAudiences["message_slack"] != extensionapi.AudiencePersistent ||
-		toolAudiences["read_slack"] != extensionapi.AudiencePersistent {
+		toolAudiences["message_slack"] != extensionapi.AudienceHires ||
+		toolAudiences["read_slack"] != extensionapi.AudienceHires {
 		t.Fatalf("unexpected tools/audiences: %+v", toolAudiences)
 	}
 
@@ -54,8 +54,8 @@ func TestManifestValidatesAndMatchesContract(t *testing.T) {
 	if _, ok := reg.FindTool("acme", "slack_read", extensionapi.AudienceAgents); !ok {
 		t.Fatalf("slack_read not discoverable for agents")
 	}
-	if _, ok := reg.FindTool("acme", "message_slack", extensionapi.AudiencePersistent); !ok {
-		t.Fatalf("message_slack not discoverable for persistent agents")
+	if _, ok := reg.FindTool("acme", "message_slack", extensionapi.AudienceHires); !ok {
+		t.Fatalf("message_slack not discoverable for hires")
 	}
 	pub := reg.PublicWebhooks()
 	var pubPaths []string

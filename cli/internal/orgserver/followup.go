@@ -27,7 +27,7 @@ type followUpAuthorizer interface {
 func (h host) bindFollowUp(c extensionapi.Caller, bt extensionapi.BoundTool, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
 	if !ok || machine != c.Machine || !pool.IsAgentMachine(machine) || c.Mod != "" || c.OriginHost == "" {
-		return "", pool.Errorf("forbidden", "only a persistent agent can request follow-up")
+		return "", pool.Errorf("forbidden", "only a hire can request follow-up")
 	}
 	var in struct{ Repo, Resource string }
 	if json.Unmarshal(args, &in) != nil {
@@ -62,7 +62,7 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extensionapi.Bi
 	}
 	var tool, read extensionapi.ToolSpec
 	for _, t := range m.Tools {
-		if !t.HasAudience(extensionapi.AudiencePersistent) {
+		if !t.HasAudience(extensionapi.AudienceHires) {
 			continue
 		}
 		if t.Name == f.Tool {

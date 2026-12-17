@@ -936,7 +936,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	// A mod reads as nobody in particular, which a personal persistent agent refuses.
+	// A mod reads as nobody in particular, which a personal hire refuses.
 	origin := &pool.Origin{}
 	if c.mod == nil {
 		origin = &pool.Origin{Machine: c.machine}
@@ -1061,7 +1061,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
 // asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
 // the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn:
-// requester when the server knows whose request it is (a persistent agent's turn), else the person behind
+// requester when the server knows whose request it is (a hire's turn), else the person behind
 // the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
@@ -1074,7 +1074,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 			}); ok {
 				scope, err := p.AgentRepos(org, asker)
 				if err != nil {
-					return nil, pool.Errorf("forbidden", "the persistent agent repository scope is unavailable")
+					return nil, pool.Errorf("forbidden", "the hire repository scope is unavailable")
 				}
 				if len(scope) > 0 && !slices.Contains(scope, "*") {
 					method = pool.CallStartWorktreeScoped
@@ -1358,7 +1358,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			if c.mod == nil {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 				if pool.IsAgentMachine(machine) {
-					// A persistent agent binds the person behind the sending agent to the turn the message starts.
+					// A hire binds the person behind the sending agent to the turn the message starts.
 					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
 				}
 			}
