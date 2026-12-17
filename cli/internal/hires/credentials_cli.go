@@ -393,7 +393,7 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 		}{*c.Mine, "your"})
 	}
 	for _, s := range scopes {
-		// As the server looks: a subscription that is signed in, then a connection with Dari, then the key saved last.
+		// As the server looks: a subscription that is signed in and serves a model, then a connection with Dari, then the key saved last.
 		var sub, last *SavedItem
 		link := false
 		for n := range s.items {
@@ -404,7 +404,7 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 					computer = "an E2B sandbox, on " + s.whose + " saved E2B key"
 				}
 			case i.Subscription:
-				if i.Reconnect == "" && (sub == nil || i.At.After(sub.At)) {
+				if i.Reconnect == "" && len(i.Models) > 0 && (sub == nil || i.At.After(sub.At)) {
 					sub = i
 				}
 			case i.Kind == dariLink:

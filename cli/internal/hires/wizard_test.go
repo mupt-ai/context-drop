@@ -1043,3 +1043,17 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 		t.Fatalf("wizard --no-open opened browser: %v", opened)
 	}
 }
+
+// A sign-in that serves no model is not what a new agent starts on, as the server skips it: the wizard names
+// what the server will use.
+func TestTheWizardNamesNoSubscriptionThatServesNothing(t *testing.T) {
+	bare := SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT"}
+	key := SavedItem{Kind: "anthropic", Model: "claude-sonnet-5-5"}
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "anthropic") {
+		t.Fatalf("with a sign-in that serves nothing and a saved key: %q, want the key", model)
+	}
+	bare.Models, bare.Model = []LinkChoice{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}, "openai/gpt-6.3-astra"
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "ChatGPT") {
+		t.Fatalf("with a sign-in that serves a model: %q, want the subscription", model)
+	}
+}
