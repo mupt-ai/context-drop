@@ -106,7 +106,10 @@ remain held. Investigate persistent holds against the same gateway org and
 operation UUID, restoring connectivity rather than manually replaying charges.
 A rejected or waived receipt costs zero. A lost worker response stops the
 prepaid turn instead of funding an automatic retry. Check the conversation
-before manually sending a new message. Missing computer reports are waived
+before manually sending a new message. On server failover, a queued turn can
+resume from the log with a separate computer reservation if funds permit.
+The original reservation still protects any outstanding work, and identical
+inference requests retain their operation ID. Missing computer reports are waived
 after two hours at platform expense, never converted into a maximum charge.
 Refunds reverse cumulative amounts, disputes quarantine the whole pack for
 manual review (no automatic reinstatement), and debt blocks further spend.

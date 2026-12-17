@@ -399,6 +399,16 @@ func TestPrepaidAuthorization(t *testing.T) {
 	if h, s, c := prepaid.state(); len(h) != 2 || len(s) != 1 || len(c) != 0 || worker.down.Load() != 0 {
 		t.Fatalf("retried or settled unknown computer time: %v %v %v", h, s, c)
 	}
+	// A writer conflict, unlike a lost response, leaves the job queued for
+	// takeover. The new worker needs its own bounded computer reservation.
+	worker.conflict.Store(true)
+	if n := l.ada.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "resume"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "prepaid handoff", func() bool { _, s, _ := prepaid.state(); return len(s) == 2 })
+	if h, s, c := prepaid.state(); len(h) != 4 || h[2] == h[3] || len(c) != 0 {
+		t.Fatalf("handoff holds: %v %v %v", h, s, c)
+	}
 }
 
 // A pending chip edit belongs to one hire, not whoever has its name when the PUT arrives.
