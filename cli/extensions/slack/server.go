@@ -1784,8 +1784,10 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 		return out
 	}
 	in, _, werr := e.workspace(org)
-	if st.App != nil {
+	if st.App != nil && st.App.AppID != "" {
 		out.Link, out.LinkText, out.IconApp = SettingsURL(st.App.AppID), "Edit App", st.App.AppID
+		out.AppsURL = configTokensPage
+		out.LinkNote = fmt.Sprintf("If Slack shows a 404, sign in to the right workspace in this browser. Open Your Apps and look for “%s” (%s). If it’s missing, ask the app owner to add you as a collaborator.", st.App.Name, st.App.AppID)
 	}
 	app := "" // the app the workspace has, as the dashboard names it
 	// An owner installs the org's app from the dashboard, as `slack install` does.

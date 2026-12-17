@@ -2327,6 +2327,9 @@ function connection(i, owner, catalog) {
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
+  const help = i.link && i.apps_url ? el("details", { class: "conn-line" },
+    el("summary", {}, "Trouble opening the app?"),
+    el("div", { class: "conn-next" }, el("p", {}, i.link_note), out(i.apps_url, "Your Apps"))) : null;
   // Where setting it up takes more than a click, an owner fills the server's form in here.
   const form = canSetUp(i) ? setupForm(i) : null;
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
@@ -2334,11 +2337,11 @@ function connection(i, owner, catalog) {
   if (!i.connected) {
     // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
     const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
-    return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
+    return el("div", { class: "conn-open" }, top, iconError, help, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
   const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
-  return el("div", { class: "conn-open" }, top, iconError, next,
+  return el("div", { class: "conn-open" }, top, iconError, help, next,
     catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
       : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
       : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
