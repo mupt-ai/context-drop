@@ -114,11 +114,11 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	remove := &cobra.Command{
 		Use:     "remove KIND",
 		Aliases: []string{"rm"},
-		Short:   "Take a saved credential away: dari, e2b, or a model provider",
-		Long: "Takes one saved credential away, by its kind as `cdrop hire credentials` lists it: dari for your connection\n" +
-			"with Dari, which is ended at Dari too; e2b; or a model provider, such as anthropic. The agents on it get no\n" +
-			"answer until they are given another, and say why. Removing the E2B key throws away the computers of the\n" +
-			"agents on it, with what is on them.",
+		Short:   "Take a saved credential away: dari-link, e2b, or a model provider",
+		Long: "Takes one saved credential away, by its kind as `cdrop hire credentials` lists it: dari-link for your\n" +
+			"connection with Dari, which is ended at Dari too; e2b; or a model provider, such as anthropic, or dari for a\n" +
+			"Dari router's key. The agents on it get no answer until they are given another, and say why. Removing the\n" +
+			"E2B key throws away the computers of the agents on it, with what is on them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
@@ -126,10 +126,11 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			kind := strings.ToLower(strings.TrimSpace(args[0]))
-			if kind == "dari" && !removeOrg {
-				// A connection is what people call "dari"; a Dari router's key is the org's or theirs to name.
+			if kind == dari && !removeOrg {
+				// dari is a Dari router's key where one is saved, as it is listed. With none, it is what people
+				// call their connection.
 				var has Credentials
-				if err := c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &has); err == nil && has.Mine != nil && hasKind(*has.Mine, dariLink) {
+				if err := c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &has); err == nil && has.Mine != nil && !hasKind(*has.Mine, dari) && hasKind(*has.Mine, dariLink) {
 					kind = dariLink
 				}
 			}
@@ -226,7 +227,7 @@ func savedLine(i SavedItem) string {
 	what := i.Kind
 	switch {
 	case i.Kind == dariLink:
-		what = "dari      your plans, through Dari Link"
+		what = "dari-link your plans, through Dari Link"
 		var names []string
 		for _, m := range i.Models {
 			names = append(names, firstOf(m.Name, m.ID))

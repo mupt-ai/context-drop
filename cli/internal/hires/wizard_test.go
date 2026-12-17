@@ -124,7 +124,9 @@ type agentsServer struct {
 	list   List
 	sent   []Settings
 	refuse []*pool.Error
-	url    string
+	// removed are the saved credentials the commands asked to take away.
+	removed []RemoveCredentials
+	url     string
 	// by is the machine the server records as having made an agent.
 	by string
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
@@ -190,6 +192,11 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			a.appAsked = append(a.appAsked, in)
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": in.Name, "apps": a.hireApps})
+		case "/v1/acme/agents/credentials/remove":
+			var in RemoveCredentials
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.removed = append(a.removed, in)
+			_ = json.NewEncoder(w).Encode(a.creds)
 		case "/v1/acme/agents/credentials/list", "/v1/acme/agents/credentials/set":
 			if a.creds == nil {
 				http.NotFound(w, r)
@@ -476,6 +483,38 @@ func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	}
 	if strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "anthropic") {
 		t.Fatalf("it says\n%s", out)
+	}
+}
+
+// `hire credentials remove` takes away what is named as it is listed: dari is a Dari router's key where one is
+// saved, and the connection only where there is no such key.
+func TestRemovingDariTakesTheRouterKeyWhereOneIsSaved(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	link, key := SavedItem{Kind: dariLink}, SavedItem{Kind: dari, Model: "routing"}
+	for _, c := range []struct {
+		mine []SavedItem
+		args []string
+		want RemoveCredentials
+	}{
+		{[]SavedItem{link, key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
+		{[]SavedItem{link, key}, []string{"dari-link"}, RemoveCredentials{Kind: dariLink}},
+		{[]SavedItem{link}, []string{"dari"}, RemoveCredentials{Kind: dariLink}},
+		{[]SavedItem{key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
+		{[]SavedItem{link, key}, []string{"dari", "--org"}, RemoveCredentials{Kind: dari, Org: true}},
+	} {
+		srv.creds, srv.removed = &Credentials{Name: "Sam", Mine: &c.mine, Dari: true}, nil
+		if out, err := srv.run(t, &script{}, append([]string{"credentials", "remove"}, c.args...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !reflect.DeepEqual(srv.removed, []RemoveCredentials{c.want}) {
+			t.Errorf("remove %v with %v saved took away %+v, want %+v", c.args, c.mine, srv.removed, c.want)
+		}
+	}
+	// The connection is listed under the name that takes it away.
+	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{link, key}, Dari: true}
+	out, err := srv.run(t, &script{}, "credentials")
+	if err != nil || !strings.Contains(out, "dari-link your plans, through Dari Link") || !strings.Contains(out, "dari      routing") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
