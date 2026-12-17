@@ -157,8 +157,11 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 			}
 		}
 	}
-	if len(in.Allow)+len(in.Deny) > 0 {
+	if fresh || len(in.Allow)+len(in.Deny) > 0 {
 		tools := e.catalog(context.Background(), org)
+		if fresh {
+			c.setAppDefaults(tools)
+		}
 		names := tools.names()
 		var unknown []string
 		for _, n := range append(slices.Clone(in.Allow), in.Deny...) {
@@ -205,6 +208,20 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 	// One made before every agent had a computer, on a server with no E2B account, stays as it is until it is
 	// given a key.
 	return nil
+}
+
+func (c *hire) setAppDefaults(tools []extensionapi.RegisteredTool) {
+	c.Denied = append(c.Denied, appCatalog)
+	for _, rt := range tools {
+		if rt.Tool.DefaultDenied {
+			continue
+		}
+		// Older servers enforce the literal denials and ignore the catalog entries.
+		c.Denied = append(c.Denied, appCatalog+rt.Tool.Name)
+		if !rt.Tool.HireDefault {
+			c.Denied = append(c.Denied, rt.Tool.Name)
+		}
+	}
 }
 
 func applyToolChanges(c *hire, in Settings, defDenied map[string]bool) {

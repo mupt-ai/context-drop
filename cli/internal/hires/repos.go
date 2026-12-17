@@ -54,7 +54,7 @@ func (e *Ext) normalizeRepo(raw string) (string, error) {
 func (c hire) defaultDeniedTools(tools toolCatalog) map[string]bool {
 	out := map[string]bool{}
 	for _, rt := range tools {
-		if rt.Tool.DefaultDenied {
+		if c.needsGrant(rt.Tool) {
 			out[rt.Tool.Name] = true
 		}
 	}
