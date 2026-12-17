@@ -659,6 +659,16 @@ func (e *Ext) linkToken(ctx context.Context, app linkApp, form url.Values) (link
 // connections were a person's. Empty is none.
 func (e *Ext) linkKept(org string, c hire) (string, *linkBound, error) {
 	if c.ModelFrom == "" {
+		// As it is kept now, not as c was read: another refresh may have kept a newer token since.
+		now, err := e.get(org, c.Name)
+		switch {
+		case errors.Is(err, errNoAgent):
+			return c.KeySealed, nil, nil
+		case err != nil:
+			return "", nil, err
+		case now.Session == c.Session && now.ModelFrom == "":
+			return now.KeySealed, nil, nil
+		}
 		return c.KeySealed, nil, nil
 	}
 	st, err := e.all(org)

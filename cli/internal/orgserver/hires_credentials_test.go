@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/hires"
@@ -240,6 +241,45 @@ func TestAnAgentWithAGrantOfItsOwnKeepsItUntilItIsConnectedAgain(t *testing.T) {
 	}
 	if used := item(*credentials(t, l.ada, "").Mine, "dari-link").UsedBy; !slices.Equal(used, []string{"ops"}) {
 		t.Fatalf("the agents on Ada's connection: %v", used)
+	}
+}
+
+// A grant on the agent itself is refreshed as it is kept now, not as the agent was read before: refreshes at
+// once from its Model tab and its message, at a Dari that turns the token over each time, refuse none and leave
+// it connected.
+func TestAnAgentsOwnGrantRefreshedAtOnceStaysConnected(t *testing.T) {
+	l, d, w := linkLab(t)
+	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	changeAgentsState(t, l, func(st map[string]any) {
+		ops := st["agents"].(map[string]any)["ops"].(map[string]any)
+		for _, cr := range st["creds"].(map[string]any) {
+			ops["key_sealed"] = cr.(map[string]any)["link"].(string)
+		}
+		delete(ops, "model_from")
+		delete(st, "creds")
+	})
+	waitFor(t, "ops to be read as it was saved", func() bool {
+		a := consoleAgents(t, l.ada)["ops"]
+		return a.OwnKey && a.KeyFrom == ""
+	})
+	d.set(func(d *fakeDari) { d.rotate = true })
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	for i := range codes {
+		wg.Go(func() { codes[i] = l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, nil) })
+	}
+	say(t, l, "while its Model tab asks")
+	wg.Wait()
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("its Model tab asking what it may think with, %d: %d", i, code)
+		}
+	}
+	if a := consoleAgents(t, l.ada)["ops"]; !a.OwnKey {
+		t.Fatalf("ops after refreshes at once: %+v", a.Status)
 	}
 }
 
