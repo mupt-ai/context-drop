@@ -526,6 +526,19 @@
 
   // ———— An agent's page ————
 
+  // Reveal only the clipped edge. scrollIntoView would also move the page when a
+  // resize finds the reader halfway down a long settings tab.
+  function revealTab(nav) {
+    const link = nav.querySelector("[aria-current]");
+    if (!link) return;
+    const row = nav.getBoundingClientRect(), tab = link.getBoundingClientRect();
+    if (tab.left < row.left) nav.scrollLeft -= Math.ceil(row.left - tab.left);
+    else if (tab.right > row.right) nav.scrollLeft += Math.ceil(tab.right - row.right);
+  }
+
+  // Both the available width and the widths of earlier labels (web fonts) can change.
+  const tabSizes = new ResizeObserver(() => revealTab($("pa-detail").querySelector(".pa-tabs")));
+
   function drawAgent(a, tab) {
     const tabs = tabsOf(a);
     if (a.sources.some((s) => s.kind === tab)) tab = "messaging"; // a link to the tab each place had
@@ -562,14 +575,19 @@
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
-    const navKey = keyOf([a.name, tab, tabs]);
+    const navKey = keyOf([a.name, tabs]);
     if (nav.dataset.key !== navKey) {
       nav.dataset.key = navKey;
-      nav.replaceChildren(...tabs.map(([id, title]) => {
-        const link = el("a", { href: href(a.name, id), "data-title": title }, title);
-        if (id === tab) link.setAttribute("aria-current", "page");
-        return link;
-      }));
+      tabSizes.disconnect();
+      nav.replaceChildren(...tabs.map(([id, title]) => el("a", { href: href(a.name, id), "data-title": title }, title)));
+      tabSizes.observe(nav);
+      for (const link of nav.children) tabSizes.observe(link);
+    }
+    const current = nav.children[tabs.findIndex(([id]) => id === tab)];
+    if (!current.hasAttribute("aria-current")) {
+      nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      current.setAttribute("aria-current", "page");
+      revealTab(nav);
     }
     const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, machines, permissions };
     const note = tab === "activity" || tab === "machines" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
