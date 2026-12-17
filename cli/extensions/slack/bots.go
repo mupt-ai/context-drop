@@ -96,6 +96,29 @@ type BotsRequest struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// DeleteApp has delete remove a brought app from Slack too.
 	DeleteApp bool `json:"delete_app,omitempty"`
+	// oldHire is a hire named the way machines did before `cdrop hire app`. It is refused: taken without it,
+	// the bot would speak for nothing.
+	oldHire string
+}
+
+// UnmarshalJSON keeps a hire named under "hire" or "persistent", as older machines send it, to refuse it by.
+func (b *BotsRequest) UnmarshalJSON(data []byte) error {
+	type plain BotsRequest
+	in := struct {
+		*plain
+		Hire       string `json:"hire"`
+		Persistent string `json:"persistent"`
+	}{plain: (*plain)(b)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	b.oldHire = firstNonEmpty(strings.TrimSpace(in.Hire), strings.TrimSpace(in.Persistent))
+	return nil
+}
+
+// errOldHire tells a machine that named a bot's hire the old way how it is named now.
+func errOldHire(name string) error {
+	return pool.Errorf("bad_request", "a bot's hire is named as its agent now: `--agent agent-%s`, or `cdrop hire app %s` to give the hire its own bot; update cdrop (`cdrop update`)", name, name)
 }
 
 // BotsResult is what an operation returns.
@@ -300,6 +323,10 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensionapi.
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
 	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
+	if in.oldHire != "" && (in.Op == "create" || in.Op == "restart") {
+		fail(errOldHire(in.oldHire))
+		return
+	}
 	var err error
 	var views []BotView
 	switch in.Op {

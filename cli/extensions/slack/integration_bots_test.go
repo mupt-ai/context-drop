@@ -244,6 +244,17 @@ func TestABotCanSpeakForAHireByName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
 		t.Fatalf("a bot for a hire there is not: %v", err)
 	}
+	// A machine from before `cdrop hire app` names the hire apart from the agent. It is told how it is named
+	// now, and no bot is made that would speak for nothing.
+	for _, old := range []string{"hire", "persistent"} {
+		err := o.c.Post(context.Background(), "slack/bots", map[string]string{"op": "create", "name": "Older", old: "ops"}, nil)
+		if err == nil || !strings.Contains(err.Error(), "--agent agent-ops") {
+			t.Fatalf("a bot made with %q naming its hire: %v", old, err)
+		}
+	}
+	if l := bots(t, o.c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 1 {
+		t.Fatalf("bots after the refused ones: %+v", l.Bots)
+	}
 }
 
 // What a person says to an agent's own bot is marked by that bot: handed over at once, and seen only when

@@ -272,6 +272,13 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		bad(w, "give it a key of its own or put it on saved credentials, not both")
 		return Model{}, "", "", false
 	}
+	if key == "" {
+		// With no key of its own it may be put on what is saved, which has to be readable to say so.
+		if err := e.known(org, scopesFor(was, who)); err != nil {
+			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return Model{}, "", "", false
+		}
+	}
 	if key == "" && !in.KeySaved && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
 		// Nothing, or a model alone, on one on Dari Link is one of what its grant serves.
 		model.Provider = dariLink
@@ -489,6 +496,10 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 	}
 	st, err := e.all(org)
 	if err != nil {
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return false
+	}
+	if err := e.known(org, scopesFor(*draft, who)); err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}

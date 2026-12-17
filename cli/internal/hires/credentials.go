@@ -80,6 +80,20 @@ func (e *Ext) saved(st orgState, org, whose string) *creds {
 	return cr
 }
 
+// known is an error when it cannot be told whether the people of scopes are in the org still. What they saved
+// is then neither there nor gone, and a hire is not made or changed as if it were gone.
+func (e *Ext) known(org string, scopes []string) error {
+	for _, whose := range scopes {
+		if whose == CredsOrg || whose == "" {
+			continue
+		}
+		if _, _, _, err := e.host.Member(org, whose); err != nil {
+			return fmt.Errorf("saved credentials could not be read, try again: %w", err)
+		}
+	}
+	return nil
+}
+
 // errNotMember is someone who is not in the org having credentials saved.
 var errNotMember = errors.New("only someone in the org saves credentials of their own")
 
