@@ -229,8 +229,8 @@
 .hire-saved-key { min-height: 52px; }
 .hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
 /* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
-.hire-signin > .btn { justify-self: start; }
-.hire-signin > .hire-sub-state { margin-left: 0; }
+.hire-signin > .actions { flex-wrap: wrap; align-items: center; }
+.hire-signin .hire-sub-state { margin: 0 auto 0 0; }
 .hire-signin .command .text { font-size: 18px; letter-spacing: 0.08em; }
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
 .hire-value > .input + .btn { flex-shrink: 0; }

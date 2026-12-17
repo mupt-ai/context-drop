@@ -1447,9 +1447,9 @@
     openDialog("Sign In to " + start.name, "The sign-in is sealed on the server, and every hire you put on it thinks with your plan. Removing it here deletes it from the server, and does not sign you out at " + start.name + ".",
       el("div", { class: "form hire-signin" },
         copyRow(start.code, "Your Code"),
-        el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
-        state, wrong,
-        el("div", { class: "actions" }, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"))));
+        wrong,
+        el("div", { class: "actions" }, state, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"),
+          el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")))));
     // It is this sign-in's dialog only while its state is on the page: closed, or replaced, nothing more is asked.
     // The button that started it is not held while it waits.
     asking(kind, start.interval, state, wrong, again);
