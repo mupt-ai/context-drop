@@ -12,7 +12,8 @@
 #pa-detail { max-width: 760px; margin: 0 auto; }
 #pa-detail .page-head { margin-bottom: 16px; }
 #pa-detail .page-head .heading { gap: 10px; }
-.pa-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow: auto hidden; border-bottom: 1px solid hsl(var(--border)); }
+.pa-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid hsl(var(--border)); }
+.pa-tabs::-webkit-scrollbar { display: none; }
 .pa-tabs a { flex-shrink: 0; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
 /* A tab is as wide as its name set heavier, so the open one moves nothing. */
 .pa-tabs a::after { content: attr(data-title); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 550; }
@@ -96,12 +97,16 @@
 .pa-prompt-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
 .pa-prompt { margin: 0; padding: 14px 16px; border-top: 1px solid hsl(var(--border)); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Leave room for all seven links before the sidebar becomes a drawer. */
+@media (min-width: 861px) and (max-width: 960px) {
+  .pa-tabs { gap: 8px; }
+}
+
 /* A new agent's fields that go together, two to a row. */
 .pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 860px) {
   .pa-two { grid-template-columns: minmax(0, 1fr); }
-  .pa-tabs { gap: 16px; scrollbar-width: none; }
-  .pa-tabs::-webkit-scrollbar { display: none; }
+  .pa-tabs { gap: 16px; }
 }
 
 /* Beside an agent's name: whom it works for, its model, how people reach it. */

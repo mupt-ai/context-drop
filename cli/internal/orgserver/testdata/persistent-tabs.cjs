@@ -55,6 +55,9 @@ async function check(browser, mobile) {
     await nav.evaluate(n => n.scrollLeft = 100);
     await nav.getByText("Messaging").tap();
   } else {
+    await page.setViewportSize({ width: 861, height: 900 });
+    await checkRow();
+    assert.ok(await nav.evaluate(n => n.scrollWidth <= n.clientWidth));
     await nav.getByText("Messaging").focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('.pa-tabs [aria-current][data-title="Messaging"]');
