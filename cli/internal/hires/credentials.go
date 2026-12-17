@@ -126,11 +126,8 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	// ended are the credentials that went with whoever left: their grants are ended at Dari, and the computers
 	// of the agents on their E2B keys thrown away, while there is a key to do it with.
 	ended := map[string]*creds{}
-	// now is the E2B key whose credentials come to have, sealed.
-	now := ""
 	err := e.change(org, func(st *orgState) error {
 		clear(ended)
-		now = ""
 		for id, cr := range st.Creds {
 			if id == CredsOrg {
 				continue
@@ -155,7 +152,6 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 		if err := fn(cr); err != nil {
 			return err
 		}
-		now = cr.E2B
 		if cr.empty() {
 			delete(st.Creds, whose)
 		}
@@ -166,16 +162,7 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 			e.revokeSealedLink(cr.Link)
 			// Someone back in the org saving a key again has their agents on it: their computers are kept when
 			// it is a key to the account they are in.
-			onNow := ""
-			if id == whose && now != "" {
-				key, err := e.host.Unseal(now)
-				if err != nil {
-					e.host.Log().Warn("hires: computers on a saved E2B key were not thrown away", "org", org, "whose", id, "err", err)
-					continue
-				}
-				onNow = key
-			}
-			e.dropComputers(org, id, cr.E2B, onNow)
+			e.dropComputers(org, id, cr.E2B)
 		}
 		e.forget(org)
 	}
@@ -183,15 +170,20 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 }
 
 // dropComputers throws away the computers of the agents on whose saved E2B key, in the account of the key that
-// was saved, sealed: it was replaced, or is gone, and nothing else could reach them after. now is the key saved
-// in its place, if one was: a computer that key reaches too is kept, as both are keys to one E2B account. The
-// worker does it, as it is the one that reaches E2B.
-func (e *Ext) dropComputers(org, whose, sealed, now string) {
+// was saved, sealed: it was replaced, or is gone, and nothing else could reach them after. A computer that the
+// key whose has saved now reaches too is kept, as both are keys to one E2B account: that is the key saved as
+// this runs, which another save may have put there since the one this follows. The worker does it, as it is
+// the one that reaches E2B.
+func (e *Ext) dropComputers(org, whose, sealed string) {
 	if sealed == "" {
 		return
 	}
 	key, err := e.host.Unseal(sealed)
 	st, err2 := e.all(org)
+	now := ""
+	if cr := st.Creds[whose]; err == nil && err2 == nil && cr != nil && cr.E2B != "" {
+		now, err = e.host.Unseal(cr.E2B)
+	}
 	if err = errors.Join(err, err2); err != nil {
 		e.host.Log().Warn("hires: computers on a saved E2B key were not thrown away", "org", org, "whose", whose, "err", err)
 		return
@@ -506,7 +498,7 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 	}
 	// A key to another E2B account moves the agents on it there: the computers they had are thrown away, as
 	// when an agent's own key is changed.
-	e.dropComputers(org, id, had, e2b)
+	e.dropComputers(org, id, had)
 	e.wake()
 	return true
 }
@@ -550,7 +542,7 @@ func (e *Ext) unsave(org, id, kind string) error {
 	})
 	if err == nil {
 		e.revokeSealedLink(ended)
-		e.dropComputers(org, id, e2b, "")
+		e.dropComputers(org, id, e2b)
 	}
 	return err
 }
