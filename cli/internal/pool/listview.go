@@ -148,7 +148,7 @@ type Listed struct {
 
 // StarterLabel is the address of the direct starter as shown in a list.
 func (a Listed) StarterLabel() string {
-	if IsPersistentID(a.StartedBy) {
+	if IsHireID(a.StartedBy) {
 		machine, _, _ := SplitID(a.StartedBy)
 		return machine
 	}

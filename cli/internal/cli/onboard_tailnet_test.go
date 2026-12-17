@@ -176,17 +176,14 @@ func TestSetupOnATailnetWhereYouCanJoinSeveralOrgsAsksWhich(t *testing.T) {
 	}
 	// At a terminal it asks, and nothing asks for an approval in a browser.
 	_, screen, err := atTerminal(t, []press{
-		{pageWelcome, enter},
-		{"Use Your Tailnet", enter}, // the first choice, which says who the tailnet signs in
-		{"Which Org?", down + enter},
-		{pageName, ctrlU + "mini" + enter},
-		{pageNoChange, enter},
-		{pageDone, enter},
-	}, "setup", "--no-daemon")
+		{"Use your tailnet", enter}, // the first choice, which says who the tailnet signs in
+		{"Which org?", down + enter},
+		{pageDone, ""},
+	}, "setup", "--name", "mini", "--no-daemon")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if !strings.Contains(screen, "Found "+tailnetName+" on your tailnet") || !strings.Contains(screen, "as ada@example.com") || strings.Contains(screen, "Approve This Machine") {
+	if !strings.Contains(screen, "Found "+tailnetName+" on your tailnet") || !strings.Contains(screen, "as ada@example.com") || strings.Contains(screen, "Approve this machine") {
 		t.Errorf("the pages:\n%s", screen)
 	}
 	if m, _, _ := joined(); m.Org != "labs" || m.Server != tailnetOrigin {

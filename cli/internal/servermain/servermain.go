@@ -24,12 +24,12 @@ import (
 	"contextdrop.dev/context-drop/internal/billing"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/inbox"
 	"contextdrop.dev/context-drop/internal/llm"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 	"contextdrop.dev/context-drop/internal/telemetry"
@@ -108,16 +108,16 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves extension webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
-  CONTEXT_DROP_AGENTS_WORKER          the address of the persistent agents' worker (agents-worker), which runs them
-                                     on pi-durable; unset, this server runs no persistent agents
+  CONTEXT_DROP_AGENTS_WORKER          the address of the hires' worker (agents-worker), which runs them
+                                     on pi-durable; unset, this server runs no hires
   CONTEXT_DROP_AGENTS_WORKER_TOKEN    the secret the worker takes calls with (its AGENTS_WORKER_TOKEN)
   CONTEXT_DROP_AGENTS_API             the address the worker reaches this server at (default: the base URL)
-  CONTEXT_DROP_AGENTS_KEY             a model API key for persistent agents of orgs that bring none (unset: every
+  CONTEXT_DROP_AGENTS_KEY             a model API key for hires of orgs that bring none (unset: every
                                      org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
   CONTEXT_DROP_AGENTS_PROVIDER        whose key that is, when the key does not show it
   CONTEXT_DROP_AGENTS_MODEL           the model for it (default: the provider's usual one)
   CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
-  CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
+  CONTEXT_DROP_E2B_KEY               an E2B API key for hires' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
   CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
@@ -207,7 +207,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	}()
 
 	err = serve(ctx, httpServer, cfg, onTailnet...)
-	// The org server puts away what it was in the middle of, such as a persistent agent's conversation,
+	// The org server puts away what it was in the middle of, such as a hire's conversation,
 	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
 	stop()
 	select {
@@ -461,20 +461,20 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	return s, stopMods, nil
 }
 
-// newAgents is the extension that runs orgs' persistent agents, which an org has none of until it makes one.
-func newAgents(cfg config.ServerConfig) *persistent.Ext {
+// newAgents is the extension that runs orgs' hires, which an org has none of until it makes one.
+func newAgents(cfg config.ServerConfig) *hires.Ext {
 	agentsAPI := cfg.AgentsAPI
 	if agentsAPI == "" {
 		agentsAPI = cfg.BaseURL
 	}
-	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
-		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
-		Link:    persistent.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
+	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Default: hires.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
+		Link:    hires.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
 }
 
-// bill has the server bill orgs for persistent agents' computers on its E2B account, when it has a billing
+// bill has the server bill orgs for hires' computers on its E2B account, when it has a billing
 // service: each message holds its computer time against what the org paid for, and the time is sent on.
-func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *persistent.Ext) error {
+func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *hires.Ext) error {
 	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
 		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
 	}
@@ -498,10 +498,10 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 				return "setup"
 			}
 			agents.PrepaidComputer = computers.Billing.PrepaidComputer
-			agents.Prepaid = func(org, owner, hire, job, hold string) (persistent.Model, string, error) {
+			agents.Prepaid = func(org, owner, hire, job, hold string) (hires.Model, string, error) {
 				created, ok, err := st.OrgCreated(org)
 				if err != nil || !ok || job == "" || (hire != "probe" && st.Role(org, owner) != "owner") {
-					return persistent.Model{}, "", fmt.Errorf("cannot authorize prepaid inference")
+					return hires.Model{}, "", fmt.Errorf("cannot authorize prepaid inference")
 				}
 				raw, _ := json.Marshal(struct {
 					Org, Hire, Job, Hold string
@@ -510,7 +510,7 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 				payload := base64.RawURLEncoding.EncodeToString(raw)
 				mac := hmac.New(sha256.New, []byte(key))
 				mac.Write([]byte("inference-v1:" + payload))
-				return persistent.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna", BaseURL: strings.TrimRight(cfg.BillingURL, "/") + "/v1/inference"}, payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+				return hires.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna", BaseURL: strings.TrimRight(cfg.BillingURL, "/") + "/v1/inference"}, payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 			}
 		}
 	}
@@ -520,7 +520,7 @@ func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *
 	s.OrgDeleted = func(string) { computers.Kick() }
 	// The sender runs with the org server, so it stops, and is waited for, when the server is told to.
 	s.Tasks = append(s.Tasks, computers.Run)
-	slog.Info("persistent agents' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
+	slog.Info("hires' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
 	return nil
 }
 

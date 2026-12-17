@@ -59,12 +59,6 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			log.push({ seq: body.seq, id: body.id, data: body.data });
 			return send(200, {});
 		}
-		if ((req.url ?? "").endsWith("/agents/log/trim")) {
-			const at = log.findIndex((e) => e.seq === body.seq);
-			if (at < 0 || log[at].id !== body.id) return send(409, { error: { message: "the log has no such entry there" } });
-			log.splice(0, at);
-			return send(200, {});
-		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
 			calls.push(body);
 			const run = tools[body.tool];

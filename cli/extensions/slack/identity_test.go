@@ -32,7 +32,7 @@ func TestAnAgentPostsUnderItsNameAndMachine(t *testing.T) {
 		{"", "laptop/cx-00000001", "codex cx-00000001 (laptop)"},
 		{"  ", "laptop/zz-00000001", "zz-00000001 (laptop)"},
 		{"fix login (laptop)", "laptop/cc-00000001", "fix login (laptop)"},
-		// A persistent agent's address names it already.
+		// A hire's address names it already.
 		{"ops", "agent-ops/pi-00000001", "ops"},
 		// Slack shows at most 80 characters of a name, and the machine is kept.
 		{long, "laptop/cc-00000001", strings.Repeat("x", 80-len(" (laptop)")) + " (laptop)"},

@@ -115,10 +115,10 @@
     return el("section", { class: "settings-card", "aria-label": "Prepaid credits" },
       el("div", { class: "plan-top" }, el("h2", {}, "Prepaid credits"),
         el("p", { class: "plan-price" }, el("span", { class: "plan-amount" }, usd(st.inference_microusd)), el("span", { class: "plan-per" }, "available"))),
-      el("p", {}, "One balance for prepaid agents. No Team plan, provider keys or automatic top-ups."),
+      el("p", {}, "One balance for prepaid hires. No Team plan, provider keys or automatic top-ups."),
       el("p", { class: "plan-per" }, "GPT-6 Luna · Per million tokens: $0.10 input, $0.01 cached, $0.125 cache write, $0.50 output. Above 272,000 input tokens: $0.20, $0.02, $0.25 and $0.75 respectively. Each call holds $0.265572 and returns the unused amount on settlement."),
       el("p", { class: "plan-per" }, "Computer · $0.20 per running hour, by the second. No charge while paused. Each message holds up to $0.133334 for computer time."),
-      back ? el("a", { class: "btn outline", href: "#persistent/" + encodeURIComponent(back.name) }, "Return to " + back.name) : null,
+      back ? el("a", { class: "btn outline", href: "#hires/" + encodeURIComponent(back.name) }, "Return to " + back.name) : null,
       st.prepaid ? el("dl", { class: "bill" },
         el("div", {}, el("dt", {}, "Org inference to date"), el("dd", {}, usd(st.prepaid.inference))),
         el("div", {}, el("dt", {}, "Org computer time to date"), el("dd", {}, usd(st.prepaid.computer))),
@@ -126,7 +126,7 @@
       !st.inference_computer ? el("p", {}, "Managed computers are unavailable. Top-ups are paused.") :
         !st.inference_ready ? el("p", {}, "Inference is unavailable. Top-ups are paused.") :
           el("div", { class: "prepaid-actions" }, buy, !back && st.inference_microusd >= 398906 ?
-            el("button", { type: "button", class: "btn outline", onclick: () => persistentHooks.newPrepaid() }, "Create prepaid agent") : null));
+            el("button", { type: "button", class: "btn outline", onclick: () => hireHooks.newPrepaid() }, "Create prepaid hire") : null));
   }
 
   // go sends the owner to one of Stripe's pages.

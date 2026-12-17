@@ -818,7 +818,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	// One comment, however many agents it is handed to.
 	ctx = extensionapi.WithMessage(ctx, "linear:"+hook.Data.ID)
 	for _, id := range rt.Agents {
-		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		// A hire has its own instructions for how to write; any other agent is told the org's.
 		said := styled
 		if e.host.AsApp(org, id) {
 			said = text

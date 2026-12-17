@@ -1,5 +1,5 @@
 // Package billing is this server's side of the billing service (the billing/ module at the top of the
-// repository), for a server that bills orgs for the computers it pays for: persistent agents' computers
+// repository), for a server that bills orgs for the computers it pays for: hires' computers
 // on the server's own E2B account.
 //
 // Before a message that may use such a computer, Computers asks billing how much computer time the org

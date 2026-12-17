@@ -1,4 +1,4 @@
-// What the org server sends the worker (internal/persistent/worker.go has the other side).
+// What the org server sends the worker (internal/hires/worker.go has the other side).
 import type { Schema } from "@earendil-works/pi-schema";
 
 /** The model an agent thinks with. */

@@ -19,7 +19,7 @@ When you run `cdrop extension add <url>`:
 2. If the org has an owner, the CLI prints a code and opens the console so an owner can review the extension's name, version, URL, and requested `needs` (Host API permissions) before approving. The approval is bound to the exact URL and manifest.
 3. Once approved, the server stores the extension for the org, registers it in the registry, and prints the generated signing secret (if `--secret` was omitted) and an org-scoped Host API token (`cdet_…`) for asynchronous callbacks.
 
-Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and persistent agents **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
+Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and hires **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
 
 Your service exposes a [manifest](/extensions/manifest) and answers the signed calls in the [HTTP protocol](/extensions/protocol). The Go SDK handles both for you.
 
