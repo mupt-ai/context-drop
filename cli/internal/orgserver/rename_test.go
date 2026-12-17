@@ -30,10 +30,15 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"ops", "triage", "dispatch"} {
-		res, err := o.c.Read(ctx, "agent-"+name, pool.ReadOptions{})
-		if err != nil || res.Agent.ID != id || res.Agent.Address() != "agent-dispatch" {
-			t.Fatalf("%s: %+v %v", name, res.Agent, err)
-		}
+		// Every name reaches the same agent at once; the address it goes by follows as its session hears of
+		// the rename.
+		waitFor(t, name+" to read the agent at its new address", func() bool {
+			res, err := o.c.Read(ctx, "agent-"+name, pool.ReadOptions{})
+			if err != nil || res.Agent.ID != id {
+				t.Fatalf("%s: %+v %v", name, res.Agent, err)
+			}
+			return res.Agent.Address() == "agent-dispatch"
+		})
 		app := o.app(t, "acme", name, key.Key)
 		if got := replies(app.done("customer", first.Message), first.Message); len(got) != 1 || got[0] != "you said: ready?" {
 			t.Fatalf("%s: %v", name, got)
