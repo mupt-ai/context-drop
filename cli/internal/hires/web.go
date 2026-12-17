@@ -32,6 +32,9 @@ type webAgent struct {
 	Sources []extensionapi.AgentSource `json:"sources"`
 	// Photo is where the page finds the picture it was given, if any (see photo.go).
 	Photo string `json:"photo,omitempty"`
+	// Manage is where the connection it thinks with is managed and ended, for one on a person's plans and
+	// whoever may change it.
+	Manage string `json:"manage,omitempty"`
 }
 
 // webList is what the console's pages are drawn from.
@@ -147,8 +150,15 @@ func mayMessage(c extensionapi.WebCaller, a hire) bool {
 }
 
 func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire, tools toolCatalog) webAgent {
-	return webAgent{Status: e.statusWithTools(r.Context(), c.Org, a, tools), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
+	out := webAgent{Status: e.statusWithTools(r.Context(), c.Org, a, tools), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
 		Sources: e.host.Sources(r.Context(), c.Org, a.id(c.Org)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
+	if a.Provider == dariLink && out.CanEdit {
+		// Said with the hire and not by asking the gateway, so it is right while the gateway is not answering.
+		if sealed, on, err := e.linkKept(c.Org, a); err == nil && sealed != "" {
+			out.Manage = manageURL(on)
+		}
+	}
+	return out
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
@@ -376,8 +386,7 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 		extensionapi.WriteError(w, http.StatusBadGateway, "dari", err.Error())
 		return
 	}
-	_, on, _ := e.linkKept(c.Org, cur)
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect(), "manage": manageURL(on)})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect()})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {

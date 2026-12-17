@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -479,6 +480,10 @@ func LoadServerConfig() (ServerConfig, error) {
 		if err := checkGateway(cfg.SubscriptionGateway); err != nil {
 			return cfg, fmt.Errorf("CONTEXT_DROP_SUBSCRIPTION_GATEWAY: %w, got %q", err, cfg.SubscriptionGateway)
 		}
+		// The worker answers a hire's messages, and calls the gateway itself at the same address.
+		if loopback(cfg.SubscriptionGateway) && cfg.AgentsWorker != "" && !loopback(cfg.AgentsWorker) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_SUBSCRIPTION_GATEWAY %s is reached only from this machine, and the hires' worker at %s, which calls it for every message, is not on it: give the gateway an address the worker reaches", cfg.SubscriptionGateway, cfg.AgentsWorker)
+		}
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
@@ -558,6 +563,17 @@ func firstEnv(names ...string) string {
 		}
 	}
 	return ""
+}
+
+// loopback reports whether the address raw is on the machine that asks for it.
+func loopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
 }
 
 // checkGateway is an error unless raw is the address of a gateway an operator runs, as it must be given: one

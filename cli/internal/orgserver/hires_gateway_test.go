@@ -303,12 +303,12 @@ func TestAPersonConnectsASubscriptionAtTheOperatorsGatewayAndAHireThinksWithIt(t
 		t.Fatalf("Ada choosing another of the plan's models for ops: %d", code)
 	}
 	// Its Model tab offers the same models, and manages the connection at the gateway too.
-	var tab struct {
-		Models []hires.LinkChoice
-		Manage string
-	}
-	if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &tab); code != http.StatusOK || len(tab.Models) != 2 || tab.Manage != g.URL+"/v1/link/connections" {
+	var tab struct{ Models []hires.LinkChoice }
+	if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &tab); code != http.StatusOK || len(tab.Models) != 2 {
 		t.Fatalf("what ops may think with: %d %+v", code, tab)
+	}
+	if at := consoleAgents(t, l.ada)["ops"].Manage; at != g.URL+"/v1/link/connections" {
+		t.Fatalf("where the connection ops is on is managed: %q", at)
 	}
 
 	// A message is served with a token bound to the one plan and the one model, never the grant's own.
@@ -417,6 +417,9 @@ func TestAGatewayIsUsedOnlyWhileItSaysItIsSetUpForThisServer(t *testing.T) {
 		tokens, given := g.called("/v1/link/token"), len(w.given())
 		say(t, l, "with "+name)
 		failedWith(t, l, "did not confirm it is set up for it")
+		if at := consoleAgents(t, l.ada)["ops"].Manage; at != g.URL+"/v1/link/connections" {
+			t.Fatalf("with %s, where the connection ops is on is managed: %q", name, at)
+		}
 		if code, _ := connectDariLink(t, l.bob, "~credentials"); code == http.StatusOK {
 			t.Fatalf("with %s, Bob was sent to the gateway", name)
 		}
@@ -505,7 +508,7 @@ func TestAConnectionWithDariKeepsServingBesideAGatewayUntilItIsConnectedAgain(t 
 	if got := w.given()[0]; !strings.HasPrefix(got.Key, "dlk_at_") || strings.HasPrefix(got.Key, "dlk_at_gw-") || got.Model.BaseURL != d.URL+"/v1" || len(g.bound()) != children {
 		t.Fatalf("the worker was given %+v", got)
 	}
-	if link := item(*credentials(t, l.ada, "").Mine, "dari-link"); link.Manage != "https://link.dari.dev" {
+	if link := item(*credentials(t, l.ada, "").Mine, "dari-link"); link.Manage != "https://link.dari.dev" || consoleAgents(t, l.ada)["ops"].Manage != link.Manage {
 		t.Fatalf("where Ada manages a connection with Dari: %q", link.Manage)
 	}
 

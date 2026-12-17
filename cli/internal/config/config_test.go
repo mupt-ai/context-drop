@@ -333,6 +333,23 @@ func TestASubscriptionGatewayIsTheOperatorsOwnOrigin(t *testing.T) {
 			t.Fatalf("with the gateway %s: %v, want an error saying %q", gateway, err, want)
 		}
 	}
+	// The worker calls the gateway for every message, so one on this machine alone takes a worker here too.
+	for worker, ok := range map[string]bool{"http://127.0.0.1:8090": true, "http://localhost:8090": true, "http://[::1]:8090": true,
+		"http://worker:8090": false, "https://worker.example.com": false} {
+		t.Setenv("CONTEXT_DROP_AGENTS_WORKER", worker)
+		t.Setenv("CONTEXT_DROP_AGENTS_WORKER_TOKEN", "worker-secret")
+		for _, gateway := range []string{"http://127.0.0.1:8787", "https://localhost:8443"} {
+			set(gateway, "lnk_cd", "dlk_cs_cd")
+			if _, err := LoadServerConfig(); (err == nil) != ok || (err != nil && !strings.Contains(err.Error(), "is not on it")) {
+				t.Fatalf("with the gateway %s and the worker %s: %v", gateway, worker, err)
+			}
+		}
+		set("https://gateway.example.com", "lnk_cd", "dlk_cs_cd")
+		if _, err := LoadServerConfig(); err != nil {
+			t.Fatalf("with a gateway anyone reaches and the worker %s: %v", worker, err)
+		}
+	}
+	t.Setenv("CONTEXT_DROP_AGENTS_WORKER", "")
 	for _, part := range [][3]string{{"https://gateway.example.com", "", ""}, {"https://gateway.example.com", "lnk_cd", ""}, {"", "lnk_cd", "dlk_cs_cd"}, {"", "", "dlk_cs_cd"}} {
 		set(part[0], part[1], part[2])
 		if _, err := LoadServerConfig(); err == nil || !strings.Contains(err.Error(), "together") {

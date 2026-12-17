@@ -414,10 +414,11 @@
     // why only Reconnect serves it again, as Dari says: it shares a plan kept on the person's computer ("device"), a plan's
     // sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "", linkEnded = "", linkManage = DARI_MANAGE;
+    let linkChoices = null, linkWhy = "", linkEnded = "";
+    const linkManage = start.manage || DARI_MANAGE;
     if (connected) {
       api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; linkManage = res.manage || DARI_MANAGE; }, (err) => { linkWhy = err.message; })
+        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
         .then(() => draw());
     }
     function draw() {
@@ -946,7 +947,7 @@
           a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), failed: a.failed,
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), manage: a.manage, failed: a.failed,
         join: myLink ? (button, error) => edit(a, button, error, { provider: "dari-link" }) : null });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
@@ -1604,7 +1605,8 @@
 
     if (whose === "mine" && creds.dari) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
-      const tip = ownGateway()
+      // A connection made with Dari before the server had a gateway is still Dari's until it is connected again.
+      const tip = (link ? !!link.manage && link.manage !== DARI_MANAGE : ownGateway())
         ? "A ChatGPT plan you already pay for, in place of an API key. This server's gateway asks you to share it with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it."
         : "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
       if (!link) {
