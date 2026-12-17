@@ -34,6 +34,10 @@ type fakeSubs struct {
 	asked map[string]int
 	// down makes the provider fail that many renewals, as one that is not answering does.
 	down int
+	// serves is what a subscription serves, where that is not the usual two, and unlisted leaves it out of an
+	// answer, as when it could not be listed.
+	serves   []string
+	unlisted bool
 }
 
 const (
@@ -79,7 +83,16 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked[what]++
-	models := []string{subAstra, subSol}
+	// with is an answer with what the subscription serves, where that is listed.
+	with := func(out map[string]any) map[string]any {
+		if models := []string{subAstra, subSol}; !s.unlisted {
+			if s.serves != nil {
+				models = s.serves
+			}
+			out["models"] = models
+		}
+		return out
+	}
 	switch what {
 	case "providers":
 		// As the SDK lists them: one signed in to in a browser and one given a key are not ones a hire uses.
@@ -109,7 +122,7 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 			return http.StatusOK, out
 		}
 		s.state = ""
-		return http.StatusOK, map[string]any{"status": "connected", "credentials": s.give(strings.Split(state, "-")[1]), "models": models}
+		return http.StatusOK, with(map[string]any{"status": "connected", "credentials": s.give(strings.Split(state, "-")[1])})
 	case "refresh":
 		var had struct{ Provider, RefreshToken string }
 		_ = json.Unmarshal(given, &had)
@@ -120,7 +133,7 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 		case had.RefreshToken == "" || had.RefreshToken != s.live:
 			return refused(http.StatusUnauthorized, "reauthorization_required")
 		}
-		return http.StatusOK, map[string]any{"credentials": s.give(had.Provider), "models": models}
+		return http.StatusOK, with(map[string]any{"credentials": s.give(had.Provider)})
 	}
 	return http.StatusNotFound, map[string]any{"error": "not found"}
 }
@@ -439,5 +452,50 @@ func TestAPersonSignsInFromTheirMachineAsTheyDoInTheConsole(t *testing.T) {
 	}
 	if err := bobbox.Post(ctx, "agents/credentials/list", struct{}{}, &has); err != nil || len(*has.Mine) != 0 {
 		t.Fatalf("Bob's credentials: %+v %v", has.Mine, err)
+	}
+}
+
+func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *testing.T) {
+	l, s, w := subsLab(t)
+	s.set(func(s *fakeSubs) { s.lasts = 10 * time.Minute })
+	signIn(t, l.ada, s)
+	onSub := hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT, Model: subSol}}
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, onSub, nil); code != http.StatusOK {
+		t.Fatalf("Ada putting ops on her subscription: %d", code)
+	}
+
+	// Renewed with nothing said of what it serves: the new sign-in is kept, and it serves what it did.
+	s.set(func(s *fakeSubs) { s.unlisted = true })
+	say(t, l, "one")
+	if _, token := givenKey(t, w, 0); token != "at-2" {
+		t.Fatalf("the message went with %q, want the renewed sign-in", token)
+	}
+	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); len(got.Models) != 2 || got.Model != subAstra {
+		t.Fatalf("Ada's subscription after a renewal with no list: %+v", got)
+	}
+
+	// Renewed onto a plan that dropped the model new hires start on: they start on one it serves.
+	s.set(func(s *fakeSubs) { s.unlisted, s.serves = false, []string{subSol} })
+	say(t, l, "two")
+	if _, token := givenKey(t, w, 1); token != "at-3" {
+		t.Fatalf("the message went with %q, want the sign-in renewed again", token)
+	}
+	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); len(got.Models) != 1 || got.Model != subSol {
+		t.Fatalf("Ada's subscription once the plan dropped a model: %+v", got)
+	}
+	var made consoleAgent
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout"}, &made); code != http.StatusCreated || made.Model.Model != subSol {
+		t.Fatalf("a hire made with no model named: %d %+v", code, made.Model)
+	}
+
+	// Signed in to with nothing listed: the sign-in is kept, serves nothing, and no hire is put on it unasked.
+	s.set(func(s *fakeSubs) { s.unlisted, s.lasts = true, 10*24*time.Hour })
+	l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil)
+	signIn(t, l.ada, s)
+	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); !got.Subscription || len(got.Models) != 0 || got.Reconnect != "" {
+		t.Fatalf("a subscription signed in to with nothing listed: %+v", got)
+	}
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late", Personal: true}, nil); code != http.StatusBadRequest {
+		t.Fatalf("a hire made on a subscription that serves nothing: %d, want 400", code)
 	}
 }

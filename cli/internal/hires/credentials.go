@@ -250,7 +250,7 @@ func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (f
 		var out *savedKey
 		for _, id := range sortedKeys(cr.Keys) {
 			k := cr.Keys[id]
-			if (k.Sub != nil) == subs && (k.Sub == nil || !k.Sub.Ended) && (out == nil || k.At.After(out.At)) {
+			if (k.Sub != nil) == subs && (k.Sub == nil || (!k.Sub.Ended && len(k.Sub.Models) > 0)) && (out == nil || k.At.After(out.At)) {
 				out = k
 			}
 		}

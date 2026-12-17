@@ -10,7 +10,7 @@ type Body = Record<string, any>;
 process.env.AGENTS_WORKER_TOKEN = "shared";
 const { server: worker } = await import("../src/server.ts");
 const { forget } = await import("../src/session.ts");
-const { useSdk } = await import("../src/subscriptions.ts");
+const { served, useSdk } = await import("../src/subscriptions.ts");
 
 let url = "";
 before(async () => {
@@ -177,4 +177,41 @@ test("a message whose key is not a subscription's credentials gets no answer, an
 	assert.match(res.body.failed, /not a subscription's credentials/);
 	assert.deepEqual([asked.length, model.seen.length], [0, 0]);
 	forget("acme", "nokey");
+});
+
+test("what the provider gave is answered even when what the subscription serves can't be listed", async () => {
+	const { sdk } = fakeSdk();
+	sdk.listModels = async () => {
+		throw new Error("no list");
+	};
+	useSdk(sdk);
+	const renewed = await post("/v1/subscriptions/refresh", { credentials: ada() });
+	assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
+	assert.equal(renewed.body.credentials.refreshToken, "rt-2");
+	assert.equal("models" in renewed.body, false);
+	let done = await post("/v1/subscriptions/complete", { state: "private-state" });
+	done = await post("/v1/subscriptions/complete", { state: "private-state" });
+	done = await post("/v1/subscriptions/complete", { state: "slower-state" });
+	assert.deepEqual([done.body.status, done.body.credentials.accessToken, "models" in done.body], ["connected", "at-1", false]);
+});
+
+test("a request the SDK could not get to the provider fails as the provider failing, not as a key that is no sign-in", async () => {
+	const { sdk } = fakeSdk();
+	sdk.handle = async () => {
+		throw new Error("the provider hung up");
+	};
+	useSdk(sdk);
+	// The API under it is only asked for the fetch it was given.
+	const through = (key: string) => {
+		let given: typeof fetch | undefined;
+		const api = { stream: (_m: unknown, _c: unknown, options: { fetch: typeof fetch }) => ((given = options.fetch), undefined) } as never;
+		(served(api, "openai/gpt-sol", key).stream as (...args: unknown[]) => void)({}, {}, {});
+		return given!("https://subscription.invalid/v1/chat/completions", { method: "POST", body: "{}" });
+	};
+	const failed = await through(JSON.stringify(ada()));
+	assert.deepEqual([failed.status, (await failed.json()).error], [502, { message: "the provider hung up", type: "api_error" }]);
+	for (const key of ["sk-not-json", JSON.stringify({ provider: "openai_codex" })]) {
+		const refused = await through(key);
+		assert.deepEqual([refused.status, (await refused.json()).error.code], [400, "invalid_credentials"]);
+	}
 });

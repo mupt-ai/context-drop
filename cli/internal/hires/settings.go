@@ -444,7 +444,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		case model.BaseURL != "":
 			bad(w, "a subscription has no endpoint: leave out --base-url")
 		case !slices.Contains(sub.Sub.Models, model.Model):
-			bad(w, "that %s subscription does not serve %s; it serves %s", sub.Sub.Name, model.Model, strings.Join(sub.Sub.Models, ", "))
+			bad(w, "that %s subscription does not serve %s; it serves %s", sub.Sub.Name, firstOf(model.Model, "a model"), firstOf(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
 		default:
 			return Model{Provider: sub.Provider, Model: model.Model}, "", from, true
 		}

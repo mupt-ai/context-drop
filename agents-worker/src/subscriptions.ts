@@ -12,7 +12,7 @@
 // half, which the server keeps to itself and sends back with complete until the person has approved. A message on a
 // subscription is a turn whose model's provider is "subscription" and whose key is the credentials, as JSON.
 import type { ProviderStreams } from "@earendil-works/pi-ai";
-import { HttpError } from "./util.ts";
+import { HttpError, messageOf } from "./util.ts";
 
 /** What a provider gave for a person's subscription. The worker reads only who it is from, and when it ends. */
 export interface Credentials {
@@ -106,14 +106,24 @@ export const subscriptionRoutes: Record<string, (req: Body) => Promise<object>> 
 			const given = text(req.code) ? { code: text(req.code) } : text(req.key) ? { key: text(req.key) } : undefined;
 			const done = await s.complete(text(req.state), given);
 			if (done.status === "pending") return { status: done.status, retry_after: done.retryAfter, ...(done.state ? { state: done.state } : {}) };
-			return { status: done.status, credentials: done.credentials, models: await s.listModels(done.credentials) };
+			return { status: done.status, credentials: done.credentials, ...(await listed(s, done.credentials)) };
 		}),
 	"/v1/subscriptions/refresh": (req) =>
 		asked(async (s) => {
 			const credentials = await s.refresh(credentialsOf(req.credentials));
-			return { credentials, models: await s.listModels(credentials) };
+			return { credentials, ...(await listed(s, credentials)) };
 		}),
 };
+
+// What a subscription serves goes with what its provider gave, where it can be listed. What the provider gave is
+// answered either way: it may have ended the sign-in this one replaces, so it is never dropped for want of a list.
+async function listed(s: Sdk, credentials: Credentials): Promise<{ models?: string[] }> {
+	try {
+		return { models: await s.listModels(credentials) };
+	} catch {
+		return {};
+	}
+}
 
 /** SUBSCRIPTION is the provider of a model served with a person's subscription. */
 export const SUBSCRIPTION = "subscription";
@@ -124,17 +134,31 @@ export const SUBSCRIPTION_URL = "https://subscription.invalid/v1";
 /** served has an API's requests answered by the SDK with one subscription, for the one model, and nothing else. */
 export function served(api: ProviderStreams, model: string, key: string): ProviderStreams {
 	let credentials: Credentials | undefined;
+	// Answered as a provider answers a request, which the model's client reads: what it refuses is not asked again,
+	// and what failed is.
+	const answer = (status: number, type: string, message: string, code?: string) => Response.json({ error: { message, type, code } }, { status });
 	const fetch: typeof globalThis.fetch = async (input, init) => {
+		let loaded: Sdk;
 		try {
-			const loaded = await need();
-			credentials ??= credentialsOf(JSON.parse(key));
+			loaded = await need();
+			if (!credentials) {
+				let given: unknown;
+				try {
+					given = JSON.parse(key);
+				} catch {}
+				credentials = credentialsOf(given);
+			}
+		} catch (error) {
+			// A worker without the SDK, or a key that is not credentials, will not do next time either.
+			const refused = error instanceof HttpError ? error : new HttpError(400, messageOf(error));
+			return answer(refused.status, "invalid_request_error", refused.message, refused.code);
+		}
+		try {
 			return await loaded.handle(new Request(input, init), { routes: [{ model, credentials }] });
 		} catch (error) {
-			// Refused as a provider refuses a request, which the model's client does not ask again: a key that is not
-			// credentials will not be next time either.
 			if (init?.signal?.aborted) throw error;
-			const refused = error instanceof HttpError ? error : new HttpError(400, "not a subscription's credentials", "invalid_credentials");
-			return Response.json({ error: { message: refused.message, type: "invalid_request_error", code: refused.code } }, { status: refused.status });
+			// The SDK answers what a provider refuses itself. Anything it throws is a failure on the way there.
+			return answer(502, "api_error", messageOf(error));
 		}
 	};
 	return {

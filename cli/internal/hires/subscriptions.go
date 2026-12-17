@@ -362,14 +362,17 @@ func (e *Ext) subKey(kind, label string, given json.RawMessage, models []string)
 	if err != nil {
 		return nil, errors.New(label + " answered with a sign-in that does not say when it ends")
 	}
-	if len(models) == 0 {
-		return nil, errors.New("that " + label + " subscription serves no model a hire can use")
-	}
 	sealed, err := e.host.Seal(string(given))
 	if err != nil {
 		return nil, err
 	}
-	return &savedKey{Model: Model{Provider: kind, Model: models[0]}, Sealed: sealed, At: time.Now().UTC(),
+	// One whose models could not be listed is kept all the same, and serves nothing until it is signed in to
+	// again: the sign-in is not thrown away for it.
+	first := ""
+	if len(models) > 0 {
+		first = models[0]
+	}
+	return &savedKey{Model: Model{Provider: kind, Model: first}, Sealed: sealed, At: time.Now().UTC(),
 		Sub: &subInfo{Name: label, Account: g.AccountEmail, Expires: expires.UTC(), Models: models}}, nil
 }
 
@@ -410,18 +413,22 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 		return "", fmt.Errorf("it thinks with %s %s subscription, which is gone: %s", owner, e.subName(ctx, c.Provider), subAgain)
 	}
 	label := k.Sub.Name
-	switch {
-	case k.Sub.Ended:
+	if k.Sub.Ended {
 		return "", fmt.Errorf("%s %s sign-in ended: %s", owner, label, subAgain)
-	case !slices.Contains(k.Sub.Models, c.Model.Model):
-		return "", fmt.Errorf("%s %s subscription does not serve %s: choose another model on the hire's Model tab", owner, label, c.Model.Model)
+	}
+	// serves is the sign-in to serve the message with, where the subscription serves the hire's model.
+	serves := func(plain string, models []string) (string, error) {
+		if !slices.Contains(models, c.Model.Model) {
+			return "", fmt.Errorf("%s %s subscription does not serve %s: choose another model on the hire's Model tab", owner, label, c.Model.Model)
+		}
+		return plain, nil
 	}
 	plain, err := e.host.Unseal(k.Sealed)
 	if err != nil {
 		return "", err
 	}
 	if time.Until(k.Sub.Expires) > e.subFresh() {
-		return plain, nil
+		return serves(plain, k.Sub.Models)
 	}
 	var out struct {
 		Credentials json.RawMessage `json:"credentials"`
@@ -444,43 +451,78 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 				}
 			}
 		}
-		e.subKeep(org, c, k.Sealed, func(now *savedKey) { now.Sub.Ended = true })
+		if _, err := e.subKeep(org, c, k.Sealed, func(now *savedKey) { now.Sub.Ended = true }); err != nil {
+			e.host.Log().Error("hires: a subscription's ended sign-in was not marked so", "org", org, "kind", c.Provider, "err", err)
+		}
 		return "", fmt.Errorf("%s %s sign-in ended: %s", owner, label, subAgain)
 	}
 	if err == nil {
 		var renewed *savedKey
-		if renewed, err = e.subKey(c.Provider, label, out.Credentials, out.Models); err == nil {
+		// A renewal that could not say what the subscription serves leaves that as it was.
+		if renewed, err = e.subKey(c.Provider, label, out.Credentials, firstNonEmpty(out.Models, k.Sub.Models)); err == nil {
 			// It is kept before it is used: the provider may have ended the one it replaced.
-			e.subKeep(org, c, k.Sealed, func(now *savedKey) {
+			kept, err := e.subKeep(org, c, k.Sealed, func(now *savedKey) {
 				now.Sealed, now.Sub.Expires, now.Sub.Models = renewed.Sealed, renewed.Sub.Expires, renewed.Sub.Models
 				now.Sub.Account = firstOf(renewed.Sub.Account, now.Sub.Account)
+				// It was just renewed, whatever a server refused with the one it replaced made of it meanwhile.
+				now.Sub.Ended = false
+				// What a hire that names no model starts on is one it still serves.
+				if !slices.Contains(now.Sub.Models, now.Model.Model) {
+					now.Model.Model = now.Sub.Models[0]
+				}
 			})
-			return string(out.Credentials), nil
+			switch {
+			case err != nil:
+				// The store would not take it, tried more than once. The message is served with it, as it is the
+				// one that works now, and what is kept may be one the provider has ended.
+				e.host.Log().Error("hires: a subscription's renewed sign-in was not kept", "org", org, "kind", c.Provider, "err", err)
+			case !kept && again:
+				// It was signed in to again, or taken away, while the provider was asked: what is kept now serves.
+				return e.subRenewed(ctx, org, c, false)
+			}
+			return serves(string(out.Credentials), renewed.Sub.Models)
 		}
 	}
 	// Not renewed, for a reason that is not the sign-in's: it serves as it is for as long as it lasts.
 	if time.Until(k.Sub.Expires) > time.Minute {
 		e.host.Log().Warn("hires: a subscription was not renewed, and is used as it is", "org", org, "kind", c.Provider, "err", err)
-		return plain, nil
+		return serves(plain, k.Sub.Models)
 	}
 	return "", fmt.Errorf("%s %s sign-in could not be renewed (%v): try again, or %s", owner, label, subWhy(err), subAgain)
 }
 
-// subKeep changes the subscription a hire thinks with where it is kept, unless it was replaced since it was
-// read as was.
-func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) {
-	err := e.change(org, func(st *orgState) error {
-		cr := st.Creds[c.ModelFrom]
-		if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub == nil || cr.Keys[c.Provider].Sealed != was {
-			return errNoChange
+func firstNonEmpty(lists ...[]string) []string {
+	for _, l := range lists {
+		if len(l) > 0 {
+			return l
 		}
-		fn(cr.Keys[c.Provider])
-		return nil
-	})
-	if err != nil {
-		e.host.Log().Error("hires: a subscription's renewed sign-in was not kept", "org", org, "kind", c.Provider, "err", err)
+	}
+	return nil
+}
+
+// subKeep changes the subscription a hire thinks with where it is kept, and reports whether it did: not when it
+// was replaced since it was read as was. A store that will not take the change is asked a few times.
+func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) (kept bool, err error) {
+	for try := range 3 {
+		if try > 0 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		err = e.change(org, func(st *orgState) error {
+			kept = false
+			cr := st.Creds[c.ModelFrom]
+			if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub == nil || cr.Keys[c.Provider].Sealed != was {
+				return errNoChange
+			}
+			fn(cr.Keys[c.Provider])
+			kept = true
+			return nil
+		})
+		if err == nil {
+			break
+		}
 	}
 	e.forget(org)
+	return kept && err == nil, err
 }
 
 // subItem is a subscription among a person's saved credentials, as it is shown.
