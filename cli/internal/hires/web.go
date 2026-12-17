@@ -146,8 +146,8 @@ func mayMessage(c extensionapi.WebCaller, a hire) bool {
 	return c.UserID != "" && (a.People != PeopleOwner || a.Owner == c.UserID)
 }
 
-func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire) webAgent {
-	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
+func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire, tools toolCatalog) webAgent {
+	return webAgent{Status: e.statusWithTools(r.Context(), c.Org, a, tools), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
 		Sources: e.host.Sources(r.Context(), c.Org, a.id(c.Org)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
@@ -157,9 +157,9 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extTools := e.host.ExtensionTools(r.Context(), c.Org, extensionapi.AudienceHires)
-	webTools := make([]webExtTool, 0, len(extTools))
-	for _, rt := range extTools {
+	tools := e.catalog(r.Context(), c.Org)
+	webTools := make([]webExtTool, 0, len(tools))
+	for _, rt := range tools {
 		webTools = append(webTools, webExtTool{
 			Extension:     rt.Extension,
 			Name:          rt.Tool.Name,
@@ -170,9 +170,9 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		})
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: e.allTools(r.Context(), c.Org), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
-		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
+		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
 	extensionapi.WriteJSON(w, http.StatusOK, out)
@@ -259,7 +259,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	e.addApps(r.Context(), c.Org, c.Name, cur)
-	extensionapi.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur))
+	extensionapi.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur, e.catalog(r.Context(), c.Org)))
 }
 
 // handleWebEdit changes a hire by the settings sent, as `hire edit` does: what is left out
@@ -267,6 +267,10 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	if id := r.URL.Query().Get("agent"); id != "" && id != cur.id(c.Org) {
+		agentChanged(w, cur.Name)
 		return
 	}
 	in, ok := e.webSettings(w, r, c)
@@ -340,7 +344,7 @@ func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extensionapi.W
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur))
+	extensionapi.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur, e.catalog(r.Context(), c.Org)))
 }
 
 // handleWebMessage gives a hire a message from the person in the console. Its answer is in
