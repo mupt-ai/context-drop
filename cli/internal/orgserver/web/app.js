@@ -107,13 +107,6 @@ const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts
 
 const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
-// Hires were Persistent Agents once, at #persistent: a link kept from then opens what it opened.
-function oldLinks() {
-  if (/^#persistent(?=\/|$)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + location.hash.replace(/^#persistent/, "#hires"));
-}
-oldLinks();
-addEventListener("hashchange", oldLinks);
-
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
 const chatHooks = { render() {}, page() {}, reset() {} };
