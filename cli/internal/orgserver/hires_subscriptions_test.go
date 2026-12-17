@@ -152,6 +152,20 @@ func subsLab(t *testing.T) (lab, *fakeSubs, *fakeWorker) {
 	return l, w.subs, w
 }
 
+// say is Ada messaging ops.
+func say(t *testing.T, l lab, text string) {
+	t.Helper()
+	if code := l.ada.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": text}, nil); code != http.StatusAccepted {
+		t.Fatalf("messaging ops: %d", code)
+	}
+}
+
+// failedWith waits for ops's last message to have failed for want.
+func failedWith(t *testing.T, l lab, want string) {
+	t.Helper()
+	waitFor(t, "ops to say "+want, func() bool { return strings.Contains(consoleAgents(t, l.ada)["ops"].Failed, want) })
+}
+
 // signIn is b signing in to ChatGPT from the console: they start, type the code at the provider, and the
 // console asks until it is done.
 func signIn(t *testing.T, b *browser, s *fakeSubs) {
@@ -402,8 +416,8 @@ func TestASubscriptionTakenAwayIsGoneAndASignInDeclinedChangesNothing(t *testing
 }
 
 func TestAWorkerBuiltWithoutSubscriptionsOffersNone(t *testing.T) {
-	l, _, _ := linkLab(t)
-	if has := credentials(t, l.ada, ""); len(has.Subscriptions) != 0 || !has.Dari {
+	l := newLab(t, newAgents(t, ""))
+	if has := credentials(t, l.ada, ""); len(has.Subscriptions) != 0 {
 		t.Fatalf("credentials on a worker with no SDK: %+v", has)
 	}
 	if code := l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, nil, nil); code != http.StatusBadRequest {

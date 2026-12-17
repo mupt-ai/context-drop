@@ -69,8 +69,6 @@ type Ext struct {
 	API string
 	// HTTP is the client for calls to the worker (default http.DefaultClient).
 	HTTP *http.Client
-	// Link is the server's app at Dari Link, for hires that think with people's own plans.
-	Link DariLink
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
 	TurnTimeout time.Duration
 	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
@@ -88,8 +86,7 @@ type Ext struct {
 	rateMu sync.Mutex
 	rates  map[string]rate
 
-	// refreshing holds one lock for each saved grant or subscription being refreshed, by where it is kept (see
-	// linkRefresh and subLock).
+	// refreshing holds one lock for each subscription being renewed, by where it is kept (see subLock).
 	refreshing sync.Map
 
 	// subs are the kinds of subscription the worker signs people in to, as it last said, until subUntil.
@@ -158,7 +155,6 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	// Apps call these with an API key of the hire's, not a machine's credential (see api.go).
 	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
 	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)
-	mux.HandleFunc("GET "+linkCallback, e.handleLinkCallback)
 	e.registerWeb(mux, h)
 	e.ready = true
 	return nil
@@ -481,13 +477,6 @@ func (e *Ext) runner(org, name string) *runner {
 // modelOf is the model a hire runs with: the org's own, or else the server's.
 func (e *Ext) modelOf(c hire) (Model, error) {
 	switch {
-	case c.Provider == dariLink:
-		// Transcript reads need the wire model, not a token or a live grant.
-		model := firstOf(c.Model.Model, dariRouter)
-		if strings.HasPrefix(model, linkRouterPrefix) {
-			model = dariRouter
-		}
-		return Model{Provider: dariLink, Model: model, BaseURL: e.linkURL() + "/v1"}, nil
 	case c.ModelFrom != "" && isSub(c.Provider):
 		// As the worker serves a subscription's model, whatever kind it is.
 		return Model{Provider: subWorker, Model: c.Model.Model}, nil
@@ -499,15 +488,15 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 	return e.Default, nil
 }
 
-// config is the model and key one message of a hire's runs with. On Dari Link, the key is an
-// access token made for the message, and the model the one Dari serves it. On a person's subscription, the
-// key is what its provider gave them, renewed where it was running out.
+// config is the model and key one message of a hire's runs with. On a person's subscription, the key is what
+// its provider gave them, renewed where it was running out.
 func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, error) {
-	if c.Provider == dariLink {
-		return e.linkAccess(ctx, org, c)
-	}
 	if c.ModelFrom != "" && isSub(c.Provider) {
 		return e.subAccess(ctx, org, c)
+	}
+	if _, known := defaultModels[c.Provider]; !known && (c.KeySealed != "" || c.ModelFrom != "") {
+		// Saved on a provider this server does not take: what it kept for it is sent nowhere.
+		return Model{}, "", fmt.Errorf("it thinks with %s, which this server does not take: give it another model with `cdrop hire edit %s --key KEY`, or on its Model tab in the console", c.Provider, c.preferred())
 	}
 	m, err := e.modelOf(c)
 	if err != nil {
@@ -566,7 +555,7 @@ type Status struct {
 	Owner    string `json:"owner,omitempty"`
 	Model
 	// OwnKey is set when it has what it thinks with from the org and not the server: a key of its own, or saved
-	// credentials, and for one on Dari Link a connection. KeyFrom is whose saved credentials those are: "org",
+	// credentials. KeyFrom is whose saved credentials those are: "org",
 	// or a person's name; empty for a key of its own.
 	OwnKey  bool   `json:"own_key"`
 	KeyFrom string `json:"key_from,omitempty"`
@@ -646,7 +635,7 @@ func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, too
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" && c.Provider != dariLink {
+	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
@@ -742,7 +731,6 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 	if gone.Sandbox {
 		e.throwAway(org, *gone)
 	}
-	e.revokeSealed(*gone)
 	// Its keys went with it; what its apps were told goes too, revoked keys' included. One made again under
 	// the name meanwhile keeps its own keys' conversations; when that can't be known, only this one's go.
 	switch now, err := e.get(org, name); {

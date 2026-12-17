@@ -25,7 +25,7 @@ func Command(env clikit.CLI) *cobra.Command {
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
-			"What it thinks and works with is saved once, with `cdrop hire credentials`: a connection with Dari, model keys,\n" +
+			"What it thinks and works with is saved once, with `cdrop hire credentials`: a plan you pay for, model keys,\n" +
 			"and an E2B key. After that `cdrop hire create NAME` asks for nothing.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
@@ -395,12 +395,6 @@ func describe(w io.Writer, st Status, starts string) {
 	model := st.Model.Model
 	switch {
 	case st.Model.Provider == "":
-	case st.Model.Provider == dariLink && st.OwnKey && st.Model.Model != "" && st.Model.Model != dariRouter:
-		model = st.Model.Model + ", of " + plansOf(st.KeyFrom) + ", through Dari Link"
-	case st.Model.Provider == dariLink && st.OwnKey:
-		model = plansOf(st.KeyFrom) + ", through Dari Link"
-	case st.Model.Provider == dariLink:
-		model = "Dari Link, not connected yet: connect it on its Model tab in the console"
 	case st.Model.Provider == dari:
 		model = "the account's default Dari router"
 		if u, err := url.Parse(st.Model.BaseURL); err == nil && u.Host != "" {
@@ -478,15 +472,6 @@ func savedOf(from string) string {
 		return "the org's"
 	}
 	return from + "'s"
-}
-
-// plansOf is whose plans an agent on Dari Link thinks with: those of the person whose connection it is on, by
-// name, or of a person not named for one that keeps a grant of its own.
-func plansOf(from string) string {
-	if from == "" || from == CredsOrg {
-		return "a person's own plans"
-	}
-	return from + "'s plans"
 }
 
 // promptSummary is the start of a prompt, on one line.

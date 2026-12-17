@@ -156,7 +156,7 @@ type agentsServer struct {
 
 // hasSaved reports whether the person's saved credentials have one of a kind.
 func (a *agentsServer) hasSaved(kind string) bool {
-	return a.creds != nil && a.creds.Mine != nil && hasKind(*a.creds.Mine, kind)
+	return a.creds != nil && a.creds.Mine != nil && slices.ContainsFunc(*a.creds.Mine, func(i SavedItem) bool { return i.Kind == kind })
 }
 
 // keepsList gives the machine a list of who may start agents on it that the commands change, as the
@@ -480,13 +480,13 @@ func TestSavedInPlaceOfAKeyPutsAnAgentOnSavedCredentials(t *testing.T) {
 // `hire credentials` lists what is saved and the agents on each, saves keys, and never shows one.
 func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	srv := newAgentsServer(t, List{})
-	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{{Kind: dariLink, UsedBy: []string{"ops"}, Models: []LinkChoice{{ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol"}}}},
-		Org: []SavedItem{{Kind: KindE2B, UsedBy: []string{"ops", "docs"}}}, Dari: true}
+	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{{Kind: "anthropic", Model: "claude-opus-5-5", UsedBy: []string{"ops"}}},
+		Org: []SavedItem{{Kind: KindE2B, UsedBy: []string{"ops", "docs"}}}}
 	out, err := srv.run(t, &script{}, "credentials")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"Sam\n", "your plans, through Dari Link: GPT-6.2 Sol  (ops)", "Org acme\n", "an E2B key, for agents' computers  (ops, docs)"} {
+	for _, want := range []string{"Sam\n", "anthropic claude-opus-5-5  (ops)", "Org acme\n", "an E2B key, for agents' computers  (ops, docs)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it says\n%s\nwithout %q", out, want)
 		}
@@ -546,38 +546,6 @@ func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
 		if err != nil || !strings.Contains(out, want) {
 			t.Errorf("%v: it says\n%s\nwithout %q", err, out, want)
 		}
-	}
-}
-
-// `hire credentials remove` takes away what is named as it is listed: dari is a Dari router's key where one is
-// saved, and the connection only where there is no such key.
-func TestRemovingDariTakesTheRouterKeyWhereOneIsSaved(t *testing.T) {
-	srv := newAgentsServer(t, List{})
-	link, key := SavedItem{Kind: dariLink}, SavedItem{Kind: dari, Model: "routing"}
-	for _, c := range []struct {
-		mine []SavedItem
-		args []string
-		want RemoveCredentials
-	}{
-		{[]SavedItem{link, key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
-		{[]SavedItem{link, key}, []string{"dari-link"}, RemoveCredentials{Kind: dariLink}},
-		{[]SavedItem{link}, []string{"dari"}, RemoveCredentials{Kind: dariLink}},
-		{[]SavedItem{key}, []string{"dari"}, RemoveCredentials{Kind: dari}},
-		{[]SavedItem{link, key}, []string{"dari", "--org"}, RemoveCredentials{Kind: dari, Org: true}},
-	} {
-		srv.creds, srv.removed = &Credentials{Name: "Sam", Mine: &c.mine, Dari: true}, nil
-		if out, err := srv.run(t, &script{}, append([]string{"credentials", "remove"}, c.args...)...); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		if !reflect.DeepEqual(srv.removed, []RemoveCredentials{c.want}) {
-			t.Errorf("remove %v with %v saved took away %+v, want %+v", c.args, c.mine, srv.removed, c.want)
-		}
-	}
-	// The connection is listed under the name that takes it away.
-	srv.creds = &Credentials{Name: "Sam", Mine: &[]SavedItem{link, key}, Dari: true}
-	out, err := srv.run(t, &script{}, "credentials")
-	if err != nil || !strings.Contains(out, "dari-link your plans, through Dari Link") || !strings.Contains(out, "dari      routing") {
-		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
@@ -1052,7 +1020,7 @@ func TestTheWizardNamesNoSubscriptionThatServesNothing(t *testing.T) {
 	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "anthropic") {
 		t.Fatalf("with a sign-in that serves nothing and a saved key: %q, want the key", model)
 	}
-	bare.Models, bare.Model = []LinkChoice{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}, "openai/gpt-6.3-astra"
+	bare.Models, bare.Model = []SubModel{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}, "openai/gpt-6.3-astra"
 	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "ChatGPT") {
 		t.Fatalf("with a sign-in that serves a model: %q, want the subscription", model)
 	}

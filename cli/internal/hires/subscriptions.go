@@ -39,9 +39,26 @@ const subCode = "device_code"
 // subStartTTL is the longest a sign-in is waited for, whatever the provider says.
 const subStartTTL = 30 * time.Minute
 
+// subPlans are the kinds of plan a hire can think with, as Dari's SDK names them: those that serve any app's
+// requests, as a hire's are. A Claude or Meta Muse plan serves only its own program's.
+var subPlans = []string{"openai_codex", "xai_grok", "opencode_go"}
+
 // isSub reports whether a provider is a kind of subscription, and not one a key is for.
-func isSub(provider string) bool {
-	return slices.Contains(strings.Fields(linkPlans), provider)
+func isSub(provider string) bool { return slices.Contains(subPlans, provider) }
+
+// refusedSettle is how long a renewal refused as ended waits for another server that may have just renewed the
+// same sign-in to keep the new one.
+const refusedSettle = time.Second
+
+// SubModel is a model a subscription serves, as it is listed.
+type SubModel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// shortModel is a model's ID without its provider: gpt-5.5 for openai/gpt-5.5.
+func shortModel(id string) string {
+	return id[strings.LastIndex(id, "/")+1:]
 }
 
 // SubKind is a kind of subscription a person can connect here.
@@ -525,7 +542,7 @@ func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) (kept 
 func subItem(kind string, k *savedKey, used []string) SavedItem {
 	out := SavedItem{Kind: kind, Model: k.Model.Model, At: k.At, UsedBy: used, Subscription: true, Name: k.Sub.Name, Account: k.Sub.Account}
 	for _, m := range k.Sub.Models {
-		out.Models = append(out.Models, LinkChoice{ID: m, Name: shortModel(m)})
+		out.Models = append(out.Models, SubModel{ID: m, Name: shortModel(m)})
 	}
 	if k.Sub.Ended {
 		out.Reconnect = "sign_in"

@@ -196,64 +196,26 @@ test("a Dari router is asked for its own model with the key, and to keep a conve
 	assert.ok(router.headers[0]["x-session-affinity"], "no session affinity header");
 });
 
-// Dari refuses a prompt over a model's standard-price context range (272k tokens for GPT-5.6 and later, 200k for
-// Grok), far short of the models' windows, and an overflow's own compaction then sends Dari almost as much. So an agent
-// on Dari compacts against that range, or the one the server says Dari gave, before Dari refuses.
-for (const { name, model, context_window, prompt, compacts } of [
-	{ name: "Dari's router, past 272k", model: "dari/routing", prompt: 260_000, compacts: true },
-	{ name: "Dari's router, under 272k", model: "dari/routing", prompt: 190_000, compacts: false },
-	{ name: "Grok, past 200k", model: "dari/model/xai/grok-4.7", prompt: 180_000, compacts: true },
-	{ name: "the range Dari gave", model: "dari/model/openai/gpt-6.3-astra", context_window: 100_000, prompt: 80_000, compacts: true },
+// Dari refuses a prompt over its standard-price context range (272k tokens for the router), far short of the models'
+// windows, and an overflow's own compaction then sends Dari almost as much. So an agent on Dari compacts against that
+// range before Dari refuses.
+for (const { name, prompt, compacts } of [
+	{ name: "past 272k", prompt: 260_000, compacts: true },
+	{ name: "under 272k", prompt: 190_000, compacts: false },
 ]) {
-	test(`an agent on Dari Link compacts before Dari's context range: ${name}`, async (t) => {
+	test(`an agent on a Dari router compacts before Dari's context range: ${name}`, async (t) => {
 		const org = await orgServer({});
 		const summary = (body: Body) => /context summarization assistant/.test(JSON.stringify(body.messages[0]));
 		const dari = await scriptedModel([{ say: "noted", prompt }, (body) => ({ say: summary(body) ? "the summary" : "done" })]);
 		t.after(() => (org.server.close(), dari.server.close()));
-		const agent = `window-${model.replaceAll("/", "-")}-${prompt}`;
-		const req = request(org, dari, { org: "acme-window", agent, text: "a".repeat(100_000), model: { provider: "dari-link", model, base_url: dari.url, context_window }, key: "dlk_at_x" });
+		const agent = `window-${prompt}`;
+		const req = request(org, dari, { org: "acme-window", agent, text: "a".repeat(100_000), model: { provider: "dari", model: "dari/routing", base_url: dari.url }, key: "dari_k" });
 		assert.equal((await post("/v1/turn", req)).body.failed, "");
 		assert.equal((await post("/v1/turn", { ...req, id: "job-2", text: "b".repeat(100_000) })).body.failed, "");
 		assert.equal(dari.seen.some(summary), compacts, compacts ? "it sent Dari a prompt past its range" : "it compacted well within Dari's range");
 		forget("acme-window", agent);
 	});
 }
-
-test("on Dari Link a message is served with the token it came with, and Dari's word that the computer is offline is why it got no answer", async (t) => {
-	const org = await orgServer({});
-	const offline = "Mac mini is offline; open Dari on it to serve this Dari Link grant's plans.";
-	const dari = await scriptedModel([{ refuse: [424, { error: { message: offline, type: "invalid_request_error", code: "link_device_offline" } }] }]);
-	t.after(() => (org.server.close(), dari.server.close()));
-	const res = await post("/v1/turn", request(org, dari, { org: "acme-link", model: { provider: "dari-link", model: "dari/routing", base_url: dari.url }, key: "dlk_at_x" }));
-	assert.equal(dari.seen[0].model, "dari/routing");
-	assert.equal(dari.headers[0].authorization, "Bearer dlk_at_x");
-	assert.match(res.body.failed, /Mac mini is offline; open Dari on it/);
-	forget("acme-link", "ops");
-});
-
-test("on Dari Link a message names the model Dari serves the grant, and a sign-in Dari kept that the provider ended is why it got no answer", async (t) => {
-	const org = await orgServer({});
-	const moved = "The ChatGPT plan's sign-in was revoked at the provider; reconnect it.";
-	const dari = await scriptedModel([
-		{ say: "OK" },
-		{ refuse: [424, { error: { message: moved, type: "invalid_request_error", code: "credentials_missing", plans: ["p1"] } }] },
-	]);
-	t.after(() => (org.server.close(), dari.server.close()));
-	const model = { provider: "dari-link", model: "dari/model/openai/gpt-5.5", base_url: dari.url };
-	const ok = await post("/v1/turn", request(org, dari, { org: "acme-link-kept", model, key: "dlk_at_1" }));
-	assert.equal(ok.body.failed, "");
-	assert.equal(dari.seen[0].model, "dari/model/openai/gpt-5.5");
-	assert.equal(dari.headers[0].authorization, "Bearer dlk_at_1");
-	const res = await post("/v1/turn", request(org, dari, { org: "acme-link-kept", id: "m2", model, key: "dlk_at_2" }));
-	assert.equal(dari.headers[1].authorization, "Bearer dlk_at_2");
-	assert.match(res.body.failed, /sign-in was revoked at the provider/);
-	forget("acme-link-kept", "ops");
-	// The transcript is read with the model the agent is set to, Dari's router, whatever model the turns asked for.
-	const read = await post("/v1/read", { org: "acme-link-kept", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "dari-link", model: "dari/routing", base_url: dari.url } });
-	assert.equal(read.status, 200, JSON.stringify(read.body));
-	assert.ok(read.body.entries.some((e: Body) => e.role === "assistant" && e.text === "OK"), JSON.stringify(read.body.entries));
-	forget("acme-link-kept", "ops");
-});
 
 test("a call without the shared secret is refused, and a tool the server refuses is the model's to see", async (t) => {
 	assert.equal((await post("/v1/check", {}, "wrong")).status, 401);
@@ -404,27 +366,17 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const NOT_PNG = Buffer.from("<html>sign in to Slack</html>").toString("base64");
 
-for (const [provider, model, vision] of [
-	["dari", "dari/routing", true],
-	["dari-link", "dari/routing", true],
-	["dari-link", "dari/model/openai/gpt-5.5", true],
-	["dari-link", "dari/model/openai/unknown", false],
-	["dari-link", "dari/model/openrouter/~deepseek/deepseek-pro-latest", false],
-] as const) {
-	test(`${provider} ${model} ${vision ? "receives" : "omits"} the attached PNG`, async (t) => {
-		const org = await orgServer({});
-		const endpoint = await scriptedModel([{ say: "OK" }]);
-		t.after(() => (org.server.close(), endpoint.server.close(), forget("acme-vision", "ops")));
-		const res = await post("/v1/turn", request(org, endpoint, {
-			org: "acme-vision", model: { provider, model, base_url: endpoint.url },
-			images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
-		}));
-		assert.equal(res.body.failed, "");
-		const sent = JSON.stringify(endpoint.seen[0].messages);
-		assert.equal(sent.includes(`data:image/png;base64,${PNG}`), vision);
-		assert.equal(sent.includes("image omitted"), !vision);
-	});
-}
+test("a Dari router receives the attached PNG", async (t) => {
+	const org = await orgServer({});
+	const endpoint = await scriptedModel([{ say: "OK" }]);
+	t.after(() => (org.server.close(), endpoint.server.close(), forget("acme-vision", "ops")));
+	const res = await post("/v1/turn", request(org, endpoint, {
+		org: "acme-vision", model: { provider: "dari", model: "dari/routing", base_url: endpoint.url },
+		images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
+	}));
+	assert.equal(res.body.failed, "");
+	assert.ok(JSON.stringify(endpoint.seen[0].messages).includes(`data:image/png;base64,${PNG}`));
+});
 
 test("a message's images are kept with its text, one that can't be read is left out with a note, and a model without image input sees neither's bytes", async (t) => {
 	const org = await orgServer({});
