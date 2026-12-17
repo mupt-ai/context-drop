@@ -157,6 +157,46 @@ test("a message on a subscription is served by the SDK with that subscription, f
 	forget("acme", "sub");
 });
 
+// A subscription's model takes an attached image only where pi-ai lists image input for it.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+for (const [name, vision] of [
+	["openai/gpt-5.5", true],
+	["openai/unknown", false],
+	["openrouter/~deepseek/deepseek-pro-latest", false],
+] as const) {
+	test(`a subscription's ${name} ${vision ? "receives" : "omits"} the attached PNG`, async (t) => {
+		const org = await orgServer({});
+		const model = await scriptedModel([{ say: "OK" }]);
+		t.after(() => (org.server.close(), model.server.close(), forget("acme-sub-vision", "ops")));
+		useSdk(fakeSdk(model.url).sdk);
+		const res = await post("/v1/turn", {
+			org: "acme-sub-vision", agent: "ops", id: "job-1", text: "what is this?", api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
+			model: { provider: "subscription", model: name }, key: JSON.stringify(ada()),
+			images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
+		});
+		assert.equal(res.body.failed, "", JSON.stringify(res.body));
+		const sent = JSON.stringify(model.seen[0].messages);
+		assert.equal(sent.includes(`data:image/png;base64,${PNG}`), vision);
+		assert.equal(sent.includes("image omitted"), !vision);
+	});
+}
+
+// A plan's provider refuses a prompt past its standard-price range, short of the model's window: Grok's is 200k.
+test("an agent on a Grok subscription compacts before 200k", async (t) => {
+	const org = await orgServer({});
+	const summary = (body: Body) => /context summarization assistant/.test(JSON.stringify(body.messages[0]));
+	const model = await scriptedModel([{ say: "noted", prompt: 180_000 }, (body) => ({ say: summary(body) ? "the summary" : "done" })]);
+	t.after(() => (org.server.close(), model.server.close(), forget("acme-sub-window", "ops")));
+	useSdk(fakeSdk(model.url).sdk);
+	const req = {
+		org: "acme-sub-window", agent: "ops", id: "job-1", text: "a".repeat(100_000), api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
+		model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }),
+	};
+	assert.equal((await post("/v1/turn", req)).body.failed, "");
+	assert.equal((await post("/v1/turn", { ...req, id: "job-2", text: "b".repeat(100_000) })).body.failed, "");
+	assert.ok(model.seen.some(summary), "it sent the provider a prompt past its range");
+});
+
 test("a message whose key is not a subscription's credentials gets no answer, and nothing is sent anywhere", async (t) => {
 	const org = await orgServer();
 	const model = await scriptedModel([{ say: "never" }]);

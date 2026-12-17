@@ -61,11 +61,11 @@
 /* A link out of the console, in a card's head or a row: the page it opens, and the arrow that says it leaves. */
 .hire-card-head .link, .hire-row .link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
 .hire-card-head .link .icon, .hire-row .link .icon { width: 13px; height: 13px; color: hsl(var(--faint)); }
-/* A Dari Link connection's state, by its label: mint while it serves, amber once a plan's sign-in ended. */
-.hire-link-state { margin-left: 4px; }
-.hire-link-state .dot { background: hsl(var(--brand)); }
-.hire-link-state.ended { color: hsl(var(--warning)); }
-.hire-link-state.ended .dot { background: hsl(var(--warning)); }
+/* A subscription's state, by its name: mint while it serves, amber once its sign-in ended. */
+.hire-sub-state { margin-left: 4px; }
+.hire-sub-state .dot { background: hsl(var(--brand)); }
+.hire-sub-state.ended { color: hsl(var(--warning)); }
+.hire-sub-state.ended .dot { background: hsl(var(--warning)); }
 .hire-value:has(> .link + .btn) { gap: 16px; }
 .hire-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
 .hire-card > .entries { border-top: 1px solid hsl(var(--border)); }
@@ -153,7 +153,6 @@
 .hire-model-name > span { font-weight: 550; }
 .hire-model-name code { overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: hsl(var(--faint)); }
 .hire-price { color: hsl(var(--muted-foreground)); }
-.hire-plan { grid-column: span 2; text-align: right; color: hsl(var(--muted-foreground)); }
 .hire-model.other { display: flex; flex-wrap: wrap; gap: 8px 16px; min-height: 52px; padding: 0 16px 0 0; cursor: default; }
 .hire-model.other:hover { background: none; }
 .hire-model.other .input { flex: 0 1 320px; height: 32px; margin: 10px 0 10px auto; font-size: 13px; }
@@ -230,8 +229,8 @@
 .hire-saved-key { min-height: 52px; }
 .hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
 /* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
-.hire-signin > .btn { justify-self: start; }
-.hire-signin > .hire-link-state { margin-left: 0; }
+.hire-signin > .actions { flex-wrap: wrap; align-items: center; }
+.hire-signin .hire-sub-state { margin: 0 auto 0 0; }
 .hire-signin .command .text { font-size: 18px; letter-spacing: 0.08em; }
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
 .hire-value > .input + .btn { flex-shrink: 0; }

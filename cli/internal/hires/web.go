@@ -66,14 +66,12 @@ type webExtTool struct {
 
 // webProvider is a provider as the console offers it. One with no models is asked for a model's ID; Custom
 // is an endpoint of the org's own, which is asked for its address too; Router is Dari's, whose one model is
-// a router, which is asked for the router's endpoint, if not the account's default; Link is Dari Link, which
-// takes no key: a person connects it at Dari.
+// a router, which is asked for the router's endpoint, if not the account's default.
 type webProvider struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Custom bool   `json:"custom,omitempty"`
 	Router bool   `json:"router,omitempty"`
-	Link   bool   `json:"link,omitempty"`
 	// Sub is a kind of subscription a person signs in to here (see subscriptions.go). Its models are those of
 	// the viewer's own, and none until they have connected one.
 	Sub    bool       `json:"sub,omitempty"`
@@ -88,13 +86,9 @@ type webModel struct {
 	Out  string `json:"out,omitempty"`
 }
 
-// webProviders are the providers `hire create` offers, from the same catalog, and Dari Link on a server with
-// an app there.
-func webProviders(link bool) []webProvider {
-	out := make([]webProvider, 0, len(providerChoices)+2)
-	if link {
-		out = append(out, webProvider{ID: dariLink, Name: "Dari Link", Link: true, Models: []webModel{}})
-	}
+// webProviders are the providers `hire create` offers, from the same catalog.
+func webProviders() []webProvider {
+	out := make([]webProvider, 0, len(providerChoices)+1)
 	for _, p := range providerChoices {
 		models := make([]webModel, 0, len(p.models))
 		for _, m := range p.models {
@@ -115,7 +109,6 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
-	mux.HandleFunc("GET /api/agents/{name}/link-models", h.Web(e.handleWebLinkModels))
 	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
 	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))
 	mux.HandleFunc("DELETE /api/agent-credentials/{whose}/{kind}", h.Web(e.handleWebRemoveCreds))
@@ -187,7 +180,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		providers = append(providers, p)
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders(e.linkOn())...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
 	}
@@ -374,29 +367,6 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extens
 		return
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
-}
-
-// handleWebLinkModels lists what a hire connected with Dari Link may think with, as Dari says
-// now: its router, and the models of the plans the grant shares, and why only reconnecting would serve it, where
-// that is so. Only whoever may change the agent sees it.
-func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
-	cur, ok := e.webNamed(w, r, c)
-	if !ok || !webMine(w, c, cur) {
-		return
-	}
-	if linked, err := e.linked(c.Org, cur); err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	} else if !linked {
-		extensionapi.WriteError(w, http.StatusConflict, "not_connected", fmt.Sprintf("the hire %s isn't connected with Dari", cur.Name))
-		return
-	}
-	g, err := e.linkRefresh(r.Context(), c.Org, cur)
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusBadGateway, "dari", err.Error())
-		return
-	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model), "reconnect": g.reconnect()})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {

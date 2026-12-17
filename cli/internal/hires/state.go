@@ -21,14 +21,11 @@ import (
 // Model is the model a hire thinks with, and where it is served.
 type Model struct {
 	// Provider is anthropic, openai, google, xai, meta, openrouter, dari for a Dari router (BaseURL is one of the
-	// account's routers, empty for its default), dari-link for a person's plans through Dari Link (see link.go),
-	// or custom for an OpenAI-compatible endpoint at BaseURL.
+	// account's routers, empty for its default), a kind of subscription (see subscriptions.go), or custom for an
+	// OpenAI-compatible endpoint at BaseURL.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
-	// ContextWindow is the largest prompt the model's endpoint takes, as Dari Link says it for one message. It is
-	// the worker's to compact against, never saved.
-	ContextWindow int `json:"-"`
 }
 
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
@@ -70,10 +67,9 @@ type hire struct {
 	OwnerName string `json:"owner_name,omitempty"`
 	Model
 	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
-	// (ModelFrom), or else the server's model and key. One on Dari Link has the refresh token of a grant of its
-	// own here only when it was connected before connections were a person's.
+	// (ModelFrom), or else the server's model and key.
 	KeySealed string `json:"key_sealed,omitempty"`
-	// ModelFrom is whose saved credentials it thinks with, in place of a key or a grant of its own: a person's
+	// ModelFrom is whose saved credentials it thinks with, in place of a key of its own: a person's
 	// ID, or CredsOrg. Model is then what it asks them for.
 	ModelFrom string    `json:"model_from,omitempty"`
 	By        string    `json:"by,omitempty"`
@@ -152,9 +148,6 @@ const maxPending = 200
 
 // errRemade is a change made to a hire that was removed, and made again under its name, meanwhile.
 var errRemade = errors.New("made again")
-
-// errModelMoved is a change to a hire on Dari Link that was given another model meanwhile.
-var errModelMoved = errors.New("given another model")
 
 // errNoChange makes an update write nothing.
 var errNoChange = errors.New("no change")
@@ -463,8 +456,6 @@ func (m Model) complete(key string) (Model, error) {
 	}
 	def, ok := defaultModels[m.Provider]
 	switch {
-	case m.Provider == dariLink:
-		return m, errors.New("Dari Link connects at Dari, not with a key: choose Dari Link on the hire's Model tab in the console")
 	case isSub(m.Provider):
 		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
 	case m.Provider == "":

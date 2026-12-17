@@ -26,15 +26,10 @@
   // Tabs that were once their own, for a link kept from then.
   const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
 
-  // CREDS is a person's own connection with Dari, where an agent's name would be: no agent can be named it.
-  const CREDS = "~credentials";
   let list = null; // what the server last said: the agents, and what any of them can be given
-  // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session), and
-  // dari what the viewer's connection with Dari serves now, asked when the Credentials page opens.
+  // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
   let creds = null;
-  let dari = null;
   let whose = "mine"; // whose credentials the Credentials page shows
-  let dariAsked = false;
   let loads = 0; // only the latest load is drawn
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
@@ -56,85 +51,30 @@
   // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
-  const linked = (a) => a.provider === "dari-link" && a.own_key;
-  const credsPath = (rest, query) => {
-    const p = inOrg("agent-credentials" + (rest || ""));
-    return query ? p + (p.includes("?") ? "&" : "?") + query : p;
-  };
+  const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
   // savedFor are the saved credentials an agent the viewer makes or changes can be put on, in the order the
   // server looks: the org's and then their own for the org's agent, and only their own for one of theirs.
   const savedFor = (personal) => (creds ? [personal ? [] : creds.org, creds.mine || []] : []);
   const savedKind = (personal, kind) => savedFor(personal).flat().find((i) => i.kind === kind);
   // savedModel is what a new agent given nothing thinks with, as the server looks: a subscription that is signed
-  // in, then their connection with Dari, then the key saved last.
+  // in, then the key saved last.
   const savedModel = (personal) => {
     const latest = (items) => items.sort((x, y) => (x.at < y.at ? 1 : -1))[0];
     for (const items of savedFor(personal)) {
       const sub = latest(items.filter((i) => i.subscription && !i.reconnect && (i.models || []).length));
       if (sub) return sub;
-      const link = creds.dari && items.find((i) => i.kind === "dari-link");
-      if (link) return link;
-      const key = latest(items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b" && !i.subscription));
+      const key = latest(items.filter((i) => i.kind !== "e2b" && !i.subscription));
       if (key) return key;
     }
     return null;
   };
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
   const subName = (i) => i.name || keyName(i.kind);
-  const savedName = (i) => (i.kind === "dari-link" ? "Your Subscription" : i.subscription ? "Your " + subName(i) + " Subscription" : "Saved " + keyName(i.kind) + " Key");
+  const savedName = (i) => (i.subscription ? "Your " + subName(i) + " Subscription" : "Saved " + keyName(i.kind) + " Key");
   // subKinds are the kinds of subscription a person signs in to on this server, which then keeps the sign-in.
   const subKinds = () => (creds && creds.subscriptions) || [];
   // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
   const from = (id) => (id === "org" ? "The Org's" : id + "'s");
-
-  // connectLink sends the browser to Dari to approve an agent thinking with the person's own plans, and says
-  // whether it did. Dari sends it back to the agent's Model tab, #hires/NAME/model=OUTCOME.
-  async function connectLink(name, error) {
-    if (error) error.hidden = true;
-    try {
-      // The Credentials page connects the person alone; an agent's name puts that agent on the connection too.
-      const res = await api("POST", inOrg("connections/agents/items/" + encodeURIComponent(name) + "/connect"));
-      location.href = res.url;
-      return true;
-    } catch (err) {
-      if (error) said(error, err.message);
-      else fail("Couldn't connect with Dari: " + err.message);
-      return false;
-    }
-  }
-  // opening is a button's look while the browser goes to Dari: it stays that way once it has gone.
-  async function opening(button, fn) {
-    const label = button.textContent;
-    button.disabled = true;
-    button.textContent = "Opening Dari…";
-    if (await fn()) return;
-    button.disabled = false;
-    button.textContent = label;
-  }
-  // DARI_MANAGE is where a person manages what they share through Dari, and disconnects it.
-  const DARI_MANAGE = "https://link.dari.dev";
-  const LINK_REFUSED = {
-    cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
-    expired: "That approval expired or was used already. Connect with Dari again.",
-    keys: "That connection shares API keys. A hire uses only the plans you share through Dari: connect again and share only plans.",
-    device: "That connection shares a plan kept on your computer, so the agent would stop whenever it is off. Connect again and connect the plan for Dari to keep.",
-    noplans: "That connection shares no plan a hire can use. Connect again and share a ChatGPT, Grok, OpenCode Go or Vercel plan.",
-    forbidden: "You can no longer change this agent.",
-    failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
-  };
-  // linkReturned takes the address Dari's approval comes back to and leaves the agent's Model tab, saying what
-  // went wrong, if anything did.
-  function linkReturned() {
-    // Dari comes back to an agent's Model tab, or to the Credentials page.
-    const back = /^#(hires\/[^/=]+\/model|credentials\/dari)=(\w+)$/.exec(location.hash);
-    if (!back) return;
-    const agent = back[1] !== "credentials/dari";
-    history.replaceState(null, "", location.pathname + location.search + "#" + (agent ? back[1] : "credentials"));
-    if (back[2] === "connected") return;
-    const why = agent ? LINK_REFUSED : { ...LINK_REFUSED, cancelled: "It wasn't allowed at Dari, so nothing changed.", forbidden: "You can no longer connect with Dari here." };
-    openDialog(agent ? "Not Connected With Dari" : "Subscription Not Connected", "", el("p", { class: "dialog-text" }, why[back[2]] || why.failed),
-      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
-  }
 
   let loading = false;
   async function load() {
@@ -168,16 +108,12 @@
   // standing is how an agent is doing, as a status and the words for it.
   const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
-  // Dari Link is Dari with the person's subscriptions, as people choose it.
-  const providerName = (a) => (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
-  // linkModel is what an agent on Dari Link thinks with: Dari's router, over all the plans it shares, or one
-  // of their models, without Dari's prefix (gpt-5.5 for dari/model/openai/gpt-5.5).
-  const linkModel = (a) => (!a.model || a.model === "dari/routing" ? "" : a.model.slice(a.model.lastIndexOf("/") + 1));
-  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? linkModel(a) || "Your Subscriptions" : a.model) : "None");
+  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
+  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -242,18 +178,9 @@
     set(value);
     return { node, set, onchange: (fn) => listen.push(fn), get value() { return value; } };
   }
-  // Dari is one provider people choose, used two ways: their own subscriptions, shared by connecting
-  // with Dari (Dari Link, its own provider to the server), or a Dari API key on Dari's hosted router. linkProvider is Dari Link, on a
-  // server with an app there; shownProviders are the ones a person picks from.
-  const linkProvider = () => list.providers.find((p) => p.link);
-  // A kind of subscription is offered once the viewer has signed in to one, or where it is the one an agent is on.
-  const shownProviders = (keysOnly, on) => list.providers.filter((p) => (p.sub ? !keysOnly && (p.models.length > 0 || p.id === on) : !p.link));
-  // dariWays is the choice between the two, where both are offered; null where only a key is.
-  const dariWays = (start) => (linkProvider()
-    ? choice("Use", [["link", "Your Subscriptions"], ["key", "A Dari API Key"]], start === "key" ? "key" : "link")
-    : null);
-  // pickedProvider is the provider the server is told of: Dari Link for the person's subscriptions.
-  const pickedProvider = (id, ways) => (id === "dari" && ways && ways.value === "link" ? linkProvider() : id ? provider(id) : null);
+  // shownProviders are the providers a person picks from. A kind of subscription is offered once the viewer has
+  // signed in to one, or where it is the one an agent is on.
+  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub || (!keysOnly && (p.models.length > 0 || p.id === on)));
   const said = (error, message) => {
     error.textContent = sentence(message).replace(/\.?$/, ".");
     error.hidden = false;
@@ -303,32 +230,28 @@
   // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
   // the model there already, which the fields open on. first, if given, is a choice before the providers
   // that names none of them: what is saved, or the server's own model. wrap puts a label to each field.
-  // keysOnly leaves out what takes no key, connecting with Dari.
+  // keysOnly leaves out what takes no key, a subscription.
   function modelFields({ start, first, wrap, keysOnly }) {
     const none = el("option", { value: "" }, first || "");
     const who = el("select", { "aria-label": "Provider" }, first ? none : null,
       shownProviders(keysOnly).map((p) => el("option", { value: p.id }, p.name)));
-    const ways = keysOnly ? null : dariWays(start.provider === "dari" ? "key" : "link");
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
     const router = text("Router", "Your Default Router");
     const key = text("API Key", "", true);
-    const waysField = ways ? wrap("Use", ways.node) : el("div", { hidden: "" });
     const whoField = wrap("Provider", picker(who)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
       baseField = wrap("Endpoint", base), routerField = wrap("Router", router), keyField = wrap("API Key", key);
     const listen = [];
-    const chosen = () => pickedProvider(who.value, ways);
+    const chosen = () => (who.value ? provider(who.value) : null);
     const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
       const p = chosen();
-      waysField.hidden = who.value !== "dari" || !ways;
       // A router picks the model itself: what is chosen is which router.
-      whichField.hidden = !p || !p.models.length || p.router || p.link;
-      otherField.hidden = !p || p.router || p.link || p.sub || (p.models.length > 0 && which.value !== "");
-      // Dari Link takes no key: the person approves at Dari once the agent is made. Nor does a subscription,
-      // what is saved, or the server's own model.
-      keyField.hidden = p ? !!p.link || !!p.sub : none.parentNode;
+      whichField.hidden = !p || !p.models.length || p.router;
+      otherField.hidden = !p || p.router || p.sub || (p.models.length > 0 && which.value !== "");
+      // A subscription takes no key, nor does what is saved, or the server's own model.
+      keyField.hidden = p ? !!p.sub : none.parentNode;
       baseField.hidden = !p || !p.custom;
       routerField.hidden = !p || !p.router;
       for (const fn of listen) fn();
@@ -345,22 +268,20 @@
       typed();
     };
     const reset = () => {
-      const was = start.provider === "dari-link" ? "dari" : start.provider;
+      const was = start.provider;
       who.value = was && shownProviders(keysOnly).some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
-      if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       base.value = start.base || "";
       router.value = start.base || "";
       key.value = "";
       offer(start.model || "");
     };
     who.addEventListener("change", () => offer(""));
-    if (ways) ways.onchange(() => offer(""));
     which.addEventListener("change", typed);
     for (const input of [other, base, router, key]) input.addEventListener("input", typed);
     reset();
     const endpoint = () => (chosen() && chosen().custom ? base : router);
     return {
-      nodes: [whoField, waysField, whichField, otherField, baseField, routerField, keyField],
+      nodes: [whoField, whichField, otherField, baseField, routerField, keyField],
       key,
       reset,
       onchange: (fn) => listen.push(fn),
@@ -378,7 +299,6 @@
         return out;
       },
       chosen: () => who.value,
-      link: () => !!chosen() && !!chosen().link,
       // setFirst names the choice before the providers, and chooses it, or takes that choice away.
       setFirst(label) {
         const had = none.parentNode, on = had && !who.value;
@@ -397,77 +317,28 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const was = () => (start.provider === "dari-link" ? "dari" : start.provider || "");
+    const was = () => start.provider || "";
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
-    const ways = dariWays(start.provider === "dari" ? "key" : "link");
-    const waysRow = ways ? row("Use", ways.node, "Your subscriptions: you connect with Dari and choose which plans to share with Context Drop. A Dari API key: you paste a key, and Dari's hosted router answers on your Dari account, with no subscription of yours.") : null;
     let picked = start.model || ""; // a model of the list; any other is typed in other
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
     const key = text("API Key", "", true);
     const rows = el("div", { class: "hire-models" });
     const keyRow = row("API Key", key);
-    const linkError = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
     const listen = [];
     const changed = () => { for (const fn of listen) fn(); };
-    const chosen = () => pickedProvider(who.value, ways) || provider("");
+    const chosen = () => provider(who.value);
     const listed = () => chosen().models.some((m) => m.id === picked);
-    const model = () => (chosen().link || listed() ? picked : other.value.trim());
+    const model = () => (listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "hire-mark" }, icon("check"));
-    // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
-    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't. linkEnded is
-    // why only Reconnect serves it again, as Dari says: it shares a plan kept on the person's computer ("device"), a plan's
-    // sign-in ended ("sign_in") or it shares no plan ("no_plan").
-    const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "", linkEnded = "";
-    if (connected) {
-      api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
-        .then(() => draw());
-    }
     function draw() {
       const p = chosen(), out = [];
       base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
       base.setAttribute("aria-label", p.router ? "Router" : "Endpoint");
-      keyRow.hidden = !!p.link || !!p.sub;
-      if (who.value === "dari" && waysRow) out.push(waysRow);
+      keyRow.hidden = !!p.sub;
       if (!who.value) {
         out.push(row("Model", "The Server's"));
-      } else if (p.link) {
-        // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
-        if (start.linked && start.provider === "dari-link") {
-          // The connection's state sits by the label. Reconnect is there only once Dari says nothing else serves it:
-          // it signs the plans in again, and Dari ends the old connection.
-          const again = linkEnded ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect") : null;
-          const state = el("span", { class: "status hire-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded === "device" ? "Kept On Your Computer" : linkEnded ? "Sign-In Ended" : "Connected");
-          out.push(el("div", { class: "hire-row" },
-            el("span", { class: "hire-label" }, "Shared Plans",
-              help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
-            el("div", { class: "hire-value" }, el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
-          // Why the last message got no answer, such as a plan at its usage limit.
-          if (start.failed) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
-          if (linkChoices && linkChoices.length) {
-            out.push(el("div", { class: "hire-model-head" }, el("span", {}, "Model"), el("span", { class: "hire-plan" }, "Plan")));
-            for (const m of linkChoices) {
-              out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
-                picked = m.id;
-                draw();
-                changed();
-              } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, m.id)), el("span", { class: "hire-plan" }, m.plan || "Every Plan")));
-            }
-          } else if (linkWhy) {
-            out.push(el("div", { class: "notice error hire-note", role: "alert" }, sentence(linkWhy)));
-          }
-        } else if (start.join) {
-          // Their connection is saved already: the agent is put on it with no approval of its own.
-          const go = el("button", { type: "button", class: "btn primary sm", onclick: () => start.join(go, linkError) }, "Use Your Connection");
-          out.push(row("Your Plans, Through Dari", go), linkError);
-        } else {
-          const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
-          out.push(row("Share a plan you pay for", go,
-            "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
-        }
       } else if (p.sub) {
         // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
         // have signed in to one, and else only the one the agent is on, of someone else's.
@@ -508,17 +379,15 @@
     }
     const switched = () => {
       const p = chosen();
-      picked = p.link && connected ? start.model || "" : p.models.length ? p.models[0].id : "";
+      picked = p.models.length ? p.models[0].id : "";
       other.value = "";
       draw();
       changed();
     };
     who.addEventListener("change", switched);
-    if (ways) ways.onchange(switched);
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
       who.value = was();
-      if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
       base.value = start.base || "";
@@ -533,16 +402,14 @@
       key,
       reset,
       onchange: (fn) => listen.push(fn),
-      // Dari Link is chosen by connecting it, not by saving; once connected, which of its models is saved.
-      differs: () => (chosen().link ? connected && model() !== (start.model || "")
-        : chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
+      differs: () => chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || "")),
       body() {
         const out = {}, p = chosen();
         if (who.value && !p.custom) out.provider = p.id;
         if ((p.custom || p.router) && base.value.trim()) out.base_url = base.value.trim();
         if (model()) out.model = model();
-        // Dari Link and a subscription take no key: one typed before choosing it stays out.
-        if (key.value.trim() && !(p && (p.link || p.sub))) out.key = key.value.trim();
+        // A subscription takes no key: one typed before choosing it stays out.
+        if (key.value.trim() && !p.sub) out.key = key.value.trim();
         return out;
       },
       chosen: () => chosen().id,
@@ -571,12 +438,10 @@
     // Credentials are there for whoever has some to change: a person their own, an owner the org's.
     const saves = !!creds && (!!creds.mine || creds.can_org);
     show("nav-credentials", saves);
-    if (!onCreds()) dariAsked = false;
-    else if (!saves) return void (location.hash = "#agents");
-    else return drawCreds();
+    if (onCreds()) return saves ? drawCreds() : void (location.hash = "#agents");
     const [name, tab] = at();
     const a = name ? named(name) : null;
-    // Old bookmarks and Dari callbacks still point at the same agent.
+    // Old bookmarks still point at the same agent.
     if (name && !a && onPage()) {
       const current = list.agents.find((x) => x.names?.includes(name));
       if (current) return location.replace(href(current.name, tab));
@@ -948,10 +813,9 @@
   function model(a) {
     // What is saved for it: its model may be put on it, and its computer.
     const onSaved = a.can_edit ? (savedKind(a.personal, a.provider) || savedModel(a.personal)) : null;
-    const myLink = a.can_edit && !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
     const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, a.provider === "dari-link" || provider(a.provider).sub ? a.failed : "", kinds, myLink], () => {
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds], () => {
       const onSub = !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
@@ -960,11 +824,10 @@
           m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
           provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
             : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
-          a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
+          onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), failed: a.failed,
-        join: myLink ? (button, error) => edit(a, button, error, { provider: "dari-link" }) : null });
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
@@ -981,8 +844,7 @@
       // So is one whose saved key is gone, as when the person it was left the org.
       if (onSaved && (!a.key_from || !a.own_key)) {
         const body = { key_saved: true, provider: onSaved.kind };
-        // A connection with Dari serves its own models: the server keeps the agent's where it serves it.
-        if (a.own_key && onSaved.kind === a.provider && onSaved.kind !== "dari-link") Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
+        if (a.own_key && onSaved.kind === a.provider) Object.assign(body, { model: a.model }, a.base_url ? { base_url: a.base_url } : {});
         const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
         fields.key.after(use);
       }
@@ -1459,10 +1321,6 @@
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    // A person who has connected with Dari makes an agent on that connection; one who has not goes on to Dari
-    // from here, which is what the button says.
-    const myLink = () => !!creds && creds.dari && (creds.mine || []).some((i) => i.kind === "dari-link");
-    const toDari = () => fields.link() && !myLink();
     // An owner making the org's agent saves keys as the org's; anyone else saves them as their own.
     const asOrg = () => !personal() && !!creds && creds.can_org;
     const typed = () => {
@@ -1471,7 +1329,6 @@
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
       keepField.hidden = !keys || !creds || (!creds.mine && !asOrg());
       keepWords.textContent = asOrg() ? "Save These Keys for the Org's Agents" : "Save These Keys for My Agents";
-      go.textContent = toDari() ? "Connect With Dari" : "Make Agent";
     };
     fields.onchange(typed);
     forWhom.onchange(() => fields.setFirst(first()));
@@ -1480,9 +1337,9 @@
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
       const body = { name: name.value.trim(), personal: personal(), ...fields.body() };
-      const link = fields.link(), chosen = fields.chosen();
-      if (!link && !chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
-      if (!link && chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
+      const chosen = fields.chosen();
+      if (!chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
       // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
@@ -1504,18 +1361,6 @@
         await api("POST", inOrg("agents"), body);
       };
       error.hidden = true;
-      if (toDari()) {
-        // On Dari Link, the person approves at Dari next, and comes back to its Model tab.
-        return opening(go, async () => {
-          try {
-            await make();
-          } catch (err) {
-            said(error, err.message);
-            return false;
-          }
-          return connectLink(body.name, error);
-        });
-      }
       working(go, async () => {
         try {
           await make();
@@ -1540,20 +1385,6 @@
   }
 
   // ———— Credentials ————
-
-  // askDari asks what the viewer's connection with Dari serves now, which asks Dari: once each time the page opens.
-  async function askDari() {
-    dariAsked = true;
-    let got = null;
-    try {
-      const mine = ((await api("GET", credsPath("", "models"))).mine || []).find((i) => i.kind === "dari-link");
-      if (mine) got = { reconnect: mine.reconnect || "", failed: mine.failed || "" };
-    } catch (e) {
-      got = { reconnect: "", failed: e.message };
-    }
-    dari = got;
-    if (onCreds()) draw();
-  }
 
   // onIt says which agents are on a saved credential, for whoever is about to take it away.
   const namesOf = (i) => {
@@ -1610,15 +1441,15 @@
     } catch (e) {
       return error ? said(error, e.message) : fail("Couldn't start the sign-in: " + e.message);
     }
-    const state = el("span", { class: "status hire-link-state" }, el("span", { class: "dot" }), "Waiting for You to Approve");
+    const state = el("span", { class: "status hire-sub-state" }, el("span", { class: "dot" }), "Waiting for You to Approve");
     const wrong = el("div", { class: "notice error", role: "alert", hidden: "" });
     const again = el("button", { type: "button", class: "btn outline", hidden: "", onclick: () => signIn(kind) }, "Start Again");
     openDialog("Sign In to " + start.name, "The sign-in is sealed on the server, and every hire you put on it thinks with your plan. Removing it here deletes it from the server, and does not sign you out at " + start.name + ".",
       el("div", { class: "form hire-signin" },
         copyRow(start.code, "Your Code"),
-        el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
-        state, wrong,
-        el("div", { class: "actions" }, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"))));
+        wrong,
+        el("div", { class: "actions" }, state, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"),
+          el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")))));
     // It is this sign-in's dialog only while its state is on the page: closed, or replaced, nothing more is asked.
     // The button that started it is not held while it waits.
     asking(kind, start.interval, state, wrong, again);
@@ -1650,30 +1481,22 @@
   }
 
   // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.
-  // Each card is one kind: the connection with Dari, model keys, and the E2B key for computers.
+  // Each card is one kind: subscriptions, model keys, and the E2B key for computers.
   function drawCreds() {
     if (!creds.mine) whose = "org";
     else if (!creds.can_org) whose = "mine";
     const items = whose === "org" ? creds.org : creds.mine;
-    const link = whose === "mine" && creds.dari ? items.find((i) => i.kind === "dari-link") : null;
-    if (link && !dariAsked) askDari();
-    const box = $("hire-saved"), key = keyOf([creds, dari, whose]);
+    const box = $("hire-saved"), key = keyOf([creds, whose]);
     if (box.dataset.key === key) return;
     box.dataset.key = key;
-    const gone = async () => {
-      dari = null;
-      dariAsked = false;
-      await load();
-    };
     const remove = (i, title, label) => confirmDo(title, onIt(i), label, "destructive",
-      () => api("DELETE", credsPath("/" + whose + "/" + encodeURIComponent(i.kind))), gone);
+      () => api("DELETE", credsPath("/" + whose + "/" + encodeURIComponent(i.kind))), load);
     const more = (label, actions) => el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
       onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
     const cards = [];
 
     if (whose === "mine" && subKinds().length) {
-      // Each kind the server takes is signed in to here, once. A connection made with Dari before is listed
-      // with them until it is disconnected.
+      // Each kind the server takes is signed in to here, once.
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
       const mine = items.filter((i) => i.subscription);
       const kindOf = (i) => subKinds().find((k) => k.id === i.kind) || { id: i.kind, name: subName(i) };
@@ -1682,19 +1505,10 @@
         return el("div", { class: "hire-row hire-saved-key" },
           el("span", { class: "hire-bot" }, subName(i), i.account ? el("span", { class: "id" }, i.account) : null),
           el("span", { class: "hire-acts" },
-            el("span", { class: "status hire-link-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected"), again,
+            el("span", { class: "status hire-sub-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected"), again,
             more("More for your " + subName(i) + " subscription", [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), error) }, null,
               { icon: "remove", label: "Disconnect…", run: () => remove(i, "Disconnect Your " + subName(i) + " Subscription?", "Disconnect") }])));
       });
-      if (link) {
-        const ended = dari ? dari.reconnect : "";
-        rows.push(el("div", { class: "hire-row hire-saved-key" },
-          el("span", { class: "hire-bot" }, "Through Dari"),
-          el("span", { class: "hire-acts" },
-            el("span", { class: "status hire-link-state" + (ended ? " ended" : "") }, el("span", { class: "dot" }), ended ? "Sign-In Ended" : "Connected"),
-            el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")),
-            more("More for your connection with Dari", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }]))));
-      }
       const left = subKinds().filter((k) => !mine.some((i) => i.kind === k.id));
       const go = !left.length ? null : left.length === 1
         ? el("button", { type: "button", class: "btn primary sm", onclick: () => working(go, () => signIn(left[0], error)) }, "Connect " + left[0].name)
@@ -1702,25 +1516,9 @@
           onclick: (e) => itemMenu(e.currentTarget, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") }, "Connect Subscription");
       cards.push(card("Bring Your Own Subscription", { tip: "A plan you already pay for, such as ChatGPT, in place of an API key. You sign in with a code, the server keeps the sign-in sealed, and every hire you make can think with it.", side: go },
         ...rows, error));
-    } else if (whose === "mine" && creds.dari) {
-      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
-      const tip = "A plan you already pay for, such as ChatGPT or Grok, in place of an API key. Dari asks which to share with Context Drop and keeps it answering while your computer is off. Every hire you make can think with it.";
-      if (!link) {
-        const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(CREDS, error)) }, "Connect Subscription");
-        cards.push(card("Bring Your Own Subscription", { tip, side: go }, error));
-      } else {
-        const ended = dari ? dari.reconnect : "";
-        const state = el("span", { class: "status hire-link-state" + (ended ? " ended" : "") }, el("span", { class: "dot" }),
-          ended === "no_plan" ? "Shares No Plan" : ended === "device" ? "Kept On Your Computer" : ended ? "Sign-In Ended" : "Connected");
-        const again = ended ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(CREDS, error)) }, "Reconnect") : null;
-        cards.push(card("Bring Your Own Subscription", { tip, side: el("span", { class: "hire-acts" }, state,
-          el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again,
-          more("More for your subscription", [{ icon: "remove", label: "Disconnect…", run: () => remove(link, "Disconnect Your Subscription?", "Disconnect") }])) },
-        dari && dari.failed ? el("div", { class: "notice error hire-note", role: "alert" }, sentence(dari.failed)) : null, error));
-      }
     }
 
-    const keys = items.filter((i) => i.kind !== "dari-link" && i.kind !== "e2b" && !i.subscription);
+    const keys = items.filter((i) => i.kind !== "e2b" && !i.subscription);
     cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-bot" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
@@ -1770,15 +1568,12 @@
     if (!state.keeps_agents) return void (onPage() && (location.hash = "#agents"));
     if (asked && !onPage() && !onCreds()) return;
     asked = true;
-    linkReturned();
     draw();
     load();
   };
   hireHooks.reset = () => {
     list = null;
     creds = null;
-    dari = null;
-    dariAsked = false;
     places.clear();
     asked = false;
     loads++;

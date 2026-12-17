@@ -4,7 +4,7 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the hires' model and E2B keys, Dari Link, the hires' worker, the mods
+# Google, the hires' model and E2B keys, the hires' worker, the mods
 # service, the billing service, and PostHog and Sentry are on only when their secrets exist.
 
 locals {
@@ -72,11 +72,6 @@ locals {
     # console. Unset, the server sends neither.
     posthog = { CONTEXT_DROP_POSTHOG_KEY = "context-drop-posthog-key" }
     sentry  = { CONTEXT_DROP_SENTRY_DSN = "context-drop-sentry-dsn" }
-    # The server's app at Dari Link, for hires that think with a person's own plans.
-    dari_link = {
-      CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
-      CONTEXT_DROP_DARI_LINK_CLIENT_SECRET = "context-drop-dari-link-client-secret"
-    }
   }
 
   existing_secrets = toset([for s in data.google_secret_manager_secrets.all.secrets : s.secret_id])

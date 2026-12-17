@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/hires"
@@ -78,270 +76,6 @@ func changeAgentsState(t *testing.T, l lab, change func(st map[string]any)) {
 		}
 	}
 	t.Fatal("the hires' state kept changing while it was changed")
-}
-
-func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing.T) {
-	l, d, w := linkLab(t)
-	callback := l.srv.URL + "/v1/agents/dari-link"
-	gpt := "dari/model/openai/gpt-5.5"
-
-	// Ada connects with Dari from her credentials, with no agent in hand.
-	code, at := connectDariLink(t, l.ada, "~credentials")
-	if code != http.StatusOK || at.Query().Get("keep") != "dari" {
-		t.Fatalf("Connect With Dari from the credentials page: %d %s", code, at)
-	}
-	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
-	}
-	mine := credentials(t, l.ada, "&models")
-	if !mine.Dari || mine.Mine == nil || !slices.Equal(kinds(*mine.Mine), []string{"dari-link"}) {
-		t.Fatalf("Ada's credentials once connected: %+v", mine)
-	}
-	if got := item(*mine.Mine, "dari-link"); len(got.UsedBy) != 0 || !slices.ContainsFunc(got.Models, func(c hires.LinkChoice) bool { return c.ID == gpt }) {
-		t.Fatalf("Ada's connection: %+v, want what Dari serves and no agent on it yet", got)
-	}
-	// Nobody else sees it, or is put on it.
-	if theirs := credentials(t, l.bob, ""); theirs.Mine == nil || len(*theirs.Mine) != 0 || len(theirs.Org) != 0 {
-		t.Fatalf("Bob's credentials: %+v, want none", theirs)
-	}
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true}, nil); code != http.StatusBadRequest {
-		t.Fatalf("Bob making an agent with nothing saved: %d, want 400", code)
-	}
-
-	// An agent she makes with nothing but a name thinks with it: no approval at Dari, and no grant of its own.
-	for _, in := range []hires.Settings{{Name: "scout"}, {Name: "adas", Personal: true}} {
-		var made consoleAgent
-		if code := l.ada.call("POST", "agents?org=lab", true, in, &made); code != http.StatusCreated {
-			t.Fatalf("Ada making %s: %d", in.Name, code)
-		}
-		if made.Model != (hires.Model{Provider: "dari-link", Model: gpt}) || !made.OwnKey || made.KeyFrom != "Ada Lovelace" {
-			t.Fatalf("%s: %+v own=%v from %q, want Ada's connection", in.Name, made.Model, made.OwnKey, made.KeyFrom)
-		}
-	}
-	if strings.Count(agentsState(t, l), "dlk_") != 0 || strings.Contains(agentsState(t, l), `"key_sealed":"`+dariRefresh) {
-		t.Fatal("a Dari Link token is stored in the clear")
-	}
-	// One with a key of its own is moved onto it by asking.
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: "dari-link"}}, nil); code != http.StatusOK {
-		t.Fatalf("Ada putting ops on her connection: %d", code)
-	}
-	if used := item(*credentials(t, l.ada, "").Mine, "dari-link").UsedBy; !slices.Equal(used, []string{"adas", "ops", "scout"}) {
-		t.Fatalf("the agents on Ada's connection: %v", used)
-	}
-	say(t, l, "what shipped today?")
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	if got := w.given()[0]; !strings.HasPrefix(got.Key, "dlk_at_") || got.Model != (workerModel{Provider: "dari-link", Model: gpt, BaseURL: d.URL + "/v1"}) {
-		t.Fatalf("the worker was given %+v", got)
-	}
-
-	// Bob, an owner or not, can't move an agent onto Ada's connection: he has none of his own.
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true, Model: hires.Model{Provider: "dari-link"}}, nil); code != http.StatusCreated {
-		t.Fatalf("Bob making an agent on Dari Link: %d", code)
-	}
-	if bobs := consoleAgents(t, l.bob)["bobs"]; bobs.OwnKey || bobs.KeyFrom != "" {
-		t.Fatalf("Bob's agent: own=%v from %q, want not connected", bobs.OwnKey, bobs.KeyFrom)
-	}
-
-	// Removing an agent leaves the connection to the others.
-	if code := l.ada.call("DELETE", "agents/scout?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("Ada removing scout: %d", code)
-	}
-	if d.wasRevoked(dariRefresh) {
-		t.Fatal("removing one agent ended Ada's connection")
-	}
-	// She ends it in her credentials: Dari is told, and the agents on it say where to connect again. A
-	// connection she had started again and not finished does not bring it back.
-	_, again := connectDariLink(t, l.ada, "~credentials")
-	if code := l.ada.call("DELETE", "agent-credentials/mine/dari-link?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("Ada removing her connection: %d", code)
-	}
-	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
-	d.approve("c-late", again.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c-late"}, "state": {again.Query().Get("state")}}); end.Fragment != "credentials/dari=expired" {
-		t.Fatalf("a connection started before Ada removed hers, finished after: %s", end)
-	}
-	if left := credentials(t, l.ada, ""); left.Mine == nil || slices.Contains(kinds(*left.Mine), "dari-link") {
-		t.Fatalf("Ada's credentials after she removed her connection: %+v", left)
-	}
-	say(t, l, "and tomorrow?")
-	failedWith(t, l, "Connect Subscription under Credentials")
-	if ops := consoleAgents(t, l.ada)["ops"]; ops.OwnKey {
-		t.Fatalf("ops after Ada ended her connection: %+v, want not connected", ops.Status)
-	}
-}
-
-// An agent connected before connections were a person's has a grant of its own, sealed on it, and thinks with
-// it until someone connects it again: then it is on that person's, and its own is ended.
-func TestAConnectionRemovedWhileDariIsAskedIsNotBroughtBack(t *testing.T) {
-	l, d, _ := linkLab(t)
-	callback := l.srv.URL + "/v1/agents/dari-link"
-	_, at := connectDariLink(t, l.ada, "~credentials")
-	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
-	}
-
-	// She connects again, and removes her connection while Dari is still answering for the new one.
-	_, again := connectDariLink(t, l.ada, "~credentials")
-	d.approve("c2", again.Query().Get("code_challenge"))
-	removed := 0
-	d.set(func(d *fakeDari) {
-		d.trading = func() {
-			removed = l.ada.call("DELETE", "agent-credentials/mine/dari-link?org=lab", true, nil, nil)
-		}
-	})
-	end := providerReturns(t, l.ada, callback, url.Values{"code": {"c2"}, "state": {again.Query().Get("state")}})
-	if removed != http.StatusOK {
-		t.Fatalf("Ada removing her connection while Dari was asked: %d", removed)
-	}
-	if end.Fragment != "credentials/dari=expired" {
-		t.Fatalf("a connection removed while Dari was asked: %s, want it not kept", end)
-	}
-	if left := credentials(t, l.ada, ""); left.Mine == nil || slices.Contains(kinds(*left.Mine), "dari-link") {
-		t.Fatalf("Ada's credentials after she removed her connection: %+v", left)
-	}
-	if strings.Contains(agentsState(t, l), `"link_start"`) {
-		t.Fatal("a start that came to nothing is still saved")
-	}
-
-	// The same state finishes nothing a second time, and connecting afresh works as before.
-	_, anew := connectDariLink(t, l.ada, "~credentials")
-	d.approve("c3", anew.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c3"}, "state": {anew.Query().Get("state")}}); end.Fragment != "credentials/dari=connected" {
-		t.Fatalf("Ada connecting afresh: %s", end)
-	}
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c3"}, "state": {anew.Query().Get("state")}}); end.Fragment != "credentials/dari=expired" {
-		t.Fatalf("the same state a second time: %s", end)
-	}
-	if strings.Contains(agentsState(t, l), `"link_start"`) {
-		t.Fatal("a start that was finished is still saved")
-	}
-}
-
-func TestAnAgentWithAGrantOfItsOwnKeepsItUntilItIsConnectedAgain(t *testing.T) {
-	l, d, w := linkLab(t)
-	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
-	}
-	// As it was saved then: the grant on the agent, and nothing in anyone's credentials.
-	var st map[string]any
-	if err := json.Unmarshal([]byte(agentsState(t, l)), &st); err != nil {
-		t.Fatal(err)
-	}
-	ops := st["agents"].(map[string]any)["ops"].(map[string]any)
-	var grant string
-	for _, cr := range st["creds"].(map[string]any) {
-		grant = cr.(map[string]any)["link"].(string)
-	}
-	ops["key_sealed"] = grant
-	delete(ops, "model_from")
-	delete(st, "creds")
-	b, _ := json.Marshal(st)
-	if _, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab'`, string(b)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "ops to be read as it was saved", func() bool {
-		a := consoleAgents(t, l.ada)["ops"]
-		return a.OwnKey && a.KeyFrom == ""
-	})
-	if mine := credentials(t, l.ada, ""); len(*mine.Mine) != 0 {
-		t.Fatalf("Ada's credentials: %+v, want none", *mine.Mine)
-	}
-	say(t, l, "what shipped today?")
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	if got := w.given()[0]; !strings.HasPrefix(got.Key, "dlk_at_") {
-		t.Fatalf("the worker was given %+v", got)
-	}
-	// Connected again, the grant is Ada's, and the one it had to itself is ended at Dari.
-	if end := linkConnected(t, l, d, "c2"); end != "hires/ops/model=connected" {
-		t.Fatalf("Ada reconnecting ops: %s", end)
-	}
-	waitFor(t, "the grant it had to itself to be revoked", func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return len(d.revoked) == 1
-	})
-	if a := consoleAgents(t, l.ada)["ops"]; !a.OwnKey || a.KeyFrom != "Ada Lovelace" {
-		t.Fatalf("ops connected again: own=%v from %q, want Ada's connection", a.OwnKey, a.KeyFrom)
-	}
-	if used := item(*credentials(t, l.ada, "").Mine, "dari-link").UsedBy; !slices.Equal(used, []string{"ops"}) {
-		t.Fatalf("the agents on Ada's connection: %v", used)
-	}
-}
-
-// A grant on the agent itself is refreshed as it is kept now, not as the agent was read before: refreshes at
-// once from its Model tab and its message, at a Dari that turns the token over each time, refuse none and leave
-// it connected.
-func TestAnAgentsOwnGrantRefreshedAtOnceStaysConnected(t *testing.T) {
-	l, d, w := linkLab(t)
-	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
-	}
-	changeAgentsState(t, l, func(st map[string]any) {
-		ops := st["agents"].(map[string]any)["ops"].(map[string]any)
-		for _, cr := range st["creds"].(map[string]any) {
-			ops["key_sealed"] = cr.(map[string]any)["link"].(string)
-		}
-		delete(ops, "model_from")
-		delete(st, "creds")
-	})
-	waitFor(t, "ops to be read as it was saved", func() bool {
-		a := consoleAgents(t, l.ada)["ops"]
-		return a.OwnKey && a.KeyFrom == ""
-	})
-	d.set(func(d *fakeDari) { d.rotate = true })
-	var wg sync.WaitGroup
-	codes := make([]int, 6)
-	for i := range codes {
-		wg.Go(func() { codes[i] = l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, nil) })
-	}
-	say(t, l, "while its Model tab asks")
-	wg.Wait()
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	for i, code := range codes {
-		if code != http.StatusOK {
-			t.Fatalf("its Model tab asking what it may think with, %d: %d", i, code)
-		}
-	}
-	if a := consoleAgents(t, l.ada)["ops"]; !a.OwnKey {
-		t.Fatalf("ops after refreshes at once: %+v", a.Status)
-	}
-}
-
-// Refreshes of one person's connection at once, from the console and a hire's message, take turns: a Dari that
-// turns the token over at every refresh refuses none of them for the token another just replaced, and the
-// connection stays.
-func TestAPersonsConnectionRefreshedAtOnceStaysConnected(t *testing.T) {
-	l, d, w := linkLab(t)
-	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
-	}
-	d.set(func(d *fakeDari) { d.rotate = true })
-	var wg sync.WaitGroup
-	codes := make([]int, 6)
-	for i := range codes {
-		wg.Go(func() {
-			var out hires.Credentials
-			codes[i] = l.ada.call("GET", "agent-credentials?org=lab&models", true, nil, &out)
-			if out.Mine == nil {
-				codes[i] = -1
-			} else if link := item(*out.Mine, "dari-link"); link.Kind == "" || link.Failed != "" {
-				codes[i] = -1
-			}
-		})
-	}
-	say(t, l, "while the console asks")
-	wg.Wait()
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	for i, code := range codes {
-		if code != http.StatusOK {
-			t.Fatalf("asking what the connection serves, %d: %d", i, code)
-		}
-	}
-	if link := item(*credentials(t, l.ada, "&models").Mine, "dari-link"); link.Failed != "" || len(link.Models) == 0 {
-		t.Fatalf("Ada's connection after refreshes at once: %+v", link)
-	}
 }
 
 func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
@@ -717,25 +451,62 @@ func TestAPersonWhoLeavesTakesTheirSavedCredentials(t *testing.T) {
 	}
 }
 
-func TestARenamedHireIsConnectedWithDariUnderTheNameItHasNow(t *testing.T) {
-	l, d, _ := linkLab(t)
-	if code := l.ada.call("POST", "agents/ops/rename?org=lab", true, map[string]string{"new_name": "triage"}, nil); code != http.StatusOK {
-		t.Fatalf("Ada renaming ops: %d", code)
+// A hire left on a provider this server no longer takes says so when it is messaged, sends what was kept for
+// it nowhere, and stays there through a change to anything else. It answers again once it is given a key.
+func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *testing.T) {
+	l, _, w := subsLab(t)
+	changeAgentsState(t, l, func(st map[string]any) {
+		st["agents"].(map[string]any)["ops"].(map[string]any)["provider"] = "dari-link"
+	})
+	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Model.Provider == "dari-link" })
+	say(t, l, "anyone there?")
+	failedWith(t, l, "which this server does not take")
+	brief := "be brief"
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a prompt: %d", code)
 	}
-	// Its Model tab is under its new name, and so are the connection it starts and the way back from Dari.
-	code, at := connectDariLink(t, l.ada, "triage")
-	if code != http.StatusOK {
-		t.Fatalf("Connect With Dari for triage: %d", code)
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Prompt != "be brief" || ops.Model.Provider != "dari-link" {
+		t.Fatalf("ops after a new prompt: prompt %q on %q, want it where it was", ops.Prompt, ops.Model.Provider)
 	}
-	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "hires/triage/model=connected" {
-		t.Fatalf("Ada back from Dari: %s", end)
+	say(t, l, "and with a prompt?")
+	failedWith(t, l, "which this server does not take")
+	if given := w.given(); len(given) != 0 {
+		t.Fatalf("the worker was given %+v for a provider the server does not take", given)
 	}
-	if a := consoleAgents(t, l.ada)["triage"]; !a.OwnKey || a.KeyFrom != "Ada Lovelace" {
-		t.Fatalf("triage once connected: own=%v from %q, want Ada's connection", a.OwnKey, a.KeyFrom)
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a key: %d", code)
 	}
-	// Her credentials say who is on the connection by the name it has now.
-	if used := item(*credentials(t, l.ada, "").Mine, "dari-link").UsedBy; !slices.Equal(used, []string{"triage"}) {
-		t.Fatalf("the agents on Ada's connection: %v", used)
+	if now := consoleAgents(t, l.ada)["ops"].Model.Provider; now != "anthropic" {
+		t.Fatalf("ops with a key is on %q, want anthropic", now)
+	}
+	say(t, l, "and now?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+}
+
+// One left there with nothing kept for it, as one that was never connected, is not moved to the server's own
+// model: it says the same, and a change to anything else leaves it there.
+func TestAHireLeftOnAnUntakenProviderWithNoKeyDoesNotThinkWithTheServers(t *testing.T) {
+	agents := newAgents(t, "")
+	agents.Key, agents.Default = "sk-ant-right", hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}
+	l, w := newLab(t, agents), fakeWorkerOf(t, agents)
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops"}, nil); code != http.StatusCreated {
+		t.Fatalf("Ada making ops on the server's model: %d", code)
+	}
+	changeAgentsState(t, l, func(st map[string]any) {
+		ops := st["agents"].(map[string]any)["ops"].(map[string]any)
+		ops["provider"], ops["model"] = "dari-link", "dari/routing"
+	})
+	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Model.Provider == "dari-link" })
+	brief := "be brief"
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a prompt: %d", code)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Prompt != "be brief" || ops.Model.Provider != "dari-link" {
+		t.Fatalf("ops after a new prompt: prompt %q on %q, want it where it was", ops.Prompt, ops.Model.Provider)
+	}
+	say(t, l, "anyone there?")
+	failedWith(t, l, "which this server does not take")
+	if given := w.given(); len(given) != 0 {
+		t.Fatalf("the worker was given %+v on the server's key", given)
 	}
 }
