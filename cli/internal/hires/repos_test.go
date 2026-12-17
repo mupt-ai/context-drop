@@ -74,12 +74,12 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 		t.Fatal(c.Repos)
 	}
 	// Disconnected repo extension hides its tools even when repos are granted.
-	if slices.Contains(e.availableTools("org", c), "git_list") {
+	if slices.Contains(e.agentTools(context.Background(), "org", c), "git_list") {
 		t.Fatal("git_list exposed while disconnected")
 	}
 	// Connected repo extension exposes read tools (safe) and hides default-denied writes.
 	h.connected = true
-	avail := e.availableTools("org", c)
+	avail := e.agentTools(context.Background(), "org", c)
 	if !slices.Contains(avail, "git_list") || !slices.Contains(avail, "git_read_pr") || slices.Contains(avail, "git_comment") {
 		t.Fatalf("unexpected tools when connected: %v", avail)
 	}
@@ -113,13 +113,13 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		tool := "git_comment"
-		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.deniedTools(ctx, "org", c), tool) {
+		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal(fresh, tool)
 		}
 		if err := e.apply("org", &c, Settings{Allow: []string{tool}}, fresh); err != nil {
 			t.Fatal(err)
 		}
-		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.deniedTools(ctx, "org", c), tool) {
+		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal("not enabled", tool)
 		}
 		if err := e.apply("org", &c, Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
@@ -128,7 +128,7 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 		if err := e.apply("org", &c, Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("deny must win")
 		}
-		if !slices.Contains(e.deniedTools(ctx, "org", c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
+		if !slices.Contains(e.catalog(ctx, "org").denied(c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
 			t.Fatal("existing tool settings changed")
 		}
 	}

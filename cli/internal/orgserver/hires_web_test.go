@@ -317,6 +317,28 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 	}
 }
 
+// A pending chip edit belongs to one hire, not whoever has its name when the PUT arrives.
+func TestConsoleToolEditsTargetOneHire(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	ops := consoleAgents(t, l.ada)["ops"]
+	edit := func(id string, body map[string][]string) consoleAgent {
+		var out consoleAgent
+		code := l.ada.call("PUT", "agents/ops?org=lab&agent="+id, true, body, &out)
+		if id != ops.Agent && code != http.StatusConflict || id == ops.Agent && code != http.StatusOK {
+			t.Fatalf("edit %s: %d", id, code)
+		}
+		return out
+	}
+	edit("agent-ops/pi-old", map[string][]string{"deny": {"list_agents"}})
+	edit(ops.Agent, map[string][]string{"deny": {"ask_agent", "stop_agent"}})
+	got := edit(ops.Agent, map[string][]string{"allow": {"ask_agent"}, "deny": {"start_agent"}})
+	for _, a := range []consoleAgent{got, consoleAgents(t, l.ada)["ops"]} {
+		if !slices.Equal(a.Denied, []string{"start_agent", "stop_agent"}) || !slices.Contains(a.Tools, "ask_agent") || slices.Contains(a.Tools, "start_agent") {
+			t.Fatalf("tool edit: denied %v, tools %v", a.Denied, a.Tools)
+		}
+	}
+}
+
 func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext := &followExt{newFakeExt("demo", "Demo")}
 	ext.connected["lab"] = true

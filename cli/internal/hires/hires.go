@@ -567,9 +567,14 @@ type List struct {
 }
 
 func (e *Ext) status(org string, c hire) Status {
+	ctx := context.Background()
+	return e.statusWithTools(ctx, org, c, e.catalog(ctx, org))
+}
+
+func (e *Ext) statusWithTools(ctx context.Context, org string, c hire, tools toolCatalog) Status {
 	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
-		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
-		Denied: e.deniedTools(context.Background(), org, c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
+		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}

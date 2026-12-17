@@ -157,16 +157,23 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 			}
 		}
 	}
-	if unknown := e.checkTools(context.Background(), org, append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
-		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
-	}
-	if fresh {
-		c.Denied = append(c.Denied, appCatalog)
-		if e.host != nil {
-			c.setAppDefaults(e.host.ExtensionTools(context.Background(), org, extensionapi.AudienceHires))
+	if fresh || len(in.Allow)+len(in.Deny) > 0 {
+		tools := e.catalog(context.Background(), org)
+		if fresh {
+			c.setAppDefaults(tools)
 		}
+		names := tools.names()
+		var unknown []string
+		for _, n := range append(slices.Clone(in.Allow), in.Deny...) {
+			if !slices.Contains(names, n) {
+				unknown = append(unknown, n)
+			}
+		}
+		if len(unknown) > 0 {
+			return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(names, ", "))
+		}
+		applyToolChanges(c, in, c.defaultDeniedTools(tools))
 	}
-	applyToolChanges(c, in, e.defaultDeniedTools(context.Background(), org, *c))
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(p); n > MaxPrompt {
@@ -204,6 +211,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 }
 
 func (c *hire) setAppDefaults(tools []extensionapi.RegisteredTool) {
+	c.Denied = append(c.Denied, appCatalog)
 	for _, rt := range tools {
 		if rt.Tool.DefaultDenied {
 			continue
@@ -569,7 +577,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			draft.E2BSealed = cur.E2BSealed
 		}
 	}
-	defDenied := e.defaultDeniedTools(r.Context(), org, cur)
+	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *hire) error {
