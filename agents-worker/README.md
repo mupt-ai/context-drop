@@ -27,7 +27,6 @@ npm run check                                     # typecheck (tsc); Node runs t
 | --- | --- | --- |
 | `AGENTS_WORKER_TOKEN` | required | the secret calls carry |
 | `PORT` | `8080` | |
-| `AGENTS_WORKER_DIR` | `/tmp/agents-worker` | where an instance runs a log from before pi-durable's writes were the log again, to move it (`src/legacy.ts`) |
 | `AGENTS_WORKER_CACHE_MB` | `256` | how much of the logs an instance keeps copies of in memory between messages |
 
-Files: `src/server.ts` (the API), `src/session.ts` (a message and a read), `src/journal.ts` (pi-durable's storage: its writes in the server's log, a copy in memory, and snapshots), `src/legacy.ts` (a log of SQLite statements from before, read out as pi-durable's writes to move it), `src/store.ts` (the log's client), `src/sandbox/` (a hire's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`, to move older logs).
+Files: `src/server.ts` (the API), `src/session.ts` (a message and a read), `src/journal.ts` (pi-durable's storage: its writes in the server's log, a copy in memory, and snapshots), `src/store.ts` (the log's client), `src/sandbox/` (a hire's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`, to move older logs).

@@ -74,7 +74,23 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c extensionapi.C
 		}
 		return s.Ready && len(s.Apps) == 0
 	})
-	if (cur.Personal || changes) && !e.allowChange(w, r, c, cur, "edit", fmt.Sprintf("%s app on=%s remove=%t", agent, in.On, in.Remove)) {
+	// What is approved is what this call does, by name: the apps it deletes, and where it makes one. The
+	// approved call is this one sent again, which reads the apps again, so one whose apps changed while it
+	// waited for an owner does something else, and is asked for again.
+	var does []string
+	for _, s := range sources {
+		switch {
+		case in.Remove:
+			for _, a := range s.Apps {
+				does = append(does, "-"+s.Kind+"/"+a.Name)
+			}
+		case s.Ready && len(s.Apps) == 0:
+			does = append(does, "+"+s.Kind)
+		}
+	}
+	slices.Sort(does)
+	what := fmt.Sprintf("%s app on=%s remove=%t %s", agent, in.On, in.Remove, strings.Join(does, " "))
+	if (cur.Personal || changes) && !e.allowChange(w, r, c, cur, "edit", what) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
