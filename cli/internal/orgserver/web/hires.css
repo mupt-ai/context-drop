@@ -12,8 +12,9 @@
 #hire-detail, #hire-saved { max-width: 760px; margin: 0 auto; }
 #hire-detail .page-head { margin-bottom: 16px; }
 #hire-detail .page-head .heading { gap: 10px; }
-.hire-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
-.hire-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
+.hire-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid hsl(var(--border)); }
+.hire-tabs::-webkit-scrollbar { display: none; }
+.hire-tabs a { flex-shrink: 0; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
 /* A tab is as wide as its name set heavier, so the open one moves nothing. */
 .hire-tabs a::after { content: attr(data-title); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 550; }
 .hire-tabs a:hover { color: hsl(var(--foreground)); }
@@ -98,6 +99,12 @@
 
 /* A new agent's fields that go together, two to a row. */
 .hire-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* Leave room for all seven links before the sidebar becomes a drawer. */
+@media (min-width: 861px) and (max-width: 960px) {
+  .hire-tabs { gap: 8px; }
+}
+
 @media (max-width: 860px) {
   .hire-two { grid-template-columns: minmax(0, 1fr); }
   .hire-tabs { gap: 16px; }

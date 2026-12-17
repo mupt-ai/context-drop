@@ -70,15 +70,31 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := len(f.comments)
 		f.mu.Unlock()
 		data = map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{"id": "c-" + string(rune('0'+n)), "url": "https://linear.app/x"}}}
-	case strings.Contains(q, "issueCreate"), strings.Contains(q, "issueUpdate"):
-		data = map[string]any{"issueCreate": map[string]any{"issue": linearIssue("ENG-2")}, "issueUpdate": map[string]any{"issue": linearIssue("ENG-1")}}
+	case strings.Contains(q, "issueCreate"):
+		data = map[string]any{"issueCreate": map[string]any{"issue": linearIssue("ENG-2")}}
+	case strings.Contains(q, "issueUpdate"):
+		issue := linearIssue("ENG-1")
+		input := in.Variables["input"].(map[string]any)
+		if input["stateId"] == "st-1" {
+			issue["state"] = map[string]string{"name": "In Progress"}
+		}
+		if input["assigneeId"] == "u-bot" {
+			issue["assignee"] = map[string]string{"name": "Ops Bot"}
+		}
+		if input["priority"] == float64(0) {
+			issue["priorityLabel"] = "No priority"
+		}
+		if ids, _ := input["labelIds"].([]any); len(ids) > 0 {
+			issue["labels"] = map[string]any{"nodes": []any{map[string]string{"name": "Bug"}}}
+		}
+		data = map[string]any{"issueUpdate": map[string]any{"issue": issue}}
 	case strings.Contains(q, "users("):
 		data = map[string]any{"users": map[string]any{"nodes": []any{map[string]any{"id": "u-1", "name": "Sam"}, map[string]any{"id": "u-2", "name": "Sam"}}}}
 	case strings.Contains(q, "issueLabels"):
 		data = map[string]any{"issueLabels": map[string]any{"nodes": []any{map[string]any{"id": "label-1", "name": "Bug"}}}}
 	case strings.Contains(q, "workflowStates"):
 		nodes := []any{map[string]any{"id": "st-1", "name": "In Progress"}}
-		if f, _ := in.Variables["f"].(map[string]any); f["name"] != nil && f["name"].(map[string]any)["eqIgnoreCase"] != "in progress" {
+		if f, _ := in.Variables["f"].(map[string]any); f["name"] != nil && !strings.EqualFold(f["name"].(map[string]any)["eqIgnoreCase"].(string), "in progress") {
 			nodes = []any{}
 		}
 		data = map[string]any{"workflowStates": map[string]any{"nodes": nodes}}
@@ -88,7 +104,7 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"errors": []any{map[string]any{"message": "Cannot query field \"nope\" on type \"Query\"."}}})
 		return
 	case strings.Contains(q, "teams"):
-		data = map[string]any{"teams": map[string]any{"nodes": []any{map[string]any{"id": "team-1", "key": "ENG", "name": "Engineering", "first": in.Variables["first"]}}}}
+		data = map[string]any{"teams": map[string]any{"nodes": []any{map[string]any{"id": "team-1", "key": "ENG", "name": "Engineering", "first": in.Variables["first"], "states": map[string]any{"nodes": []any{map[string]string{"name": "Todo"}, map[string]string{"name": "In Progress"}}}}}}}
 	case strings.Contains(q, "issue("):
 		data = map[string]any{"issue": linearIssue("ENG-1")}
 	}
@@ -97,7 +113,7 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func linearIssue(id string) map[string]any {
 	return map[string]any{"id": "issue-uuid", "identifier": id, "title": "Flaky deploy", "url": "https://linear.app/acme/issue/" + id,
-		"state": map[string]any{"name": "Todo"}, "team": map[string]any{"id": "team-1", "key": "ENG"}, "priorityLabel": "High"}
+		"state": map[string]any{"name": "Todo"}, "team": map[string]any{"id": "team-1", "key": "ENG"}, "priorityLabel": "High", "updatedAt": "2026-12-16T11:42:00Z"}
 }
 
 func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
@@ -561,4 +577,65 @@ func TestPreMoveBundledLinearStateUnchanged(t *testing.T) {
 	if len(fl.auth) == 0 || fl.auth[len(fl.auth)-1] != "lin_api_pre_move" {
 		t.Fatalf("Linear auth = %v, want lin_api_pre_move", fl.auth)
 	}
+}
+
+func TestHireLinearTickets(t *testing.T) {
+	o, fl, _, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
+	ctx := context.Background()
+	start := func(settings hires.Settings) string {
+		t.Helper()
+		settings.Key = "sk-ant-right"
+		var st hires.Status
+		if err := c.Post(ctx, "agents/create", settings, &st); err != nil {
+			t.Fatal(err)
+		}
+		orgtest.WaitFor(t, settings.Name+" online", func() bool {
+			return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
+		})
+		return st.Agent
+	}
+	call := func(agent, command, want string) {
+		t.Helper()
+		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: command, Agent: "cc-00000001"}); err != nil {
+			t.Fatal(err)
+		}
+		name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(command, "force "), "call "), " ")
+		got := orgtest.Said(t, c, agent, "tool "+name+":")
+		if !strings.Contains(got, want) {
+			t.Fatalf("%s: %s", command, got)
+		}
+		t.Log(command, got)
+	}
+	reader := start(hires.Settings{Name: "reader", Deny: []string{"linear_issue"}})
+	writer := start(hires.Settings{Name: "writer", Allow: []string{"linear_create_issue", "linear_update_issue"}})
+	create := `call linear_create_issue {"team":"ENG","title":"Flaky deploy"}`
+	update := `call linear_update_issue {"id":"ENG-1","assignee":"me","state":"In Progress","labels":["Bug"],"priority":2}`
+	fl.mu.Lock()
+	before := len(fl.vars)
+	fl.mu.Unlock()
+	call(reader, create, "no such tool")
+	call(reader, "force "+update, "you were not given linear_update_issue")
+	call(reader, `force call linear_issue {"id":"ENG-1"}`, "you were not given linear_issue")
+	call(writer, `force call linear_api {"query":"query { viewer { id } }"}`, "you were not given linear_api")
+	fl.mu.Lock()
+	after := len(fl.vars)
+	fl.mu.Unlock()
+	if after != before {
+		t.Fatal("denied call reached Linear")
+	}
+	call(reader, `call linear_teams {}`, "Engineering")
+	call(reader, `call linear_issues {"query":"deploy"}`, "ENG-1")
+	call(writer, `call linear_issue {"id":"ENG-1"}`, "Flaky deploy")
+	call(writer, create, "https://linear.app/acme/issue/ENG-2")
+	call(writer, update, "https://linear.app/acme/issue/ENG-1")
+	fl.mu.Lock()
+	in := fl.vars[len(fl.vars)-1]["input"].(map[string]any)
+	fl.mu.Unlock()
+	if in["assigneeId"] != "u-bot" || in["stateId"] != "st-1" || in["priority"] != float64(2) || in["labelIds"].([]any)[0] != "label-1" {
+		t.Fatalf("update: %v", in)
+	}
+	if err := c.Post(ctx, "linear/uninstall", struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	call(writer, `force call linear_teams {}`, "you were not given linear_teams")
 }

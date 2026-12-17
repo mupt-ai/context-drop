@@ -126,6 +126,8 @@ Nobody sees what a hire writes outside a tool call. It speaks by calling a tool 
 | `peek_pane(id, lines?)` | Reads the live terminal of a shared coding agent on a machine the hire may read |
 | `send_keys(id, key)` | Presses one control key in a shared coding agent's terminal on a machine that lets the hire start agents |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
+| `linear_teams`, `linear_issues`, `linear_issue` | Lists teams, searches issues and reads ticket details |
+| `linear_create_issue`, `linear_update_issue` | Creates, assigns and edits [Linear tickets](/linear). Each requires `--allow` and returns the issue URL. |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api), where it works with the rest of its tools as on Slack; it has this tool only once it has an API key |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |

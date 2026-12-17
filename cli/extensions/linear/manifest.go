@@ -150,26 +150,28 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		},
 		{
 			Name:        "linear_issues",
+			Label:       "Search issues",
 			Description: "List or search issues in the org's Linear workspace, latest change first. Every filter is optional and takes names, not IDs.",
 			InputSchema: mustSchema(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query":    map[string]any{"type": "string", "description": "words in the title or description"},
 					"team":     map[string]any{"type": "string", "description": "team key or name, like ENG"},
-					"assignee": map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\""},
+					"assignee": map[string]any{"type": "string", "description": "\"me\" (the Linear connection, not the person messaging you), a person's name or email, or \"none\""},
 					"state":    map[string]any{"type": "string", "description": "a state's name (In Progress) or type (backlog, unstarted, started, completed, canceled)"},
 					"label":    map[string]any{"type": "string", "description": "a label's name"},
 					"project":  map[string]any{"type": "string", "description": "a project's name"},
 					"limit":    map[string]any{"type": "integer", "description": "at most this many (default 25, up to 100)"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
 			Method:   "issues",
 			Safe:     true,
 		},
 		{
 			Name:        "linear_issue",
-			Description: "Get one Linear issue with its description, state, assignee, labels and parent. Its comments are in linear_read.",
+			Label:       "Get issue",
+			Description: "Get one Linear issue with its description, state, assignee, labels and parent. For comments use read_linear or linear_read.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
 				"required": []string{"id"},
@@ -177,13 +179,14 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"id": map[string]any{"type": "string", "description": "ENG-123"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
 			Method:   "issue",
 			Safe:     true,
 		},
 		{
 			Name:        "linear_create_issue",
-			Description: "Create a Linear issue. Use linear_teams for the team keys and state names.",
+			Label:       "Create issue",
+			Description: "Create a Linear issue. Return the issue URL to the requester. Use linear_teams for the team keys and state names.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
 				"required": []string{"team", "title"},
@@ -191,7 +194,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"team":        map[string]any{"type": "string", "description": "team key or name, like ENG"},
 					"title":       map[string]any{"type": "string"},
 					"description": map[string]any{"type": "string", "description": "Markdown"},
-					"assignee":    map[string]any{"type": "string", "description": "\"me\", or a person's name or email"},
+					"assignee":    map[string]any{"type": "string", "description": "\"me\" (the Linear connection, not the person messaging you), or a person's name or email"},
 					"state":       map[string]any{"type": "string", "description": "a state's name, like Todo"},
 					"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names"},
 					"project":     map[string]any{"type": "string", "description": "a project's name"},
@@ -199,12 +202,14 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
-			Method:   "create_issue",
+			Audience:      []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
+			DefaultDenied: true,
+			Method:        "create_issue",
 		},
 		{
 			Name:        "linear_update_issue",
-			Description: "Change a Linear issue: send only what changes. To comment, use send with linear:ENG-123.",
+			Label:       "Update issue",
+			Description: "Change a Linear issue: send only what changes. Return the issue URL to the requester. To comment use message_linear or send to linear:ENG-123.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
 				"required": []string{"id"},
@@ -212,7 +217,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"id":          map[string]any{"type": "string", "description": "ENG-123"},
 					"title":       map[string]any{"type": "string"},
 					"description": map[string]any{"type": "string", "description": "Markdown; replaces the description"},
-					"assignee":    map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\" to unassign"},
+					"assignee":    map[string]any{"type": "string", "description": "\"me\" (the Linear connection, not the person messaging you), a person's name or email, or \"none\" to unassign"},
 					"state":       map[string]any{"type": "string", "description": "a state's name, like Done"},
 					"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names; replaces the issue's labels"},
 					"project":     map[string]any{"type": "string", "description": "a project's name, or \"none\""},
@@ -220,17 +225,19 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
-			Method:   "update_issue",
+			Audience:      []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
+			DefaultDenied: true,
+			Method:        "update_issue",
 		},
 		{
 			Name:        "linear_teams",
+			Label:       "List teams",
 			Description: "List the Linear workspace's teams with their keys and workflow state names.",
 			InputSchema: mustSchema(map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents},
+			Audience: []extensionapi.ToolAudience{extensionapi.AudienceAgents, extensionapi.AudienceHires},
 			Method:   "teams",
 			Safe:     true,
 		},
@@ -286,7 +293,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 }
 
 func linearCommandSpecs() []extensionapi.CommandSpec {
-	return []extensionapi.CommandSpec{
+	return append([]extensionapi.CommandSpec{
 		{
 			Name:  "install",
 			Use:   "install",
@@ -361,7 +368,7 @@ func linearCommandSpecs() []extensionapi.CommandSpec {
 				},
 			},
 		},
-	}
+	}, issueCommands()...)
 }
 
 // CallTool implements extensionapi.ToolHandler for both agent and hire Linear tools.
@@ -526,6 +533,8 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 		return e.commandUninstall(ctx, c)
 	case "status":
 		return e.commandStatus(c)
+	case "issues", "issue", "create", "update", "teams":
+		return e.commandIssues(ctx, c, req)
 	case "read":
 		return e.commandRead(ctx, c, req)
 	case "api":
