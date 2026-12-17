@@ -110,8 +110,6 @@ A server's operator can keep subscriptions on a gateway they run in place of Dar
 - **The gateway is asked first.** Before anyone is sent there, and before every message, the gateway must say it is set up for this server alone: the same address, app and callback, closed to every other app, keeping plans itself and serving them itself. A gateway that does not say so, or answers with a redirect, is not used.
 - **Connections made with Dari keep answering** while the server still has its app at Dari, until each is connected again, which makes the new one at the gateway and ends the one at Dari.
 
-For now the server uses only a gateway that serves stand-in accounts, not real sign-ins: keeping someone's ChatGPT sign-in on your own gateway, and answering for them while they are away, is a use the provider has not cleared.
-
 ## Its computer
 
 A hire has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.

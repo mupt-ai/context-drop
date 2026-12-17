@@ -447,8 +447,8 @@ func TestAGatewayIsUsedOnlyWhileItSaysItIsSetUpForThisServer(t *testing.T) {
 	subscribed(t, l, g)
 	other := newFakeGateway(t)
 
-	// Each of these is a gateway that is not this server's alone, or keeps real sign-ins: nothing is sent to
-	// its token endpoint, no message is served, and nobody is sent there to connect.
+	// Each of these is a gateway that is not this server's alone: nothing is sent to its token endpoint, no
+	// message is served, and nobody is sent there to connect.
 	for name, says := range map[string]map[string]any{
 		"open registration":    {"registration": "open"},
 		"a plan on a computer": {"keep_modes": []string{"dari", "device"}},
@@ -456,7 +456,6 @@ func TestAGatewayIsUsedOnlyWhileItSaysItIsSetUpForThisServer(t *testing.T) {
 		"another app":          {"client_id": "lnk_other"},
 		"another callback":     {"redirect_uri": "https://elsewhere.example/v1/agents/dari-link"},
 		"no ChatGPT binding":   {"plan_pins": []string{"anthropic_claude_code"}},
-		"real sign-ins":        {"synthetic": false},
 	} {
 		g.set(func(g *fakeGateway) { g.says = says })
 		tokens, given := g.called("/v1/link/token"), len(w.given())
@@ -477,8 +476,18 @@ func TestAGatewayIsUsedOnlyWhileItSaysItIsSetUpForThisServer(t *testing.T) {
 		waitFor(t, "ops to be served again after "+name, func() bool { return len(w.given()) == given+1 })
 	}
 
-	// A gateway that points elsewhere is not followed: the app's secret and the grant stay with its origin.
+	// One that keeps people's real sign-ins, and not stand-in accounts, is used as any other.
+	g.set(func(g *fakeGateway) { g.says = map[string]any{"synthetic": false} })
 	given := len(w.given())
+	say(t, l, "with real sign-ins")
+	waitFor(t, "ops to be served by a gateway of real sign-ins", func() bool { return len(w.given()) == given+1 })
+	if code, _ := connectDariLink(t, l.bob, "~credentials"); code != http.StatusOK {
+		t.Fatalf("with real sign-ins, Bob connecting at the gateway: %d", code)
+	}
+	g.set(func(g *fakeGateway) { g.says = nil })
+
+	// A gateway that points elsewhere is not followed: the app's secret and the grant stay with its origin.
+	given = len(w.given())
 	g.set(func(g *fakeGateway) { g.elsewhere = other.URL })
 	say(t, l, "redirected")
 	failedWith(t, l, "did not confirm it is set up for it")

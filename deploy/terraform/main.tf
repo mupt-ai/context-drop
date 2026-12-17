@@ -77,6 +77,13 @@ locals {
       CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
       CONTEXT_DROP_DARI_LINK_CLIENT_SECRET = "context-drop-dari-link-client-secret"
     }
+    # A gateway the operator runs to keep people's subscriptions in place of Dari, and the server's app
+    # there. With all three, every new subscription connects at that gateway.
+    subscription_gateway = {
+      CONTEXT_DROP_SUBSCRIPTION_GATEWAY       = "context-drop-subscription-gateway"
+      CONTEXT_DROP_SUBSCRIPTION_CLIENT_ID     = "context-drop-subscription-client-id"
+      CONTEXT_DROP_SUBSCRIPTION_CLIENT_SECRET = "context-drop-subscription-client-secret"
+    }
   }
 
   existing_secrets = toset([for s in data.google_secret_manager_secrets.all.secrets : s.secret_id])

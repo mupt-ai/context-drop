@@ -12,9 +12,6 @@ package hires
 //   - A message is not served with the grant's own token. The server trades it for a child that reaches that
 //     one plan for the one model, for an hour (ownChild), so a key or another plan added to the grant later
 //     serves nothing.
-//
-// Until keeping a provider's sign-in for someone else is cleared with that provider, only a gateway that says
-// it serves stand-in accounts is used (ownLive).
 
 import (
 	"bytes"
@@ -43,9 +40,6 @@ const ownPlanKind = "openai_codex"
 
 // ownModels is what every model of that plan is named with.
 const ownModels = "dari/model/openai/"
-
-// ownLive is whether a gateway that keeps real sign-ins may be used, and not only one of stand-in accounts.
-const ownLive = false
 
 // ownChildTTL is how long the token a message is served with lasts.
 const ownChildTTL = time.Hour
@@ -99,8 +93,8 @@ func (a linkApp) http() *http.Client {
 
 // ownCheck asks the operator's gateway whether it is set up for this server and nothing else, and is an error
 // unless it says so: the same issuer, app and callback, registration closed to any other app, plans kept by
-// the gateway and served from it, the plan a hire uses among those its tokens can be bound to, and for now,
-// stand-in accounts.
+// the gateway and served from it, and the plan a hire uses among those its tokens can be bound to. A gateway of
+// stand-in accounts is used the same as one that keeps people's real sign-ins.
 func (e *Ext) ownCheck(ctx context.Context, app linkApp) error {
 	fail := func(why string) error {
 		return errors.New("the gateway that keeps subscriptions for this server did not confirm it is set up for it (" + why + "): its operator checks the gateway")
@@ -132,7 +126,6 @@ func (e *Ext) ownCheck(ctx context.Context, app linkApp) error {
 		Inference    string   `json:"inference"`
 		KeepModes    []string `json:"keep_modes"`
 		PlanPins     []string `json:"plan_pins"`
-		Synthetic    bool     `json:"synthetic"`
 	}
 	switch err := json.Unmarshal(raw, &info); {
 	case err != nil:
@@ -143,8 +136,6 @@ func (e *Ext) ownCheck(ctx context.Context, app linkApp) error {
 		return fail("it is not restricted to plans it keeps and serves itself")
 	case !slices.Contains(info.PlanPins, ownPlanKind):
 		return fail("it binds no token to a ChatGPT plan")
-	case !info.Synthetic && !ownLive:
-		return fail("it keeps real sign-ins, which this server does not use yet")
 	}
 	return nil
 }
