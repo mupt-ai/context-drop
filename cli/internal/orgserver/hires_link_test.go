@@ -225,12 +225,12 @@ func TestAHireThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 	callback := l.srv.URL + "/v1/agents/dari-link"
 	var page struct {
 		Providers []struct {
-			ID   string
-			Link bool
+			ID        string
+			Link, Own bool
 		}
 	}
 	l.ada.call("GET", "agents?org=lab", true, nil, &page)
-	if len(page.Providers) == 0 || page.Providers[0].ID != "dari-link" || !page.Providers[0].Link {
+	if len(page.Providers) == 0 || page.Providers[0].ID != "dari-link" || !page.Providers[0].Link || page.Providers[0].Own {
 		t.Fatalf("the console's providers: %+v, want Dari Link first", page.Providers)
 	}
 

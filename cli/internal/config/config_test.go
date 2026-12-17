@@ -297,3 +297,63 @@ func TestAutoUpdateIsWrittenOnlyWhenOff(t *testing.T) {
 		t.Fatalf("loaded %+v, %v; want updates on", cfg, err)
 	}
 }
+
+// A gateway for people's subscriptions is the operator's own: named by its origin alone, reached over HTTPS
+// unless it is on this machine, never Dari's, and given with the app the server has there.
+func TestASubscriptionGatewayIsTheOperatorsOwnOrigin(t *testing.T) {
+	set := func(gateway, id, secret string) {
+		t.Setenv("CONTEXT_DROP_SUBSCRIPTION_GATEWAY", gateway)
+		t.Setenv("CONTEXT_DROP_SUBSCRIPTION_CLIENT_ID", id)
+		t.Setenv("CONTEXT_DROP_SUBSCRIPTION_CLIENT_SECRET", secret)
+	}
+	for _, gateway := range []string{"https://gateway.example.com", "https://gateway.example.com:8443", "http://127.0.0.1:8787"} {
+		set(gateway, "lnk_cd", "dlk_cs_cd")
+		if cfg, err := LoadServerConfig(); err != nil || cfg.SubscriptionGateway != gateway || cfg.SubscriptionClientID != "lnk_cd" || cfg.SubscriptionClientSecret != "dlk_cs_cd" {
+			t.Fatalf("with the gateway %s: %+v, %v", gateway, cfg, err)
+		}
+	}
+	for gateway, want := range map[string]string{
+		"https://link.dari.dev":             "not Dari's",
+		"https://routing.dari.dev":          "not Dari's",
+		"https://DARI.dev.":                 "not Dari's",
+		"https://gateway.example.com/":      "origin alone",
+		"https://gateway.example.com/v1":    "origin alone",
+		"https://user:pw@gateway.example":   "origin alone",
+		"https://gateway.example.com?x=1":   "origin alone",
+		"gateway.example.com":               "origin alone",
+		"https://*.example.com":             "origin alone",
+		"http://gateway.example.com":        "over https",
+		"http://localhost:8787":             "over https",
+		"http://127.0.0.1":                  "over https",
+		"http://127.0.0.1.example.com:8787": "over https",
+		"ftp://gateway.example.com":         "over https",
+	} {
+		set(gateway, "lnk_cd", "dlk_cs_cd")
+		if _, err := LoadServerConfig(); err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_SUBSCRIPTION_GATEWAY") || !strings.Contains(err.Error(), want) {
+			t.Fatalf("with the gateway %s: %v, want an error saying %q", gateway, err, want)
+		}
+	}
+	// The worker calls the gateway for every message, so one on this machine alone takes a worker here too.
+	for worker, ok := range map[string]bool{"http://127.0.0.1:8090": true, "http://localhost:8090": true, "http://[::1]:8090": true,
+		"http://worker:8090": false, "https://worker.example.com": false} {
+		t.Setenv("CONTEXT_DROP_AGENTS_WORKER", worker)
+		t.Setenv("CONTEXT_DROP_AGENTS_WORKER_TOKEN", "worker-secret")
+		for _, gateway := range []string{"http://127.0.0.1:8787", "https://localhost:8443"} {
+			set(gateway, "lnk_cd", "dlk_cs_cd")
+			if _, err := LoadServerConfig(); (err == nil) != ok || (err != nil && !strings.Contains(err.Error(), "is not on it")) {
+				t.Fatalf("with the gateway %s and the worker %s: %v", gateway, worker, err)
+			}
+		}
+		set("https://gateway.example.com", "lnk_cd", "dlk_cs_cd")
+		if _, err := LoadServerConfig(); err != nil {
+			t.Fatalf("with a gateway anyone reaches and the worker %s: %v", worker, err)
+		}
+	}
+	t.Setenv("CONTEXT_DROP_AGENTS_WORKER", "")
+	for _, part := range [][3]string{{"https://gateway.example.com", "", ""}, {"https://gateway.example.com", "lnk_cd", ""}, {"", "lnk_cd", "dlk_cs_cd"}, {"", "", "dlk_cs_cd"}} {
+		set(part[0], part[1], part[2])
+		if _, err := LoadServerConfig(); err == nil || !strings.Contains(err.Error(), "together") {
+			t.Fatalf("with only part of the gateway's app %v: %v", part, err)
+		}
+	}
+}

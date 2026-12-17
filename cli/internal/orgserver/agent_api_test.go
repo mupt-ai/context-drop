@@ -343,9 +343,13 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	good := l.app(t, "lab", "bob", k.Key)
-	if code, _ := good.send("c", "r1", "hi"); code != http.StatusAccepted {
-		t.Fatalf("the key for its own agent: %d", code)
+	code1, first := good.send("c", "r1", "hi")
+	if code1 != http.StatusAccepted {
+		t.Fatalf("the key for its own agent: %d", code1)
 	}
+	// Finished before the key is revoked, so the revocation has a conversation to delete and no answer
+	// is still being written after it.
+	good.done("c", first.Message)
 	secret := strings.TrimPrefix(k.Key, "cdak_"+k.ID+"_")
 	for name, a := range map[string]app{
 		"another agent":    l.app(t, "lab", "ops", k.Key),

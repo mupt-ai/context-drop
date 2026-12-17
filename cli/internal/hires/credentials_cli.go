@@ -149,9 +149,10 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	connect := &cobra.Command{
 		Use:   "connect",
 		Short: "Connect with Dari, to share your own plans with the agents you make",
-		Long: "Opens your saved credentials in the console, where Connect Subscription sends you to Dari to choose which of your\n" +
-			"plans, such as ChatGPT, to share with Context Drop. You approve once: every agent you make after thinks with\n" +
-			"the same connection, and you change what it shares, or end it, at link.dari.dev.",
+		Long: "Opens your saved credentials in the console, where Connect Subscription sends you to Dari, or to a gateway this\n" +
+			"server's operator runs, to choose which of your plans, such as ChatGPT, to share with Context Drop. You approve\n" +
+			"once: every agent you make after thinks with the same connection, and Manage, beside it, opens where you change\n" +
+			"what it shares or end it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, _, err := env.Client(cmd)

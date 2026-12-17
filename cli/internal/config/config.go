@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -327,6 +329,13 @@ type ServerConfig struct {
 	// with a person's own plans through Dari Link.
 	DariLinkClientID     string
 	DariLinkClientSecret string
+	// SubscriptionGateway is a Dari gateway the server's operator runs to keep people's plans in place of
+	// Dari, as an origin, and SubscriptionClientID and SubscriptionClientSecret the server's app there: the
+	// one confidential client provisioned on it, for the same redirect URI. With all three, people connect
+	// their subscriptions there and nowhere else.
+	SubscriptionGateway      string
+	SubscriptionClientID     string
+	SubscriptionClientSecret string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -396,7 +405,11 @@ func LoadServerConfig() (ServerConfig, error) {
 
 		DariLinkClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_ID")),
 		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),
-		MaxBytes:             envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+
+		SubscriptionGateway:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_SUBSCRIPTION_GATEWAY")),
+		SubscriptionClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_SUBSCRIPTION_CLIENT_ID")),
+		SubscriptionClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_SUBSCRIPTION_CLIENT_SECRET")),
+		MaxBytes:                 envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		HostSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
 		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
@@ -459,6 +472,18 @@ func LoadServerConfig() (ServerConfig, error) {
 	cfg.AgentsAPI = strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_API")), "/")
 	if cfg.AgentsWorker != "" && cfg.AgentsWorkerToken == "" {
 		return cfg, fmt.Errorf("CONTEXT_DROP_AGENTS_WORKER needs CONTEXT_DROP_AGENTS_WORKER_TOKEN, the secret the worker takes calls with")
+	}
+	if cfg.SubscriptionGateway != "" || cfg.SubscriptionClientID != "" || cfg.SubscriptionClientSecret != "" {
+		if cfg.SubscriptionGateway == "" || cfg.SubscriptionClientID == "" || cfg.SubscriptionClientSecret == "" {
+			return cfg, fmt.Errorf("a subscription gateway takes CONTEXT_DROP_SUBSCRIPTION_GATEWAY, CONTEXT_DROP_SUBSCRIPTION_CLIENT_ID and CONTEXT_DROP_SUBSCRIPTION_CLIENT_SECRET together")
+		}
+		if err := checkGateway(cfg.SubscriptionGateway); err != nil {
+			return cfg, fmt.Errorf("CONTEXT_DROP_SUBSCRIPTION_GATEWAY: %w, got %q", err, cfg.SubscriptionGateway)
+		}
+		// The worker answers a hire's messages, and calls the gateway itself at the same address.
+		if loopback(cfg.SubscriptionGateway) && cfg.AgentsWorker != "" && !loopback(cfg.AgentsWorker) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_SUBSCRIPTION_GATEWAY %s is reached only from this machine, and the hires' worker at %s, which calls it for every message, is not on it: give the gateway an address the worker reaches", cfg.SubscriptionGateway, cfg.AgentsWorker)
+		}
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
@@ -538,4 +563,34 @@ func firstEnv(names ...string) string {
 		}
 	}
 	return ""
+}
+
+// loopback reports whether the address raw is on the machine that asks for it.
+func loopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
+}
+
+// checkGateway is an error unless raw is the address of a gateway an operator runs, as it must be given: one
+// origin, over HTTPS unless it is on this machine, and not Dari's own, which is nobody else's to run.
+func checkGateway(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Scheme+"://"+u.Host != raw || strings.Contains(u.Host, "*") {
+		return errors.New("give the gateway's origin alone, such as https://gateway.example.com")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	switch {
+	case host == "dari.dev" || strings.HasSuffix(host, ".dari.dev"):
+		return errors.New("a gateway of your own is not Dari's; for Dari, set CONTEXT_DROP_DARI_LINK_CLIENT_ID and _CLIENT_SECRET")
+	case u.Scheme == "https":
+	case u.Scheme == "http" && host == "127.0.0.1" && u.Port() != "":
+	default:
+		return errors.New("the gateway is reached over https, or at http://127.0.0.1:PORT on this machine")
+	}
+	return nil
 }

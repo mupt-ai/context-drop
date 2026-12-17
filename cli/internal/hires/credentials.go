@@ -43,8 +43,10 @@ type creds struct {
 	// with none.
 	Since string `json:"since,omitempty"`
 	// Link is the refresh token of the person's grant at Dari Link, sealed, and LinkStart a connection they
-	// started and have not finished.
+	// started and have not finished. LinkOn is what the grant is bound to, for one made at a gateway the
+	// server's operator runs; without it the grant is one at Dari.
 	Link      string     `json:"link,omitempty"`
+	LinkOn    *linkBound `json:"link_on,omitempty"`
 	LinkAt    time.Time  `json:"link_at,omitzero"`
 	LinkStart *linkStart `json:"link_start,omitempty"`
 	// Keys are model keys, by provider.
@@ -160,7 +162,7 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	})
 	if err == nil {
 		for id, cr := range ended {
-			e.revokeSealedLink(cr.Link)
+			e.revokeSealedLink(cr.Link, cr.LinkOn)
 			// Someone back in the org saving a key again has their agents on it: their computers are kept when
 			// it is a key to the account they are in.
 			e.dropComputers(org, id, cr.E2B)
@@ -248,7 +250,7 @@ func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (f
 		if cr == nil {
 			continue
 		}
-		if (provider == "" || provider == dariLink) && cr.Link != "" && whose != CredsOrg && e.linkOn() {
+		if _, usable := e.appOf(cr.LinkOn); usable && (provider == "" || provider == dariLink) && cr.Link != "" && whose != CredsOrg {
 			return found{whose: whose, link: true}, true, nil
 		}
 		switch {
@@ -370,12 +372,17 @@ type SavedItem struct {
 	Reconnect string       `json:"reconnect,omitempty"`
 	// Failed is why Dari could not be asked.
 	Failed string `json:"failed,omitempty"`
+	// Manage is where the person changes what a connection shares, and ends it.
+	Manage string `json:"manage,omitempty"`
 }
 
 // Credentials are what `cdrop hire credentials` shows: what the org saved, and what whoever asks did.
 type Credentials struct {
-	// Dari is whether a person can connect with Dari here: the server has an app there.
+	// Dari is whether a person can connect their plans here: the server has an app at Dari, or at a gateway
+	// of its operator's.
 	Dari bool `json:"dari"`
+	// Gateway is whether they connect at a gateway of the operator's, which takes one ChatGPT plan.
+	Gateway bool `json:"gateway,omitempty"`
 	// Mine are the asker's own, nil for a machine no person added. Name is what they are called.
 	Mine *[]SavedItem `json:"mine,omitempty"`
 	Name string       `json:"name,omitempty"`
@@ -402,7 +409,7 @@ func (e *Ext) items(st orgState, org, id string) []SavedItem {
 		return names
 	}
 	if cr.Link != "" {
-		out = append(out, SavedItem{Kind: dariLink, At: cr.LinkAt, UsedBy: used(true, dariLink)})
+		out = append(out, SavedItem{Kind: dariLink, At: cr.LinkAt, UsedBy: used(true, dariLink), Manage: manageURL(cr.LinkOn)})
 	}
 	for _, p := range sortedKeys(cr.Keys) {
 		k := cr.Keys[p]
@@ -421,7 +428,7 @@ func (e *Ext) credentials(ctx context.Context, org, who, name string, models boo
 	if err != nil {
 		return Credentials{}, err
 	}
-	out := Credentials{Dari: e.linkOn(), Org: e.items(st, org, CredsOrg), Name: name}
+	out := Credentials{Dari: e.connects(), Gateway: e.connectApp().own, Org: e.items(st, org, CredsOrg), Name: name}
 	if who == "" {
 		return out, nil
 	}
@@ -542,11 +549,13 @@ var errNoCredential = errors.New("nothing of that kind is saved")
 func (e *Ext) unsave(org, id, kind string) error {
 	kind = strings.TrimSpace(kind)
 	ended, e2b := "", ""
+	var endedOn *linkBound
 	err := e.changeCreds(org, id, "", func(cr *creds) error {
-		ended, e2b = "", ""
+		ended, e2b, endedOn = "", "", nil
 		switch {
 		case kind == dariLink && cr.Link != "":
-			ended, cr.Link, cr.LinkAt = cr.Link, "", time.Time{}
+			// It is gone from here first, so nothing is served with it whatever its gateway then says.
+			ended, endedOn, cr.Link, cr.LinkOn, cr.LinkAt = cr.Link, cr.LinkOn, "", nil, time.Time{}
 			// A connection they started before and have not finished does not bring it back.
 			cr.LinkStart = nil
 		case kind == KindE2B && cr.E2B != "":
@@ -559,7 +568,7 @@ func (e *Ext) unsave(org, id, kind string) error {
 		return nil
 	})
 	if err == nil {
-		e.revokeSealedLink(ended)
+		e.revokeSealedLink(ended, endedOn)
 		e.dropComputers(org, id, e2b)
 	}
 	return err
@@ -723,7 +732,8 @@ func (e *Ext) handleWebRemoveCreds(w http.ResponseWriter, r *http.Request, c ext
 // connectCreds is where a person approves their own connection with Dari, which every agent they put on it
 // thinks with. agent, where one is named, is put on it once it is made.
 func (e *Ext) connectCreds(c extensionapi.WebCaller, agent, state string) (string, error) {
-	if !e.linkOn() {
+	app := e.connectApp()
+	if !app.on() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its hires can't use Dari Link")
 	}
 	if c.UserID == "" {
@@ -738,13 +748,24 @@ func (e *Ext) connectCreds(c extensionapi.WebCaller, agent, state string) (strin
 		return "", err
 	}
 	start := &linkStart{State: stateHash(state), Verifier: sealed, By: c.UserID, Until: time.Now().Add(linkTTL), Agent: agent}
+	if app.own {
+		// Nobody is sent to a gateway that does not say it is set up for this server.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := e.ownCheck(ctx, app)
+		cancel()
+		if err != nil {
+			return "", pool.Errorf("unsupported", "%v", err)
+		}
+		on := e.bound(app, "")
+		start.On = &on
+	}
 	err = e.changeCreds(c.Org, c.UserID, c.Name, func(cr *creds) error { cr.LinkStart = start; return nil })
 	if errors.Is(err, errNotMember) {
 		return "", pool.Errorf("forbidden", "%v", err)
 	} else if err != nil {
 		return "", err
 	}
-	return e.authorizeURL(state, challenge), nil
+	return e.authorizeURL(app, state, challenge), nil
 }
 
 // finishCreds trades Dari's code for the person's grant, which is theirs from then on: the one they had is
@@ -772,7 +793,6 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 		return cr != nil && cr.LinkStart != nil && cr.LinkStart.Taken && cr.LinkStart.State == start.State
 	}
 	log := e.host.Log().With("org", c.Org, "person", c.UserID, "agent", agent)
-	g, sealed, refused := e.linkTrade(r.Context(), start, code, log)
 	// dropped is nothing having come of it: the start is done with.
 	dropped := func() {
 		_ = e.changeCreds(c.Org, c.UserID, "", func(cr *creds) error {
@@ -783,15 +803,31 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 			return nil
 		})
 	}
+	// It is finished with the app it was started with, which is the one people connect with now and as it
+	// was then: the code goes nowhere else, and no connection is made where none is started any more.
+	app := e.connectApp()
+	if !app.on() || app.own != (start.On != nil) || (app.own && *start.On != e.bound(app, "")) {
+		dropped()
+		return extensionapi.ItemExpired
+	}
+	g, sealed, refused := e.linkTrade(r.Context(), app, start, code, log)
 	if refused != "" {
 		dropped()
 		return refused
 	}
+	var binding *linkBound
+	if app.own {
+		// What is saved is bound to the gateway, the app, the callback and the one plan approved.
+		p, _ := g.ownPlan("")
+		b := e.bound(app, p.ID)
+		binding = &b
+	}
 	var was hire
 	old, connected, kept := "", false, false
+	var oldOn *linkBound
 	_, since, member, _ := e.host.Member(c.Org, c.UserID)
 	err = e.change(c.Org, func(st *orgState) error {
-		was, old, connected, kept = hire{}, "", false, false
+		was, old, oldOn, connected, kept = hire{}, "", nil, false, false
 		cr := st.Creds[c.UserID]
 		if !member || (cr != nil && cr.Since != since) {
 			return errNotMember
@@ -814,7 +850,8 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 			on := st.Creds[was.ModelFrom]
 			connected = was.Provider == dariLink && (was.KeySealed != "" || (on != nil && on.Link != ""))
 		}
-		old, cr.Link, cr.LinkAt, cr.Name = cr.Link, sealed, time.Now().UTC(), firstOf(c.Name, cr.Name)
+		old, oldOn = cr.Link, cr.LinkOn
+		cr.Link, cr.LinkOn, cr.LinkAt, cr.Name = sealed, binding, time.Now().UTC(), firstOf(c.Name, cr.Name)
 		if p != nil {
 			p.Model = Model{Provider: dariLink, Model: g.firstModel(p.Model, connected)}
 			p.KeySealed, p.ModelFrom = "", c.UserID
@@ -825,7 +862,7 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 		return nil
 	})
 	if err != nil || !kept {
-		e.revokeLink(g.RefreshToken)
+		e.revokeLink(app, g.RefreshToken)
 		if errors.Is(err, errNotMember) {
 			return extensionapi.ItemForbidden
 		}
@@ -833,7 +870,7 @@ func (e *Ext) finishCreds(r *http.Request, c extensionapi.WebCaller, agent, stat
 		return extensionapi.ItemExpired
 	}
 	// The grant they had before, and one the agent had to itself, are done with.
-	e.revokeSealedLink(old)
+	e.revokeSealedLink(old, oldOn)
 	e.revokeSealed(was)
 	e.forget(c.Org)
 	e.wake()
