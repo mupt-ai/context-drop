@@ -54,6 +54,32 @@ func agentsState(t *testing.T, l lab) string {
 	return saved
 }
 
+// changeAgentsState changes the org's hires as they are in the database, only over what it read: a hire's
+// server writing meanwhile, such as finishing a message, is not undone, and the change is made again on that.
+func changeAgentsState(t *testing.T, l lab, change func(st map[string]any)) {
+	t.Helper()
+	for range 50 {
+		was := agentsState(t, l)
+		var st map[string]any
+		if err := json.Unmarshal([]byte(was), &st); err != nil {
+			t.Fatal(err)
+		}
+		change(st)
+		data, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := l.server.store.db.Exec(`UPDATE extension_state SET data = ? WHERE name = 'agents' AND org = 'lab' AND data = ?`, string(data), was)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return
+		}
+	}
+	t.Fatal("the hires' state kept changing while it was changed")
+}
+
 func TestAPersonConnectsWithDariOnceAndEveryAgentTheyMakeThinksWithIt(t *testing.T) {
 	l, d, w := linkLab(t)
 	callback := l.srv.URL + "/v1/agents/dari-link"
@@ -280,6 +306,41 @@ func TestAnAgentsOwnGrantRefreshedAtOnceStaysConnected(t *testing.T) {
 	}
 	if a := consoleAgents(t, l.ada)["ops"]; !a.OwnKey {
 		t.Fatalf("ops after refreshes at once: %+v", a.Status)
+	}
+}
+
+// Refreshes of one person's connection at once, from the console and a hire's message, take turns: a Dari that
+// turns the token over at every refresh refuses none of them for the token another just replaced, and the
+// connection stays.
+func TestAPersonsConnectionRefreshedAtOnceStaysConnected(t *testing.T) {
+	l, d, w := linkLab(t)
+	if end := linkConnected(t, l, d, "c1"); end != "hires/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	d.set(func(d *fakeDari) { d.rotate = true })
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	for i := range codes {
+		wg.Go(func() {
+			var out hires.Credentials
+			codes[i] = l.ada.call("GET", "agent-credentials?org=lab&models", true, nil, &out)
+			if out.Mine == nil {
+				codes[i] = -1
+			} else if link := item(*out.Mine, "dari-link"); link.Kind == "" || link.Failed != "" {
+				codes[i] = -1
+			}
+		})
+	}
+	say(t, l, "while the console asks")
+	wg.Wait()
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("asking what the connection serves, %d: %d", i, code)
+		}
+	}
+	if link := item(*credentials(t, l.ada, "&models").Mine, "dari-link"); link.Failed != "" || len(link.Models) == 0 {
+		t.Fatalf("Ada's connection after refreshes at once: %+v", link)
 	}
 }
 

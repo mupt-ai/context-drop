@@ -466,8 +466,7 @@ func newAgents(cfg config.ServerConfig) *hires.Ext {
 	}
 	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
 		Default: hires.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
-		Link:    hires.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret},
-		Gateway: hires.Gateway{URL: cfg.SubscriptionGateway, ClientID: cfg.SubscriptionClientID, ClientSecret: cfg.SubscriptionClientSecret}}
+		Link:    hires.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
 }
 
 // bill has the server bill orgs for hires' computers on its E2B account, when it has a billing

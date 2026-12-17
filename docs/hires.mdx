@@ -122,18 +122,6 @@ You connect once, and the connection is yours: one of your [saved credentials](#
 
 Dari Link is on a server that has an app there (`CONTEXT_DROP_DARI_LINK_CLIENT_ID` and `_CLIENT_SECRET`, see [the server](/server)). One limit: a key you share with the connection while a message is being answered can serve the rest of that message, since Dari decides what serves each request.
 
-### A gateway of your own
-
-A server's operator can keep subscriptions on a gateway they run in place of Dari: the same gateway, self-hosted, with the server as its only app (`CONTEXT_DROP_SUBSCRIPTION_GATEWAY`, `_CLIENT_ID` and `_CLIENT_SECRET`, see [the server](/server)). **Connect Subscription** then sends every new connection there, and **Manage** opens that gateway's connections page. Nothing goes to Dari.
-
-- **One ChatGPT plan, and nothing else.** A connection made there shares one ChatGPT plan the gateway keeps: no API key, no plan kept on a computer, no router, and no second plan. One that is anything else is refused when you connect it and again before every message.
-- **A message is answered with a token for that plan alone.** The server trades the connection's token for one that reaches only the plan you approved and the agent's one model, for an hour, so a key or another account added to the connection later serves nothing.
-- **A connection stays with the gateway it was made at.** It is saved with the gateway, the app, the callback and the plan it was approved for, and is never sent to another. If the server's gateway or app changes, the agents on it say to connect again.
-- **The gateway is asked first.** Before anyone is sent there, and before every message, the gateway must say it is set up for this server alone: the same address, app and callback, closed to every other app, keeping plans itself and serving them itself. A gateway that does not say so, or answers with a redirect, is not used.
-- **Connections made with Dari keep answering** while the server still has its app at Dari, until each is connected again, which makes the new one at the gateway and ends the one at Dari.
-
-For now the server uses only a gateway that serves stand-in accounts, not real sign-ins: keeping someone's ChatGPT sign-in on your own gateway, and answering for them while they are away, is a use the provider has not cleared.
-
 ## Its computer
 
 A hire has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
