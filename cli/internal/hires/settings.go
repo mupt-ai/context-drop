@@ -698,6 +698,15 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if !ok {
 		return false
 	}
+	// The key it had, sealed again for the model it names, is the one it has: it is kept as it was, so that
+	// nothing reads it as a new key.
+	if sealed != cur.KeySealed && sealed != "" && cur.KeySealed != "" && strings.TrimSpace(in.Key) == "" {
+		was, err1 := e.host.Unseal(cur.KeySealed)
+		now, err2 := e.host.Unseal(sealed)
+		if err1 == nil && err2 == nil && was == now {
+			sealed = cur.KeySealed
+		}
+	}
 	// The same E2B key given again seals differently each time, and is no move to another account.
 	if draft.E2BSealed != cur.E2BSealed && cur.E2BSealed != "" && draft.E2BSealed != "" {
 		was, err1 := e.host.Unseal(cur.E2BSealed)
@@ -746,6 +755,12 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		ch.Model = Model{}
 		if sealed != "" || from != "" || untaken(model.Provider) {
 			ch.Model = model
+		}
+		// Why its model failed is said of the model it had: another, or a key given for it, which was tried
+		// before it was kept, has not failed yet. Its next message says how that one fares. The key it had,
+		// sealed again for the model it names, is no new key.
+		if ch.Model != cur.Model || from != cur.ModelFrom || strings.TrimSpace(in.Key) != "" {
+			ch.Failed = ""
 		}
 		return nil
 	})

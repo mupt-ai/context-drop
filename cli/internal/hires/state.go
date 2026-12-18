@@ -18,6 +18,14 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
+// thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
+type thinking struct {
+	model           Model
+	sealed, fromWho string
+}
+
+func (c hire) thinking() thinking { return thinking{c.Model, c.KeySealed, c.ModelFrom} }
+
 // Model is the model a hire thinks with, and where it is served.
 type Model struct {
 	// Provider is anthropic, openai, google, xai, meta, openrouter, dari for a Dari router (BaseURL is one of the

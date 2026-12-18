@@ -240,19 +240,23 @@ func (e *Ext) forgetWorker(org string, c hire) {
 // turn gives the hire one message and waits for the worker to finish it. It returns why the model could
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
-// any other is not, and the model is told.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, err error) {
+// any other is not, and the model is told. with is what the hire thought with for it.
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, err error) {
 	st, err := r.get()
 	if err != nil {
-		return "", err
+		return "", with, err
+
 	}
+	with = st.thinking()
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, nil
+		return refused, with, nil
+
 	}
 	model, key, err := r.e.config(ctx, r.org, st)
 	if err != nil {
-		return err.Error(), nil
+		return err.Error(), with, nil
+
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
@@ -303,9 +307,9 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		r.counted(hold, res.ComputerSeconds, err)
 	}
 	if err != nil {
-		return "", err
+		return "", with, err
 	}
-	return res.Failed, nil
+	return res.Failed, with, nil
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the

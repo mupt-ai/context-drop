@@ -39,7 +39,8 @@ type fakeWorker struct {
 	*httptest.Server
 	// stall makes the worker hang, once, on a message that says "stall once", as when the worker or the
 	// server running the hire is stopped in the middle of it. stalled is closed when it does,
-	// and closing resume lets the message go on, as one that only took long.
+	// and closing resume lets the message go on, as one that only took long. One that says "stall, then
+	// break" hangs the same way, and then its model refuses it.
 	stall   bool
 	stalled chan struct{}
 	resume  chan struct{}
@@ -348,7 +349,7 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	if said == "break" {
 		return "400: the model refused", 0, nil
 	}
-	if said == "stall once" && f.stall {
+	if (said == "stall once" || said == "stall, then break") && f.stall {
 		stalled := false
 		f.once.Do(func() { stalled = true })
 		if stalled {
@@ -358,6 +359,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 			case <-ctx.Done():
 				return "", 0, ctx.Err()
 			}
+		}
+		if said == "stall, then break" {
+			return "400: the model refused", 0, nil
 		}
 	}
 	// "force …" calls the tool whether or not the turn was given it, as a worker that ignored the list
