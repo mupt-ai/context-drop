@@ -80,7 +80,20 @@
   // is drawn again with what the plan serves.
   let resumed = null;
   let loading = false;
-  async function load() {
+  // latest is the load under way, or the last one. One that a newer load overtook draws nothing itself.
+  let latest = Promise.resolve();
+  function load() {
+    latest = loadOnce();
+    return latest;
+  }
+  // loadDrawn loads, and waits for whichever load came to draw the page: its own, or one that overtook it.
+  async function loadDrawn() {
+    for (let mine = load(); ; mine = latest) {
+      await mine;
+      if (mine === latest) return;
+    }
+  }
+  async function loadOnce() {
     loading = true;
     const mine = ++loads;
     try {
@@ -1578,7 +1591,7 @@
       node.replaceChildren(parts.code, parts.wrong, el("div", { class: "actions" }, parts.state, parts.again, parts.open("outline")));
       asking(p, start.interval, parts, async () => {
         signed(p.id, false);
-        await load();
+        await loadDrawn();
         // A plan that still serves nothing is asked for again, from its button.
         on = "";
         signed(p.id, true);
