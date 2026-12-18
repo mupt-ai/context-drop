@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/hires"
@@ -537,8 +538,17 @@ func TestAHireGivenAnotherModelNoLongerSaysTheOldOneFailed(t *testing.T) {
 	if failed := edit("giving ops a prompt", hires.Settings{Prompt: &brief}); failed != old {
 		t.Fatalf("ops after a new prompt says %q, want what it said", failed)
 	}
-	if failed := edit("naming the model ops has", hires.Settings{Model: hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}); failed != old {
-		t.Fatalf("ops named the model it has says %q, want what it said", failed)
+	sealed := func() string {
+		t.Helper()
+		var st map[string]any
+		if err := json.Unmarshal([]byte(agentsState(t, l)), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st["agents"].(map[string]any)["ops"].(map[string]any)["key_sealed"].(string)
+	}
+	had := sealed()
+	if failed := edit("naming the model ops has", hires.Settings{Model: hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}); failed != old || sealed() != had {
+		t.Fatalf("ops named the model it has says %q, want what it said, with its key kept as it was", failed)
 	}
 	if failed := edit("giving ops another model", hires.Settings{Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}); failed != "" {
 		t.Fatalf("ops on another model still says %q", failed)
@@ -549,7 +559,8 @@ func TestAHireGivenAnotherModelNoLongerSaysTheOldOneFailed(t *testing.T) {
 	}
 }
 
-// A message its model failed while the hire was given another is not said of the new one.
+// A message its model failed while the hire was given another is not said of the new one. Named the model it has
+// meanwhile, it is still that one, and the failure is said.
 func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.T) {
 	l, _, w := subsLab(t)
 	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
@@ -564,5 +575,17 @@ func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.
 		t.Fatalf("ops on another model says %q, which was said of the one it had", failed)
 	}
 	say(t, l, "break")
+	failedWith(t, l, "the model refused")
+
+	w.stall, w.stalled, w.resume, w.once = true, make(chan struct{}), make(chan struct{}), sync.Once{}
+	say(t, l, "stall, then break")
+	<-w.stalled
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil); code != http.StatusOK {
+		t.Fatalf("naming the model ops has: %d", code)
+	}
+	changeAgentsState(t, l, func(st map[string]any) {
+		st["agents"].(map[string]any)["ops"].(map[string]any)["failed"] = ""
+	})
+	close(w.resume)
 	failedWith(t, l, "the model refused")
 }
