@@ -230,6 +230,11 @@
 .hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
 /* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
 .hire-signin > .actions { flex-wrap: wrap; align-items: center; }
+.hire-plan-signin { display: grid; gap: 12px; }
+.hire-plan-signin > .btn { justify-self: start; }
+.hire-plan-signin > .actions { display: flex; justify-content: flex-end; gap: 8px; }
+.hire-models > .hire-plan-signin { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-models > .hire-plan-signin > .btn { justify-self: end; }
 .hire-signin .hire-sub-state { margin: 0 auto 0 0; }
 .hire-signin .command .text { font-size: 18px; letter-spacing: 0.08em; }
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }

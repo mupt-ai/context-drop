@@ -2,6 +2,7 @@ package hires
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -215,11 +216,48 @@ func subKindAsked(cmd *cobra.Command, kinds []SubKind, args []string) (string, e
 // subTick is the unit the provider's waits are counted in: a second, and less in a test.
 var subTick = time.Second
 
+// startSignIn starts a sign-in to a kind of subscription: where the person goes, and the code they type there.
+func startSignIn(ctx context.Context, c pool.Client, kind string) (SubConnect, error) {
+	var start SubConnect
+	err := c.Post(ctx, "agents/credentials/connect", subAsk{Kind: kind}, &start)
+	return start, err
+}
+
+// awaitSignIn waits until the person has approved a sign-in, or it runs out. still is told, once, that the
+// provider could not be asked, which says nothing of the sign-in.
+func awaitSignIn(ctx context.Context, c pool.Client, kind string, start SubConnect, still func(why string)) (SubFinished, error) {
+	wait, told := start.Interval, false
+	for {
+		select {
+		case <-ctx.Done():
+			return SubFinished{}, ctx.Err()
+		case <-time.After(time.Duration(max(wait, 1)) * subTick):
+		}
+		var out SubFinished
+		err := c.Post(ctx, "agents/credentials/connect/finish", subAsk{Kind: kind}, &out)
+		var perr *pool.Error
+		switch {
+		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
+			// The provider could not be asked just now: it is asked again.
+			if !told {
+				still(sentenceCase(perr.Message) + ". Still waiting…")
+				told = true
+			}
+		case err != nil:
+			return SubFinished{}, err
+		case out.Status == "connected":
+			return out, nil
+		default:
+			wait = out.RetryAfter
+		}
+	}
+}
+
 // signIn signs the person in to a kind of subscription: it shows where to go and the code to type there, and
 // waits until they have, or the sign-in runs out.
 func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) error {
-	var start SubConnect
-	if err := c.Post(cmd.Context(), "agents/credentials/connect", subAsk{Kind: kind}, &start); err != nil {
+	start, err := startSignIn(cmd.Context(), c, kind)
+	if err != nil {
 		return err
 	}
 	errs := cmd.ErrOrStderr()
@@ -228,36 +266,16 @@ func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) erro
 		fmt.Fprintln(errs, "Opened it in your browser.")
 	}
 	fmt.Fprintln(errs, "Waiting for you to approve…")
-	wait, told := start.Interval, false
-	for {
-		select {
-		case <-cmd.Context().Done():
-			return cmd.Context().Err()
-		case <-time.After(time.Duration(max(wait, 1)) * subTick):
-		}
-		var out SubFinished
-		err := c.Post(cmd.Context(), "agents/credentials/connect/finish", subAsk{Kind: kind}, &out)
-		var perr *pool.Error
-		switch {
-		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
-			// The provider could not be asked just now, which says nothing of the sign-in: it is asked again.
-			if !told {
-				fmt.Fprintln(errs, sentenceCase(perr.Message)+". Still waiting…")
-				told = true
-			}
-		case err != nil:
-			return err
-		case out.Status == "connected":
-			who := ""
-			if out.Account != "" {
-				who = " as " + out.Account
-			}
-			fmt.Fprintf(errs, "Connected %s%s. `cdrop hire create NAME` takes it from here.\n", firstOf(out.Name, start.Name), who)
-			return nil
-		default:
-			wait = out.RetryAfter
-		}
+	out, err := awaitSignIn(cmd.Context(), c, kind, start, func(why string) { fmt.Fprintln(errs, why) })
+	if err != nil {
+		return err
 	}
+	who := ""
+	if out.Account != "" {
+		who = " as " + out.Account
+	}
+	fmt.Fprintf(errs, "Connected %s%s. `cdrop hire create NAME` takes it from here.\n", firstOf(out.Name, start.Name), who)
+	return nil
 }
 
 // sentenceCase starts a message with a capital, as a line of its own does.

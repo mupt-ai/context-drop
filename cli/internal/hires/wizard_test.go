@@ -152,6 +152,8 @@ type agentsServer struct {
 	// done answers, in order: an error, or how it stands.
 	signIns  []string
 	finishes []any
+	// signed is what a sign-in that is done leaves among the person's saved credentials.
+	signed *SavedItem
 }
 
 // hasSaved reports whether the person's saved credentials have one of a kind.
@@ -212,6 +214,10 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if e, ok := next.(*pool.Error); ok {
 				extensionapi.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
 				return
+			}
+			if done, ok := next.(SubFinished); ok && done.Status == "connected" && a.signed != nil {
+				mine := append(slices.Clone(*a.creds.Mine), *a.signed)
+				a.creds.Mine = &mine
 			}
 			_ = json.NewEncoder(w).Encode(next)
 		case "/v1/acme/agents/credentials/list", "/v1/acme/agents/credentials/set":
@@ -354,8 +360,9 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "Let me choose"}) {
 		t.Fatalf("offered %v for the org's agent", o)
 	}
-	// A server with no model of its own offers none, and every provider's models are there to pick.
-	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[0], "server") {
+	// A server with no model of its own offers none, and every provider a key is brought from is there to pick:
+	// all but a Dari router, which is given by its key.
+	if o := s.options["Which Model?"]; len(o) != len(providerChoices) || strings.Contains(o[0], "server") || slices.Contains(o, "Dari") {
 		t.Fatalf("offered %v", o)
 	}
 }
@@ -382,7 +389,7 @@ func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
 		t.Fatalf("the checklist says %v", s.done)
 	}
 	// What is saved comes before the server's model, so that is not offered beside it.
-	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+2 || strings.Contains(o[1], "server") {
+	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[1], "server") {
 		t.Fatalf("offered %v", o)
 	}
 	if len(srv.saved) != 0 {
@@ -545,6 +552,74 @@ func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
 	for _, want := range []string{"your ChatGPT subscription, sam@example.com: openai/gpt-6.3-astra  (ops)", "your Grok subscription: its sign-in ended, sign in again with `cdrop hire credentials connect xai_grok`"} {
 		if err != nil || !strings.Contains(out, want) {
 			t.Errorf("%v: it says\n%s\nwithout %q", err, out, want)
+		}
+	}
+}
+
+// A subscription is the first thing the wizard offers to think with, before every provider a key is brought
+// from: one the person is signed in to asks which of its models, and takes no key.
+func TestTheWizardPutsAnAgentOnASubscriptionThePersonIsSignedInTo(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerSandbox: true})
+	astra, sol := SubModel{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}, SubModel{ID: "openai/gpt-6.2-sol", Name: "gpt-6.2-sol"}
+	srv.creds = &Credentials{Subscriptions: []SubKind{{ID: "openai_codex", Name: "ChatGPT"}, {ID: "xai_grok", Name: "Grok"}}, Org: []SavedItem{},
+		Mine: &[]SavedItem{{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Account: "sam@example.com", Model: astra.ID, Models: []SubModel{astra, sol}}}}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"Subscription"},
+		"Which Subscription?":        {"ChatGPT"},
+		"Which ChatGPT Model?":       {"gpt-6.2-sol"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+	}}
+	out, err := srv.run(t, s, "create")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := (Settings{Name: "ops", Personal: true, Model: Model{Provider: "openai_codex", Model: sol.ID}, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("made %+v, want %+v", srv.sent, want)
+	}
+	if o := s.options["Which Model?"]; len(o) < 3 || !strings.HasPrefix(o[0], "Saved: ") || o[1] != "Subscription  (ChatGPT, Grok)" || o[2] != "Anthropic" {
+		t.Fatalf("offered %v, want the subscription before every provider", o)
+	}
+	if o := s.options["Which Subscription?"]; !reflect.DeepEqual(o, []string{"ChatGPT  (signed in as sam@example.com)", "Grok"}) {
+		t.Fatalf("offered the subscriptions %v", o)
+	}
+	if s.done["Model"] != "gpt-6.2-sol (your ChatGPT subscription)" || len(srv.signIns) != 0 {
+		t.Fatalf("the checklist says %v, after %d sign-ins", s.done, len(srv.signIns))
+	}
+}
+
+// One the person is not signed in to is signed in to from the wizard: the link and the code are on the page
+// until they approve, and the agent is put on what the subscription then serves.
+func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
+	oldOpen, oldTick := openLink, subTick
+	openLink, subTick = func(string) error { return nil }, time.Millisecond
+	t.Cleanup(func() { openLink, subTick = oldOpen, oldTick })
+
+	srv := newAgentsServer(t, List{ServerSandbox: true})
+	srv.creds = &Credentials{Subscriptions: []SubKind{{ID: "openai_codex", Name: "ChatGPT"}}, Org: []SavedItem{}, Mine: &[]SavedItem{}}
+	srv.finishes = []any{SubFinished{Status: "pending", RetryAfter: 1}, SubFinished{Status: "connected", Name: "ChatGPT"}}
+	srv.signed = &SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Model: "openai/gpt-6.3-astra", Models: []SubModel{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"Subscription"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+	}}
+	out, err := srv.run(t, s, "create")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// One kind and one model are not asked about.
+	if want := (Settings{Name: "ops", Personal: true, Model: Model{Provider: "openai_codex", Model: "openai/gpt-6.3-astra"}, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("made %+v, want %+v", srv.sent, want)
+	}
+	if !slices.Equal(srv.signIns, []string{"openai_codex"}) || len(srv.finishes) != 0 {
+		t.Fatalf("signed in to %v, with %d answers unasked", srv.signIns, len(srv.finishes))
+	}
+	for _, want := range []string{"Open https://auth.example.com/device", "Enter the code WXYZ-1234"} {
+		if !slices.Contains(s.said, want) {
+			t.Errorf("the page said %v, without %q", s.said, want)
 		}
 	}
 }

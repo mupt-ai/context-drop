@@ -76,6 +76,9 @@
   // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
   const from = (id) => (id === "org" ? "The Org's" : id + "'s");
 
+  // resumed is the plan a person signed in to from an agent's Model card, which its card opens on when the page
+  // is drawn again with what the plan serves.
+  let resumed = null;
   let loading = false;
   async function load() {
     loading = true;
@@ -178,9 +181,22 @@
     set(value);
     return { node, set, onchange: (fn) => listen.push(fn), get value() { return value; } };
   }
-  // shownProviders are the providers a person picks from. A kind of subscription is offered once the viewer has
-  // signed in to one, or where it is the one an agent is on.
-  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub || (!keysOnly && (p.models.length > 0 || p.id === on)));
+  // shownProviders are the providers a person brings a key from. A router is one only where a key is saved,
+  // or where it is the one an agent is on; the kinds of subscription are one choice before them all (SUB).
+  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub && (keysOnly || !p.router || p.id === on));
+  // SUB is the choice of a subscription among the providers: which plan is chosen beside it.
+  const SUB = "~subscription";
+  const plans = () => list.providers.filter((p) => p.sub);
+  const savedPlan = (id) => ((creds && creds.mine) || []).find((i) => i.subscription && i.kind === id);
+  // signedIn is whether the viewer is signed in to a plan that serves a model, which an agent can be put on.
+  const signedIn = (p) => p.models.length > 0 && !(savedPlan(p.id) || {}).reconnect;
+  // firstPlan is the plan a form opens on: one the viewer is signed in to, where there is one.
+  const firstPlan = () => (plans().find(signedIn) || plans()[0] || { id: "" }).id;
+  // usualModel is the model an agent on a plan starts with: the one its sign-in was saved with, where it serves it.
+  const usualModel = (p) => {
+    const usual = (savedPlan(p.id) || {}).model;
+    return p.models.some((m) => m.id === usual) ? usual : p.models.length ? p.models[0].id : "";
+  };
   const said = (error, message) => {
     error.textContent = sentence(message).replace(/\.?$/, ".");
     error.hidden = false;
@@ -233,20 +249,27 @@
   // keysOnly leaves out what takes no key, a subscription.
   function modelFields({ start, first, wrap, keysOnly }) {
     const none = el("option", { value: "" }, first || "");
-    const who = el("select", { "aria-label": "Provider" }, first ? none : null,
-      shownProviders(keysOnly).map((p) => el("option", { value: p.id }, p.name)));
+    const offered = !keysOnly && plans().length > 0;
+    const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
+      shownProviders(keysOnly, start.provider).map((p) => el("option", { value: p.id }, p.name)));
+    const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
     const router = text("Router", "Your Default Router");
     const key = text("API Key", "", true);
-    const whoField = wrap("Provider", picker(who)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
+    const whoField = wrap("Provider", picker(who)), planField = wrap("Plan", picker(plan)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
       baseField = wrap("Endpoint", base), routerField = wrap("Router", router), keyField = wrap("API Key", key);
     const listen = [];
-    const chosen = () => (who.value ? provider(who.value) : null);
+    const chosen = () => (who.value === SUB ? provider(plan.value) : who.value ? provider(who.value) : null);
+    // Signed in to from here, the plan serves its models at once.
+    const connect = planSignIn((id, loaded) => loaded && offer(""));
     const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
       const p = chosen();
+      // One plan needs no choosing, and one not signed in to is signed in to here.
+      planField.hidden = who.value !== SUB || plan.options.length < 2;
+      connect.show(p && p.sub && !signedIn(p) ? p : null);
       // A router picks the model itself: what is chosen is which router.
       whichField.hidden = !p || !p.models.length || p.router;
       otherField.hidden = !p || p.router || p.sub || (p.models.length > 0 && which.value !== "");
@@ -263,25 +286,27 @@
       // A subscription serves the models it lists, and no other.
       which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name)), p.sub ? null : el("option", { value: "" }, "Another Model…"));
       const listed = p.models.some((m) => m.id === want);
-      which.value = want ? (listed ? want : "") : p.models.length ? p.models[0].id : "";
+      which.value = want ? (listed ? want : "") : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
       other.value = want && !listed ? want : "";
       typed();
     };
     const reset = () => {
-      const was = start.provider;
-      who.value = was && shownProviders(keysOnly).some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
+      const was = start.provider, onPlan = offered && plans().some((p) => p.id === was);
+      who.value = onPlan ? SUB : was && shownProviders(keysOnly, was).some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
+      plan.value = onPlan ? was : firstPlan();
       base.value = start.base || "";
       router.value = start.base || "";
       key.value = "";
       offer(start.model || "");
     };
     who.addEventListener("change", () => offer(""));
+    plan.addEventListener("change", () => offer(""));
     which.addEventListener("change", typed);
     for (const input of [other, base, router, key]) input.addEventListener("input", typed);
     reset();
     const endpoint = () => (chosen() && chosen().custom ? base : router);
     return {
-      nodes: [whoField, whichField, otherField, baseField, routerField, keyField],
+      nodes: [whoField, planField, connect.node, whichField, otherField, baseField, routerField, keyField],
       key,
       reset,
       onchange: (fn) => listen.push(fn),
@@ -298,7 +323,9 @@
         if (key.value.trim() && !keyField.hidden) out.key = key.value.trim();
         return out;
       },
-      chosen: () => who.value,
+      chosen: () => (chosen() ? chosen().id : ""),
+      // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
+      unsigned: () => (chosen() && chosen().sub && !signedIn(chosen()) ? chosen() : null),
       // setFirst names the choice before the providers, and chooses it, or takes that choice away.
       setFirst(label) {
         const had = none.parentNode, on = had && !who.value;
@@ -317,9 +344,15 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const was = () => start.provider || "";
+    const onPlan = () => plans().some((p) => p.id === start.provider);
+    const was = () => (onPlan() ? SUB : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
+      plans().length ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
+    const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
+    const planRow = row("Plan", picker(plan));
+    // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
+    const connect = planSignIn((id, loaded) => !loaded && start.signed && start.signed(id));
     let picked = start.model || ""; // a model of the list; any other is typed in other
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
@@ -328,7 +361,7 @@
     const keyRow = row("API Key", key);
     const listen = [];
     const changed = () => { for (const fn of listen) fn(); };
-    const chosen = () => provider(who.value);
+    const chosen = () => provider(who.value === SUB ? plan.value : who.value);
     const listed = () => chosen().models.some((m) => m.id === picked);
     const model = () => (listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "hire-mark" }, icon("check"));
@@ -342,8 +375,10 @@
       } else if (p.sub) {
         // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
         // have signed in to one, and else only the one the agent is on, of someone else's.
+        if (plan.options.length > 1) out.push(planRow);
         if (start.failed && start.provider === p.id) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
-        if (!p.models.length) out.push(row("Model", el("code", { class: "id" }, picked)));
+        if (!p.models.length && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
+        if (!signedIn(p)) out.push(connect.node);
         for (const m of p.models) {
           out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
             picked = m.id;
@@ -375,19 +410,23 @@
         out.push(row("Model ID", other));
       }
       if (p.custom) out.push(row("Endpoint", base));
+      connect.show(p.sub && !signedIn(p) ? p : null);
       rows.replaceChildren(...out);
     }
     const switched = () => {
       const p = chosen();
-      picked = p.models.length ? p.models[0].id : "";
+      // Back on the plan it is on, it is on the model it has.
+      picked = p.id === start.provider ? start.model || "" : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
       other.value = "";
       draw();
       changed();
     };
     who.addEventListener("change", switched);
+    plan.addEventListener("change", switched);
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
       who.value = was();
+      plan.value = onPlan() ? start.provider : firstPlan();
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
       base.value = start.base || "";
@@ -396,13 +435,20 @@
       changed();
     };
     reset();
+    if (start.open && plans().some((p) => p.id === start.open)) {
+      who.value = SUB;
+      plan.value = start.open;
+      switched();
+    }
     return {
       side: picker(who),
       nodes: [rows, keyRow],
       key,
       reset,
       onchange: (fn) => listen.push(fn),
-      differs: () => chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || "")),
+      differs: () => (who.value ? chosen().id : "") !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || "")),
+      // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
+      unsigned: () => (chosen().sub && !signedIn(chosen()) ? chosen() : null),
       body() {
         const out = {}, p = chosen();
         if (who.value && !p.custom) out.provider = p.id;
@@ -827,14 +873,16 @@
           onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed });
+      const open = resumed && resumed.agent === a.name ? resumed.plan : "";
+      resumed = null;
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open, signed: (plan) => { resumed = { agent: a.name, plan }; } });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
       const typed = () => {
         const out = fields.body();
         fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
-        foot.show(fields.differs() || !!out.key, !!out.model && (!needsKey() || !!out.key));
+        foot.show(fields.differs() || !!out.key, !!out.model && !fields.unsigned() && (!needsKey() || !!out.key));
       };
       fields.onchange(typed);
       typed();
@@ -1311,7 +1359,11 @@
     const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
     const personal = () => forWhom.value === "me";
     // What is saved comes before the server's model, as it does on the server.
-    const first = () => (savedModel(personal()) ? savedName(savedModel(personal())) : list.server_model ? "The Server's Model" : "");
+    // A subscription signed in to is under Subscription, which the form then opens on.
+    const first = () => {
+      const saved = savedModel(personal());
+      return saved ? (saved.subscription && plans().length ? "" : savedName(saved)) : list.server_model ? "The Server's Model" : "";
+    };
     const fields = modelFields({ start: {}, first: first(), wrap: field });
     const e2b = text("E2B API key", "From e2b.dev", true);
     const e2bField = field("E2B API Key", e2b);
@@ -1331,6 +1383,8 @@
       keepWords.textContent = asOrg() ? "Save These Keys for the Org's Agents" : "Save These Keys for My Agents";
     };
     fields.onchange(typed);
+    // What was wrong with the model chosen is not said of another.
+    fields.onchange(() => { error.hidden = true; });
     forWhom.onchange(() => fields.setFirst(first()));
     e2b.addEventListener("input", typed);
     typed();
@@ -1338,6 +1392,7 @@
       e.preventDefault();
       const body = { name: name.value.trim(), personal: personal(), ...fields.body() };
       const chosen = fields.chosen();
+      if (fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
       if (!chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
@@ -1433,6 +1488,17 @@
   // signIn signs the viewer in to a kind of subscription. The server asks its provider for a code, which is
   // shown with where to type it, and is asked whether they have until they have, it runs out, or the dialog
   // is closed.
+  // signInParts are what a sign-in under way shows: its code, the way to its provider, what it waits for, and
+  // what went wrong with it. restart starts it over once it has ended.
+  function signInParts(start, restart) {
+    return {
+      code: copyRow(start.code, "Your Code"),
+      state: el("span", { class: "status hire-sub-state" }, el("span", { class: "dot" }), "Waiting for You to Approve"),
+      wrong: el("div", { class: "notice error", role: "alert", hidden: "" }),
+      again: el("button", { type: "button", class: "btn outline", hidden: "", onclick: restart }, "Start Again"),
+      open: (kind) => el("a", { class: "btn " + kind, href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
+    };
+  }
   async function signIn(kind, error) {
     if (error) error.hidden = true;
     let start;
@@ -1441,34 +1507,33 @@
     } catch (e) {
       return error ? said(error, e.message) : fail("Couldn't start the sign-in: " + e.message);
     }
-    const state = el("span", { class: "status hire-sub-state" }, el("span", { class: "dot" }), "Waiting for You to Approve");
-    const wrong = el("div", { class: "notice error", role: "alert", hidden: "" });
-    const again = el("button", { type: "button", class: "btn outline", hidden: "", onclick: () => signIn(kind) }, "Start Again");
+    const parts = signInParts(start, () => signIn(kind));
     openDialog("Sign In to " + start.name, "The sign-in is sealed on the server, and every hire you put on it thinks with your plan. Removing it here deletes it from the server, and does not sign you out at " + start.name + ".",
       el("div", { class: "form hire-signin" },
-        copyRow(start.code, "Your Code"),
-        wrong,
-        el("div", { class: "actions" }, state, again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"),
-          el("a", { class: "btn primary", href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")))));
-    // It is this sign-in's dialog only while its state is on the page: closed, or replaced, nothing more is asked.
+        parts.code,
+        parts.wrong,
+        el("div", { class: "actions" }, parts.state, parts.again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), parts.open("primary"))));
     // The button that started it is not held while it waits.
-    asking(kind, start.interval, state, wrong, again);
+    asking(kind, start.interval, parts, () => {
+      $("dialog").close();
+      return load();
+    });
   }
-  async function asking(kind, wait, state, wrong, again) {
+  // asking asks whether a sign-in is done until it is, and then runs done. It is that sign-in's only while its
+  // state is on the page, in a dialog that is open if it is in one: closed, or replaced, nothing more is asked.
+  async function asking(kind, wait, { state, wrong, again }, done) {
+    const shown = () => state.isConnected && !state.closest("dialog:not([open])");
     while (true) {
-      await new Promise((done) => setTimeout(done, Math.max(wait, 1) * 1000));
-      if (!$("dialog").open || !state.isConnected) return;
+      await new Promise((ready) => setTimeout(ready, Math.max(wait, 1) * 1000));
+      if (!shown()) return;
       try {
         const res = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(kind.id) + "/finish"));
-        if (!state.isConnected) return;
+        if (!shown()) return;
         wrong.hidden = true;
-        if (res.status === "connected") {
-          $("dialog").close();
-          return load();
-        }
+        if (res.status === "connected") return done();
         wait = res.retry_after || wait;
       } catch (e) {
-        if (!state.isConnected) return;
+        if (!shown()) return;
         said(wrong, e.message);
         // Its provider not answering says nothing of the sign-in, which is asked about again. Anything else ends it.
         if (e.status !== 502) {
@@ -1478,6 +1543,46 @@
         }
       }
     }
+  }
+  // planSignIn is the sign-in to a plan inside a form that chooses a model, in place of that plan's models: a
+  // button that starts it, and then its code and the way to its provider, as the dialog on Credentials shows
+  // them. show names the plan it is for, or none. signed runs once it is signed in to, before the page is loaded
+  // with what the plan serves and again after.
+  function planSignIn(signed) {
+    const node = el("div", { class: "hire-signin hire-plan-signin", hidden: "" });
+    let on = "";
+    const idle = (p) => {
+      const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+      const go = el("button", { type: "button", class: "btn outline", onclick: () => working(go, () => begin(p, error)) },
+        (savedPlan(p.id) || {}).reconnect ? "Sign In to " + p.name + " Again" : "Connect " + p.name);
+      node.replaceChildren(go, error);
+    };
+    async function begin(p, error) {
+      let start;
+      try {
+        start = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(p.id)));
+      } catch (e) {
+        return said(error, e.message);
+      }
+      if (on !== p.id) return;
+      const parts = signInParts(start, () => idle(p));
+      node.replaceChildren(parts.code, parts.wrong, el("div", { class: "actions" }, parts.state, parts.again, parts.open("outline")));
+      asking(p, start.interval, parts, async () => {
+        signed(p.id, false);
+        await load();
+        signed(p.id, true);
+      });
+    }
+    return {
+      node,
+      show(p) {
+        node.hidden = !p;
+        if ((p ? p.id : "") === on) return;
+        on = p ? p.id : "";
+        if (p) idle(p);
+        else node.replaceChildren();
+      },
+    };
   }
 
   // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,11 +35,12 @@ func given(what string) func(string) error {
 // and key to send: both empty for the server's own model, or to keep what the agent has. was is the
 // agent being changed, nil for a new one. saved, where not empty, is what a new one takes from saved
 // credentials, and is the first choice.
-func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status) (model Model, key, summary string, err error) {
+func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status, plans []planChoice, connect func(SubKind) ([]SubModel, error)) (model Model, key, summary string, err error) {
 	const (
 		keep = iota
 		server
 		savedOne
+		subscription
 		endpoint
 		provider
 	)
@@ -57,8 +59,19 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status) (mod
 	case serverModel:
 		entries = append(entries, entry{label: "This server's model  (nothing to set up)", kind: server})
 	}
+	if len(plans) > 0 {
+		// A plan the person pays for comes before every provider they would bring a key from.
+		names := make([]string, len(plans))
+		for i, p := range plans {
+			names[i] = p.kind.Name
+		}
+		entries = append(entries, entry{label: "Subscription  (" + strings.Join(names, ", ") + ")", kind: subscription})
+	}
 	for _, p := range providerChoices {
-		entries = append(entries, entry{label: p.name, kind: provider, p: p})
+		// A Dari router is given by its key (--key): it is one of the pages only for an agent that is on one.
+		if p.id != dari || (was != nil && was.Model.Provider == dari) {
+			entries = append(entries, entry{label: p.name, kind: provider, p: p})
+		}
 	}
 	entries = append(entries, entry{label: "Another endpoint  (anything that speaks OpenAI's API)", kind: endpoint})
 	labels := make([]string, len(entries))
@@ -76,6 +89,8 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status) (mod
 		return Model{}, "", saved, nil
 	case server:
 		return Model{}, "", "this server's", nil
+	case subscription:
+		return askPlan(w, plans, connect)
 	case endpoint:
 		base, err := w.Ask("Endpoint", "The base URL of the API, like https://llm.example.com/v1.", "", func(v string) error {
 			if u, err := url.Parse(strings.TrimSpace(v)); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -132,6 +147,112 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status) (mod
 		}
 		key, err := w.Secret(p.name+" API Key", "The server tries it with this model, then keeps it sealed.", given("a key"))
 		return model, strings.TrimSpace(key), summary, err
+	}
+}
+
+// planChoice is a kind of subscription the server signs people in to, as the wizard offers it: the models the
+// person's own serves, none until they are signed in to it, and usual, the one an agent on it starts with.
+type planChoice struct {
+	kind    SubKind
+	account string
+	models  []SubModel
+	usual   string
+}
+
+// plansOf are the subscriptions a person can put an agent on, from what the server says is saved: every
+// kind it takes, with what theirs serves where they are signed in to one.
+func plansOf(c Credentials) []planChoice {
+	out := make([]planChoice, 0, len(c.Subscriptions))
+	for _, k := range c.Subscriptions {
+		p := planChoice{kind: k}
+		if c.Mine != nil {
+			for _, i := range *c.Mine {
+				// One whose sign-in ended serves nothing until it is signed in to again.
+				if i.Subscription && i.Kind == k.ID && i.Reconnect == "" {
+					p.account, p.models, p.usual = i.Account, i.Models, i.Model
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// askPlan asks which subscription an agent thinks with, signs the person in to it where they are not, and
+// asks which of its models. It takes no key.
+func askPlan(w clikit.Wizard, plans []planChoice, connect func(SubKind) ([]SubModel, error)) (Model, string, string, error) {
+	p := plans[0]
+	if len(plans) > 1 {
+		labels, def := make([]string, len(plans)), -1
+		for i, c := range plans {
+			labels[i] = c.kind.Name
+			if len(c.models) > 0 {
+				labels[i] += "  (signed in" + map[bool]string{true: " as " + c.account}[c.account != ""] + ")"
+				if def < 0 {
+					def = i
+				}
+			}
+		}
+		i, err := w.Choose("Which Subscription?", "A plan you pay for. One you are not signed in to is signed in to next, with a code.", labels, max(def, 0))
+		if err != nil {
+			return Model{}, "", "", err
+		}
+		p = plans[i]
+	}
+	if len(p.models) == 0 {
+		models, err := connect(p.kind)
+		if err != nil {
+			return Model{}, "", "", err
+		}
+		if len(models) == 0 {
+			return Model{}, "", "", fmt.Errorf("your %s subscription serves no model a hire can think with", p.kind.Name)
+		}
+		p.models, p.usual = models, models[0].ID
+	}
+	chosen := p.models[0]
+	if len(p.models) > 1 {
+		names, def := make([]string, len(p.models)), 0
+		for i, m := range p.models {
+			names[i] = m.Name
+			if m.ID == p.usual {
+				def = i
+			}
+		}
+		i, err := w.Choose("Which "+p.kind.Name+" Model?", "", names, def)
+		if err != nil {
+			return Model{}, "", "", err
+		}
+		chosen = p.models[i]
+	}
+	return Model{Provider: p.kind.ID, Model: chosen.ID}, "", chosen.Name + " (your " + p.kind.Name + " subscription)", nil
+}
+
+// signInPage signs the person in to a kind of subscription from the wizard: the link and the code are under
+// its spinner until they have approved. It returns what their subscription then serves.
+func signInPage(cmd *cobra.Command, w clikit.Wizard, c pool.Client) func(SubKind) ([]SubModel, error) {
+	return func(k SubKind) ([]SubModel, error) {
+		err := w.Work("Signing In to "+k.Name, func(ctx context.Context, say func(...string)) error {
+			start, err := startSignIn(ctx, c, k.ID)
+			if err != nil {
+				return err
+			}
+			lines := []string{"Open " + start.URL, "Enter the code " + start.Code}
+			if openLink(start.URL) == nil {
+				lines = append(lines, "The page is open in your browser.")
+			}
+			say(lines...)
+			_, err = awaitSignIn(ctx, c, k.ID, start, func(why string) { say(append(slices.Clone(lines), why)...) })
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range plansOf(saved(cmd, c)) {
+			if p.kind.ID == k.ID {
+				return p.models, nil
+			}
+		}
+		return nil, nil
 	}
 }
 
@@ -277,11 +398,14 @@ type modelPages struct {
 	// saved is what a new agent takes from saved credentials, where there is any.
 	saved string
 	was   *Status
+	// plans are the subscriptions it can be put on, and connect signs the person in to one of them.
+	plans   []planChoice
+	connect func(SubKind) ([]SubModel, error)
 }
 
 func (m *modelPages) ask() (Model, string, error) {
 	rec := &recorder{Wizard: m.w}
-	model, key, summary, err := askModel(rec, m.serverModel, m.saved, m.was)
+	model, key, summary, err := askModel(rec, m.serverModel, m.saved, m.was, m.plans, m.connect)
 	// The checklist says the model that was settled on, not the pages that got there or the key.
 	m.w.Forget(rec.titles...)
 	if err == nil && summary != "" {
@@ -472,7 +596,7 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 	has := saved(cmd, c)
 	savedModel, savedComputer := savedFor(has, in.Personal)
 	flagKey, flagE2B := in.Key, in.E2BKey
-	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel}
+	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel, plans: plansOf(has), connect: signInPage(cmd, w, c)}
 	if in.Key == "" && !in.KeySaved && in.Model == (Model{}) {
 		if in.Model, in.Key, err = model.ask(); err != nil {
 			return Status{}, err
@@ -571,7 +695,7 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 		return Status{}, fmt.Errorf("the org has no hire named %s; `cdrop hire list` shows the ones it has", name)
 	}
 	in := Settings{Name: name}
-	model := &modelPages{w: w, serverModel: l.ServerModel, was: was}
+	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, plans: plansOf(saved(cmd, c)), connect: signInPage(cmd, w, c)}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
 		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "The E2B key its computer runs with"}, 0)
 	if err != nil {
