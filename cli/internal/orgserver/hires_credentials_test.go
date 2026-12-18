@@ -510,3 +510,27 @@ func TestAHireLeftOnAnUntakenProviderWithNoKeyDoesNotThinkWithTheServers(t *test
 		t.Fatalf("the worker was given %+v on the server's key", given)
 	}
 }
+
+// Why a hire's model failed is said of that model: given another, it says nothing until its next message, and a
+// change to anything else leaves the failure as it was.
+func TestAHireGivenAnotherModelNoLongerSaysTheOldOneFailed(t *testing.T) {
+	l, _, _ := subsLab(t)
+	const old = "it isn't connected with Dari: Connect With Dari on the hire's Model tab in the console"
+	changeAgentsState(t, l, func(st map[string]any) {
+		st["agents"].(map[string]any)["ops"].(map[string]any)["failed"] = old
+	})
+	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Failed == old })
+	brief := "be brief"
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops a prompt: %d", code)
+	}
+	if failed := consoleAgents(t, l.ada)["ops"].Failed; failed != old {
+		t.Fatalf("ops after a new prompt says %q, want what it said", failed)
+	}
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil); code != http.StatusOK {
+		t.Fatalf("giving ops another model: %d", code)
+	}
+	if failed := consoleAgents(t, l.ada)["ops"].Failed; failed != "" {
+		t.Fatalf("ops on another model still says %q", failed)
+	}
+}
