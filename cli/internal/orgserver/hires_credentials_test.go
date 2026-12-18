@@ -511,26 +511,58 @@ func TestAHireLeftOnAnUntakenProviderWithNoKeyDoesNotThinkWithTheServers(t *test
 	}
 }
 
-// Why a hire's model failed is said of that model: given another, it says nothing until its next message, and a
-// change to anything else leaves the failure as it was.
+// Why a hire's model failed is said of that model: given another, or a key for it, it says nothing until its next
+// message. A change to anything else leaves the failure as it was, and so does naming the model it has, whose
+// key is sealed again.
 func TestAHireGivenAnotherModelNoLongerSaysTheOldOneFailed(t *testing.T) {
 	l, _, _ := subsLab(t)
 	const old = "it isn't connected with Dari: Connect With Dari on the hire's Model tab in the console"
-	changeAgentsState(t, l, func(st map[string]any) {
-		st["agents"].(map[string]any)["ops"].(map[string]any)["failed"] = old
-	})
-	waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Failed == old })
-	brief := "be brief"
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Prompt: &brief}, nil); code != http.StatusOK {
-		t.Fatalf("giving ops a prompt: %d", code)
+	failWith := func(why string) {
+		t.Helper()
+		changeAgentsState(t, l, func(st map[string]any) {
+			st["agents"].(map[string]any)["ops"].(map[string]any)["failed"] = why
+		})
+		waitFor(t, "ops to be read as it was saved", func() bool { return consoleAgents(t, l.ada)["ops"].Failed == why })
 	}
-	if failed := consoleAgents(t, l.ada)["ops"].Failed; failed != old {
+	edit := func(what string, in hires.Settings) string {
+		t.Helper()
+		in.Name = "ops"
+		if code := l.ada.call("PUT", "agents/ops?org=lab", true, in, nil); code != http.StatusOK {
+			t.Fatalf("%s: %d", what, code)
+		}
+		return consoleAgents(t, l.ada)["ops"].Failed
+	}
+	failWith(old)
+	brief := "be brief"
+	if failed := edit("giving ops a prompt", hires.Settings{Prompt: &brief}); failed != old {
 		t.Fatalf("ops after a new prompt says %q, want what it said", failed)
 	}
+	if failed := edit("naming the model ops has", hires.Settings{Model: hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}); failed != old {
+		t.Fatalf("ops named the model it has says %q, want what it said", failed)
+	}
+	if failed := edit("giving ops another model", hires.Settings{Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}); failed != "" {
+		t.Fatalf("ops on another model still says %q", failed)
+	}
+	failWith(old)
+	if failed := edit("giving ops a key", hires.Settings{Key: "sk-ant-right"}); failed != "" {
+		t.Fatalf("ops given a key still says %q", failed)
+	}
+}
+
+// A message its model failed while the hire was given another is not said of the new one.
+func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.T) {
+	l, _, w := subsLab(t)
+	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	say(t, l, "stall, then break")
+	<-w.stalled
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil); code != http.StatusOK {
 		t.Fatalf("giving ops another model: %d", code)
 	}
+	close(w.resume)
+	waitFor(t, "the message to be finished", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
 	if failed := consoleAgents(t, l.ada)["ops"].Failed; failed != "" {
-		t.Fatalf("ops on another model still says %q", failed)
+		t.Fatalf("ops on another model says %q, which was said of the one it had", failed)
 	}
+	say(t, l, "break")
+	failedWith(t, l, "the model refused")
 }

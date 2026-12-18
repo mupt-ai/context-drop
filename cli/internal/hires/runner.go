@@ -226,7 +226,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	case tries > maxTries:
 		log.Warn("hire: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.finish(ctx, j, why)
+		r.finish(ctx, j, why, nil)
 		return
 	}
 	r.mu.Lock()
@@ -237,7 +237,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	if j.API != nil {
 		go r.watchKey(tctx, *j.API, withdraw)
 	}
-	failed, err := r.turn(tctx, j, token, tries)
+	failed, with, err := r.turn(tctx, j, token, tries)
 	cancel()
 	withdraw(nil)
 	switch {
@@ -247,10 +247,10 @@ func (r *runner) work(ctx context.Context, j job) {
 		return
 	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
 		log.Info("hire: an app's message was stopped: its key was revoked")
-		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped")
+		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped", nil)
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("hire: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
+		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped", nil)
 	case errors.Is(err, extensionapi.ErrWritten):
 		// Another server wrote the conversation's next place: it has the hire now.
 		log.Warn("hire: another server is writing its conversation")
@@ -264,7 +264,7 @@ func (r *runner) work(ctx context.Context, j job) {
 		if failed != "" {
 			log.Warn("hire: a message got no answer", "why", oneLine(failed, 300))
 		}
-		r.finish(ctx, j, failed)
+		r.finish(ctx, j, failed, &with)
 	}
 }
 
@@ -322,10 +322,12 @@ func (r *runner) unqueue(j job) {
 	r.mu.Unlock()
 }
 
-// finish takes a message off the queue and notes how its model fared. A message that cannot be taken
+// finish takes a message off the queue and notes how its model fared. with is what the hire thought with for
+// it, where failed is said of that: a hire given another model meanwhile is not said to have failed with the
+// one it had. A message that cannot be taken
 // off the hire's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
-func (r *runner) finish(ctx context.Context, j job, failed string) {
+func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking) {
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
@@ -346,7 +348,9 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
-			c.Failed = failed
+			if failed == "" || with == nil || c.thinking() == *with {
+				c.Failed = failed
+			}
 			// Only its own message's: a server that finished one late, after another server started the
 			// next, leaves the next its turn. Workers' calls never change it.
 			if c.Turn == j.ID {

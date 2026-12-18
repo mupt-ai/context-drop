@@ -747,9 +747,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if sealed != "" || from != "" || untaken(model.Provider) {
 			ch.Model = model
 		}
-		// Why its model failed is said of the model it had: another, or another key or sign-in for it, has
-		// not failed yet. Its next message says how that one fares.
-		if ch.Model != cur.Model || sealed != cur.KeySealed || from != cur.ModelFrom {
+		// Why its model failed is said of the model it had: another, or a key given for it, which was tried
+		// before it was kept, has not failed yet. Its next message says how that one fares. The key it had,
+		// sealed again for the model it names, is no new key.
+		if ch.Model != cur.Model || from != cur.ModelFrom || strings.TrimSpace(in.Key) != "" {
 			ch.Failed = ""
 		}
 		return nil
