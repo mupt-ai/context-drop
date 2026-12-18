@@ -876,7 +876,9 @@
   function model(a) {
     // What is saved for it: its model may be put on it, and its computer.
     const onSaved = a.can_edit ? (savedKind(a.personal, a.provider) || savedModel(a.personal)) : null;
-    const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
+    // savedE2B is whose saved E2B key its computer would move to, as the server looks: the org's before the
+    // viewer's own for the org's agent. It is empty where none is saved.
+    const savedE2B = !a.can_edit ? "" : savedFor(a.personal).map((items, n) => (items.some((i) => i.kind === "e2b") ? (n === 0 ? "The Org's" : "Your") : "")).find(Boolean) || "";
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
@@ -922,19 +924,34 @@
         side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
     }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
-      const facts = [row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account)];
-      if (!a.can_edit) return card("Computer", {}, ...facts);
-      const key = text("E2B API Key", a.e2b_from ? account : a.own_e2b ? "Its Own Key" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
-      const foot = saving(() => { key.value = ""; typed(); });
-      const typed = () => foot.show(!!key.value.trim());
-      key.addEventListener("input", typed);
+      if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
+      // Whose E2B account its computer is in is one choice, as its model's provider is: where it is now, the
+      // saved key where there is one to move it to, and a key of its own, which is typed below.
+      const on = !a.sandbox ? "" : a.e2b_from ? "saved" : a.own_e2b ? "own" : "server";
+      const which = el("select", { "aria-label": "E2B Account" },
+        on === "" ? el("option", { value: "" }, "No Computer Yet") : null,
+        on === "server" ? el("option", { value: "server" }, "The Server's E2B Account") : null,
+        on === "saved" ? el("option", { value: "saved" }, from(a.e2b_from) + " Saved E2B Key")
+          : savedE2B ? el("option", { value: "saved" }, savedE2B + " Saved E2B Key") : null,
+        el("option", { value: "own" }, on === "own" ? "Its Own E2B Key" : "An E2B Key of Its Own"));
+      const key = text("E2B API Key", on === "own" ? "Another Key, to Replace Its Own" : "From e2b.dev", true);
       const keyRow = row("E2B API Key", key);
-      if (savedE2B && !a.e2b_from) {
-        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, { e2b_saved: true }) }, "Use Saved E2B Key");
-        key.after(use);
-      }
+      const foot = saving(() => {
+        which.value = on;
+        key.value = "";
+        typed();
+      });
+      const typed = () => {
+        keyRow.hidden = which.value !== "own";
+        const typedKey = which.value === "own" && !!key.value.trim();
+        foot.show(which.value !== on || typedKey, which.value === "saved" || typedKey);
+      };
+      which.addEventListener("change", typed);
+      key.addEventListener("input", typed);
+      which.value = on;
+      typed();
       return card("Computer", { tip: "Where it runs commands and keeps files. Moving it to another E2B account throws away the computer it has, with what is on it.",
-        form: () => edit(a, foot.save, foot.error, { e2b_key: key.value.trim() }) }, ...facts, keyRow, ...foot.nodes);
+        side: picker(which), form: () => edit(a, foot.save, foot.error, which.value === "saved" ? { e2b_saved: true } : { e2b_key: key.value.trim() }) }, keyRow, ...foot.nodes);
     })];
   }
 
