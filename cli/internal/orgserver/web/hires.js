@@ -352,7 +352,11 @@
     const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
     const planRow = row("Plan", picker(plan));
     // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
-    const connect = planSignIn((id, loaded) => !loaded && start.signed && start.signed(id));
+    const connect = planSignIn((id, loaded) => {
+      if (start.signed) start.signed(id, loaded);
+      // Still on the page once it is loaded, it was not drawn again: it shows the plan as it now is.
+      if (loaded && rows.isConnected) draw();
+    });
     let picked = start.model || ""; // a model of the list; any other is typed in other
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
@@ -861,7 +865,10 @@
     const onSaved = a.can_edit ? (savedKind(a.personal, a.provider) || savedModel(a.personal)) : null;
     const savedE2B = a.can_edit && !!savedKind(a.personal, "e2b");
     const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds], () => {
+    // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
+    // serves what it did, and is drawn as signed in.
+    const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
       const onSub = !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
@@ -875,7 +882,9 @@
       const foot = saving(() => fields.reset());
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open, signed: (plan) => { resumed = { agent: a.name, plan }; } });
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
+        // The card drawn again takes it; one that was not drawn again has nothing to open on.
+        signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
@@ -1570,6 +1579,8 @@
       asking(p, start.interval, parts, async () => {
         signed(p.id, false);
         await load();
+        // A plan that still serves nothing is asked for again, from its button.
+        on = "";
         signed(p.id, true);
       });
     }
