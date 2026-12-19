@@ -596,7 +596,10 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 	has := saved(cmd, c)
 	savedModel, savedComputer := savedFor(has, in.Personal)
 	flagKey, flagE2B := in.Key, in.E2BKey
-	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel, plans: plansOf(has), connect: signInPage(cmd, w, c)}
+	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel, connect: signInPage(cmd, w, c)}
+	if in.Personal {
+		model.plans = plansOf(has)
+	}
 	if in.Key == "" && !in.KeySaved && in.Model == (Model{}) {
 		if in.Model, in.Key, err = model.ask(); err != nil {
 			return Status{}, err
@@ -626,29 +629,28 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 		w.Done("Computer", "an E2B sandbox, in this server's account")
 	}
 	asked := time.Now()
-	// A key typed here is saved as its person's where they say so, and the agent made on the saved one: the
-	// next agent then asks for nothing. They are asked once, with the first key there is to save.
-	const saveTitle = "Save Your Keys?"
+	// Reuse only with explicit consent and the server's owner approval.
+	const saveTitle = "Save Keys for the Organization?"
 	save := -1
 	st, err := sendAsking(w, in, model, func(in Settings) (Status, error) {
-		keys := SaveCredentials{Model: in.Model}
+		keys := SaveCredentials{Org: true, Model: in.Model}
 		if in.Key != flagKey {
 			keys.Key = in.Key
 		}
 		if in.E2BKey != flagE2B {
 			keys.E2BKey = in.E2BKey
 		}
-		if has.Mine != nil && (keys.Key != "" || keys.E2BKey != "") {
+		if !in.Personal && has.Org != nil && (keys.Key != "" || keys.E2BKey != "") {
 			if save < 0 {
-				picked, err := w.Choose(saveTitle, "", []string{"Save them as mine: the next agent I make asks for nothing", "Only for " + in.Name}, 0)
+				picked, err := w.Choose(saveTitle, "", []string{"Save them for shared agents (owner approval required)", "Only for " + in.Name}, 1)
 				if err != nil {
 					return Status{}, err
 				}
 				save = picked
-				settled(w, "Keys", map[int]string{0: "saved as yours", 1: "only for " + in.Name}[save], saveTitle)
+				settled(w, "Keys", map[int]string{0: "saved for the organization", 1: "only for " + in.Name}[save], saveTitle)
 			}
 			if save == 0 {
-				if err := w.Work("Saving Your Keys", func(ctx context.Context, _ func(...string)) error {
+				if err := w.Work("Saving Organization Keys", func(ctx context.Context, _ func(...string)) error {
 					return c.Post(ctx, "agents/credentials/set", keys, nil)
 				}); err != nil {
 					return Status{}, err
@@ -695,7 +697,10 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 		return Status{}, fmt.Errorf("the org has no hire named %s; `cdrop hire list` shows the ones it has", name)
 	}
 	in := Settings{Name: name}
-	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, plans: plansOf(saved(cmd, c)), connect: signInPage(cmd, w, c)}
+	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, connect: signInPage(cmd, w, c)}
+	if was.Personal {
+		model.plans = plansOf(saved(cmd, c))
+	}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
 		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "The E2B key its computer runs with"}, 0)
 	if err != nil {

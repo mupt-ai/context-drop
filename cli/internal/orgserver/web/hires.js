@@ -7,10 +7,7 @@
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
 //
-// What agents think and work with is saved once, on the Credentials page (#credentials), under Setup: a person's
-// subscriptions, which they sign in to here with a code, model keys, and an E2B key, their own or (an owner's to
-// change) the org's. An agent
-// made with no key of its own is on what is saved, so with it saved a new agent takes only a name.
+// Credentials: personal subscriptions and organization API keys.
 (() => {
   const DOCS_PAGE = DOCS + "hires";
   // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
@@ -29,7 +26,6 @@
   let list = null; // what the server last said: the agents, and what any of them can be given
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
   let creds = null;
-  let whose = "mine"; // whose credentials the Credentials page shows
   let loads = 0; // only the latest load is drawn
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
@@ -52,22 +48,12 @@
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
-  // savedFor are the saved credentials an agent the viewer makes or changes can be put on, in the order the
-  // server looks: the org's and then their own for the org's agent, and only their own for one of theirs.
-  const savedFor = (personal) => (creds ? [personal ? [] : creds.org, creds.mine || []] : []);
-  const savedKind = (personal, kind) => savedFor(personal).flat().find((i) => i.kind === kind);
-  // savedModel is what a new agent given nothing thinks with, as the server looks: a subscription that is signed
-  // in, then the key saved last.
-  const savedModel = (personal) => {
-    const latest = (items) => items.sort((x, y) => (x.at < y.at ? 1 : -1))[0];
-    for (const items of savedFor(personal)) {
-      const sub = latest(items.filter((i) => i.subscription && !i.reconnect && (i.models || []).length));
-      if (sub) return sub;
-      const key = latest(items.filter((i) => !sandboxFor(i) && !i.subscription));
-      if (key) return key;
-    }
-    return null;
-  };
+  // Older personal keys are removable, never choices for a hire.
+  const savedFor = (personal) => !creds ? [] : personal ? (creds.mine || []).filter((i) => i.subscription) : creds.org.filter((i) => !i.subscription);
+  const savedKind = (personal, kind) => savedFor(personal).find((i) => i.kind === kind);
+  const savedModel = (personal) => savedFor(personal)
+    .filter((i) => !sandboxFor(i) && (!i.subscription || (!i.reconnect && (i.models || []).length)))
+    .sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
   const subName = (i) => i.name || keyName(i.kind);
   const savedName = (i) => (i.subscription ? "Your " + subName(i) + " Subscription" : "Saved " + keyName(i.kind) + " Key");
@@ -260,9 +246,9 @@
   // the model there already, which the fields open on. first, if given, is a choice before the providers
   // that names none of them: what is saved, or the server's own model. wrap puts a label to each field.
   // keysOnly leaves out what takes no key, a subscription.
-  function modelFields({ start, first, wrap, keysOnly }) {
+  function modelFields({ start, first, wrap, keysOnly, personal }) {
     const none = el("option", { value: "" }, first || "");
-    const offered = !keysOnly && plans().length > 0;
+    const offered = personal && plans().length > 0;
     const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(keysOnly, start.provider).map((p) => el("option", { value: p.id }, p.name)));
     const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
@@ -339,17 +325,6 @@
       chosen: () => (chosen() ? chosen().id : ""),
       // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
       unsigned: () => (chosen() && chosen().sub && !signedIn(chosen()) ? chosen() : null),
-      // setFirst names the choice before the providers, and chooses it, or takes that choice away.
-      setFirst(label) {
-        const had = none.parentNode, on = had && !who.value;
-        none.textContent = label;
-        if (label && !had) who.prepend(none);
-        if (!label && had) none.remove();
-        // One there for the first time is chosen; whoever had chosen it, now gone, is on the first provider.
-        if (label ? had : !on) return typed();
-        who.value = label ? "" : who.options[0].value;
-        offer("");
-      },
     };
   }
 
@@ -357,12 +332,13 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const onPlan = () => plans().some((p) => p.id === start.provider);
+    const eligible = start.personal ? plans() : [];
+    const onPlan = () => eligible.some((p) => p.id === start.provider);
     const was = () => (onPlan() ? SUB : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
-      plans().length ? el("option", { value: SUB }, "Subscription") : null,
+      eligible.length ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
-    const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
+    const plan = el("select", { "aria-label": "Plan" }, eligible.map((p) => el("option", { value: p.id }, p.name)));
     const planRow = row("Plan", picker(plan));
     // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
     const connect = planSignIn((id, loaded) => {
@@ -452,7 +428,7 @@
       changed();
     };
     reset();
-    if (start.open && plans().some((p) => p.id === start.open)) {
+    if (start.open && eligible.some((p) => p.id === start.open)) {
       who.value = SUB;
       plan.value = start.open;
       switched();
@@ -876,10 +852,8 @@
   function model(a) {
     // What is saved for it: its model may be put on it, and its computer.
     const onSaved = a.can_edit ? (savedKind(a.personal, a.provider) || savedModel(a.personal)) : null;
-    // savedE2B is whose saved E2B key its computer would move to, as the server looks: the org's before the
-    // viewer's own for the org's agent. It is empty where none is saved.
-    const savedE2B = !a.can_edit ? "" : savedFor(a.personal).map((items, n) => (items.some((i) => i.kind === "e2b") ? (n === 0 ? "The Org's" : "Your") : "")).find(Boolean) || "";
-    const kinds = a.can_edit ? savedFor(a.personal).flat().map((i) => i.kind) : [];
+    const savedE2B = a.can_edit && savedKind(a.personal, "e2b") ? "The Org's" : "";
+    const kinds = a.can_edit ? savedFor(a.personal).map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
@@ -897,7 +871,7 @@
       const foot = saving(() => fields.reset());
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
+      const fields = modelPicker({ personal: a.personal, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
         // The card drawn again takes it; one that was not drawn again has nothing to open on.
         signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
@@ -1390,7 +1364,7 @@
 
   // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where nothing is saved
   // and the server has none, or another is wanted, a key for its computer where neither has one, and its prompt.
-  // With credentials saved it asks for a name alone, and keys typed here are saved for the agents made after.
+  // Keys typed here stay with this hire unless an owner opts into sharing them.
   function newAgent() {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
@@ -1403,28 +1377,35 @@
       const saved = savedModel(personal());
       return saved ? (saved.subscription && plans().length ? "" : savedName(saved)) : list.server_model ? "The Server's Model" : "";
     };
-    const fields = modelFields({ start: {}, first: first(), wrap: field });
+    const makeFields = () => modelFields({ start: {}, first: first(), wrap: field, personal: personal() });
+    let fields = makeFields();
     const e2b = text("E2B API key", "From e2b.dev", true);
     const e2bField = field("E2B API Key", e2b);
-    const keep = tick("Save these keys", true);
-    const keepWords = el("span");
+    const keep = tick("Save keys for the organization", false);
+    const keepWords = el("span", {}, "Save Keys for the Organization");
     const keepField = el("label", { class: "hire-check", hidden: "" }, keep, keepWords);
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    // An owner making the org's agent saves keys as the org's; anyone else saves them as their own.
     const asOrg = () => !personal() && !!creds && creds.can_org;
     const typed = () => {
       fields.key.placeholder = savedKind(personal(), fields.chosen()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(personal(), "e2b");
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
-      keepField.hidden = !keys || !creds || (!creds.mine && !asOrg());
-      keepWords.textContent = asOrg() ? "Save These Keys for the Org's Agents" : "Save These Keys for My Agents";
+      keepField.hidden = !keys || !asOrg();
     };
-    fields.onchange(typed);
-    // What was wrong with the model chosen is not said of another.
-    fields.onchange(() => { error.hidden = true; });
-    forWhom.onchange(() => fields.setFirst(first()));
+    const watch = () => fields.onchange(() => { typed(); error.hidden = true; });
+    watch();
+    forWhom.onchange(() => {
+      for (const node of fields.nodes) node.remove();
+      fields = makeFields();
+      e2bField.before(...fields.nodes);
+      e2b.value = "";
+      keep.checked = false;
+      error.hidden = true;
+      watch();
+      typed();
+    });
     e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
@@ -1438,8 +1419,8 @@
       if (told.value.trim()) body.prompt = told.value;
       // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
       let save = null;
-      if (!keepField.hidden && keep.checked) {
-        save = { ...(asOrg() ? { org: true } : {}), ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
+      if (asOrg() && !keepField.hidden && keep.checked) {
+        save = { org: true, ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
         if (body.key) {
           body.provider = body.provider || "custom";
           Object.assign(save, { key: body.key, provider: body.provider, model: body.model, base_url: body.base_url });
@@ -1480,11 +1461,11 @@
 
   // ———— Credentials ————
 
+  const orgKeyNotice = () => el("p", { class: "page-sub" }, "This key is saved for the organization’s shared agents.");
   const sandboxes = [{ kind: "e2b", name: "E2B", hint: "From e2b.dev", field: "e2b_key" }];
   const sandboxFor = (item) => sandboxes.find((p) => p.kind === item.kind);
 
   function saveSandbox(options, was) {
-    const org = whose === "org";
     let provider = options[0];
     const field = el("div", { class: "field left" }, el("span", {}, "Provider"));
     const key = text("", "", true);
@@ -1511,7 +1492,7 @@
     const form = el("form", { class: "form", onsubmit: async (e) => {
       e.preventDefault();
       if (!key.value.trim()) return said(error, "Enter an API key");
-      const body = { [provider.field]: key.value.trim(), ...(org ? { org: true } : {}) };
+      const body = { [provider.field]: key.value.trim(), org: true };
       const put = () => api("PUT", credsPath(), body);
       if (!was || !namesOf(was)) {
         if (await change(go, error, put) && form.isConnected) $("dialog").close();
@@ -1521,7 +1502,7 @@
       const name = provider.name;
       confirmDo("Replace the " + name + " Key?", namesOf(was) + (many ? " are" : " is") + " on it. With a key to another " + name + " account " + (many ? "they get new computers" : "it gets a new computer")
         + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
-    } }, field, el("label", { class: "field left" }, label, key), error,
+    } }, orgKeyNotice(), field, el("label", { class: "field left" }, label, key), error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
     openDialog(was ? "Replace the " + provider.name + " Key" : "Add Sandbox", "", form);
     key.focus();
@@ -1556,7 +1537,7 @@
       go.textContent = "Trying It…";
       working(go, async () => {
         try {
-          await api("PUT", credsPath(), { ...body, ...(whose === "org" ? { org: true } : {}) });
+          await api("PUT", credsPath(), { ...body, org: true });
         } catch (err) {
           return said(error, err.message);
         } finally {
@@ -1565,7 +1546,7 @@
         $("dialog").close();
         await load();
       });
-    } }, ...fields.nodes, error,
+    } }, orgKeyNotice(), ...fields.nodes, error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
     openDialog(was ? "Replace the " + keyName(was.kind) + " Key" : "Save a Model Key", "The key is tried with its model before it is saved, then sealed on the server and never shown again. Every agent on it thinks with the new one from its next message.", form);
     fields.key.focus();
@@ -1673,25 +1654,22 @@
     };
   }
 
-  // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.
-  // Each card is one kind: subscriptions, model keys, and sandbox providers.
+  // Show the two scopes together, with actions only where the viewer can make changes.
   function drawCreds() {
-    if (!creds.mine) whose = "org";
-    else if (!creds.can_org) whose = "mine";
-    const items = whose === "org" ? creds.org : creds.mine;
-    const box = $("hire-saved"), key = keyOf([creds, whose]);
+    const box = $("hire-saved"), key = keyOf(creds);
     if (box.dataset.key === key) return;
     box.dataset.key = key;
-    const remove = (i, title, label) => confirmDo(title, onIt(i), label, "destructive",
-      () => api("DELETE", credsPath("/" + whose + "/" + encodeURIComponent(i.kind))), load);
+    const remove = (i, title, label) => {
+      const scope = creds.org.includes(i) ? "org" : "mine";
+      return confirmDo(title, onIt(i), label, "destructive",
+        () => api("DELETE", credsPath("/" + scope + "/" + encodeURIComponent(i.kind))), load);
+    };
     const more = (label, actions) => el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
       onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
-    const cards = [];
-
-    if (whose === "mine" && subKinds().length) {
-      // Each kind the server takes is signed in to here, once.
+    const personal = [], cards = [];
+    const mine = (creds.mine || []).filter((i) => i.subscription);
+    if (mine.length || subKinds().length) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
-      const mine = items.filter((i) => i.subscription);
       const kindOf = (i) => subKinds().find((k) => k.id === i.kind) || { id: i.kind, name: subName(i) };
       const rows = mine.map((i) => {
         const again = i.reconnect ? el("button", { type: "button", class: "btn outline sm", onclick: () => working(again, () => signIn(kindOf(i), error)) }, "Sign In Again") : null;
@@ -1710,36 +1688,39 @@
         onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
           : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
         icon("plus"), "Connect") : null;
-      cards.push(card("Subscriptions", { tip: "A plan you already pay for, such as ChatGPT, in place of an API key. You sign in with a code, the server keeps the sign-in sealed, and every hire you make can think with it.", side: go },
+      personal.push(card("Subscriptions", { tip: "Connect a plan for your personal agents. Shared agents cannot use your sign-in.", side: go },
         ...rows, error));
     }
 
-    const keys = items.filter((i) => !sandboxFor(i) && !i.subscription);
-    cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
+    const legacy = (creds.mine || []).filter((i) => !i.subscription);
+    if (legacy.length) personal.push(card("Legacy Keys", {}, ...legacy.map((i) => {
+      const name = sandboxFor(i)?.name || keyName(i.kind);
+      return el("div", { class: "hire-row hire-saved-key" }, name,
+        more("More for your legacy " + name + " key", [{ icon: "remove", label: "Remove…", run: () => remove(i, "Remove Your Legacy " + name + " Key?", "Remove Key") }]));
+    })));
+
+    const items = savedFor(false);
+    const keys = items.filter((i) => !sandboxFor(i));
+    cards.push(card("Model Keys", { side: creds.can_org && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-identity" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
-        more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
-          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }])))));
+        creds.can_org ? more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }]) : null))));
 
     const saved = items.filter(sandboxFor);
     const available = sandboxes.filter((p) => !saved.some((i) => i.kind === p.kind));
-    const add = available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
+    const add = creds.can_org && available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
     cards.push(card("Sandboxes", { side: add }, ...saved.map((i) => {
       const p = sandboxFor(i);
       return el("div", { class: "hire-row hire-saved-key" }, el("span", { class: "hire-identity" }, p.name),
-        more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,
-          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]));
+        creds.can_org ? more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]) : null);
     })));
 
-    const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Personal"], ["org", "Organization"]], whose) : null;
-    if (pick) pick.onchange(() => {
-      whose = pick.value;
-      drawCreds();
-    });
-    box.replaceChildren(el("div", { class: "page-head" },
-      el("h1", {}, "Credentials"),
-      pick ? pick.node : el("span", { class: "page-sub" }, whose === "org" ? "Organization" : "Personal")),
-    el("div", { class: "hire-credentials" }, ...cards));
+    const group = (title, sections) => el("section", { class: "hire-scope", "aria-label": title },
+      el("h2", {}, title), el("div", { class: "hire-credentials" }, ...sections));
+    box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+      ...(personal.length ? [group("Personal", personal)] : []), group("Organization", cards));
   }
 
   $("hire-new").addEventListener("click", newAgent);

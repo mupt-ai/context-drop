@@ -138,7 +138,7 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 	return http.StatusNotFound, map[string]any{"error": "not found"}
 }
 
-// subsLab is the lab on a server whose worker signs people in to their subscriptions, with the org's hire
+// subsLab is the lab on a server whose worker signs people in to their subscriptions, with Ada's personal hire
 // ops on an Anthropic key.
 func subsLab(t *testing.T) (lab, *fakeSubs, *fakeWorker) {
 	t.Helper()
@@ -146,7 +146,7 @@ func subsLab(t *testing.T) (lab, *fakeSubs, *fakeWorker) {
 	w := fakeWorkerOf(t, agents)
 	w.subs = newFakeSubs()
 	l := newLab(t, agents)
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Personal: true, Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("Ada making ops: %d", code)
 	}
 	return l, w.subs, w
@@ -192,7 +192,7 @@ func givenKey(t *testing.T, w *fakeWorker, n int) (workerModel, string) {
 	return turn.Model, key.AccessToken
 }
 
-func TestAPersonSignsInToAPlanOnceAndEveryAgentTheyMakeThinksWithIt(t *testing.T) {
+func TestAPersonSignsInToAPlanOnceAndOnlyTheirPersonalAgentsUseIt(t *testing.T) {
 	l, s, w := subsLab(t)
 
 	// The server takes the kinds a person signs in to with a code, and the Model tab offers them.
@@ -252,8 +252,16 @@ func TestAPersonSignsInToAPlanOnceAndEveryAgentTheyMakeThinksWithIt(t *testing.T
 		t.Fatalf("Bob making an agent on a subscription he has not connected: %d, want 400", code)
 	}
 
+	if code := l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, map[string]bool{"org": true}, nil); code != 400 {
+		t.Fatalf("org sign-in: %d", code)
+	}
+	for _, in := range []hires.Settings{{Name: "team"}, {Name: "team", KeySaved: true}, {Name: "team", Model: hires.Model{Provider: subChatGPT}}} {
+		if code := l.ada.call("POST", "agents?org=lab", true, in, nil); code != 400 {
+			t.Fatalf("shared hire on private plan: %d", code)
+		}
+	}
 	// An agent she makes with nothing but a name thinks with it, and holds no copy.
-	for _, in := range []hires.Settings{{Name: "scout"}, {Name: "adas", Personal: true}} {
+	for _, in := range []hires.Settings{{Name: "scout", Personal: true}, {Name: "adas", Personal: true}} {
 		var made consoleAgent
 		if code := l.ada.call("POST", "agents?org=lab", true, in, &made); code != http.StatusCreated {
 			t.Fatalf("Ada making %s: %d", in.Name, code)
@@ -498,7 +506,7 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 		t.Fatalf("Ada's subscription once the plan dropped a model: %+v", got)
 	}
 	var made consoleAgent
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout"}, &made); code != http.StatusCreated || made.Model.Model != subSol {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Personal: true}, &made); code != http.StatusCreated || made.Model.Model != subSol {
 		t.Fatalf("a hire made with no model named: %d %+v", code, made.Model)
 	}
 
@@ -519,5 +527,22 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 	}
 	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late", Personal: true}, nil); code != http.StatusBadRequest {
 		t.Fatalf("a hire made on a subscription that serves nothing: %d, want 400", code)
+	}
+}
+
+func TestSharedHireCannotReuseLegacySignIn(t *testing.T) {
+	l, s, w := subsLab(t)
+	signIn(t, l.ada, s)
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	changeAgentsState(t, l, func(st map[string]any) { st["agents"].(map[string]any)["ops"].(map[string]any)["personal"] = false })
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, Model: subSol}}, nil); code != 400 {
+		t.Fatalf("legacy edit: %d", code)
+	}
+	say(t, l, "test")
+	failedWith(t, l, "only a personal hire")
+	if len(w.given()) != 0 || s.count("refresh") != 0 {
+		t.Fatal("legacy shared plan reached worker")
 	}
 }

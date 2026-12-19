@@ -276,7 +276,7 @@ func noWorker(w http.ResponseWriter) {
 }
 
 // errNeedsComputer is a hire with no E2B account to have its computer in.
-var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key, or save one for every agent with `cdrop hire credentials set --e2b-key KEY`")
+var errNeedsComputer = errors.New("a hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key, or save one for shared agents with `cdrop hire credentials set --org --e2b-key KEY`")
 
 // refused answers a create or edit whose settings will not do. One that only lacks an E2B key has a code of
 // its own, so a person at a terminal is asked for the key.
@@ -321,7 +321,8 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		return unread != nil
 	}
-	saved := func(provider string, scopes []string) bool {
+	scope := was.scope(who)
+	saved := func(provider string) bool {
 		// Once something saved could not be read, nothing else is looked for in its place.
 		if unread != nil {
 			return false
@@ -331,39 +332,39 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			unread = err
 			return false
 		}
-		f, ok, err := e.pick(st, org, scopes, provider)
+		k, err := e.pick(st, org, scope, provider)
 		if err != nil {
 			unread = err
 			return false
 		}
-		if !ok {
+		if k == nil {
 			return false
 		}
-		if f.key.Sub != nil {
+		if k.Sub != nil {
 			// A subscription is not opened here: it is named, and its sign-in goes with each message.
-			sub, from, model.Provider = f.key, f.whose, f.key.Provider
+			sub, from, model.Provider = k, scope, k.Provider
 			if model.Model == "" {
-				model.Model = f.key.Model.Model
+				model.Model = k.Model.Model
 			}
 			return true
 		}
-		plain, err := e.host.Unseal(f.key.Sealed)
+		plain, err := e.host.Unseal(k.Sealed)
 		if err != nil {
 			// A key that is saved and cannot be opened is not a key that was never saved.
-			unread = fmt.Errorf("the saved %s key could not be read, try again: %w", f.key.Provider, err)
+			unread = fmt.Errorf("the saved %s key could not be read, try again: %w", k.Provider, err)
 			return false
 		}
-		key, from = plain, f.whose
+		key, from = plain, scope
 		if model.Provider == "" {
-			model.Provider = f.key.Provider
+			model.Provider = k.Provider
 		}
-		if model.BaseURL == "" && model.Provider == f.key.Provider {
-			model.BaseURL = f.key.BaseURL
+		if model.BaseURL == "" && model.Provider == k.Provider {
+			model.BaseURL = k.BaseURL
 		}
 		if model.Model == "" {
-			model.Model = f.key.Model.Model
+			model.Model = k.Model.Model
 		}
-		tried = model == f.key.Model
+		tried = model == k.Model
 		return true
 	}
 	var err error
@@ -373,24 +374,24 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		// With no model named, it stays on the one it has where a key is saved for its provider.
 		stays := false
 		if !named && wasTaken {
-			if model = was.Model; saved(was.Provider, scopesFor(was, who)) {
+			if model = was.Model; saved(was.Provider) {
 				stays = true
 			} else {
 				model = Model{}
 			}
 		}
-		if !stays && !saved(model.Provider, scopesFor(was, who)) {
+		if !stays && !saved(model.Provider) {
 			if unreadable() {
 				return Model{}, "", "", false
 			}
-			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --key KEY`, or sign in to a plan you pay for with `cdrop hire credentials connect`")
+			bad(w, "nothing is saved for it to think with: save a key with `cdrop hire credentials set --org --key KEY`, or sign in to a plan you pay for with `cdrop hire credentials connect`")
 			return Model{}, "", "", false
 		}
 	case !named && (was.KeySealed != "" || was.ModelFrom != "" || untaken(was.Provider)):
 		// Nothing about the model changes, on a provider this server does not take either: it stays there,
 		// saying so, until it is given another.
 		return was.Model, was.KeySealed, was.ModelFrom, true
-	case !named && fresh && saved("", scopesFor(was, who)):
+	case !named && fresh && saved(""):
 		// A new agent given nothing thinks with what was saved.
 	case !named && e.Key != "":
 		if unreadable() {
@@ -401,18 +402,22 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		if unreadable() {
 			return Model{}, "", "", false
 		}
-		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for every agent with `cdrop hire credentials set --key KEY`")
+		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for shared agents with `cdrop hire credentials set --org --key KEY`")
 		return Model{}, "", "", false
 	case wasKey != "" && !isSub(model.Provider):
 		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", "", false
 		}
-	case wasFrom != "" && firstOf(model.Provider, was.Provider) == was.Provider && saved(was.Provider, []string{wasFrom}):
+	case wasFrom != "" && wasFrom == scope && firstOf(model.Provider, was.Provider) == was.Provider && saved(was.Provider):
 		// Another model of the provider whose saved key it thinks with.
-	case saved(model.Provider, scopesFor(was, who)):
+	case saved(model.Provider):
 		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
 	case isSub(model.Provider):
+		if !was.Personal {
+			bad(w, "only a personal hire can use a subscription")
+			return Model{}, "", "", false
+		}
 		if unreadable() {
 			return Model{}, "", "", false
 		}
@@ -422,7 +427,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		if unreadable() {
 			return Model{}, "", "", false
 		}
-		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --key KEY`")
+		bad(w, "choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --org --key KEY`")
 		return Model{}, "", "", false
 	}
 	if sub != nil {
@@ -471,7 +476,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 
 // computer works out whose saved E2B key an agent's computer is on, where it is to be on one: a new agent given
 // no key of its own, or one moved there. It reports whether it could; when not, it has answered.
-func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settings, who string, fresh bool) bool {
+func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settings, fresh bool) bool {
 	if strings.TrimSpace(in.E2BKey) != "" {
 		if in.E2BSaved {
 			bad(w, "give its computer a key of its own or put it on the saved one, not both")
@@ -482,20 +487,22 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 	if !fresh && !in.E2BSaved {
 		return true
 	}
+	if draft.Personal {
+		if in.E2BSaved {
+			bad(w, "personal hires use the server's sandbox or a key of their own")
+			return false
+		}
+		return true
+	}
 	st, err := e.all(org)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
-	from, ok, err := e.pickE2B(st, org, scopesFor(*draft, who))
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return false
-	}
-	if ok {
-		draft.E2BFrom, draft.E2BSealed = from, ""
+	if cr := st.Creds[CredsOrg]; cr != nil && cr.E2B != "" {
+		draft.E2BFrom, draft.E2BSealed = CredsOrg, ""
 	} else if in.E2BSaved {
-		bad(w, "no E2B key is saved for its computer: save one with `cdrop hire credentials set --e2b-key KEY`")
+		bad(w, "no E2B key is saved for its computer: save one with `cdrop hire credentials set --org --e2b-key KEY`")
 		return false
 	}
 	return true
@@ -572,7 +579,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	draft := &hire{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
-	if !e.computer(w, org, draft, in, m.user, true) {
+	if !e.computer(w, org, draft, in, true) {
 		return false
 	}
 	if err := e.apply(org, draft, in, true); err != nil {
@@ -681,7 +688,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensionapi.
 func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire, in Settings, who string, allowed func() bool) bool {
 	draft := cur
 	draft.Machines, draft.Channels = slices.Clone(cur.Machines), slices.Clone(cur.Channels)
-	if !e.computer(w, org, &draft, in, who, false) {
+	if !e.computer(w, org, &draft, in, false) {
 		return false
 	}
 	if err := e.apply(org, &draft, in, false); err != nil {

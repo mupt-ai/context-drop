@@ -225,6 +225,8 @@
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
 
 /* Credentials share one panel, with a separate line for each account or model. */
+.hire-scope + .hire-scope { margin-top: 24px; }
+.hire-scope > h2 { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); }
 .hire-credentials { border: 1px solid hsl(var(--border)); }
 .hire-credentials .hire-card { border: 0; padding-block: 8px; }
 .hire-credentials .hire-card + .hire-card { border-top: 1px solid hsl(var(--border)); }
@@ -238,7 +240,6 @@
 .hire-identity .hire-sub-state { margin: 0; gap: 6px; font-size: 12px; }
 @media (max-width: 600px) {
   #hire-saved .page-head { flex-direction: column; align-items: stretch; margin-bottom: 16px; }
-  #hire-saved .hire-seg button { flex: 1; height: 38px; }
   .hire-credentials .hire-card-head, .hire-credentials .hire-row { padding-inline: 12px; }
   .hire-credentials .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
   .hire-credentials .btn.sm { height: 36px; }

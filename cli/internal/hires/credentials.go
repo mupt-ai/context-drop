@@ -1,13 +1,8 @@
 package hires
 
-// Credentials are what hires think and work with, saved once and used by every agent made after:
-// a person's subscriptions (see subscriptions.go), keys for model providers, and an E2B key for their computers. A person saves their own, and an owner the org's. An agent made with no key of its own takes
-// what is saved: one of the org's the org's first and then its maker's, and a person's own agent only that
-// person's. It holds no copy: it names whose it uses (hires.ModelFrom, E2BFrom), so a key saved again
-// reaches every agent on it with its next message, and one taken away stops them, with why.
-//
-// A person's credentials are theirs for as long as they are in the org. Nobody else's agent is put on them,
-// and nothing shows a key once it is saved.
+// Personal hires can use their owner's subscriptions. Shared hires can use the
+// org's saved API keys. A hire references the saved entry rather than copying it.
+// Legacy personal keys stay private and removable, never candidates for selection.
 
 import (
 	"context"
@@ -205,63 +200,46 @@ func (e *Ext) dropComputers(org, whose, sealed string) {
 	}
 }
 
-// scopesFor is whose saved credentials an agent may be put on by who, the person making or changing it ("" for
-// a machine no person added), in the order they are looked in: a person's own agent takes only that person's,
-// and the org's takes the org's before those of whoever asks.
-func scopesFor(c hire, who string) []string {
-	switch {
-	case c.Personal && who != "" && who == c.Owner:
-		return []string{who}
-	case c.Personal:
-		return nil
-	case who != "":
-		return []string{CredsOrg, who}
+// scope is the only collection a caller can select from for this hire.
+func (c hire) scope(who string) string {
+	if !c.Personal {
+		return CredsOrg
 	}
-	return []string{CredsOrg}
+	if who == c.Owner && who != CredsOrg {
+		return who
+	}
+	return ""
 }
 
-// found is a saved credential an agent can think with: whose it is, and the key or subscription.
-type found struct {
-	whose string
-	key   *savedKey
-}
-
-// pick finds what an agent thinks with among the credentials of scopes, in order: the provider's, or with none
-// named, a subscription that is signed in, then the key saved last.
-func (e *Ext) pick(st orgState, org string, scopes []string, provider string) (found, bool, error) {
-	// last is the one saved last among a person's subscriptions that still serve, or among keys.
-	last := func(cr *creds, subs bool) *savedKey {
-		var out *savedKey
-		for _, id := range sortedKeys(cr.Keys) {
-			k := cr.Keys[id]
-			if (k.Sub != nil) == subs && (k.Sub == nil || (!k.Sub.Ended && len(k.Sub.Models) > 0)) && (out == nil || k.At.After(out.At)) {
-				out = k
-			}
-		}
-		return out
+// pick selects a named credential or the most recent usable default in scope.
+func (e *Ext) pick(st orgState, org, scope, provider string) (*savedKey, error) {
+	if scope == "" {
+		return nil, nil
 	}
-	for _, whose := range scopes {
-		cr, err := e.read(st, org, whose)
-		if err != nil {
-			return found{}, false, err
-		}
-		if cr == nil {
+	cr, err := e.read(st, org, scope)
+	if cr == nil || err != nil {
+		return nil, err
+	}
+	var last *savedKey
+	for _, id := range sortedKeys(cr.Keys) {
+		k := cr.Keys[id]
+		if (k.Sub != nil) != (scope != CredsOrg) {
 			continue
 		}
-		if provider == "" && whose != CredsOrg {
-			if k := last(cr, true); k != nil {
-				return found{whose: whose, key: k}, true, nil
-			}
-		}
 		if provider != "" {
-			if k := cr.Keys[provider]; k != nil {
-				return found{whose: whose, key: k}, true, nil
+			if id == provider {
+				return k, nil
 			}
-		} else if k := last(cr, false); k != nil {
-			return found{whose: whose, key: k}, true, nil
+			continue
+		}
+		if k.Sub != nil && (k.Sub.Ended || len(k.Sub.Models) == 0) {
+			continue
+		}
+		if last == nil || k.At.After(last.At) {
+			last = k
 		}
 	}
-	return found{}, false, nil
+	return last, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -271,20 +249,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// pickE2B finds whose saved E2B key an agent's computer is on, among scopes in order.
-func (e *Ext) pickE2B(st orgState, org string, scopes []string) (string, bool, error) {
-	for _, whose := range scopes {
-		cr, err := e.read(st, org, whose)
-		if err != nil {
-			return "", false, err
-		}
-		if cr != nil && cr.E2B != "" {
-			return whose, true, nil
-		}
-	}
-	return "", false, nil
 }
 
 // whose names whose saved credentials an agent is on, as people read it: "the org's", or "Ada's".
@@ -300,6 +264,9 @@ func whose(st orgState, id string) string {
 
 // savedKey is the saved key a hire on someone's credentials thinks with.
 func (e *Ext) savedKey(org string, c hire) (string, error) {
+	if c.Personal || c.ModelFrom != CredsOrg {
+		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
+	}
 	st, err := e.all(org)
 	if err != nil {
 		return "", err
@@ -309,13 +276,16 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 		return "", err
 	}
 	if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub != nil {
-		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
+		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --org --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
 	}
 	return e.host.Unseal(cr.Keys[c.Provider].Sealed)
 }
 
 // savedE2B is the saved E2B key a hire's computer is on.
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
+	if c.Personal || c.E2BFrom != CredsOrg {
+		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
+	}
 	st, err := e.all(org)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errUnread, err)
@@ -325,7 +295,7 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 		return "", err
 	}
 	if cr == nil || cr.E2B == "" {
-		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.preferred())
+		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --org --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.preferred())
 	}
 	return e.host.Unseal(cr.E2B)
 }
@@ -335,8 +305,11 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 	if c.ModelFrom == "" {
 		return c.KeySealed != ""
 	}
+	if c.scope(c.Owner) != c.ModelFrom || c.Personal != isSub(c.Provider) {
+		return false
+	}
 	cr := e.saved(st, org, c.ModelFrom)
-	return cr != nil && cr.Keys[c.Provider] != nil
+	return cr != nil && cr.Keys[c.Provider] != nil && (cr.Keys[c.Provider].Sub != nil) == c.Personal
 }
 
 // SavedItem is one saved credential, as it is shown: never the key.
@@ -435,6 +408,10 @@ type RemoveCredentials struct {
 
 // save tries the keys given and saves them as whose. It reports whether it did; when not, it has answered.
 func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string, in SaveCredentials) bool {
+	if !in.Org || id != CredsOrg {
+		bad(w, "API keys can only be saved for the organization; use --org")
+		return false
+	}
 	key, e2b := strings.TrimSpace(in.Key), strings.TrimSpace(in.E2BKey)
 	if key == "" && e2b == "" {
 		bad(w, "give a key to save: one for a model, or an E2B key for agents' computers")
