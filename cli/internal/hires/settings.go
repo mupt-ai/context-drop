@@ -308,9 +308,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	if untaken(was.Provider) {
 		wasKey, wasFrom = "", ""
 	}
-	// from is whose saved key it comes to think with, and tried whether that key answered as the model before.
+	// from is whose saved key it comes to think with.
 	// sub is the subscription of theirs it comes to think with instead, where that is what was found.
-	from, tried := "", false
+	from := ""
 	var sub *savedKey
 	// unread is what was saved not being readable when it was looked for: nothing is then decided as if
 	// nothing were saved, and unreadable answers for it.
@@ -361,10 +361,11 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		if model.BaseURL == "" && model.Provider == k.Provider {
 			model.BaseURL = k.BaseURL
 		}
-		if model.Model == "" {
-			model.Model = k.Model.Model
+		// An org key never follows an endpoint supplied by a hire. Validate
+		// the hire's own model, not a model recorded by an older key save.
+		if strings.TrimRight(strings.TrimSpace(model.BaseURL), "/") != k.BaseURL {
+			return false
 		}
-		tried = model == k.Model
 		return true
 	}
 	var err error
@@ -404,7 +405,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		extensionapi.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for hires, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key, or save one for shared agents with `cdrop hire credentials set --org --key KEY`")
 		return Model{}, "", "", false
-	case wasKey != "" && !isSub(model.Provider):
+	case wasKey != "" && firstOf(model.Provider, was.Provider) == was.Provider && !isSub(model.Provider):
+		if model.BaseURL != "" && strings.TrimRight(strings.TrimSpace(model.BaseURL), "/") != was.BaseURL {
+			bad(w, "supply a new key to change endpoints")
+			return Model{}, "", "", false
+		}
+		model.Provider, model.BaseURL = was.Provider, was.BaseURL
 		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", "", false
@@ -456,12 +462,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		noWorker(w)
 		return Model{}, "", "", false
 	}
-	if !tried {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		if err := e.check(r.Context(), model, key); err != nil {
-			extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
-			return Model{}, "", "", false
-		}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	if err := e.check(r.Context(), model, key); err != nil {
+		extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
+		return Model{}, "", "", false
 	}
 	if from != "" {
 		return model, "", from, true

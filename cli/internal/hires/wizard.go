@@ -35,7 +35,9 @@ func given(what string) func(string) error {
 // and key to send: both empty for the server's own model, or to keep what the agent has. was is the
 // agent being changed, nil for a new one. saved, where not empty, is what a new one takes from saved
 // credentials, and is the first choice.
-func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status, plans []planChoice, connect func(SubKind) ([]SubModel, error)) (model Model, key, summary string, err error) {
+func (m *modelPages) askModel(w clikit.Wizard) (model Model, key, summary string, err error) {
+	serverModel, saved, keys, was, plans, connect := m.serverModel, m.saved, m.keys, m.was, m.plans, m.connect
+	m.useSaved = false
 	const (
 		keep = iota
 		server
@@ -45,19 +47,37 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status, plan
 		provider
 	)
 	type entry struct {
-		label string
-		kind  int
-		p     providerChoice
+		label  string
+		kind   int
+		p      providerChoice
+		orgKey bool
+		base   string
 	}
 	var entries []entry
 	switch {
 	case was != nil:
 		entries = append(entries, entry{label: "Keep " + was.Model.Model, kind: keep})
-	case saved != "":
+	case saved != "" && len(keys) == 0:
 		// What was saved comes before the server's model for an agent given nothing.
 		entries = append(entries, entry{label: "Saved: " + saved, kind: savedOne})
-	case serverModel:
+	case serverModel && saved == "":
 		entries = append(entries, entry{label: "This server's model  (nothing to set up)", kind: server})
+	}
+	for _, key := range keys {
+		if key.Kind == KindE2B || key.Subscription {
+			continue
+		}
+		p := providerChoice{id: key.Kind, name: key.Kind}
+		for _, candidate := range providerChoices {
+			if candidate.id == key.Kind {
+				p = candidate
+				break
+			}
+		}
+		if key.Kind == custom {
+			p.name = key.BaseURL
+		}
+		entries = append(entries, entry{label: "Saved: " + p.name + " (org key)", kind: provider, p: p, orgKey: true, base: key.BaseURL})
 	}
 	if len(plans) > 0 {
 		// A plan the person pays for comes before every provider they would bring a key from.
@@ -113,7 +133,11 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status, plan
 		return Model{Provider: custom, Model: strings.TrimSpace(id), BaseURL: strings.TrimSpace(base)}, strings.TrimSpace(key), strings.TrimSpace(id) + " at " + host, err
 	default:
 		p := e.p
+		m.useSaved = e.orgKey
 		if p.id == dari {
+			if e.orgKey {
+				return Model{Provider: dari, Model: dariRouter, BaseURL: e.base}, "", "Dari (org key)", nil
+			}
 			return askRouter(w, was)
 		}
 		id, name := "", ""
@@ -139,6 +163,10 @@ func askModel(w clikit.Wizard, serverModel bool, saved string, was *Status, plan
 		}
 		model := Model{Provider: p.id, Model: strings.TrimSpace(id)}
 		summary := name + " (" + p.name + ")"
+		if e.orgKey {
+			model.BaseURL = e.base
+			return model, "", name + " (" + p.name + ", org key)", nil
+		}
 		// Another model from the same provider runs on the key the agent has.
 		if was != nil && was.OwnKey && was.Model.Provider == p.id {
 			if i, err = w.Choose("Which Key?", "", []string{"The key it has", "A new key"}, 0); err != nil || i == 0 {
@@ -396,22 +424,25 @@ type modelPages struct {
 	w           clikit.Wizard
 	serverModel bool
 	// saved is what a new agent takes from saved credentials, where there is any.
-	saved string
-	was   *Status
+	saved    string
+	keys     []SavedItem
+	useSaved bool
+	was      *Status
 	// plans are the subscriptions it can be put on, and connect signs the person in to one of them.
 	plans   []planChoice
 	connect func(SubKind) ([]SubModel, error)
 }
 
-func (m *modelPages) ask() (Model, string, error) {
+func (m *modelPages) ask(in *Settings) error {
 	rec := &recorder{Wizard: m.w}
-	model, key, summary, err := askModel(rec, m.serverModel, m.saved, m.was, m.plans, m.connect)
+	model, key, summary, err := m.askModel(rec)
 	// The checklist says the model that was settled on, not the pages that got there or the key.
 	m.w.Forget(rec.titles...)
 	if err == nil && summary != "" {
 		m.w.Done("Model", summary)
 	}
-	return model, key, err
+	in.Model, in.Key, in.KeySaved = model, key, m.useSaved
+	return err
 }
 
 // recorder is a wizard that remembers the titles of what it asked.
@@ -495,7 +526,7 @@ func sendAsking(w clikit.Wizard, in Settings, model *modelPages, send func(Setti
 			}
 			w.Forget(failed)
 		}
-		if in.Model, in.Key, err = model.ask(); err != nil {
+		if err = model.ask(&in); err != nil {
 			return st, err
 		}
 	}
@@ -599,9 +630,11 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel, connect: signInPage(cmd, w, c)}
 	if in.Personal {
 		model.plans = plansOf(has)
+	} else {
+		model.keys = has.Org
 	}
 	if in.Key == "" && !in.KeySaved && in.Model == (Model{}) {
-		if in.Model, in.Key, err = model.ask(); err != nil {
+		if err = model.ask(&in); err != nil {
 			return Status{}, err
 		}
 	}
@@ -633,9 +666,10 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 	const saveTitle = "Save Keys for the Organization?"
 	save := -1
 	st, err := sendAsking(w, in, model, func(in Settings) (Status, error) {
-		keys := SaveCredentials{Org: true, Model: in.Model}
+		keys := SaveCredentials{Org: true}
 		if in.Key != flagKey {
 			keys.Key = in.Key
+			keys.Provider, keys.BaseURL = in.Provider, in.BaseURL
 		}
 		if in.E2BKey != flagE2B {
 			keys.E2BKey = in.E2BKey
@@ -700,6 +734,8 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, connect: signInPage(cmd, w, c)}
 	if was.Personal {
 		model.plans = plansOf(saved(cmd, c))
+	} else {
+		model.keys = saved(cmd, c).Org
 	}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
 		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "The E2B key its computer runs with"}, 0)
@@ -708,7 +744,7 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 	}
 	switch i {
 	case 0:
-		if in.Model, in.Key, err = model.ask(); err != nil {
+		if err = model.ask(&in); err != nil {
 			return Status{}, err
 		}
 		if in.Key == "" && in.Model == (Model{}) {

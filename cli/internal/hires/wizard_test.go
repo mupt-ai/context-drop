@@ -376,16 +376,17 @@ func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
 		"Name It":                    {"ops"},
 		"Who Is It For?":             {"The org"},
 		"Which Model?":               {"Saved"},
+		"Which Anthropic Model?":     {"Claude Opus 5.5"},
 		"Which Agents Can It Reach?": {"Every machine"},
 	}}
 	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if want := (Settings{Name: "ops", Machines: []string{"*"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+	if want := (Settings{Name: "ops", KeySaved: true, Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}, Machines: []string{"*"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent, want)
 	}
-	if s.done["Model"] != "claude-opus-5-5 (anthropic, the org's saved key)" || s.done["Computer"] != "an E2B sandbox, on the org's saved E2B key" {
+	if s.done["Model"] != "Claude Opus 5.5 (Anthropic, org key)" || s.done["Computer"] != "an E2B sandbox, on the org's saved E2B key" {
 		t.Fatalf("the checklist says %v", s.done)
 	}
 	// What is saved comes before the server's model, so that is not offered beside it.
@@ -416,7 +417,7 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	model := Model{Provider: "anthropic", Model: "claude-opus-5-5"}
-	if want := []SaveCredentials{{Org: true, Key: "sk-ant-secret", Model: model, E2BKey: "e2b_my_key"}}; !reflect.DeepEqual(srv.saved, want) {
+	if want := []SaveCredentials{{Org: true, Key: "sk-ant-secret", Model: Model{Provider: model.Provider}, E2BKey: "e2b_my_key"}}; !reflect.DeepEqual(srv.saved, want) {
 		t.Fatalf("saved %+v, want %+v", srv.saved, want)
 	}
 	// The agent holds no key: it names the model, and the server finds the saved key for it.
@@ -430,12 +431,13 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 		"Name It":                    {"docs"},
 		"Who Is It For?":             {"The org"},
 		"Which Model?":               {"Saved"},
+		"Which Anthropic Model?":     {"Claude Haiku 5.5"},
 		"Which Agents Can It Reach?": {"Every machine"},
 	}}
 	if out, err := srv.run(t, second, "create"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if want := (Settings{Name: "docs", Machines: []string{"*"}}); len(srv.sent) != 2 || !reflect.DeepEqual(srv.sent[1], want) {
+	if want := (Settings{Name: "docs", KeySaved: true, Model: Model{Provider: "anthropic", Model: "claude-haiku-5-5"}, Machines: []string{"*"}}); len(srv.sent) != 2 || !reflect.DeepEqual(srv.sent[1], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent[1:], want)
 	}
 	if len(srv.saved) != 1 {
@@ -493,7 +495,7 @@ func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"Sam\n", "anthropic claude-opus-5-5  (ops)", "Org acme\n", "an E2B key, for agents' computers  (ops, docs)"} {
+	for _, want := range []string{"Sam\n", "anthropic API key  (ops)", "Org acme\n", "an E2B key, for agents' computers  (ops, docs)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it says\n%s\nwithout %q", out, want)
 		}
@@ -501,11 +503,11 @@ func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	if _, err := srv.run(t, &script{}, "credentials", "set", "--key", "sk-ant-secret"); err == nil || len(srv.saved) > 0 {
 		t.Fatal("private key save allowed")
 	}
-	out, err = srv.run(t, &script{}, "credentials", "set", "--org", "--key", "sk-ant-secret", "--model", "claude-opus-5-5", "--provider", "anthropic")
+	out, err = srv.run(t, &script{}, "credentials", "set", "--org", "--key", "sk-ant-secret", "--provider", "anthropic")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if want := []SaveCredentials{{Org: true, Key: "sk-ant-secret", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}}}; !reflect.DeepEqual(srv.saved, want) {
+	if want := []SaveCredentials{{Org: true, Key: "sk-ant-secret", Model: Model{Provider: "anthropic"}}}; !reflect.DeepEqual(srv.saved, want) {
 		t.Fatalf("saved %+v, want %+v", srv.saved, want)
 	}
 	if strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "anthropic") {
