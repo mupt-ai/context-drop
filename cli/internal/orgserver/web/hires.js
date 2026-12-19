@@ -63,7 +63,7 @@
     for (const items of savedFor(personal)) {
       const sub = latest(items.filter((i) => i.subscription && !i.reconnect && (i.models || []).length));
       if (sub) return sub;
-      const key = latest(items.filter((i) => i.kind !== "e2b" && !i.subscription));
+      const key = latest(items.filter((i) => !sandboxFor(i) && !i.subscription));
       if (key) return key;
     }
     return null;
@@ -1480,6 +1480,53 @@
 
   // ———— Credentials ————
 
+  const sandboxes = [{ kind: "e2b", name: "E2B", hint: "From e2b.dev", field: "e2b_key" }];
+  const sandboxFor = (item) => sandboxes.find((p) => p.kind === item.kind);
+
+  function saveSandbox(options, was) {
+    const org = whose === "org";
+    let provider = options[0];
+    const field = el("div", { class: "field left" }, el("span", {}, "Provider"));
+    const key = text("", "", true);
+    const label = el("span");
+    const update = () => {
+      label.textContent = provider.name + " API Key";
+      key.setAttribute("aria-label", label.textContent);
+      key.placeholder = provider.hint;
+      key.value = "";
+    };
+    if (options.length === 1) {
+      field.append(el("input", { class: "input", "aria-label": "Provider", readonly: "", value: provider.name }));
+    } else {
+      const select = el("select", { "aria-label": "Provider" }, ...options.map((p) => el("option", { value: p.kind }, p.name)));
+      select.addEventListener("change", () => {
+        provider = options[select.selectedIndex];
+        update();
+      });
+      field.append(picker(select));
+    }
+    update();
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary" }, was ? "Replace Key" : "Save Key");
+    const form = el("form", { class: "form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (!key.value.trim()) return said(error, "Enter an API key");
+      const body = { [provider.field]: key.value.trim(), ...(org ? { org: true } : {}) };
+      const put = () => api("PUT", credsPath(), body);
+      if (!was || !namesOf(was)) {
+        if (await change(go, error, put) && form.isConnected) $("dialog").close();
+        return;
+      }
+      const many = was.used_by.length > 1;
+      const name = provider.name;
+      confirmDo("Replace the " + name + " Key?", namesOf(was) + (many ? " are" : " is") + " on it. With a key to another " + name + " account " + (many ? "they get new computers" : "it gets a new computer")
+        + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
+    } }, field, el("label", { class: "field left" }, label, key), error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog(was ? "Replace the " + provider.name + " Key" : "Add Sandbox", "", form);
+    key.focus();
+  }
+
   // onIt says which agents are on a saved credential, for whoever is about to take it away.
   const namesOf = (i) => {
     const names = i.used_by || [];
@@ -1491,7 +1538,7 @@
     const kept = i.subscription ? " It is deleted from this server. You stay signed in at " + subName(i) + ", where you can end the sign-in too." : "";
     if (!namesOf(i)) return "No agent is on it." + kept;
     // An E2B key is the only way to its account: the computers in it go while there is a key to reach them.
-    const computers = i.kind === "e2b" ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
+    const computers = sandboxFor(i) ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
     return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers + kept;
   }
 
@@ -1627,7 +1674,7 @@
   }
 
   // drawCreds draws the Credentials page: the viewer's own saved credentials, and for an owner the org's.
-  // Each card is one kind: subscriptions, model keys, and the E2B key for computers.
+  // Each card is one kind: subscriptions, model keys, and sandbox providers.
   function drawCreds() {
     if (!creds.mine) whose = "org";
     else if (!creds.can_org) whose = "mine";
@@ -1667,29 +1714,22 @@
         ...rows, error));
     }
 
-    const keys = items.filter((i) => i.kind !== "e2b" && !i.subscription);
+    const keys = items.filter((i) => !sandboxFor(i) && !i.subscription);
     cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-identity" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
         more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }])))));
 
-    const e2b = items.find((i) => i.kind === "e2b");
-    const typedKey = text("E2B API Key", e2b ? "Saved" : "From e2b.dev", true);
-    const foot = saving(() => { typedKey.value = ""; typed(); });
-    const typed = () => foot.show(!!typedKey.value.trim());
-    typedKey.addEventListener("input", typed);
-    cards.push(card("Computers", { tip: "The E2B account agents' computers run in. An agent moved to another account gets a new computer there, and the one it had is thrown away.",
-      side: e2b ? more("More for the E2B key", [{ icon: "remove", label: "Remove…", run: () => remove(e2b, "Remove the E2B Key?", "Remove Key") }]) : null,
-      form: () => {
-        const put = () => api("PUT", credsPath(), { e2b_key: typedKey.value.trim(), ...(whose === "org" ? { org: true } : {}) });
-        if (!e2b || !namesOf(e2b)) return change(foot.save, foot.error, put);
-        // A key to another account moves the agents on this one: that is said before it is done.
-        const many = e2b.used_by.length > 1;
-        confirmDo("Replace the E2B Key?", namesOf(e2b) + (many ? " are" : " is") + " on it. With a key to another E2B account " + (many ? "they get new computers" : "it gets a new computer")
-          + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
-      } },
-    row("E2B API Key", typedKey), ...foot.nodes));
+    const saved = items.filter(sandboxFor);
+    const available = sandboxes.filter((p) => !saved.some((i) => i.kind === p.kind));
+    const add = available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
+    cards.push(card("Sandboxes", { side: add }, ...saved.map((i) => {
+      const p = sandboxFor(i);
+      return el("div", { class: "hire-row hire-saved-key" }, el("span", { class: "hire-identity" }, p.name),
+        more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]));
+    })));
 
     const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Personal"], ["org", "Organization"]], whose) : null;
     if (pick) pick.onchange(() => {

@@ -240,8 +240,6 @@
   #hire-saved .page-head { flex-direction: column; align-items: stretch; margin-bottom: 16px; }
   #hire-saved .hire-seg button { flex: 1; height: 38px; }
   .hire-credentials .hire-card-head, .hire-credentials .hire-row { padding-inline: 12px; }
-  .hire-credentials .hire-value.wide { flex-basis: 100%; }
-  .hire-credentials .hire-value .input { height: 40px; font-size: 16px; }
   .hire-credentials .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
   .hire-credentials .btn.sm { height: 36px; }
 }
