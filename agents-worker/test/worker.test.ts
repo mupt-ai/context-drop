@@ -428,3 +428,18 @@ test("a reusable endpoint key is checked without a model or a prompt", async (t)
 	assert.equal((await post("/v1/check", { model, key: "synthetic" })).body.failed, "");
 	assert.match((await post("/v1/check", { model, key: "wrong" })).body.failed, /401/);
 });
+
+test("redirects and malformed replies fail key validation without a worker error", async (t) => {
+	const endpoint = await listen((req, res) => {
+		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
+		if (req.url === "/unexpected") assert.fail("followed a redirect");
+		res.end("not JSON");
+	});
+	t.after(() => endpoint.server.close());
+	for (const path of ["redirect", "bad-json"]) {
+		const model = { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` };
+		const reply = await post("/v1/check", { model, key: "synthetic" });
+		assert.equal(reply.status, 200);
+		assert.match(reply.body.failed, /Could not verify/);
+	}
+});

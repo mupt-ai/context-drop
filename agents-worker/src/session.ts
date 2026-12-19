@@ -283,10 +283,19 @@ export async function check(req: CheckRequest): Promise<string> {
 	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {
 		const custom = req.model.provider === "custom";
 		const url = custom ? `${req.model.base_url}/models` : "https://openrouter.ai/api/v1/key";
-		const res = await fetch(url, { headers: { Authorization: `Bearer ${req.key}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
-		if (!res.ok) return `Key check failed (${res.status})`;
-		const { data } = (await res.json()) as { data?: unknown };
-		return (custom ? Array.isArray(data) : data && typeof data === "object") ? "" : "Unexpected response to key check";
+		try {
+			const res = await fetch(url, { headers: { Authorization: `Bearer ${req.key}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
+			if (!res.ok) {
+				await res.body?.cancel();
+				return `Key check failed (${res.status})`;
+			}
+			const { data } = (await res.json()) as { data?: unknown };
+			if (custom ? Array.isArray(data) : data && typeof data === "object" && !Array.isArray(data)) return "";
+		} catch {
+			// Refused redirects, network failures and malformed responses are failed
+			// checks. Never return upstream bodies or exception details with a key.
+		}
+		return "Could not verify the key. Check the endpoint and try again.";
 	}
 	const models = openModels(req.model, req.key);
 	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
