@@ -567,6 +567,9 @@ func (r *runner) reads(o *pool.Origin) error {
 // extension have already been routed to the appropriate agent.
 func (r *runner) admits(o *pool.Origin) error {
 	c, err := r.get()
+	if c.ModelFrom == senderPlan {
+		return pool.Errorf("forbidden", needConsent)
+	}
 	if err != nil || c.People != PeopleOwner || o == nil {
 		return nil
 	}

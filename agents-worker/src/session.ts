@@ -9,6 +9,7 @@ import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
+import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
@@ -130,6 +131,7 @@ function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<
 		const storage = new JournalStorage(copy, log);
 		const failed = await converse(req, use, signal, storage);
 		// A copy whose last commit the log may not have is not used again: the next message reads the log.
+		if (storage.broken && req.model.provider === SUBSCRIPTION) throw new Error("Subscription turn was not durably committed");
 		if (!storage.broken) keep(key, copy);
 		return failed;
 	});

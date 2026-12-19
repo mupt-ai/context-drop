@@ -313,6 +313,10 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		noWorker(w)
 		return
 	}
+	if cur.ModelFrom == senderPlan {
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", needConsent)
+		return
+	}
 	var in struct {
 		Conversation string `json:"conversation"`
 		RequestID    string `json:"request_id"`

@@ -253,7 +253,14 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		return refused, with, nil
 
 	}
-	model, key, err := r.e.config(ctx, r.org, st)
+	var model Model
+	var key string
+	sender := st.ModelFrom == senderPlan || j.Grant != nil
+	if sender {
+		model, key, err = r.senderConfig(ctx, st, j)
+	} else {
+		model, key, err = r.e.config(ctx, r.org, st)
+	}
 	if err != nil {
 		return err.Error(), with, nil
 
@@ -302,7 +309,27 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// ComputerSeconds is how long a metered computer ran for the message.
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
+	if sender {
+		// A computer reservation or a repository clone can take time. Check again
+		// before dispatch and release unused time if the sender disconnected.
+		grant, checkErr := r.e.senderGrant(ctx, r.org, st, j.Requester, j.Grant.Choice)
+		if checkErr != nil || grant != *j.Grant || ctx.Err() != nil || r.markSenderTurn(j, false) != nil {
+			if hold != "" {
+				r.counted(hold, new(int64), nil)
+			}
+			return needPlan, with, nil
+		}
+	}
 	err = r.e.worker(ctx, "turn", req, &res)
+	if sender && err != nil && ctx.Err() == nil && !errors.Is(err, extensionapi.ErrWritten) {
+		err = errors.New("subscription worker did not confirm completion")
+	}
+	if sender && err == nil {
+		err = r.markSenderTurn(j, true)
+		if res.Failed != "" {
+			res.Failed = "The subscription could not complete this turn."
+		}
+	}
 	if hold != "" {
 		r.counted(hold, res.ComputerSeconds, err)
 	}

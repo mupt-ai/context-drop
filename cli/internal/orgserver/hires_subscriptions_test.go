@@ -168,14 +168,16 @@ func failedWith(t *testing.T, l lab, want string) {
 
 // signIn is b signing in to ChatGPT from the console: they start, type the code at the provider, and the
 // console asks until it is done.
-func signIn(t *testing.T, b *browser, s *fakeSubs) {
+func signIn(t *testing.T, b *browser, s *fakeSubs) { t.Helper(); signInTo(t, b, s, subChatGPT) }
+
+func signInTo(t *testing.T, b *browser, s *fakeSubs, kind string) {
 	t.Helper()
-	if code := b.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, nil, nil); code != http.StatusOK {
+	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("starting a sign-in: %d", code)
 	}
 	s.set(func(s *fakeSubs) { s.approved = true })
 	var done hires.SubFinished
-	if code := b.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"/finish?org=lab", true, nil, &done); code != http.StatusOK || done.Status != "connected" {
+	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"/finish?org=lab", true, nil, &done); code != http.StatusOK || done.Status != "connected" {
 		t.Fatalf("finishing a sign-in: %d %+v", code, done)
 	}
 }

@@ -77,6 +77,7 @@ func (f *fakeWorker) hold() (release func()) {
 
 // workerTurn is one message as the server gave it to the worker.
 type workerTurn struct {
+	Computer         *computer
 	Agent, Text, Key string
 	Model            workerModel
 	Images           []workerImage
@@ -299,7 +300,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		f.turns = append(f.turns, workerTurn{Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
 		f.mu.Unlock()
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		switch {

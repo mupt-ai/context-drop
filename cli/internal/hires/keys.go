@@ -94,6 +94,10 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 
 // makeKey makes cur an API key labelled label, for by, and answers with it: the one time its secret is shown.
 func (e *Ext) makeKey(w http.ResponseWriter, r *http.Request, org string, cur hire, label, by string) {
+	if cur.ModelFrom == senderPlan {
+		bad(w, needConsent)
+		return
+	}
 	secret := newSecret()
 	k := apiKey{ID: newID(), Label: label, Hash: keyHash(secret), By: by, At: time.Now().UTC(), Tools: true}
 	full, taken := false, false

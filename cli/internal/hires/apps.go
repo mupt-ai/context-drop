@@ -53,6 +53,10 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c extensionapi.C
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	if cur.ModelFrom == senderPlan {
+		bad(w, needConsent)
+		return
+	}
 	ctx, agent := r.Context(), cur.id(c.Org)
 	sources := e.host.Sources(ctx, c.Org, agent)
 	if in.On = strings.TrimSpace(in.On); in.On != "" {
