@@ -226,7 +226,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	case tries > maxTries:
 		log.Warn("hire: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.finish(ctx, j, why, nil)
+		r.finish(ctx, j, why, nil, false)
 		return
 	}
 	r.mu.Lock()
@@ -237,20 +237,24 @@ func (r *runner) work(ctx context.Context, j job) {
 	if j.API != nil {
 		go r.watchKey(tctx, *j.API, withdraw)
 	}
-	failed, with, err := r.turn(tctx, j, token, tries)
+	failed, with, confirmedSender, err := r.turn(tctx, j, token, tries)
 	cancel()
 	withdraw(nil)
 	switch {
+	case confirmedSender:
+		// The worker confirmed durable completion. Retry only the queue write,
+		// not the model call or grant resolution, even if the sender disconnects.
+		r.finish(ctx, j, failed, &with, true)
 	case ctx.Err() != nil:
 		// The server is stopping, or lost the hire. The turn is left as it is: the log holds how far it
 		// got, and the next server carries on from there.
 		return
 	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
 		log.Info("hire: an app's message was stopped: its key was revoked")
-		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped", nil)
+		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped", nil, false)
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("hire: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped", nil)
+		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped", nil, false)
 	case errors.Is(err, extensionapi.ErrWritten):
 		// Another server wrote the conversation's next place: it has the hire now.
 		log.Warn("hire: another server is writing its conversation")
@@ -264,7 +268,7 @@ func (r *runner) work(ctx context.Context, j job) {
 		if failed != "" {
 			log.Warn("hire: a message got no answer", "why", oneLine(failed, 300))
 		}
-		r.finish(ctx, j, failed, &with)
+		r.finish(ctx, j, failed, &with, false)
 	}
 }
 
@@ -327,7 +331,7 @@ func (r *runner) unqueue(j job) {
 // one it had. A message that cannot be taken
 // off the hire's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
-func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking) {
+func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking, confirmedSender bool) {
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
@@ -347,6 +351,9 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
+			if confirmedSender && c.Unsettled == j.ID {
+				c.Unsettled = ""
+			}
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			if failed == "" || with == nil || c.thinking() == *with {
 				c.Failed = failed
@@ -364,7 +371,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 			}
 			return nil
 		})
-		if err == nil || errors.Is(err, errNoAgent) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
+		if err == nil || errors.Is(err, errNoAgent) || (!confirmedSender && try == 3) || !pause(ctx, time.Duration(min(try, 5))*time.Second) {
 			break
 		}
 	}

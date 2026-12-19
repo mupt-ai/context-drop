@@ -140,15 +140,12 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 // The durable worker resumes unfinished work before accepting a new input.
 // Do not let a different message pay for such a resume, even after a timeout,
 // a server restart or the first sender disconnecting during a retry.
-func (r *runner) markSenderTurn(j job, done bool) error {
+func (r *runner) markSenderTurn(j job) error {
 	return r.update(func(c *hire) error {
-		if c.ModelFrom != senderPlan || c.Turn != j.ID || (!done && c.People == PeopleOwner && c.Owner != j.Requester) || (c.Unsettled != "" && c.Unsettled != j.ID) {
+		if c.ModelFrom != senderPlan || c.Turn != j.ID || (c.People == PeopleOwner && c.Owner != j.Requester) || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled = j.ID
-		if done {
-			c.Unsettled = ""
-		}
 		return nil
 	})
 }
