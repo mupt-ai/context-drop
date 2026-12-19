@@ -8,13 +8,15 @@ import * as durable from "@earendil-works/pi-durable";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
+import { randomUUID } from "node:crypto";
+import { createModels } from "@earendil-works/pi-ai";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { type Copy, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
+import { type Copy, FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
 import { logClient, serverUrl } from "./store.ts";
 
 // What a Harness is opened with, beyond its storage and models. Retries, restarts and turns are bounded so a model that
@@ -126,7 +128,7 @@ const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<string> {
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
 	return exclusive(key, async () => {
-		const log = logClient(req);
+		const log = logClient(req, req.sender_plan ? req.id : "");
 		const copy = await openCopy(log, take(key));
 		const storage = new JournalStorage(copy, log);
 		const failed = await converse(req, use, signal, storage);
@@ -143,6 +145,10 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 	try {
 		const models = openModels(req.model, req.key);
 		harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) }, ctx);
+		if (req.sender_plan) {
+			const live = await harness.inspect(ctx);
+			if (live.submissions.some((item) => item.requestId !== req.id)) throw new Error("unresolved subscription input");
+		}
 		const model = selection(req.model);
 		const root = await harness.root(ctx, { agent: { model, maxTurns: MAX_TURNS } });
 		// The org may have changed its model since the conversation began.
@@ -258,6 +264,36 @@ export function read(req: ReadRequest): Promise<Line[]> {
 		keep(key, copy);
 		return lines;
 	});
+}
+
+// Once the server has abandoned a previous request, fence its last possible
+// in-flight write at the next log sequence. A competing write wins with 409;
+// the server must retry from a fresh copy. Never open a payer or install tools.
+export async function retireTurn(req: ReadRequest & { id: string; next: string }) {
+	if (req.next === req.id) throw new Error("cannot retire the current request");
+	const log = logClient(req, req.next, req.id);
+	const copy = await openCopy(log);
+	const fence = { seq: copy.at.seq + 1, id: randomUUID() };
+	await log.commit({ ...fence, data: JSON.stringify({ format: FORMAT, batches: [] }) });
+	copy.at = fence;
+	const storage = new JournalStorage(copy, log);
+	const harness = await durable.Harness.open(storage, { models: createModels(), registry: durable.createRegistry() }, ctx);
+	try {
+		const live = await harness.inspect(ctx);
+		if (live.submissions.some((s) => s.requestId !== req.id)) throw new Error("unexpected pending input");
+		for (const item of live.submissions) {
+			if (item.status === "queued") await harness.abortSubmission(item.id, ctx);
+		}
+		if (live.tasks.length || live.submissions.some((s) => s.status === "placed")) {
+			await (await harness.root(ctx)).abort(ctx, { background: true });
+		}
+		const after = await harness.inspect(ctx);
+		if (after.tasks.length || after.submissions.length) throw new Error("previous request still active");
+	} finally {
+		await harness.close(ctx);
+	}
+	if (storage.broken) throw new Error("unconfirmed retirement");
+	return { status: "retired" };
 }
 
 // Recover a lost acknowledgement without resuming work or opening a payer's account.

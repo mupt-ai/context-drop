@@ -138,10 +138,25 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok {
 		return
 	}
-	var in logEntry
+	var in struct {
+		logEntry
+		Turn     string `json:"turn"`
+		Retiring string `json:"retiring"`
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
 		return
+	}
+	if a.ModelFrom == senderPlan {
+		// A previous runner cannot append after the next sender fences its log.
+		expected := in.Turn
+		if in.Retiring != "" {
+			expected = in.Retiring
+		}
+		if in.Turn == "" || in.Turn != a.Turn || expected != a.Unsettled {
+			extensionapi.WriteError(w, http.StatusConflict, "written", "this message no longer owns the log")
+			return
+		}
 	}
 	if in.Seq < 1 || in.ID == "" {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")

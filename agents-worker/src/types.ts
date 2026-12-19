@@ -48,6 +48,7 @@ export interface Image {
 }
 
 export interface TurnRequest extends Agent, Server {
+	sender_plan?: boolean;
 	id: string;
 	text: string;
 	images?: Image[];

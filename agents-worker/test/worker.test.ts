@@ -449,3 +449,31 @@ test("redirects and malformed replies fail key validation without a worker error
 		assert.match(reply.body.failed, /Could not verify/);
 	}
 });
+
+test("a new sender fences an abandoned request without calling a model or resuming its tools", async (t) => {
+	const org = await orgServer();
+	const model = await scriptedModel([{ say: "old answer" }, { say: "new answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const first = request(org, model, { org: "interrupted", sender_plan: true });
+	assert.equal((await post("/v1/turn", first)).status, 200);
+	const { org: tenant, agent, api, token, model: spec, id } = first;
+	const req = { org: tenant, agent, api, token, model: spec, id, next: "job-2" };
+	const saved = [...org.log];
+	const states = new Set<string>();
+	let recovered: typeof saved = [];
+	for (let n = 0; n <= saved.length; n++) {
+		forget(tenant, agent);
+		org.log.splice(0, org.log.length, ...saved.slice(0, n));
+		const status = (await post("/v1/turn/status", req)).body.status;
+		states.add(status);
+		const retired = await post("/v1/turn/retire", req);
+		assert.equal(retired.body.status, "retired", `${n} ${status}: ${JSON.stringify(retired.body)}`);
+		assert.equal(model.seen.length, 1);
+		assert.equal(org.calls.length, 0);
+		if (status === "placed") recovered = [...org.log];
+	}
+	assert.ok(states.has("unknown") && states.has("placed"));
+	org.log.splice(0, org.log.length, ...recovered);
+	assert.equal((await post("/v1/turn", { ...first, id: req.next, text: "new input" })).body.failed, "");
+	assert.equal(model.seen.length, 2);
+});

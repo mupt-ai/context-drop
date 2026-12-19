@@ -50,8 +50,9 @@ type modelSpec struct {
 }
 
 type turnRequest struct {
-	Org   string `json:"org"`
-	Agent string `json:"agent"`
+	SenderPlan bool   `json:"sender_plan,omitempty"`
+	Org        string `json:"org"`
+	Agent      string `json:"agent"`
 	// ID names the message: one sent twice runs once.
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -269,7 +270,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
-	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {

@@ -187,10 +187,10 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 	var res struct {
 		Status string `json:"status"`
 	}
-	if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
-		return false
-	}
 	if st.Unsettled == j.ID {
+		if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
+			return false
+		}
 		failed := ""
 		if res.Status == "unanswered" {
 			failed = "The subscription could not complete this turn."
@@ -199,7 +199,12 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 		r.finish(ctx, j, failed, &with, true)
 		return true
 	}
-	// A previous message was already removed, e.g. after its deadline.
+	// The previous job is no longer queued. Require a fenced, idle journal
+	// before handing it to anyone else, even if its input never arrived.
+	req["next"] = j.ID
+	if r.e.worker(probe, "turn/retire", req, &res) != nil || res.Status != "retired" {
+		return false
+	}
 	if err := r.update(func(c *hire) error {
 		if c.Unsettled != st.Unsettled || c.Turn != j.ID {
 			return errNoChange

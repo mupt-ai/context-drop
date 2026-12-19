@@ -149,9 +149,9 @@ func newFakeWorker(t *testing.T) *fakeWorker {
 
 // logAt is a hire's log, as the server holds it.
 type logAt struct {
-	api, org, token string
-	last            int64
-	entries         []entry
+	api, org, token, turn string
+	last                  int64
+	entries               []entry
 }
 
 func (l *logAt) call(path string, in, out any) (int, error) {
@@ -210,7 +210,7 @@ func (l *logAt) load() error {
 // add commits one entry. It reports 409 when another worker wrote the place first.
 func (l *logAt) add(en entry) (int, error) {
 	data, _ := json.Marshal(en)
-	code, err := l.call("log/commit", map[string]any{"seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
 	if err == nil {
 		l.last++
 		l.entries = append(l.entries, en)
@@ -244,7 +244,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	log := &logAt{api: in.API, org: in.Org, token: in.Token}
+	log := &logAt{turn: in.ID, api: in.API, org: in.Org, token: in.Token}
 	if what, ok := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); ok {
 		code, out := f.subs.serve(what, in.Provider, in.State, in.Credentials)
 		send(code, out)
@@ -275,10 +275,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 		}
 		send(http.StatusOK, struct{}{})
-	case "/v1/turn/status":
+	case "/v1/turn/retire":
 		status := "unknown"
 		if in.ID == "already-done" {
-			status = "done"
+			status = "retired"
 		}
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
