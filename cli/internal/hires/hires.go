@@ -51,6 +51,8 @@ type Computers interface {
 
 // Ext runs the hires of every org.
 type Ext struct {
+	// SenderPlans enables the experimental authenticated console path. Off by default.
+	SenderPlans bool
 	// Default is the model for hires whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -477,6 +479,9 @@ func (e *Ext) runner(org, name string) *runner {
 // modelOf is the model a hire runs with: the org's own, or else the server's.
 func (e *Ext) modelOf(c hire) (Model, error) {
 	switch {
+	case c.ModelFrom == senderPlan:
+		// A read-only harness needs a model name, never a credential.
+		return Model{Provider: subWorker, Model: senderPlan}, nil
 	case c.ModelFrom != "" && isSub(c.Provider):
 		// As the worker serves a subscription's model, whatever kind it is.
 		return Model{Provider: subWorker, Model: c.Model.Model}, nil
@@ -494,6 +499,9 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 // config is the model and key one message of a hire's runs with. On a person's subscription, the key is what
 // its provider gave them, renewed where it was running out.
 func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, error) {
+	if c.ModelFrom == senderPlan {
+		return Model{}, "", errors.New(needConsent)
+	}
 	if c.ModelFrom != "" && isSub(c.Provider) {
 		return e.subAccess(ctx, org, c)
 	}
@@ -546,8 +554,9 @@ type StatusApp struct {
 
 // Status is a hire as `hire list` shows it.
 type Status struct {
-	Name  string   `json:"name"`
-	Names []string `json:"names,omitempty"`
+	SenderPlan bool     `json:"sender_plan,omitempty"`
+	Name       string   `json:"name"`
+	Names      []string `json:"names,omitempty"`
 	// Agent is its full ID in the org, and Running whether a server has it up now. ByName is set for one made
 	// before each had a session of its own: a machine that lets its machine (agent-NAME) start agents lets it in.
 	Agent   string `json:"agent"`
@@ -622,10 +631,13 @@ func from(st orgState, id string) string {
 
 // statusIn is status, with the org's saved credentials as st has them and its tools as tools has them.
 func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
-	out := Status{Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{SenderPlan: c.ModelFrom == senderPlan, Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
 		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), By: c.By, At: c.At}
+	if out.SenderPlan {
+		out.KeyFrom = ""
+	}
 	if out.Machines == nil {
 		out.Machines = []string{All}
 		if c.Personal {

@@ -80,6 +80,7 @@ type hire struct {
 	// ModelFrom is whose saved credentials it thinks with, in place of a key of its own: a person's
 	// ID, or CredsOrg. Model is then what it asks them for.
 	ModelFrom string    `json:"model_from,omitempty"`
+	Unsettled string    `json:"unsettled,omitempty"`
 	By        string    `json:"by,omitempty"`
 	At        time.Time `json:"at,omitzero"`
 	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
@@ -131,9 +132,10 @@ const maxConvos = 200
 
 // job is one message for a hire.
 type job struct {
-	ID   string    `json:"id"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	Grant *senderGrant `json:"sender_grant,omitempty"`
+	ID    string       `json:"id"`
+	Text  string       `json:"text"`
+	At    time.Time    `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.

@@ -21,7 +21,8 @@ import (
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
-	Name string `json:"name"`
+	SenderPlan bool   `json:"sender_plan,omitempty"`
+	Name       string `json:"name"`
 	// Personal makes one that works for the person who added the machine making it. Only on create.
 	Personal bool `json:"personal,omitempty"`
 	// Key is a key of its own for the model, sealed once tried. Without one, a new agent thinks with saved
@@ -187,6 +188,9 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		c.Prompt = p
 	}
 	if in.Front != nil {
+		if *in.Front && (in.SenderPlan || c.ModelFrom == senderPlan) {
+			return errors.New("a sender-funded hire only takes messages in the console")
+		}
 		if *in.Front && c.Personal {
 			return errors.New("a personal hire takes its own person's DMs; only the org's can take what everyone says to the app")
 		}
@@ -294,6 +298,17 @@ func refused(w http.ResponseWriter, err error) {
 // key fails here and not on the first message. It returns the model, the sealed key (empty for none of its
 // own), and whose saved credentials it thinks with (empty for none).
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Settings, was hire, who string, fresh bool) (Model, string, string, bool) {
+	if in.SenderPlan {
+		if !fresh || !e.SenderPlans || in.Personal || in.KeySaved || in.Key != "" || in.Model != (Model{}) {
+			bad(w, "sender subscriptions require a new shared hire, an enabled server and no fixed model or key")
+			return Model{}, "", "", false
+		}
+		return in.Model, "", senderPlan, true
+	}
+	if was.ModelFrom == senderPlan && (in.Model != (Model{}) || in.Key != "" || in.KeySaved) {
+		bad(w, "a sender-funded hire cannot switch payment modes")
+		return Model{}, "", "", false
+	}
 	key, model := strings.TrimSpace(in.Key), in.Model
 	if key != "" && in.KeySaved {
 		bad(w, "give it a key of its own or put it on saved credentials, not both")
@@ -608,7 +623,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		if st.named(in.Name) != nil {
 			return errTaken
 		}
-		if !draft.Personal && in.Front == nil {
+		if !draft.Personal && !in.SenderPlan && in.Front == nil {
 			// The org's first is the one people reach when they message the app.
 			draft.Front = !slices.ContainsFunc(mapValues(st.Agents), func(o *hire) bool { return o.Front })
 		}
@@ -641,6 +656,9 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 // channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
 // offers to make it.
 func (e *Ext) addApps(ctx context.Context, org, by string, c hire) []StatusApp {
+	if c.ModelFrom == senderPlan {
+		return nil
+	}
 	agent, name := c.id(org), c.Name
 	var pending []StatusApp
 	for _, s := range e.host.Sources(ctx, org, agent) {
@@ -759,6 +777,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		draft.Names = ch.Names // A rename may have committed during the model checks.
+		draft.Unsettled = ch.Unsettled
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done

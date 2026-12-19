@@ -46,7 +46,7 @@
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
   // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
-  const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
+  const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
   // Older personal keys are removable, never choices for a hire.
   const savedFor = (personal) => !creds ? [] : personal ? (creds.mine || []).filter((i) => i.subscription) : creds.org.filter((i) => !i.subscription);
@@ -113,7 +113,7 @@
   const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
-  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
+  const modelName = (a) => a.sender_plan ? "Sender’s choice" : (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
   const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
   // answersAs is whom people see an agent as in one of the places it hears them.
@@ -569,7 +569,7 @@
         el("h1", {}, a.name), status(kind, words),
         el("span", { class: "hire-facts" }, el("span", { class: "chip" }, a.personal ? "For " + person(a) : "The Org's"),
           a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
-          a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))),
+          !a.sender_plan ? a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))) : el("span", { class: "chip" }, "Sender’s choice"),
           a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
       el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
@@ -696,7 +696,7 @@
     const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
     const log = part(a, "heard", [a.agent], () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
       loadingLog()));
-    return [failed, log, a.can_message ? part(a, "say", [a.name], () => composer(a)) : null];
+    return [failed, log, a.can_message ? part(a, "say", [a.name, a.agent, a.sender_plan, a.sender_plan ? plans().filter(signedIn) : null], () => composer(a)) : null];
   }
 
   // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
@@ -719,18 +719,37 @@
     const box = el("textarea", { class: "input hire-say-input", rows: "1", maxlength: "20000", placeholder: "Message " + a.name, "aria-label": "Message " + a.name });
     const go = el("button", { type: "submit", class: "btn primary", disabled: "" }, "Send");
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const choices = a.sender_plan ? plans().filter(signedIn).flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m.id, label: p.name + " · " + m.name }))) : [];
+    if (a.sender_plan && !choices.length) return el("div", { class: "notice" },
+      el("a", { href: "#credentials" }, "Connect a personal subscription"), " to message this shared agent.");
+    const select = el("select", { "aria-label": "Your subscription and model" }, choices.map((c) => el("option", {}, c.label)));
+    const consent = tick("Use my subscription for this message and its retries", false);
+    let sending = false;
+    const notice = a.sender_plan ? el("div", { class: "hire-payment" },
+      choices.length > 1 ? picker(select) : el("strong", {}, choices[0].label),
+      el("label", { class: "hire-check" }, consent, "Use my subscription for this message and its retries"),
+      el("span", { class: "muted" }, "The conversation and computer are shared.")) : null;
+    consent.addEventListener("change", () => fit());
+    select.addEventListener("change", () => { consent.checked = false; fit(); });
     const fit = () => {
       box.style.height = "auto";
       box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
-      go.disabled = !box.value.trim();
+      go.disabled = sending || !box.value.trim() || (a.sender_plan && !consent.checked);
     };
     box.addEventListener("input", fit);
     const send = () => {
       if (!box.value.trim() || go.disabled) return;
       error.hidden = true;
+      const body = { text: box.value };
+      if (a.sender_plan) {
+        const { provider, model } = choices[select.selectedIndex];
+        Object.assign(body, { use_plan: a.agent, provider, model });
+        consent.checked = false;
+      }
+      sending = consent.disabled = select.disabled = box.readOnly = true;
       working(go, async () => {
         try {
-          await api("POST", path(a, "/messages"), { text: box.value });
+          await api("POST", path(a, "/messages"), body);
         } catch (e) {
           return said(error, e.message);
         }
@@ -740,7 +759,7 @@
         await hear(true);
         // Its answer comes in a few seconds; the page reads it again before the next poll.
         setTimeout(hear, 2500);
-      }).then(fit);
+      }).finally(() => { sending = consent.disabled = select.disabled = box.readOnly = false; fit(); });
     };
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -748,7 +767,7 @@
         send();
       }
     });
-    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, el("div", { class: "hire-say-row" }, box, go));
+    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, notice, error, el("div", { class: "hire-say-row" }, box, go));
   }
 
   // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
@@ -864,6 +883,7 @@
     // serves what it did, and is drawn as signed in.
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
     return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
+      if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
       const onSub = !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
@@ -1384,6 +1404,8 @@
       const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
       return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field, personal: personal() });
     };
+    const sender = tick("Each sender uses their own subscription", false);
+    const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
     const e2b = text("E2B API key", "From e2b.dev", true);
     const e2bField = field("E2B API Key", e2b);
@@ -1395,6 +1417,7 @@
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
     const asOrg = () => !personal() && !!creds && creds.can_org;
     const typed = () => {
+      senderField.hidden = personal() || !list.sender_plans || !plans().length;
       fields.key.placeholder = savedKind(personal(), fields.chosen()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(personal(), "e2b");
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
@@ -1402,24 +1425,26 @@
     };
     const watch = () => fields.onchange(() => { typed(); error.hidden = true; });
     watch();
-    forWhom.onchange(() => {
+    const rebuild = () => {
       for (const node of fields.nodes) node.remove();
       fields = makeFields();
-      e2bField.before(...fields.nodes);
+      if (!sender.checked) e2bField.before(...fields.nodes);
       e2b.value = "";
       keep.checked = false;
       error.hidden = true;
       watch();
       typed();
-    });
+    };
+    forWhom.onchange(() => { sender.checked = false; rebuild(); });
+    sender.addEventListener("change", rebuild);
     e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      const body = { name: name.value.trim(), personal: personal(), ...fields.body() };
-      const chosen = fields.chosen();
-      if (fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
-      if (!chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      const body = { name: name.value.trim(), personal: personal(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
+      const chosen = !sender.checked && fields.chosen();
+      if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
+      if (!sender.checked && !chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
       if (chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
@@ -1456,6 +1481,7 @@
       });
     } },
       el("div", { class: "hire-two" }, field("Name", name), field("Works For", forWhom.node)),
+      senderField,
       ...fields.nodes,
       e2bField,
       keepField,

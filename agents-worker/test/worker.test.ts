@@ -73,6 +73,12 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	assert.equal((await post("/v1/turn", request(org, model, base))).body.failed, "");
 	// This instance's files are lost.
 	forget("acme2", "ops");
+	const { org: tenant, agent, api, token, model: spec } = request(org, model, base);
+	const probe = { org: tenant, agent, api, token, model: spec };
+	const before = [org.log.length, model.seen.length];
+	assert.equal((await post("/v1/turn/status", { ...probe, id: "job-1" })).body.status, "done");
+	assert.equal((await post("/v1/turn/status", { ...probe, id: "other" })).body.status, "unknown");
+	assert.deepEqual([org.log.length, model.seen.length], before);
 	const second = await post("/v1/turn", request(org, model, { ...base, id: "job-2", text: "and now?" }));
 	assert.equal(second.body.failed, "", JSON.stringify(second.body));
 	const sentLast = JSON.stringify(model.seen.at(-1));

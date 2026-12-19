@@ -154,11 +154,15 @@ export function served(api: ProviderStreams, model: string, key: string): Provid
 			return answer(refused.status, "invalid_request_error", refused.message, refused.code);
 		}
 		try {
-			return await loaded.handle(new Request(input, init), { routes: [{ model, credentials }] });
+			const response = await loaded.handle(new Request(input, init), { routes: [{ model, credentials }] });
+			// Error bodies and exceptions can contain account details. Never journal them on a shared hire.
+			if (response.ok) return response;
+			await response.body?.cancel();
+			return answer(response.status, "api_error", "The subscription provider rejected this request.");
 		} catch (error) {
 			if (init?.signal?.aborted) throw error;
 			// The SDK answers what a provider refuses itself. Anything it throws is a failure on the way there.
-			return answer(502, "api_error", messageOf(error));
+			return answer(502, "api_error", "Could not reach the subscription provider.");
 		}
 	};
 	return {

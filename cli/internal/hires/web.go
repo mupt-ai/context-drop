@@ -36,6 +36,7 @@ type webAgent struct {
 
 // webList is what the console's pages are drawn from.
 type webList struct {
+	SenderPlans bool `json:"sender_plans,omitempty"`
 	// Off is set on a server with no worker, which runs none.
 	Off bool `json:"off"`
 	// ServerModel is whether the server has a model for agents that bring no key, and ServerSandbox an
@@ -179,7 +180,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		}
 		providers = append(providers, p)
 	}
-	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
+	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
@@ -322,6 +323,10 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
+	if cur.ModelFrom == senderPlan {
+		bad(w, needConsent)
+		return
+	}
 	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, cur.id(c.Org), cur.preferred()); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
 		return
@@ -384,12 +389,22 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	}
 	var in struct {
 		Text string `json:"text"`
+		Model
+		UsePlan string `json:"use_plan,omitempty"`
 	}
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		bad(w, "the message is empty")
+		return
+	}
+	if cur.ModelFrom == senderPlan || in.UsePlan != "" || in.Model != (Model{}) {
+		if cur.ModelFrom != senderPlan || in.UsePlan != cur.id(c.Org) {
+			bad(w, needConsent)
+			return
+		}
+		e.sendWithPlan(r.Context(), w, c, cur, in.Text, in.Model)
 		return
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,
