@@ -224,10 +224,27 @@
 .hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
 
-/* Saved credentials: a key by whose it is and the model it starts agents on, and beside a key's box the way
-   onto the saved one. */
-.hire-saved-key { min-height: 52px; }
-.hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+/* Credentials share one panel, with a separate line for each account or model. */
+.hire-credentials { border: 1px solid hsl(var(--border)); }
+.hire-credentials .hire-card { border: 0; padding-block: 8px; }
+.hire-credentials .hire-card + .hire-card { border-top: 1px solid hsl(var(--border)); }
+.hire-credentials .hire-card-head { gap: 8px; }
+.hire-credentials .hire-row { border: 0; padding-bottom: 12px; }
+.hire-saved-key { flex-wrap: nowrap; gap: 8px; }
+.hire-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.hire-identity .hire-bot { flex-wrap: wrap; row-gap: 4px; }
+.hire-identity .id { font-weight: 400; color: hsl(var(--muted-foreground)); }
+.hire-identity span.id { font: 400 13px var(--sans); }
+.hire-identity .hire-sub-state { margin: 0; gap: 6px; font-size: 12px; }
+@media (max-width: 600px) {
+  #hire-saved .page-head { flex-direction: column; align-items: stretch; margin-bottom: 16px; }
+  #hire-saved .hire-seg button { flex: 1; height: 38px; }
+  .hire-credentials .hire-card-head, .hire-credentials .hire-row { padding-inline: 12px; }
+  .hire-credentials .hire-value.wide { flex-basis: 100%; }
+  .hire-credentials .hire-value .input { height: 40px; font-size: 16px; }
+  .hire-credentials .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
+  .hire-credentials .btn.sm { height: 36px; }
+}
 /* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
 .hire-signin > .actions { flex-wrap: wrap; align-items: center; }
 .hire-plan-signin { display: grid; gap: 12px; }

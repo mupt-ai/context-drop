@@ -1649,25 +1649,28 @@
       const rows = mine.map((i) => {
         const again = i.reconnect ? el("button", { type: "button", class: "btn outline sm", onclick: () => working(again, () => signIn(kindOf(i), error)) }, "Sign In Again") : null;
         return el("div", { class: "hire-row hire-saved-key" },
-          el("span", { class: "hire-bot" }, subName(i), i.account ? el("span", { class: "id" }, i.account) : null),
-          el("span", { class: "hire-acts" },
-            el("span", { class: "status hire-sub-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected"), again,
-            more("More for your " + subName(i) + " subscription", [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), error) }, null,
-              { icon: "remove", label: "Disconnect…", run: () => remove(i, "Disconnect Your " + subName(i) + " Subscription?", "Disconnect") }])));
+          el("div", { class: "hire-identity" },
+            el("div", { class: "hire-bot" }, subName(i),
+              el("span", { class: "status hire-sub-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected")),
+            i.account ? el("span", { class: "id" }, i.account) : null, again),
+          more("More for your " + subName(i) + " subscription", [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), error) }, null,
+            { icon: "remove", label: "Disconnect…", run: () => remove(i, "Disconnect Your " + subName(i) + " Subscription?", "Disconnect") }]));
       });
       const left = subKinds().filter((k) => !mine.some((i) => i.kind === k.id));
-      const go = !left.length ? null : left.length === 1
-        ? el("button", { type: "button", class: "btn primary sm", onclick: () => working(go, () => signIn(left[0], error)) }, "Connect " + left[0].name)
-        : el("button", { type: "button", class: "btn primary sm", "aria-haspopup": "menu", "aria-expanded": "false",
-          onclick: (e) => itemMenu(e.currentTarget, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") }, "Connect Subscription");
-      cards.push(card("Bring Your Own Subscription", { tip: "A plan you already pay for, such as ChatGPT, in place of an API key. You sign in with a code, the server keeps the sign-in sealed, and every hire you make can think with it.", side: go },
+      const go = left.length ? el("button", { type: "button", class: "btn outline sm",
+        "aria-label": left.length === 1 ? "Connect " + left[0].name : "Connect Subscription",
+        ...(left.length > 1 ? { "aria-haspopup": "menu", "aria-expanded": "false" } : {}),
+        onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
+          : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
+        icon("plus"), "Connect") : null;
+      cards.push(card("Subscriptions", { tip: "A plan you already pay for, such as ChatGPT, in place of an API key. You sign in with a code, the server keeps the sign-in sealed, and every hire you make can think with it.", side: go },
         ...rows, error));
     }
 
     const keys = items.filter((i) => i.kind !== "e2b" && !i.subscription);
     cards.push(card("Model Keys", { side: el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
-        el("span", { class: "hire-bot" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
+        el("span", { class: "hire-identity" }, keyName(i.kind), el("code", { class: "id" }, i.model)),
         more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }])))));
 
@@ -1688,17 +1691,15 @@
       } },
     row("E2B API Key", typedKey), ...foot.nodes));
 
-    const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Mine"], ["org", "The Org's"]], whose) : null;
+    const pick = creds.mine && creds.can_org ? choice("Whose credentials", [["mine", "Personal"], ["org", "Organization"]], whose) : null;
     if (pick) pick.onchange(() => {
       whose = pick.value;
       drawCreds();
     });
     box.replaceChildren(el("div", { class: "page-head" },
-      el("div", { class: "heading page-title" },
-        el("h1", {}, "Credentials"),
-        el("p", { class: "page-sub" }, "Plans, model keys and an E2B key saved once, so a new hire takes only a name.")),
-      el("div", { class: "page-actions" }, pick ? pick.node : null)),
-    el("div", { class: "hire-stack" }, ...cards));
+      el("h1", {}, "Credentials"),
+      pick ? pick.node : el("span", { class: "page-sub" }, whose === "org" ? "Organization" : "Personal")),
+    el("div", { class: "hire-credentials" }, ...cards));
   }
 
   $("hire-new").addEventListener("click", newAgent);
