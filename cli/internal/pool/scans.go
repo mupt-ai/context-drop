@@ -34,6 +34,7 @@ type scan struct {
 	providers []agents.Provider
 	idx       agents.Index
 	list      []Agent
+	waiting   map[string]*blockedWait
 	err       error
 }
 
@@ -96,6 +97,7 @@ func (c *Scans) get(ctx context.Context, run func(context.Context) *scan) (*scan
 		c.mu.Lock()
 		c.running = nil
 		if s.err == nil {
+			s.trackWaits(c.last)
 			c.last = s
 		}
 		c.mu.Unlock()

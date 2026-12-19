@@ -402,6 +402,7 @@ func newDaemonCommand() *cobra.Command {
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
 			go endOrphans(run, log)
+			go machine.Scans.WatchBlocked(run, pool.Client{Membership: m}, log)
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {
