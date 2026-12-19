@@ -110,6 +110,14 @@ func TestSenderPlans(t *testing.T) {
 	if len(w.given()) != 3 {
 		t.Fatal("unsettled work charged to another message")
 	}
+	// A confirmed answer survives losing the final queue write.
+	changeAgentsState(t, l, func(st map[string]any) {
+		st["agents"].(map[string]any)["team"].(map[string]any)["unsettled"] = "already-done"
+	})
+	send(l.bob, "after recovery", made.Agent, 202)
+	if m, key := givenKey(t, w, 3); m.Model != grok || key != "at-2" {
+		t.Fatal("wrong payer after recovery")
+	}
 	for _, turn := range w.given() {
 		if turn.Computer == nil || turn.Computer.Key != ext.E2BKey || strings.Contains(turn.Text, "at-") || turn.Agent != w.given()[0].Agent {
 			t.Fatal("secret in prompt or wrong worker")

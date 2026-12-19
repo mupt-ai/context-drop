@@ -260,6 +260,23 @@ export function read(req: ReadRequest): Promise<Line[]> {
 	});
 }
 
+// Recover a lost acknowledgement without resuming work or opening a payer's account.
+export async function turnStatus(req: ReadRequest & { id: string }) {
+	const storage = new JournalStorage(await openCopy(logClient(req)));
+	const models = openModels(req.model, "unused");
+	const harness = await durable.Harness.open(storage, { models, registry: durable.createRegistry(), readOnly: true }, ctx);
+	try {
+		const root = await harness.root(ctx, { agent: { model: selection(req.model) } });
+		const item = await storage.submissionByRequest(root.id, req.id, ctx);
+		return { status: item?.type === "input" ? item.status : "unknown" };
+	} catch (error) {
+		if (error instanceof durable.ReadOnlySession) return { status: "unknown" };
+		throw error;
+	} finally {
+		await harness.close(ctx);
+	}
+}
+
 // readOn reads an agent's transcript from its copy, read-only.
 async function readOn(req: ReadRequest, copy: Copy): Promise<Line[]> {
 	let harness: durable.Harness | undefined;

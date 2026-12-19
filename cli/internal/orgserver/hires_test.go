@@ -275,6 +275,12 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 		}
 		send(http.StatusOK, struct{}{})
+	case "/v1/turn/status":
+		status := "unknown"
+		if in.ID == "already-done" {
+			status = "done"
+		}
+		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
 		f.reads.Add(1)
 		f.mu.Lock()

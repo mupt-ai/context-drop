@@ -316,7 +316,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// before dispatch and release unused time if the sender disconnected.
 		checkErr := r.checkGrant(ctx, st, j)
 		if checkErr == nil {
-			err = r.markSenderTurn(j)
+			err = r.markSenderTurn(ctx, j, try)
 		}
 		if err != nil || checkErr != nil {
 			if hold != "" {

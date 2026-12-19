@@ -213,7 +213,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	log := r.log()
 	// Each start is counted before it is made, so a message that stops the server every time is given up
 	// on rather than started forever.
-	tries, err := r.started(j)
+	tries, state, err := r.started(j)
 	switch {
 	case err != nil:
 		// The message stays queued, and serve gives it to work again after a pause.
@@ -223,15 +223,19 @@ func (r *runner) work(ctx context.Context, j job) {
 	case tries == 0: // the hire was removed meanwhile
 		r.unqueue(j)
 		return
-	case tries > maxTries:
+	}
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
+		return
+	}
+	if tries > maxTries {
 		log.Warn("hire: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
 		r.finish(ctx, j, why, nil, false)
 		return
 	}
-	r.mu.Lock()
-	token := r.token
-	r.mu.Unlock()
 	wctx, withdraw := context.WithCancelCause(ctx)
 	tctx, cancel := context.WithTimeout(wctx, r.e.turnTimeout())
 	if j.API != nil {
@@ -299,7 +303,8 @@ func inOrder(record, queue []job) []job {
 
 // started counts one more start of a message, and returns how many it has had: none when the message
 // is no longer the hire's to answer. The message is the hire's turn from then on.
-func (r *runner) started(j job) (int, error) {
+func (r *runner) started(j job) (int, hire, error) {
+	var state hire
 	tries := 0
 	err := r.update(func(c *hire) error {
 		for i := range c.Pending {
@@ -307,15 +312,16 @@ func (r *runner) started(j job) (int, error) {
 				c.Pending[i].Tries++
 				tries = c.Pending[i].Tries
 				c.Turn = j.ID
+				state = *c
 				return nil
 			}
 		}
 		return errNoChange
 	})
 	if errors.Is(err, errNoAgent) {
-		return 0, nil
+		return 0, hire{}, nil
 	}
-	return tries, err
+	return tries, state, err
 }
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }

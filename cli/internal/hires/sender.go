@@ -140,12 +140,75 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 // The durable worker resumes unfinished work before accepting a new input.
 // Do not let a different message pay for such a resume, even after a timeout,
 // a server restart or the first sender disconnecting during a retry.
-func (r *runner) markSenderTurn(j job) error {
-	return r.update(func(c *hire) error {
-		if c.ModelFrom != senderPlan || c.Turn != j.ID || (c.People == PeopleOwner && c.Owner != j.Requester) || (c.Unsettled != "" && c.Unsettled != j.ID) {
+func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
+	current := func(c *hire) bool {
+		return c.Turn == j.ID && slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID && p.Tries == attempt })
+	}
+	fresh := false
+	err := r.update(func(c *hire) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fresh = c.Unsettled == ""
+		if c.ModelFrom != senderPlan || !current(c) || (c.People == PeopleOwner && c.Owner != j.Requester) || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled = j.ID
 		return nil
 	})
+
+	if err != nil || ctx.Err() == nil {
+		return err
+	}
+	// The deadline passed during the commit, before dispatch. Never clear a
+	// previous attempt's uncertain mark, or one inherited by a newer runner.
+	if fresh {
+		if undo := r.update(func(c *hire) error {
+			if current(c) && c.Unsettled == j.ID {
+				c.Unsettled = ""
+				return nil
+			}
+			return errNoChange
+		}); undo != nil {
+			return undo
+		}
+	}
+	return ctx.Err()
+}
+
+// A restart can lose the worker's acknowledgement even after a durable answer.
+// Inspect only the journal, before retry limits and grant checks. Missing or
+// nonterminal evidence never authorizes another payer to resume the work.
+func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token string) bool {
+	probe, cancel := context.WithTimeout(ctx, workerTimeout)
+	defer cancel()
+	model, _ := r.e.modelOf(st)
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "model": modelSpec(model)}
+	var res struct {
+		Status string `json:"status"`
+	}
+	if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
+		return false
+	}
+	if st.Unsettled == j.ID {
+		failed := ""
+		if res.Status == "unanswered" {
+			failed = "The subscription could not complete this turn."
+		}
+		with := st.thinking()
+		r.finish(ctx, j, failed, &with, true)
+		return true
+	}
+	// A previous message was already removed, e.g. after its deadline.
+	if err := r.update(func(c *hire) error {
+		if c.Unsettled != st.Unsettled || c.Turn != j.ID {
+			return errNoChange
+		}
+		c.Unsettled = ""
+		return nil
+	}); err != nil {
+		pause(ctx, r.e.retry())
+		return true
+	}
+	return false
 }
