@@ -107,7 +107,7 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 		t.Fatalf("saving a key E2B refuses: %d, want 400", code)
 	}
 	code, saved := save(l.ada, hires.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"})
-	if code != http.StatusOK || !slices.Equal(kinds(saved.Org), []string{"anthropic", "e2b"}) || item(saved.Org, "anthropic").Model != "claude-sonnet-5-5" || !saved.CanOrg {
+	if code != http.StatusOK || !slices.Equal(kinds(saved.Org), []string{"anthropic", "e2b"}) || item(saved.Org, "anthropic").Model != "" || !saved.CanOrg {
 		t.Fatalf("Ada saving the org's keys: %d %+v", code, saved)
 	}
 	if raw := agentsState(t, l); strings.Contains(raw, "sk-ant-right") || strings.Contains(raw, "e2b-org-key") {
@@ -352,7 +352,7 @@ func TestTheComputersOfTheAgentsOnASavedE2BKeyGoWithItsAccount(t *testing.T) {
 }
 
 // Asked for a provider's saved key by name, an agent is put on that one and no other: it keeps its model when
-// the model is named too, and otherwise starts on the one the key was saved with.
+// the model is named too, and otherwise starts on the provider default.
 func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
 	for _, in := range []hires.SaveCredentials{{Org: true, Key: "sk-ant-right"}, {Org: true, Key: "sk-proj-right", Model: hires.Model{Provider: "openai"}}} {
@@ -376,7 +376,7 @@ func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 		t.Fatalf("own on the saved Anthropic key: %+v from %q, want the model it had on the org's key", a.Model, a.KeyFrom)
 	}
 	if a := put(hires.Settings{KeySaved: true, Model: hires.Model{Provider: "openai"}}); a.KeyFrom != "org" || a.Model.Provider != "openai" || a.Model.Model == "" || a.Model.Model == "claude-opus-5-5" {
-		t.Fatalf("own on the saved OpenAI key: %+v from %q, want org key and the model it was saved with", a.Model, a.KeyFrom)
+		t.Fatalf("own on the saved OpenAI key: %+v from %q, want org key and provider default", a.Model, a.KeyFrom)
 	}
 }
 
@@ -557,4 +557,55 @@ func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.
 	})
 	close(w.resume)
 	failedWith(t, l, "the model refused")
+}
+
+func TestOrganizationKeyRotationKeepsEachHiresModel(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	const endpoint = "https://models.example.test/v1"
+	save := func(key, base string, want int) {
+		t.Helper()
+		var out hires.Credentials
+		// An older client still sending a model must not bind or publish it.
+		in := hires.SaveCredentials{Org: true, Key: key, Model: hires.Model{Provider: "custom", BaseURL: base, Model: "legacy-default"}}
+		if got := l.ada.call("PUT", "agent-credentials?org=lab", true, in, &out); got != want {
+			t.Fatalf("save: %d", got)
+		}
+		if want == 200 && (len(out.Org) != 1 || out.Org[0].Model != "" || out.Org[0].BaseURL != endpoint || strings.Contains(agentsState(t, l), "legacy-default")) {
+			t.Fatal("stored a model or lost endpoint")
+		}
+	}
+	save("first", endpoint, 200)
+	names := []string{"writer", "editor"}
+	for _, name := range names {
+		in := hires.Settings{Name: name, KeySaved: true, Model: hires.Model{Provider: "custom", Model: name + "-model", BaseURL: "https://other.example.test"}}
+		if got := l.ada.call("POST", "agents?org=lab", true, in, nil); got != 400 {
+			t.Fatalf("redirected key: %d", got)
+		}
+		in.BaseURL = ""
+		if got := l.ada.call("POST", "agents?org=lab", true, in, nil); got != 201 {
+			t.Fatalf("create %s: %d", name, got)
+		}
+	}
+	n := 0
+	check := func(key string) {
+		for _, name := range names {
+			if code := l.ada.call("POST", "agents/"+name+"/messages?org=lab", true, map[string]string{"text": "hello"}, nil); code != 202 {
+				t.Fatal(code)
+			}
+			waitFor(t, "worker", func() bool { return len(w.given()) > n })
+			turn := w.given()[n]
+			n++
+			if turn.Model.Model != name+"-model" || turn.Model.BaseURL != endpoint || turn.Key != key {
+				t.Fatalf("%s wrong key or model: %+v", name, turn.Model)
+			}
+		}
+	}
+	check("first")
+	save("wrong", endpoint, 502)
+	save("replacement", endpoint+"/other", 400)
+	check("first")
+	save("replacement", endpoint, 200)
+	check("replacement")
 }

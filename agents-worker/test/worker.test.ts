@@ -415,3 +415,16 @@ test("a message may come with up to 10 MB of images", async (t) => {
 	assert.match(JSON.stringify(model.seen[0]), /cannot be prepared for the model and was left out/);
 	forget("acme-big", "ops");
 });
+
+test("a reusable endpoint key is checked without a model or a prompt", async (t) => {
+	const endpoint = await listen((req, res) => {
+		assert.equal(req.url, "/v1/models");
+		assert.equal(req.method, "GET");
+		if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
+		res.end(JSON.stringify({ data: [{ id: "one" }, { id: "two" }] }));
+	});
+	t.after(() => endpoint.server.close());
+	const model = { provider: "custom", model: "", base_url: `${endpoint.url}/v1` };
+	assert.equal((await post("/v1/check", { model, key: "synthetic" })).body.failed, "");
+	assert.match((await post("/v1/check", { model, key: "wrong" })).body.failed, /401/);
+});

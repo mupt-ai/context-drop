@@ -60,7 +60,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	set := &cobra.Command{
 		Use:   "set",
 		Short: "Save an organization model key, an E2B key, or both",
-		Long: "Requires --org and owner approval. Saves a key for a model provider (--key, with --provider, --model, and --base-url as `hire create` takes them),\n" +
+		Long: "Requires --org and owner approval. Saves a key for a model provider (--key, with --provider and optional --base-url; choose the model on each hire),\n" +
 			"an E2B key for agents' computers (--e2b-key), or both. The server tries each first. A key saved again takes\n" +
 			"the place of the one before it. An E2B key to another account moves the agents on it there: each gets a new\n" +
 			"computer, and the one it had is thrown away. With no flags, at a terminal, it asks for each.",
@@ -77,7 +77,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 				return errors.New("API keys are organization-wide; pass --org to save with owner approval")
 			}
 			in := SaveCredentials{Org: true, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
-				Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}}
+				Model: Model{Provider: f.provider, BaseURL: f.baseURL}}
 			if in.Key == "" && in.E2BKey == "" {
 				if !clikit.StdinIsTerminal(cmd) {
 					return errors.New("give a key to save: --key for a model, --e2b-key for agents' computers")
@@ -106,8 +106,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	fs := set.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key for a model provider")
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
-	fs.StringVar(&f.model, "model", "", "the model an agent on it starts with (default: the provider's usual one)")
-	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint the key is for, which needs --model; with a Dari key, the router's endpoint")
+	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint the key is for; with a Dari key, the router's endpoint")
 	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for agents' computers")
 	fs.BoolVar(&org, "org", false, "save it as the org's, for the org's agents, which an owner approves")
 
@@ -312,7 +311,7 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`", false)
 }
 
-// savedLine is one saved credential in a line: what it is, the model an agent on it starts with, and the
+// savedLine is one saved credential in a line: what it is and the
 // agents on it.
 func savedLine(i SavedItem) string {
 	var what string
@@ -330,9 +329,9 @@ func savedLine(i SavedItem) string {
 	case i.Kind == KindE2B:
 		what = "e2b       an E2B key, for agents' computers"
 	case i.BaseURL != "":
-		what = fmt.Sprintf("%-9s %s at %s", i.Kind, i.Model, i.BaseURL)
+		what = fmt.Sprintf("%-9s API key at %s", i.Kind, i.BaseURL)
 	default:
-		what = fmt.Sprintf("%-9s %s", i.Kind, i.Model)
+		what = fmt.Sprintf("%-9s API key", i.Kind)
 	}
 	if len(i.UsedBy) == 0 {
 		return what + "  (no agent on it)"
@@ -371,7 +370,7 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 		if personal {
 			model = last.Model + " (your " + firstOf(last.Name, last.Kind) + " subscription)"
 		} else {
-			model = last.Model + " (" + last.Kind + ", the org's saved key)"
+			model = last.Kind + " (the org's saved key)"
 		}
 	}
 	return model, computer

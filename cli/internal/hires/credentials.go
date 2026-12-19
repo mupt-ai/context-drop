@@ -40,8 +40,8 @@ type creds struct {
 	E2BAt time.Time `json:"e2b_at,omitzero"`
 }
 
-// savedKey is a key for a model provider, sealed, with the model it was tried with: what an agent that names
-// no other starts on. With Sub it is a person's subscription: what is sealed is what its provider gave them.
+// savedKey seals a provider key at its endpoint. Only subscriptions use the
+// embedded model ID. Legacy API key model IDs are readable but ignored.
 type savedKey struct {
 	Model
 	Sealed string    `json:"sealed"`
@@ -278,7 +278,11 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 	if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub != nil {
 		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --org --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
 	}
-	return e.host.Unseal(cr.Keys[c.Provider].Sealed)
+	k := cr.Keys[c.Provider]
+	if k.BaseURL != c.BaseURL {
+		return "", errors.New("the saved key is for a different endpoint; select the endpoint again on this hire")
+	}
+	return e.host.Unseal(k.Sealed)
 }
 
 // savedE2B is the saved E2B key a hire's computer is on.
@@ -309,13 +313,13 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 		return false
 	}
 	cr := e.saved(st, org, c.ModelFrom)
-	return cr != nil && cr.Keys[c.Provider] != nil && (cr.Keys[c.Provider].Sub != nil) == c.Personal
+	return cr != nil && cr.Keys[c.Provider] != nil && cr.Keys[c.Provider].BaseURL == c.BaseURL && (cr.Keys[c.Provider].Sub != nil) == c.Personal
 }
 
 // SavedItem is one saved credential, as it is shown: never the key.
 type SavedItem struct {
 	// Kind is e2b for an E2B key, a model provider's ID for its key, with
-	// the model a new agent starts on and, for an endpoint or a Dari router, where it is, or for a person's
+	// an optional endpoint, or for a person's
 	// subscription (Subscription), its kind, with what it is called and whose account it is there.
 	Kind         string `json:"kind"`
 	Subscription bool   `json:"subscription,omitempty"`
@@ -355,7 +359,7 @@ func (e *Ext) items(st orgState, org, id string) []SavedItem {
 	used := func(model bool, kind string) []string {
 		names := []string{}
 		for _, a := range st.Agents {
-			if (model && a.ModelFrom == id && a.Provider == kind) || (!model && a.E2BFrom == id) {
+			if (model && a.ModelFrom == id && a.Provider == kind && a.BaseURL == cr.Keys[kind].BaseURL) || (!model && a.E2BFrom == id) {
 				names = append(names, a.preferred())
 			}
 		}
@@ -368,7 +372,7 @@ func (e *Ext) items(st orgState, org, id string) []SavedItem {
 			out = append(out, subItem(p, k, used(true, p)))
 			continue
 		}
-		out = append(out, SavedItem{Kind: p, Model: k.Model.Model, BaseURL: k.BaseURL, At: k.At, UsedBy: used(true, p)})
+		out = append(out, SavedItem{Kind: p, BaseURL: k.BaseURL, At: k.At, UsedBy: used(true, p)})
 	}
 	if cr.E2B != "" {
 		out = append(out, SavedItem{Kind: KindE2B, At: cr.E2BAt, UsedBy: used(false, "")})
@@ -423,14 +427,30 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 	}
 	var k *savedKey
 	if key != "" {
-		model, err := in.Model.complete(key)
+		// Older clients sent a model. It never determines a saved key's scope.
+		dest, err := (Model{Provider: in.Provider, BaseURL: in.BaseURL}).providerEndpoint(key)
 		if err != nil {
 			bad(w, "%v", err)
 			return false
 		}
+		// Check before probing as well as in the write transaction. A change of
+		// destination is not a rotation and must not receive a replacement key.
+		st, err := e.all(org)
+		if err != nil {
+			return credsChanged(w, err)
+		}
+		if cr := st.Creds[id]; cr != nil {
+			if old := cr.Keys[dest.Provider]; old != nil && old.BaseURL != dest.BaseURL {
+				return credsChanged(w, errEndpointChange)
+			}
+		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		if err := e.check(r.Context(), model, key); err != nil {
-			extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
+		// A probe is not a default for any hire. Providers without a standard
+		// model use their key/catalog endpoint in the worker instead.
+		probe := dest
+		probe.Model = defaultModels[dest.Provider]
+		if err := e.check(r.Context(), probe, key); err != nil {
+			extensionapi.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("could not validate the %s key: %v", dest.Provider, err))
 			return false
 		}
 		sealed, err := e.host.Seal(key)
@@ -438,7 +458,7 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return false
 		}
-		k = &savedKey{Model: model, Sealed: sealed, At: time.Now().UTC()}
+		k = &savedKey{Model: dest, Sealed: sealed, At: time.Now().UTC()}
 	}
 	sealedE2B := ""
 	if e2b != "" {
@@ -459,6 +479,9 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 			if cr.Keys == nil {
 				cr.Keys = map[string]*savedKey{}
 			}
+			if old := cr.Keys[k.Provider]; old != nil && old.BaseURL != k.BaseURL {
+				return errEndpointChange
+			}
 			cr.Keys[k.Provider] = k
 		}
 		if sealedE2B != "" {
@@ -477,8 +500,12 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 }
 
 // credsChanged answers a change to saved credentials that failed, and reports whether it was made.
+var errEndpointChange = errors.New("that key belongs to a different endpoint; remove it before saving another endpoint")
+
 func credsChanged(w http.ResponseWriter, err error) bool {
 	switch {
+	case errors.Is(err, errEndpointChange):
+		bad(w, "%s", err)
 	case errors.Is(err, errNotMember):
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, errNoCredential):

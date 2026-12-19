@@ -278,6 +278,16 @@ async function readOn(req: ReadRequest, copy: Copy): Promise<Line[]> {
 
 // check tries a model with one prompt, before an agent is made with it.
 export async function check(req: CheckRequest): Promise<string> {
+	// These providers have no default model. Validate a reusable key without
+	// picking an arbitrary model or following a redirect with its credentials.
+	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {
+		const custom = req.model.provider === "custom";
+		const url = custom ? `${req.model.base_url}/models` : "https://openrouter.ai/api/v1/key";
+		const res = await fetch(url, { headers: { Authorization: `Bearer ${req.key}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
+		if (!res.ok) return `Key check failed (${res.status})`;
+		const { data } = (await res.json()) as { data?: unknown };
+		return (custom ? Array.isArray(data) : data && typeof data === "object") ? "" : "Unexpected response to key check";
+	}
 	const models = openModels(req.model, req.key);
 	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
 	try {
