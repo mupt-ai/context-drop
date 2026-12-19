@@ -135,6 +135,9 @@
 @keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
 .hire-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-payment { display: grid; gap: 6px; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.hire-payment .hire-check { margin-top: 0; }
+.hire-payment .select { min-width: 0; max-width: 100%; }
 .hire-say-row { display: flex; align-items: flex-end; gap: 8px; }
 .input.hire-say-input { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }
 .hire-say .btn { height: 36px; flex-shrink: 0; }
@@ -224,10 +227,26 @@
 .hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
 
-/* Saved credentials: a key by whose it is and the model it starts agents on, and beside a key's box the way
-   onto the saved one. */
-.hire-saved-key { min-height: 52px; }
-.hire-saved-key .id { font-weight: 450; color: hsl(var(--faint)); }
+/* Credentials share one panel, with a separate line for each account or model. */
+.hire-scope + .hire-scope { margin-top: 24px; }
+.hire-scope > h2 { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); }
+.hire-credentials { border: 1px solid hsl(var(--border)); }
+.hire-credentials .hire-card { border: 0; padding-block: 8px; }
+.hire-credentials .hire-card + .hire-card { border-top: 1px solid hsl(var(--border)); }
+.hire-credentials .hire-card-head { gap: 8px; }
+.hire-credentials .hire-row { border: 0; padding-bottom: 12px; }
+.hire-saved-key { flex-wrap: nowrap; gap: 8px; }
+.hire-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.hire-identity .hire-bot { flex-wrap: wrap; row-gap: 4px; }
+.hire-identity .id { font-weight: 400; color: hsl(var(--muted-foreground)); }
+.hire-identity span.id { font: 400 13px var(--sans); }
+.hire-identity .hire-sub-state { margin: 0; gap: 6px; font-size: 12px; }
+@media (max-width: 600px) {
+  #hire-saved .page-head { flex-direction: column; align-items: stretch; margin-bottom: 16px; }
+  .hire-credentials .hire-card-head, .hire-credentials .hire-row { padding-inline: 12px; }
+  .hire-credentials .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
+  .hire-credentials .btn.sm { height: 36px; }
+}
 /* Signing in to a subscription: the code to type, the way to where it is typed, and how it stands. */
 .hire-signin > .actions { flex-wrap: wrap; align-items: center; }
 .hire-plan-signin { display: grid; gap: 12px; }

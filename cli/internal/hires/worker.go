@@ -50,8 +50,9 @@ type modelSpec struct {
 }
 
 type turnRequest struct {
-	Org   string `json:"org"`
-	Agent string `json:"agent"`
+	SenderPlan bool   `json:"sender_plan,omitempty"`
+	Org        string `json:"org"`
+	Agent      string `json:"agent"`
 	// ID names the message: one sent twice runs once.
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -241,26 +242,35 @@ func (e *Ext) forgetWorker(org string, c hire) {
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
 // any other is not, and the model is told. with is what the hire thought with for it.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, err error) {
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, confirmedSender bool, err error) {
 	st, err := r.get()
 	if err != nil {
-		return "", with, err
+		return "", with, false, err
 
 	}
 	with = st.thinking()
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, with, nil
+		return refused, with, false, nil
 
 	}
-	model, key, err := r.e.config(ctx, r.org, st)
+	var model Model
+	var key string
+	sender := st.ModelFrom == senderPlan || j.Grant != nil
+	if sender {
+		model, key, err = r.senderConfig(ctx, st, j)
+	} else {
+		model, key, err = r.e.config(ctx, r.org, st)
+	}
 	if err != nil {
-		return err.Error(), with, nil
-
+		if sender && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
+			return "", with, false, err
+		}
+		return err.Error(), with, false, nil
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
-	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
@@ -302,14 +312,40 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// ComputerSeconds is how long a metered computer ran for the message.
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
+	if sender {
+		// A computer reservation or a repository clone can take time. Check again
+		// before dispatch and release unused time if the sender disconnected.
+		checkErr := r.checkGrant(ctx, st, j)
+		if checkErr == nil {
+			err = r.markSenderTurn(ctx, j, try)
+		}
+		if err != nil || checkErr != nil {
+			if hold != "" {
+				r.counted(hold, new(int64), nil)
+			}
+			if err != nil {
+				return "", with, false, err
+			}
+			if ctx.Err() != nil || errors.Is(checkErr, errSenderUnavailable) {
+				return "", with, false, checkErr
+			}
+			return checkErr.Error(), with, false, nil
+		}
+	}
 	err = r.e.worker(ctx, "turn", req, &res)
+	if sender && err != nil && ctx.Err() == nil && !errors.Is(err, extensionapi.ErrWritten) {
+		err = errors.New("subscription worker did not confirm completion")
+	}
+	if sender && res.Failed != "" {
+		res.Failed = "The subscription could not complete this turn."
+	}
 	if hold != "" {
 		r.counted(hold, res.ComputerSeconds, err)
 	}
 	if err != nil {
-		return "", with, err
+		return "", with, false, err
 	}
-	return res.Failed, with, nil
+	return res.Failed, with, sender, nil
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the

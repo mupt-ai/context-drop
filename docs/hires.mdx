@@ -59,22 +59,31 @@ The server checks every tool call against these, not the model: a hire told to p
 
 ## Saved credentials
 
-What an agent thinks and works with is saved once, and every agent made after uses it: [a plan you pay for](#bring-your-own-subscription), such as ChatGPT, keys for model providers, and an E2B key for agents' computers.
+Personal hires use your own [subscription](#bring-your-own-subscription). Shared hires use organization model and sandbox keys, saved with owner approval.
 
 ```sh
 cdrop hire credentials                              # what is saved, and the agents on each
 cdrop hire credentials connect                      # sign in to a plan you pay for
-cdrop hire credentials set --key sk-ant-...         # a model key of your own
+cdrop hire credentials set --org --key sk-ant-...   # organization model key
 cdrop hire credentials set --e2b-key e2b_... --org  # the org's E2B key, which an owner approves
-cdrop hire credentials remove e2b
+cdrop hire credentials remove --org e2b
 cdrop hire create ops                               # asks for nothing
 ```
 
-You save your own, and an owner saves the org's (`--org`). An agent made with no key of its own takes what is saved: the org's agent the org's first and then those of whoever makes it, and a personal agent only its person's. With no model named it thinks with a subscription they are signed in to, and otherwise with the key saved last. Naming a model (`--model`, `--provider`) takes the saved key for that provider. Saved credentials come before the server's own model and E2B account.
+Personal hires cannot draw on organization keys. They use the server’s sandbox account or a key supplied for that hire with `--e2b-key`. Inline keys stay with a single hire. Existing private keys are not copied to the organization or used for new requests. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` without `--org`. Reconfigure hires that referenced a private key or a shared sign-in before using them again.
+
+Save a provider key once, then choose a model for each shared hire. For example:
+
+```sh
+cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-5-5
+cdrop hire create editor --key saved --provider anthropic --model claude-opus-5-5
+```
+
+Saving a key does not save a model. Providers with a standard model use it for a validation request. For a custom OpenAI-compatible endpoint, save with `--base-url` and choose the model on each hire with `--provider custom --model MODEL`. The endpoint must support `GET /models` to validate a reusable key. OpenRouter and custom hires need an explicit model. A replacement key must match the saved endpoint. It never changes a hire’s model.
 
 An agent on saved credentials holds no copy of them. A key saved again reaches every agent on it with its next message, and one removed stops them, each saying why, until it is given another. An agent's computer is in the E2B account of the key it is on: saving a key to another account gives each agent on it a new computer there and throws away the one it had, another key to the same account changes nothing, and removing the E2B key throws their computers away. `cdrop hire edit NAME --key saved` puts an agent that has a key of its own, or runs on the server's model, on the saved one, and `--e2b-key saved` does the same for its computer, which is made anew when that is another E2B account. When a person leaves the org, their saved credentials are deleted, their subscriptions' sign-ins with them.
 
-In the console it is **Credentials**, under **Setup** in the sidebar: **Connect** under **Bring Your Own Subscription**, **Add Key**, and the E2B key, yours and, for an owner, the org's. **New Hire** then asks for a name alone, and the keys typed into it are saved for the next one unless you untick that. An agent's **Model & Computer** tab has a **Use Saved…** button beside its model's key, and its **Computer** card has one list for whose E2B account its computer is in: where it is now, the saved E2B key, or a key of its own, which is typed there. Keys are tried before they are saved, sealed on the server, and never shown again.
+Under **Setup → Credentials**, connect subscriptions in **Personal**. Owners can use **Add Key** or **Add Sandbox** in **Organization**. Keys are tried, sealed on the server, and never displayed again.
 
 ## A Dari router
 
@@ -94,15 +103,15 @@ A hire can think with a plan you already pay for, such as ChatGPT, in place of a
 ```sh
 cdrop hire credentials connect                # prints a link and a code, and waits until you approve
 cdrop hire credentials connect openai_codex   # which plan, where the server takes more than one
-cdrop hire create ops                         # thinks with it
+cdrop hire create ops --personal              # thinks with it
 cdrop hire edit ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire credentials remove openai_codex
 ```
 
-In the console, **Connect** under **Bring Your Own Subscription** on the **Credentials** page shows the same code and a button to the provider's page, and closes once you have approved. **Subscription** is also the first provider in **New Hire** and on an agent's **Model & Computer** tab: choose the plan, and one you are not signed in to shows **Connect** there, with the code, in place of its models. At a terminal, `cdrop hire create` offers **Subscription** first the same way, and signs you in from its pages. The plan is then one of your [saved credentials](#saved-credentials): an agent you make with no model named thinks with it, **Model & Computer** lists the models it serves, and `cdrop hire credentials` shows whose account it is and the agents on it.
+In **Credentials → Personal → Subscriptions**, choose **Connect**. Personal hires offer **Subscription** in their model picker. Only your own saved plans are available.
 
 - **The server keeps your sign-in.** What the provider gives back when you approve, which is enough to use your plan until you end it, is sealed on the Context Drop server like a saved key, and is never shown again. No other service holds it. Each message of an agent on it goes to the hires' worker with it, and the worker calls the provider with Dari's SDK, which keeps nothing.
-- **It is yours alone.** A subscription is a person's, never the org's. The org's agent can be put on yours by you, and by nobody else. You have one of each kind: signing in again takes the place of the sign-in before, for every agent on it.
+- **It is yours alone.** Shared hires cannot use your sign-in. Reconnecting replaces the sign-in for your personal hires.
 - **It is renewed before it runs out.** A sign-in close to its end is renewed before a message, one at a time, and the new one is kept before it is used. If the provider says the sign-in is over, the agents on it say so, **Sign In Again** shows beside it, and nothing new is put on it until you have.
 - **Removing it deletes it here.** **Disconnect**, or `cdrop hire credentials remove KIND`, deletes what the server keeps, and the agents on it get no answer until they are given another model. It does not sign you out at the provider: end the sign-in there too if you want it gone everywhere.
 - **Making or changing an agent spends nothing.** A subscription is not tried with a prompt as a key is. It serves the models it lists and no other, and a model it does not serve is refused when it is chosen.

@@ -411,6 +411,9 @@ const subAgain = "sign in again under Credentials in the console, or with `cdrop
 // provider gave, renewed first when it is close to running out. Anything else is why the message gets no
 // answer, worded for the person.
 func (e *Ext) subAccess(ctx context.Context, org string, c hire) (Model, string, error) {
+	if !c.Personal || c.ModelFrom == "" || c.ModelFrom != c.scope(c.Owner) {
+		return Model{}, "", fmt.Errorf("only a personal hire can use its owner's subscription; choose another model")
+	}
 	defer e.subLock(org, c.ModelFrom, c.Provider)()
 	plain, err := e.subRenewed(ctx, org, c, true)
 	if err != nil {
@@ -560,6 +563,7 @@ func subItem(kind string, k *savedKey, used []string) SavedItem {
 // The calls that sign a person in, from a machine and from the console. They do the same thing.
 
 type subAsk struct {
+	Org  bool   `json:"org,omitempty"`
 	Kind string `json:"kind"`
 }
 
@@ -579,6 +583,10 @@ func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c extensionapi.C
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
+	if in.Org {
+		bad(w, "subscriptions are personal only")
+		return
+	}
 	id, name, ok := e.credsCaller(w, r, c, false, "connect", nil)
 	if !ok {
 		return
@@ -589,6 +597,14 @@ func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c extensionapi.C
 }
 
 func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
+	var in subAsk
+	if !extensionapi.Decode(w, r, &in) {
+		return
+	}
+	if in.Org {
+		bad(w, "subscriptions are personal only")
+		return
+	}
 	if id, ok := webCreds(w, c, false); ok {
 		if out, ok := e.subConnect(w, r, c.Org, id, c.Name, r.PathValue("kind")); ok {
 			extensionapi.WriteJSON(w, http.StatusOK, out)
@@ -597,6 +613,14 @@ func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c exte
 }
 
 func (e *Ext) handleWebSubFinish(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
+	var in subAsk
+	if !extensionapi.Decode(w, r, &in) {
+		return
+	}
+	if in.Org {
+		bad(w, "subscriptions are personal only")
+		return
+	}
 	if id, ok := webCreds(w, c, false); ok {
 		if out, ok := e.subFinish(w, r, c.Org, id, c.Name, r.PathValue("kind")); ok {
 			extensionapi.WriteJSON(w, http.StatusOK, out)

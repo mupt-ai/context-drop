@@ -80,6 +80,7 @@ type hire struct {
 	// ModelFrom is whose saved credentials it thinks with, in place of a key of its own: a person's
 	// ID, or CredsOrg. Model is then what it asks them for.
 	ModelFrom string    `json:"model_from,omitempty"`
+	Unsettled string    `json:"unsettled,omitempty"`
 	By        string    `json:"by,omitempty"`
 	At        time.Time `json:"at,omitzero"`
 	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
@@ -131,9 +132,10 @@ const maxConvos = 200
 
 // job is one message for a hire.
 type job struct {
-	ID   string    `json:"id"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	Grant *senderGrant `json:"sender_grant,omitempty"`
+	ID    string       `json:"id"`
+	Text  string       `json:"text"`
+	At    time.Time    `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.
@@ -451,6 +453,21 @@ func providerOf(key string) string {
 // complete fills in what a model leaves out, and says what is still missing. key is the key it will
 // be used with.
 func (m Model) complete(key string) (Model, error) {
+	m, err := m.providerEndpoint(key)
+	if err != nil {
+		return m, err
+	}
+	if m.Model == "" {
+		m.Model = defaultModels[m.Provider]
+	}
+	if m.Model == "" {
+		return m, errors.New("name the model with --model")
+	}
+	return m, nil
+}
+
+// providerEndpoint validates the destination independently of any hire's model.
+func (m Model) providerEndpoint(key string) (Model, error) {
 	m.Provider, m.Model, m.BaseURL = strings.TrimSpace(m.Provider), strings.TrimSpace(m.Model), strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
 	if m.Provider == "" && providerOf(key) == dari {
 		// A Dari key, with a router's endpoint or for the default one.
@@ -462,7 +479,7 @@ func (m Model) complete(key string) (Model, error) {
 	if m.Provider == "" {
 		m.Provider = providerOf(key)
 	}
-	def, ok := defaultModels[m.Provider]
+	_, ok := defaultModels[m.Provider]
 	switch {
 	case isSub(m.Provider):
 		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
@@ -481,12 +498,6 @@ func (m Model) complete(key string) (Model, error) {
 		if u, err := url.Parse(m.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return m, fmt.Errorf("%s is not an endpoint: give one that starts with https://", m.BaseURL)
 		}
-	}
-	if m.Model == "" {
-		m.Model = def
-	}
-	if m.Model == "" {
-		return m, errors.New("name the model with --model")
 	}
 	return m, nil
 }

@@ -73,6 +73,12 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	assert.equal((await post("/v1/turn", request(org, model, base))).body.failed, "");
 	// This instance's files are lost.
 	forget("acme2", "ops");
+	const { org: tenant, agent, api, token, model: spec } = request(org, model, base);
+	const probe = { org: tenant, agent, api, token, model: spec };
+	const before = [org.log.length, model.seen.length];
+	assert.equal((await post("/v1/turn/status", { ...probe, id: "job-1" })).body.status, "done");
+	assert.equal((await post("/v1/turn/status", { ...probe, id: "other" })).body.status, "unknown");
+	assert.deepEqual([org.log.length, model.seen.length], before);
 	const second = await post("/v1/turn", request(org, model, { ...base, id: "job-2", text: "and now?" }));
 	assert.equal(second.body.failed, "", JSON.stringify(second.body));
 	const sentLast = JSON.stringify(model.seen.at(-1));
@@ -414,4 +420,60 @@ test("a message may come with up to 10 MB of images", async (t) => {
 	assert.equal(res.body.failed, "");
 	assert.match(JSON.stringify(model.seen[0]), /cannot be prepared for the model and was left out/);
 	forget("acme-big", "ops");
+});
+
+test("a reusable endpoint key is checked without a model or a prompt", async (t) => {
+	const endpoint = await listen((req, res) => {
+		assert.equal(req.url, "/v1/models");
+		assert.equal(req.method, "GET");
+		if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
+		res.end(JSON.stringify({ data: [{ id: "one" }, { id: "two" }] }));
+	});
+	t.after(() => endpoint.server.close());
+	const model = { provider: "custom", model: "", base_url: `${endpoint.url}/v1` };
+	assert.equal((await post("/v1/check", { model, key: "synthetic" })).body.failed, "");
+	assert.match((await post("/v1/check", { model, key: "wrong" })).body.failed, /401/);
+});
+
+test("redirects and malformed replies fail key validation without a worker error", async (t) => {
+	const endpoint = await listen((req, res) => {
+		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
+		if (req.url === "/unexpected") assert.fail("followed a redirect");
+		res.end("not JSON");
+	});
+	t.after(() => endpoint.server.close());
+	for (const path of ["redirect", "bad-json"]) {
+		const model = { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` };
+		const reply = await post("/v1/check", { model, key: "synthetic" });
+		assert.equal(reply.status, 200);
+		assert.match(reply.body.failed, /Could not verify/);
+	}
+});
+
+test("a new sender fences an abandoned request without calling a model or resuming its tools", async (t) => {
+	const org = await orgServer();
+	const model = await scriptedModel([{ say: "old answer" }, { say: "new answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const first = request(org, model, { org: "interrupted", sender_plan: true });
+	assert.equal((await post("/v1/turn", first)).status, 200);
+	const { org: tenant, agent, api, token, model: spec, id } = first;
+	const req = { org: tenant, agent, api, token, model: spec, id, next: "job-2" };
+	const saved = [...org.log];
+	const states = new Set<string>();
+	let recovered: typeof saved = [];
+	for (let n = 0; n <= saved.length; n++) {
+		forget(tenant, agent);
+		org.log.splice(0, org.log.length, ...saved.slice(0, n));
+		const status = (await post("/v1/turn/status", req)).body.status;
+		states.add(status);
+		const retired = await post("/v1/turn/retire", req);
+		assert.equal(retired.body.status, "retired", `${n} ${status}: ${JSON.stringify(retired.body)}`);
+		assert.equal(model.seen.length, 1);
+		assert.equal(org.calls.length, 0);
+		if (status === "placed") recovered = [...org.log];
+	}
+	assert.ok(states.has("unknown") && states.has("placed"));
+	org.log.splice(0, org.log.length, ...recovered);
+	assert.equal((await post("/v1/turn", { ...first, id: req.next, text: "new input" })).body.failed, "");
+	assert.equal(model.seen.length, 2);
 });

@@ -2,6 +2,8 @@
 // keeps nothing they need (see session.ts), so any number of instances can run, and it can stop at any time.
 //
 //   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?} → {failed?, computer_seconds?}
+//   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
+//   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
 //   POST /v1/check  {model, key}                                                             → {failed?}
 //   POST /v1/forget {org, agent}
@@ -17,7 +19,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, turn } from "./session.ts";
+import { check, forget, read, retireTurn, turn, turnStatus } from "./session.ts";
 import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
 import { subscriptionRoutes } from "./subscriptions.ts";
@@ -67,6 +69,8 @@ function need<T>(req: Record<string, unknown>, ...fields: (keyof T & string)[]):
 
 const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal) => Promise<object>> = {
 	"/v1/turn": (req, signal) => turn(need<TurnRequest>(req, "org", "agent", "id", "text", "api", "token", "key", "model"), signal),
+	"/v1/turn/retire": (req) => retireTurn(need<ReadRequest & { id: string; next: string }>(req, "org", "agent", "id", "next", "api", "token", "model")),
+	"/v1/turn/status": (req) => turnStatus(need<ReadRequest & { id: string }>(req, "org", "agent", "id", "api", "token", "model")),
 	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),
 	"/v1/check": async (req) => ({ failed: await check(need<CheckRequest>(req, "key", "model")) }),
 	"/v1/forget": async (req) => {

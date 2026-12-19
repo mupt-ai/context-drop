@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -108,7 +107,7 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 		t.Fatalf("saving a key E2B refuses: %d, want 400", code)
 	}
 	code, saved := save(l.ada, hires.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"})
-	if code != http.StatusOK || !slices.Equal(kinds(saved.Org), []string{"anthropic", "e2b"}) || item(saved.Org, "anthropic").Model != "claude-sonnet-5-5" || !saved.CanOrg {
+	if code != http.StatusOK || !slices.Equal(kinds(saved.Org), []string{"anthropic", "e2b"}) || item(saved.Org, "anthropic").Model != "" || !saved.CanOrg {
 		t.Fatalf("Ada saving the org's keys: %d %+v", code, saved)
 	}
 	if raw := agentsState(t, l); strings.Contains(raw, "sk-ant-right") || strings.Contains(raw, "e2b-org-key") {
@@ -143,11 +142,18 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 	if code, _ := make(l.bob, hires.Settings{Name: "bobs", Personal: true}); code != http.StatusBadRequest {
 		t.Fatalf("Bob making his own agent with only the org's keys saved: %d, want 400", code)
 	}
-	if code, out := save(l.bob, hires.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusOK || out.Mine == nil || len(*out.Mine) != 2 || out.CanOrg {
-		t.Fatalf("Bob saving his own keys: %d %+v", code, out)
+	for _, b := range []*browser{l.ada, l.bob} {
+		for _, in := range []hires.SaveCredentials{{Key: "sk-ant-right"}, {E2BKey: "e2b-bob-key"}} {
+			if code, _ := save(b, in); code != http.StatusBadRequest {
+				t.Fatalf("private save: %d", code)
+			}
+		}
 	}
-	if code, bobs := make(l.bob, hires.Settings{Name: "bobs", Personal: true}); code != http.StatusCreated || bobs.KeyFrom != "Bob" || bobs.E2BFrom != "Bob" {
-		t.Fatalf("Bob's own agent: %d from %q and %q, want his keys", code, bobs.KeyFrom, bobs.E2BFrom)
+	if code, _ := make(l.bob, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BSaved: true}); code != http.StatusBadRequest {
+		t.Fatalf("personal hire with saved sandbox: %d", code)
+	}
+	if code, bobs := make(l.bob, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusCreated || bobs.E2BFrom != "" || bobs.KeyFrom != "" {
+		t.Fatalf("inline personal hire: %d", code)
 	}
 	if used := item(credentials(t, l.ada, "").Org, "anthropic").UsedBy; !slices.Equal(used, []string{"ops"}) {
 		t.Fatalf("the agents on the org's key: %v", used)
@@ -181,7 +187,7 @@ func TestASavedKeyThatCannotBeReadIsNotAsIfNothingWereSaved(t *testing.T) {
 	ext.Key = "sk-ant-right" // the server has a model of its own, which a hire with nothing saved thinks with
 	l := newLab(t, ext)
 	var out hires.Credentials
-	if code := l.ada.call("PUT", "agent-credentials?org=lab", true, hires.SaveCredentials{Key: "sk-ant-right"}, &out); code != http.StatusOK {
+	if code := l.ada.call("PUT", "agent-credentials?org=lab", true, hires.SaveCredentials{Org: true, Key: "sk-ant-right"}, &out); code != http.StatusOK {
 		t.Fatalf("Ada saving her key: %d", code)
 	}
 	// The key as it is kept can no longer be opened.
@@ -258,21 +264,18 @@ func TestAnAgentIsMovedOntoSavedKeysAndItsComputerGoesWithItsAccount(t *testing.
 	}
 }
 
-// A machine saves credentials as the person who added it does: their own with no approval, and the org's once
-// an owner approves, as it makes the org's agents.
-func TestAMachineSavesItsPersonsCredentialsAndAsksAnOwnerForTheOrgs(t *testing.T) {
+func TestMachineKeySavesRequireOrgApproval(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.E2BKey = ""
 	l := newLab(t, ext)
 	ctx := context.Background()
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
 	var out hires.Credentials
-	if err := desk.Post(ctx, "agents/credentials/set", hires.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, &out); err != nil || out.Mine == nil || !slices.Equal(kinds(*out.Mine), []string{"anthropic", "e2b"}) || out.Name != "Bob" {
-		t.Fatalf("Bob's machine saving his keys: %+v, %v", out, err)
+	if err := desk.Post(ctx, "agents/credentials/set", hires.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, &out); code(err) != "bad_request" {
+		t.Fatalf("private key save: %v", err)
 	}
-	var st hires.Status
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bobs", Personal: true}, &st); err != nil || st.KeyFrom != "Bob" || st.E2BFrom != "Bob" {
-		t.Fatalf("Bob's machine making his agent with a name alone: %+v, %v", st, err)
+	if err := desk.Post(ctx, "agents/credentials/connect", map[string]any{"kind": subChatGPT, "org": true}, nil); code(err) != "bad_request" {
+		t.Fatalf("organization subscription: %v", err)
 	}
 	// The org's waits for an owner.
 	ask, done := asking(t, desk.Client, func(c pool.Client) error {
@@ -287,11 +290,8 @@ func TestAMachineSavesItsPersonsCredentialsAndAsksAnOwnerForTheOrgs(t *testing.T
 	if err := desk.Post(ctx, "agents/credentials/list", struct{}{}, &out); err != nil || !slices.Equal(kinds(out.Org), []string{"anthropic"}) {
 		t.Fatalf("the credentials from Bob's machine: %+v, %v", out, err)
 	}
-	if err := desk.Post(ctx, "agents/credentials/remove", hires.RemoveCredentials{Kind: "e2b"}, &out); err != nil || !slices.Equal(kinds(*out.Mine), []string{"anthropic"}) {
-		t.Fatalf("Bob's machine removing his E2B key: %+v, %v", out, err)
-	}
-	if err := desk.Post(ctx, "agents/credentials/remove", hires.RemoveCredentials{Kind: "e2b"}, nil); code(err) != "not_found" {
-		t.Fatalf("removing it again: %v, want not_found", err)
+	if err := desk.Post(ctx, "agents/credentials/remove", hires.RemoveCredentials{Kind: "anthropic"}, nil); code(err) != "not_found" {
+		t.Fatalf("removing a private key removed org key: %v", err)
 	}
 }
 
@@ -352,10 +352,10 @@ func TestTheComputersOfTheAgentsOnASavedE2BKeyGoWithItsAccount(t *testing.T) {
 }
 
 // Asked for a provider's saved key by name, an agent is put on that one and no other: it keeps its model when
-// the model is named too, and otherwise starts on the one the key was saved with.
+// the model is named too, and otherwise starts on the provider default.
 func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
-	for _, in := range []hires.SaveCredentials{{Org: true, Key: "sk-ant-right"}, {Key: "sk-proj-right", Model: hires.Model{Provider: "openai"}}} {
+	for _, in := range []hires.SaveCredentials{{Org: true, Key: "sk-ant-right"}, {Org: true, Key: "sk-proj-right", Model: hires.Model{Provider: "openai"}}} {
 		if code := l.ada.call("PUT", "agent-credentials?org=lab", true, in, nil); code != http.StatusOK {
 			t.Fatalf("saving %+v: %d", in, code)
 		}
@@ -363,7 +363,7 @@ func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "own", Key: "sk-ant-right", Model: hires.Model{Model: "claude-opus-5-5"}}, nil); code != http.StatusCreated {
 		t.Fatalf("making own: %d", code)
 	}
-	// Her own key was saved last, so with no provider named the org's agent would not be told which.
+	// The OpenAI key was saved last, so with no provider named the org's agent would not be told which.
 	put := func(in hires.Settings) consoleAgent {
 		t.Helper()
 		in.Name = "own"
@@ -375,80 +375,49 @@ func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 	if a := put(hires.Settings{KeySaved: true, Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}); a.KeyFrom != "org" || a.Model != (hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}) {
 		t.Fatalf("own on the saved Anthropic key: %+v from %q, want the model it had on the org's key", a.Model, a.KeyFrom)
 	}
-	if a := put(hires.Settings{KeySaved: true, Model: hires.Model{Provider: "openai"}}); a.KeyFrom != "Ada Lovelace" || a.Model.Provider != "openai" || a.Model.Model == "" || a.Model.Model == "claude-opus-5-5" {
-		t.Fatalf("own on the saved OpenAI key: %+v from %q, want Ada's key and the model it was saved with", a.Model, a.KeyFrom)
+	if a := put(hires.Settings{KeySaved: true, Model: hires.Model{Provider: "openai"}}); a.KeyFrom != "org" || a.Model.Provider != "openai" || a.Model.Model == "" || a.Model.Model == "claude-opus-5-5" {
+		t.Fatalf("own on the saved OpenAI key: %+v from %q, want org key and provider default", a.Model, a.KeyFrom)
 	}
 }
 
-// What a person saved is theirs while they are in the org. Once they leave it serves nothing, and it is deleted
-// with the next change to anyone's credentials, their agents' computers with it. Back in the org they save
-// again, and their agents are on it: a key to the account their computers are in keeps them.
-func TestAPersonWhoLeavesTakesTheirSavedCredentials(t *testing.T) {
+// Seed a pre-policy personal key directly: public writes can no longer create it.
+func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.E2BKey = ""
-	worker := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
-	killed := func() []string {
-		worker.mu.Lock()
-		defer worker.mu.Unlock()
-		return slices.Clone(worker.killed)
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil); code != 201 {
+		t.Fatal(code)
 	}
-	save := func(b *browser, in hires.SaveCredentials) int {
-		return b.call("PUT", "agent-credentials?org=lab", true, in, nil)
+	var id, since string
+	if err := l.server.store.db.QueryRow(`SELECT user_id,added_at FROM org_members JOIN users ON users.id=user_id WHERE org='lab' AND users.name='Bob'`).Scan(&id, &since); err != nil {
+		t.Fatal(err)
 	}
-	rejoin := func() {
-		t.Helper()
-		var link struct {
-			URL string `json:"url"`
+	changeAgentsState(t, l, func(st map[string]any) {
+		a := st["agents"].(map[string]any)["bobs"].(map[string]any)
+		st["creds"] = map[string]any{id: map[string]any{"since": since, "name": "Bob", "keys": map[string]any{"anthropic": map[string]any{"sealed": a["key_sealed"], "provider": "anthropic", "model": "private-model"}}, "e2b": a["e2b_sealed"]}}
+	})
+	if got := credentials(t, l.bob, ""); len(*got.Mine) != 2 || len(got.Org) != 0 {
+		t.Fatalf("old credentials: %+v", got)
+	}
+	if got := credentials(t, l.ada, ""); len(*got.Mine) != 0 || len(got.Org) != 0 {
+		t.Fatalf("private credentials disclosed: %+v", got)
+	}
+	for _, in := range []hires.Settings{{Name: "other", Personal: true, E2BKey: "e2b-bob-key", KeySaved: true}, {Name: "other", Personal: true, Key: "sk-ant-right"}} {
+		if code := l.bob.call("POST", "agents?org=lab", true, in, nil); code != 400 {
+			t.Fatalf("used old credentials: %d", code)
 		}
-		l.ada.call("POST", "people/invite?org=lab", true, nil, &link)
-		if code := l.bob.call("POST", "join/"+path.Base(link.URL), true, nil, nil); code != http.StatusOK {
-			t.Fatalf("Bob joining again: %d", code)
+	}
+	for _, kind := range []string{"anthropic", "e2b"} {
+		path := "agent-credentials/mine/" + kind + "?org=lab"
+		if code := l.ada.call("DELETE", path, true, nil, nil); code != 404 {
+			t.Fatal(code)
+		}
+		if code := l.bob.call("DELETE", path, true, nil, nil); code != 200 {
+			t.Fatal(code)
 		}
 	}
-	if code := save(l.bob, hires.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusOK {
-		t.Fatalf("Bob saving his keys: %d", code)
-	}
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true}, nil); code != http.StatusCreated {
-		t.Fatalf("Bob making bobs: %d", code)
-	}
-
-	// Gone, his keys serve nothing, though nothing has deleted them yet; back, he has none saved.
-	if code := l.bob.call("POST", "leave?org=lab", true, nil, nil); code != http.StatusNoContent {
-		t.Fatalf("Bob leaving: %d", code)
-	}
-	if a := consoleAgents(t, l.ada)["bobs"]; a.OwnKey {
-		t.Fatalf("bobs once Bob left has a key, from %q", a.KeyFrom)
-	}
-	rejoin()
-	if mine := credentials(t, l.bob, ""); mine.Mine == nil || len(*mine.Mine) != 0 {
-		t.Fatalf("Bob's credentials once back: %+v, want none", mine.Mine)
-	}
-	// Saving again puts bobs back on his keys. Another key to the same E2B account keeps its computer.
-	if code := save(l.bob, hires.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key-rotated"}); code != http.StatusOK {
-		t.Fatalf("Bob saving his keys again: %d", code)
-	}
-	if a := consoleAgents(t, l.bob)["bobs"]; !a.OwnKey || a.KeyFrom != "Bob" || a.E2BFrom != "Bob" || len(killed()) != 0 {
-		t.Fatalf("bobs once Bob saved again: own=%v from %q and %q, thrown away %v", a.OwnKey, a.KeyFrom, a.E2BFrom, killed())
-	}
-
-	// Gone again, the next change to anyone's credentials deletes his, and bobs's computer with them.
-	if code := l.bob.call("POST", "leave?org=lab", true, nil, nil); code != http.StatusNoContent {
-		t.Fatalf("Bob leaving again: %d", code)
-	}
-	if code := save(l.ada, hires.SaveCredentials{Org: true, Key: "sk-ant-right"}); code != http.StatusOK {
-		t.Fatalf("Ada saving the org's key: %d", code)
-	}
-	if got := killed(); len(got) != 1 || !strings.HasSuffix(got[0], " in e2b-bob-key-rotated") {
-		t.Fatalf("thrown away %v, want bobs's computer in Bob's account", got)
-	}
-	// A key to another account, saved once he is back, has nothing left to throw away.
-	rejoin()
-	if code := save(l.bob, hires.SaveCredentials{E2BKey: "e2b-else-key"}); code != http.StatusOK {
-		t.Fatalf("Bob saving another E2B key: %d", code)
-	}
-	if got := killed(); len(got) != 1 {
-		t.Fatalf("thrown away %v, want nothing more", got)
+	if got := credentials(t, l.bob, ""); len(*got.Mine) != 0 || len(got.Org) != 0 {
+		t.Fatalf("credentials left: %+v", got)
 	}
 }
 
@@ -588,4 +557,55 @@ func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.
 	})
 	close(w.resume)
 	failedWith(t, l, "the model refused")
+}
+
+func TestOrganizationKeyRotationKeepsEachHiresModel(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	const endpoint = "https://models.example.test/v1"
+	save := func(key, base string, want int) {
+		t.Helper()
+		var out hires.Credentials
+		// An older client still sending a model must not bind or publish it.
+		in := hires.SaveCredentials{Org: true, Key: key, Model: hires.Model{Provider: "custom", BaseURL: base, Model: "legacy-default"}}
+		if got := l.ada.call("PUT", "agent-credentials?org=lab", true, in, &out); got != want {
+			t.Fatalf("save: %d", got)
+		}
+		if want == 200 && (len(out.Org) != 1 || out.Org[0].Model != "" || out.Org[0].BaseURL != endpoint || strings.Contains(agentsState(t, l), "legacy-default")) {
+			t.Fatal("stored a model or lost endpoint")
+		}
+	}
+	save("first", endpoint, 200)
+	names := []string{"writer", "editor"}
+	for _, name := range names {
+		in := hires.Settings{Name: name, KeySaved: true, Model: hires.Model{Provider: "custom", Model: name + "-model", BaseURL: "https://other.example.test"}}
+		if got := l.ada.call("POST", "agents?org=lab", true, in, nil); got != 400 {
+			t.Fatalf("redirected key: %d", got)
+		}
+		in.BaseURL = ""
+		if got := l.ada.call("POST", "agents?org=lab", true, in, nil); got != 201 {
+			t.Fatalf("create %s: %d", name, got)
+		}
+	}
+	n := 0
+	check := func(key string) {
+		for _, name := range names {
+			if code := l.ada.call("POST", "agents/"+name+"/messages?org=lab", true, map[string]string{"text": "hello"}, nil); code != 202 {
+				t.Fatal(code)
+			}
+			waitFor(t, "worker", func() bool { return len(w.given()) > n })
+			turn := w.given()[n]
+			n++
+			if turn.Model.Model != name+"-model" || turn.Model.BaseURL != endpoint || turn.Key != key {
+				t.Fatalf("%s wrong key or model: %+v", name, turn.Model)
+			}
+		}
+	}
+	check("first")
+	save("wrong", endpoint, 502)
+	save("replacement", endpoint+"/other", 400)
+	check("first")
+	save("replacement", endpoint, 200)
+	check("replacement")
 }

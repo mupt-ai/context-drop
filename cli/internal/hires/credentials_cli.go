@@ -26,20 +26,16 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Use:     "credentials",
 		Aliases: []string{"creds"},
 		Short:   "Save what hires think and work with once, for every agent made after",
-		Long: "Saved credentials are a plan you pay for, such as ChatGPT, keys for model providers, and an E2B key for agents'\n" +
-			"computers.\n" +
-			"You save your own, and an owner saves the org's (--org). An agent made with no key of its own takes what is\n" +
-			"saved: the org's agent the org's first and then yours, and your own agent only yours. So once they are saved,\n" +
-			"`cdrop hire create NAME` asks for nothing.\n\n" +
+		Long: "Personal hires can use your subscriptions. Shared hires can use organization API keys saved with owner approval.\n\n" +
 			"An agent holds no copy of a saved key: one saved again reaches every agent on it with its next message, and\n" +
 			"one removed stops them until they are given another. `cdrop hire edit NAME --key saved` or `--e2b-key saved`\n" +
 			"puts an agent that has a key of its own on the saved one. No key is shown once it is saved.\n\n" +
 			"With no command it lists what is saved, and the agents on each.",
 		Example: "  cdrop hire credentials\n" +
 			"  cdrop hire credentials connect\n" +
-			"  cdrop hire credentials set --e2b-key e2b_...\n" +
-			"  cdrop hire credentials set --key sk-ant-... --org\n" +
-			"  cdrop hire credentials remove e2b",
+			"  cdrop hire credentials set --org --e2b-key e2b_...\n" +
+			"  cdrop hire credentials set --org --key sk-ant-...\n" +
+			"  cdrop hire credentials remove e2b --org",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -63,22 +59,25 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	var org bool
 	set := &cobra.Command{
 		Use:   "set",
-		Short: "Save a model key, an E2B key, or both",
-		Long: "Saves a key for a model provider (--key, with --provider, --model, and --base-url as `hire create` takes them),\n" +
+		Short: "Save an organization model key, an E2B key, or both",
+		Long: "Requires --org and owner approval. Saves a key for a model provider (--key, with --provider and optional --base-url; choose the model on each hire),\n" +
 			"an E2B key for agents' computers (--e2b-key), or both. The server tries each first. A key saved again takes\n" +
 			"the place of the one before it. An E2B key to another account moves the agents on it there: each gets a new\n" +
 			"computer, and the one it had is thrown away. With no flags, at a terminal, it asks for each.",
-		Example: "  cdrop hire credentials set --key sk-ant-...\n" +
-			"  cdrop hire credentials set --e2b-key e2b_... --org\n" +
-			"  cdrop hire credentials set --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
+		Example: "  cdrop hire credentials set --org --key sk-ant-...\n" +
+			"  cdrop hire credentials set --org --e2b-key e2b_...\n" +
+			"  cdrop hire credentials set --org --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
-			in := SaveCredentials{Org: org, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
-				Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}}
+			if !org {
+				return errors.New("API keys are organization-wide; pass --org to save with owner approval")
+			}
+			in := SaveCredentials{Org: true, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
+				Model: Model{Provider: f.provider, BaseURL: f.baseURL}}
 			if in.Key == "" && in.E2BKey == "" {
 				if !clikit.StdinIsTerminal(cmd) {
 					return errors.New("give a key to save: --key for a model, --e2b-key for agents' computers")
@@ -107,8 +106,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	fs := set.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key for a model provider")
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
-	fs.StringVar(&f.model, "model", "", "the model an agent on it starts with (default: the provider's usual one)")
-	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint the key is for, which needs --model; with a Dari key, the router's endpoint")
+	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint the key is for; with a Dari key, the router's endpoint")
 	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for agents' computers")
 	fs.BoolVar(&org, "org", false, "save it as the org's, for the org's agents, which an owner approves")
 
@@ -143,10 +141,10 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	var printOnly bool
 	connect := &cobra.Command{
 		Use:   "connect [KIND]",
-		Short: "Sign in to a plan you pay for, such as ChatGPT, for the agents you make to think with",
+		Short: "Sign in to a plan you pay for, such as ChatGPT, for your personal agents to think with",
 		Long: "Signs you in to a subscription of your own, in place of an API key. It prints a link and a code: open the\n" +
 			"link, type the code, and approve. The server keeps the sign-in, sealed, as one of your saved credentials, and\n" +
-			"every agent you make after thinks with it. Signing in again takes the place of the sign-in before.\n" +
+			"each personal agent you make thinks with it. Signing in again takes the place of the sign-in before.\n" +
 			"`cdrop hire credentials remove KIND` deletes it from the server; it does not sign you out at the provider.\n\n" +
 			"KIND is which subscription, as `cdrop hire credentials` lists the ones this server takes; it is asked for\n" +
 			"where there is more than one.",
@@ -169,7 +167,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 				}
 				return signIn(cmd, c, kind, printOnly)
 			}
-			return errors.New("this server's agents can't think with a subscription of yours; save a key instead with `cdrop hire credentials set --key KEY`")
+			return errors.New("this server's agents can't think with a subscription of yours; save a key instead with `cdrop hire credentials set --org --key KEY`")
 		},
 	}
 	connect.Flags().BoolVar(&printOnly, "print", false, "print the link instead of opening it")
@@ -288,28 +286,32 @@ func sentenceCase(s string) string {
 
 // showCredentials prints what is saved, the asker's own and then the org's: what each is, and the agents on it.
 func showCredentials(w io.Writer, org string, c Credentials) {
-	section := func(title string, items []SavedItem, none string) {
+	section := func(title string, items []SavedItem, none string, personal bool) {
 		fmt.Fprintln(w, title)
 		if len(items) == 0 {
 			fmt.Fprintf(w, "  %s\n", none)
 			return
 		}
 		for _, i := range items {
+			if personal && !i.Subscription {
+				fmt.Fprintf(w, "  Legacy private key (remove only): %s\n", savedLine(i))
+				continue
+			}
 			fmt.Fprintf(w, "  %s\n", savedLine(i))
 		}
 	}
 	if c.Mine != nil {
-		none := "nothing saved; save a key with `cdrop hire credentials set`"
+		none := "nothing saved"
 		if len(c.Subscriptions) > 0 {
-			none += ", or sign in to a plan you pay for with `cdrop hire credentials connect`"
+			none += "; sign in to a plan you pay for with `cdrop hire credentials connect`"
 		}
-		section(firstOf(c.Name, "You"), *c.Mine, none)
+		section(firstOf(c.Name, "You"), *c.Mine, none, true)
 		fmt.Fprintln(w)
 	}
-	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`")
+	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`", false)
 }
 
-// savedLine is one saved credential in a line: what it is, the model an agent on it starts with, and the
+// savedLine is one saved credential in a line: what it is and the
 // agents on it.
 func savedLine(i SavedItem) string {
 	var what string
@@ -327,9 +329,9 @@ func savedLine(i SavedItem) string {
 	case i.Kind == KindE2B:
 		what = "e2b       an E2B key, for agents' computers"
 	case i.BaseURL != "":
-		what = fmt.Sprintf("%-9s %s at %s", i.Kind, i.Model, i.BaseURL)
+		what = fmt.Sprintf("%-9s API key at %s", i.Kind, i.BaseURL)
 	default:
-		what = fmt.Sprintf("%-9s %s", i.Kind, i.Model)
+		what = fmt.Sprintf("%-9s API key", i.Kind)
 	}
 	if len(i.UsedBy) == 0 {
 		return what + "  (no agent on it)"
@@ -340,46 +342,35 @@ func savedLine(i SavedItem) string {
 // savedFor is what a new agent would take from saved credentials, as the wizard says it: its model and where
 // its computer runs, each empty where nothing saved serves it. personal is whether the agent is the asker's own.
 func savedFor(c Credentials, personal bool) (model, computer string) {
-	scopes := []struct {
-		items []SavedItem
-		whose string
-	}{}
-	if !personal {
-		scopes = append(scopes, struct {
-			items []SavedItem
-			whose string
-		}{c.Org, "the org's"})
-	}
-	if c.Mine != nil {
-		scopes = append(scopes, struct {
-			items []SavedItem
-			whose string
-		}{*c.Mine, "your"})
-	}
-	for _, s := range scopes {
-		// As the server looks: a subscription that is signed in and serves a model, then the key saved last.
-		var sub, last *SavedItem
-		for n := range s.items {
-			i := &s.items[n]
-			switch {
-			case i.Kind == KindE2B:
-				if computer == "" {
-					computer = "an E2B sandbox, on " + s.whose + " saved E2B key"
-				}
-			case i.Subscription:
-				if i.Reconnect == "" && len(i.Models) > 0 && (sub == nil || i.At.After(sub.At)) {
-					sub = i
-				}
-			case last == nil || i.At.After(last.At):
-				last = i
-			}
+	items := c.Org
+	if personal {
+		if c.Mine == nil {
+			return "", ""
 		}
-		switch {
-		case model != "":
-		case sub != nil:
-			model = sub.Model + " (your " + firstOf(sub.Name, sub.Kind) + " subscription)"
-		case last != nil:
-			model = last.Model + " (" + last.Kind + ", " + s.whose + " saved key)"
+		items = *c.Mine
+	}
+	var last *SavedItem
+	for n := range items {
+		i := &items[n]
+		if i.Subscription != personal {
+			continue
+		}
+		if i.Subscription && (i.Reconnect != "" || len(i.Models) == 0) {
+			continue
+		}
+		if i.Kind == KindE2B {
+			computer = "an E2B sandbox, on the org's saved E2B key"
+			continue
+		}
+		if last == nil || i.At.After(last.At) {
+			last = i
+		}
+	}
+	if last != nil {
+		if personal {
+			model = last.Model + " (your " + firstOf(last.Name, last.Kind) + " subscription)"
+		} else {
+			model = last.Kind + " (the org's saved key)"
 		}
 	}
 	return model, computer

@@ -8,12 +8,15 @@ import * as durable from "@earendil-works/pi-durable";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
+import { randomUUID } from "node:crypto";
+import { createModels } from "@earendil-works/pi-ai";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
+import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { type Copy, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
+import { type Copy, FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
 import { logClient, serverUrl } from "./store.ts";
 
 // What a Harness is opened with, beyond its storage and models. Retries, restarts and turns are bounded so a model that
@@ -125,11 +128,12 @@ const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<string> {
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
 	return exclusive(key, async () => {
-		const log = logClient(req);
+		const log = logClient(req, req.sender_plan ? req.id : "");
 		const copy = await openCopy(log, take(key));
 		const storage = new JournalStorage(copy, log);
 		const failed = await converse(req, use, signal, storage);
 		// A copy whose last commit the log may not have is not used again: the next message reads the log.
+		if (storage.broken && req.model.provider === SUBSCRIPTION) throw new Error("Subscription turn was not durably committed");
 		if (!storage.broken) keep(key, copy);
 		return failed;
 	});
@@ -141,6 +145,10 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 	try {
 		const models = openModels(req.model, req.key);
 		harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) }, ctx);
+		if (req.sender_plan) {
+			const live = await harness.inspect(ctx);
+			if (live.submissions.some((item) => item.requestId !== req.id)) throw new Error("unresolved subscription input");
+		}
 		const model = selection(req.model);
 		const root = await harness.root(ctx, { agent: { model, maxTurns: MAX_TURNS } });
 		// The org may have changed its model since the conversation began.
@@ -258,6 +266,53 @@ export function read(req: ReadRequest): Promise<Line[]> {
 	});
 }
 
+// Once the server has abandoned a previous request, fence its last possible
+// in-flight write at the next log sequence. A competing write wins with 409;
+// the server must retry from a fresh copy. Never open a payer or install tools.
+export async function retireTurn(req: ReadRequest & { id: string; next: string }) {
+	if (req.next === req.id) throw new Error("cannot retire the current request");
+	const log = logClient(req, req.next, req.id);
+	const copy = await openCopy(log);
+	const fence = { seq: copy.at.seq + 1, id: randomUUID() };
+	await log.commit({ ...fence, data: JSON.stringify({ format: FORMAT, batches: [] }) });
+	copy.at = fence;
+	const storage = new JournalStorage(copy, log);
+	const harness = await durable.Harness.open(storage, { models: createModels(), registry: durable.createRegistry() }, ctx);
+	try {
+		const live = await harness.inspect(ctx);
+		if (live.submissions.some((s) => s.requestId !== req.id)) throw new Error("unexpected pending input");
+		for (const item of live.submissions) {
+			if (item.status === "queued") await harness.abortSubmission(item.id, ctx);
+		}
+		if (live.tasks.length || live.submissions.some((s) => s.status === "placed")) {
+			await (await harness.root(ctx)).abort(ctx, { background: true });
+		}
+		const after = await harness.inspect(ctx);
+		if (after.tasks.length || after.submissions.length) throw new Error("previous request still active");
+	} finally {
+		await harness.close(ctx);
+	}
+	if (storage.broken) throw new Error("unconfirmed retirement");
+	return { status: "retired" };
+}
+
+// Recover a lost acknowledgement without resuming work or opening a payer's account.
+export async function turnStatus(req: ReadRequest & { id: string }) {
+	const storage = new JournalStorage(await openCopy(logClient(req)));
+	const models = openModels(req.model, "unused");
+	const harness = await durable.Harness.open(storage, { models, registry: durable.createRegistry(), readOnly: true }, ctx);
+	try {
+		const root = await harness.root(ctx, { agent: { model: selection(req.model) } });
+		const item = await storage.submissionByRequest(root.id, req.id, ctx);
+		return { status: item?.type === "input" ? item.status : "unknown" };
+	} catch (error) {
+		if (error instanceof durable.ReadOnlySession) return { status: "unknown" };
+		throw error;
+	} finally {
+		await harness.close(ctx);
+	}
+}
+
 // readOn reads an agent's transcript from its copy, read-only.
 async function readOn(req: ReadRequest, copy: Copy): Promise<Line[]> {
 	let harness: durable.Harness | undefined;
@@ -276,6 +331,25 @@ async function readOn(req: ReadRequest, copy: Copy): Promise<Line[]> {
 
 // check tries a model with one prompt, before an agent is made with it.
 export async function check(req: CheckRequest): Promise<string> {
+	// These providers have no default model. Validate a reusable key without
+	// picking an arbitrary model or following a redirect with its credentials.
+	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {
+		const custom = req.model.provider === "custom";
+		const url = custom ? `${req.model.base_url}/models` : "https://openrouter.ai/api/v1/key";
+		try {
+			const res = await fetch(url, { headers: { Authorization: `Bearer ${req.key}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
+			if (!res.ok) {
+				await res.body?.cancel();
+				return `Key check failed (${res.status})`;
+			}
+			const { data } = (await res.json()) as { data?: unknown };
+			if (custom ? Array.isArray(data) : data && typeof data === "object" && !Array.isArray(data)) return "";
+		} catch {
+			// Refused redirects, network failures and malformed responses are failed
+			// checks. Never return upstream bodies or exception details with a key.
+		}
+		return "Could not verify the key. Check the endpoint and try again.";
+	}
 	const models = openModels(req.model, req.key);
 	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
 	try {

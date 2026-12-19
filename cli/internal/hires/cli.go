@@ -147,7 +147,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --e2b-key KEY` saves one for every agent.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --org --e2b-key KEY` saves one for shared agents.")
 			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
@@ -155,7 +155,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 				return st, errors.New("no key given")
 			}
 		case perr != nil && perr.Code == "key_required":
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop hire credentials set --key KEY` saves one for every agent.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop hire credentials set --org --key KEY` saves one for shared agents.")
 			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
