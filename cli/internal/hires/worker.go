@@ -262,8 +262,10 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		model, key, err = r.e.config(ctx, r.org, st)
 	}
 	if err != nil {
+		if sender && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
+			return "", with, err
+		}
 		return err.Error(), with, nil
-
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
@@ -312,12 +314,21 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	if sender {
 		// A computer reservation or a repository clone can take time. Check again
 		// before dispatch and release unused time if the sender disconnected.
-		grant, checkErr := r.e.senderGrant(ctx, r.org, st, j.Requester, j.Grant.Choice)
-		if checkErr != nil || grant != *j.Grant || ctx.Err() != nil || r.markSenderTurn(j, false) != nil {
+		checkErr := r.checkGrant(ctx, st, j)
+		if checkErr == nil {
+			err = r.markSenderTurn(j, false)
+		}
+		if err != nil || checkErr != nil {
 			if hold != "" {
 				r.counted(hold, new(int64), nil)
 			}
-			return needPlan, with, nil
+			if err != nil {
+				return "", with, err
+			}
+			if ctx.Err() != nil || errors.Is(checkErr, errSenderUnavailable) {
+				return "", with, checkErr
+			}
+			return checkErr.Error(), with, nil
 		}
 	}
 	err = r.e.worker(ctx, "turn", req, &res)

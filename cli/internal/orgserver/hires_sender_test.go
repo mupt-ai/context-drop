@@ -124,3 +124,47 @@ func TestSenderPlanRequiresOptIn(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestSenderLosesMembershipWhileQueued(t *testing.T) {
+	ext := newAgents(t, "")
+	ext.SenderPlans = true
+	w := fakeWorkerOf(t, ext)
+	w.subs = newFakeSubs()
+	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-w.resume:
+		default:
+			close(w.resume)
+		}
+	}()
+	l := newLab(t, ext)
+	var team consoleAgent
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, &team); code != 201 {
+		t.Fatal(code)
+	}
+	for _, b := range []*browser{l.ada, l.bob} {
+		signIn(t, b, w.subs)
+		text := "after"
+		if b == l.ada {
+			text = "stall once"
+		}
+		if code := b.call("POST", "agents/team/messages?org=lab", true, map[string]string{"text": text, "provider": subChatGPT, "model": subAstra, "use_plan": team.Agent}, nil); code != 202 {
+			t.Fatal(code)
+		}
+		if b == l.ada {
+			<-w.stalled
+		}
+	}
+	if _, err := l.server.store.db.Exec(`DELETE FROM org_members WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`); err != nil {
+		t.Fatal(err)
+	}
+	close(w.resume)
+	waitFor(t, "former member refused", func() bool {
+		a := consoleAgents(t, l.ada)["team"]
+		return a.Waiting == 0 && strings.Contains(a.Failed, "Connect")
+	})
+	if len(w.given()) != 1 {
+		t.Fatal("charged former member")
+	}
+}
