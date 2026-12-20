@@ -1177,7 +1177,10 @@
       prev.disabled = !page;
       next.disabled = start + size >= matches.length;
       range.textContent = (start + 1) + "–" + Math.min(start + size, matches.length) + " of " + matches.length;
-      const focus = rows.contains(document.activeElement) && document.activeElement.value;
+      // Live reports can replace a focused control, including the dialog's return target.
+      const inDialog = $("dialog").open;
+      const target = inDialog ? opener : document.activeElement;
+      const restore = rows.contains(target);
       rows.replaceChildren(...matches.slice(start, start + size).map(m => {
         const on = granted(m);
         let access = on ? "Yes" : "No";
@@ -1196,7 +1199,11 @@
           el("span", { class: "hire-access" }, access),
           startPlace(a, m, starts, on));
       }));
-      if (focus) [...rows.querySelectorAll("input")].find(box => box.value === focus)?.focus({ preventScroll: true });
+      if (restore) {
+        const replacement = [...rows.querySelectorAll("input, button")].find(c => c.type === target.type && c.value === target.value) || search;
+        if (inDialog) opener = replacement;
+        else replacement.focus({ preventScroll: true });
+      }
       if (!matches.length) rows.append(el("p", { class: "hire-none" }, machines.length ? "No matching machines." : "No machines in the org yet."));
     }
 
@@ -1252,7 +1259,7 @@
       note("Agents run as the machine owner. Anyone who can message " + a.name + " can ask it to start one."));
     return el("div", { class: "hire-place-off" },
       el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
-      el("button", { type: "button", class: "btn outline sm", "aria-haspopup": "dialog",
+      el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
         "aria-label": "Set up agent starts on " + m.name, onclick: setup }, icon("terminal"), "Set Up"));
   }
 

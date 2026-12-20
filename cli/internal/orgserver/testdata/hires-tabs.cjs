@@ -88,11 +88,22 @@ async function checkMachines(page) {
   await card.getByText("250 of 520 granted").waitFor();
   assert.equal(await card.locator(".hire-place").count(), 6);
   for (const [name, suffix] of [["desk-001", ""], ["desk-002", " DIR"]]) {
-    await card.getByRole("button", { name: "Set up agent starts on " + name }).click();
+    const setup = card.getByRole("button", { name: "Set up agent starts on " + name });
+    const refresh = () => page.evaluate(() => {
+      state.machines[0].online = !state.machines[0].online;
+      hireHooks.redraw();
+    });
+    await setup.focus();
+    await refresh();
+    assert.ok(await setup.evaluate(b => document.activeElement === b));
+    await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
     assert.ok((await dialog.innerText()).includes(name));
     await dialog.getByRole("button", { name: "Copy the command cdrop hire start-here atlas" + suffix, exact: true }).waitFor();
+    await refresh();
     await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement.matches("button[aria-haspopup=dialog]"), null, { timeout: 2000 });
+    assert.ok(await setup.evaluate(b => document.activeElement === b));
   }
   await card.getByText("Granted", { exact: true }).click();
   await card.getByText("Next").click();
