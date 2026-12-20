@@ -22,7 +22,7 @@ async function check(browser, mobile) {
   await page.evaluate(async () => {
     me = { user: { id: "ada" } };
     const machines = Array.from({ length: 520 }, (_, i) => ({ name: `desk-${String(i + 1).padStart(3, "0")}`,
-      added_by: i === 519 ? "Ada Lovelace" : "Bob" }));
+      added_by: i === 519 ? "Ada Lovelace" : "Bob", lets: i === 1, folders: [] }));
     state = { keeps_agents: true, machines };
     $("app").hidden = $("v-hires").hidden = false;
     window.editable = true;
@@ -30,7 +30,7 @@ async function check(browser, mobile) {
       if (path.includes("/machines")) return machines;
       if (method === "PUT") window.saved = body;
       return { providers: [], tools: [], sandbox_tools: [], agents: [{
-        name: "atlas", can_edit: window.editable, tools: [], machines: window.saved?.machines || machines.slice(0, 250).map(m => m.name), denied: [],
+        name: "atlas", can_edit: window.editable, tools: ["start_agent"], machines: window.saved?.machines || machines.slice(0, 250).map(m => m.name), denied: [],
         sources: [{ kind: "chat", title: "Chat", apps: [] }],
       }] };
     };
@@ -87,6 +87,13 @@ async function checkMachines(page) {
   const box = name => card.getByLabel("Grant access to " + name, { exact: true });
   await card.getByText("250 of 520 granted").waitFor();
   assert.equal(await card.locator(".hire-place").count(), 6);
+  for (const [name, suffix] of [["desk-001", ""], ["desk-002", " DIR"]]) {
+    await card.getByRole("button", { name: "Set up agent starts on " + name }).click();
+    const dialog = page.getByRole("dialog");
+    assert.ok((await dialog.innerText()).includes(name));
+    await dialog.getByRole("button", { name: "Copy the command cdrop hire start-here atlas" + suffix, exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+  }
   await card.getByText("Granted", { exact: true }).click();
   await card.getByText("Next").click();
   await box("desk-007").click();

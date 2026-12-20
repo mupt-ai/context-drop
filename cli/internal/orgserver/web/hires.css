@@ -203,8 +203,7 @@
 .hire-place-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
 .hire-place { min-height: 44px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
 .hire-machine-search .input { flex: 1 1 200px; min-width: 0; height: 32px; font-size: 13px; }
-.hire-place > *, .hire-place-name .status, .hire-place .hire-command { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.hire-place .hire-command { max-width: 100%; }
+.hire-place > *, .hire-place-name .status { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .hire-access:has(input) { display: flex; }
 @media (max-width: 680px) {
   .hire-place-head { display: none; }
@@ -216,11 +215,10 @@
 }
 .hire-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
 .hire-faint { color: hsl(var(--faint)); }
-.hire-warn { color: hsl(var(--warning)); }
-.hire-place-off { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hire-place-off { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.hire-place-off .btn.sm { height: 28px; padding: 0 8px; font-size: 12px; }
 .hire-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .hire-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.copy-cell.hire-command { margin: 0; font: 12px var(--mono); color: hsl(var(--muted-foreground)); }
 
 /* An agent's picture: a rounded square, as its bot's in Slack, beside its name in the list and on its page. */
 .agent-avatar { border-radius: 6px; }

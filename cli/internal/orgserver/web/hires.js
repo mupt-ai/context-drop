@@ -1234,17 +1234,26 @@
   }
 
   function startPlace(a, m, starts, on) {
-    const command = "cdrop hire start-here " + a.name;
-    // The command for a machine's owner to run there, copied when pressed; shown, so it can be selected too.
-    const copyable = (text) => copyCell("start-here/" + a.name + "/" + m.name, text, text, "hire-command");
     if (!on) return el("span", { class: "hire-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
     if (m.lets === undefined) return el("span", { class: "hire-faint" }, "Unknown");
-    if (!m.lets) return el("span", { class: "hire-place-off" }, el("span", { class: "hire-faint" }, "Not Let In"), copyable(command));
+    if (!m.lets) return startSetup(a, m);
     if (!starts) return el("span", { class: "hire-faint" }, "Start Is Off");
     if (m.folders === null) return el("span", { class: "hire-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
-    if (!m.folders.length) return el("span", { class: "hire-place-off" }, el("span", { class: "hire-warn" }, "No Folders"), copyable(command + " DIR"));
+    if (!m.folders.length) return startSetup(a, m);
     return el("span", { class: "hire-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
       m.named ? null : el("span", { class: "hire-faint" }, "Shared"));
+  }
+
+  function startSetup(a, m) {
+    const setup = () => openDialog("Set Up Agent Starts", "",
+      copyRow("cdrop hire start-here " + a.name + (m.lets ? " DIR" : ""), "Run on " + m.name + " as the machine owner"),
+      note(m.lets ? "Replace DIR with the folder where " + a.name + " can start agents."
+        : "This keeps existing folders. If none are set, " + a.name + " can start agents in the current folder and its subfolders."),
+      note("Agents run as the machine owner. Anyone who can message " + a.name + " can ask it to start one."));
+    return el("div", { class: "hire-place-off" },
+      el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
+      el("button", { type: "button", class: "btn outline sm", "aria-haspopup": "dialog",
+        "aria-label": "Set up agent starts on " + m.name, onclick: setup }, icon("terminal"), "Set Up"));
   }
 
   hireHooks.redraw = () => { if (list && onPage()) draw(); };
