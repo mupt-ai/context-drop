@@ -82,6 +82,14 @@ async function check(browser, width) {
     await page.locator(view + " .bone:visible").first().waitFor({ state: "hidden" });
     assert.ok(await fits(), `${width}: ${hash} ready`);
   }
+  failure = "chat";
+  await page.goto("about:blank");
+  await cold("messages");
+  await page.locator("#chat-empty [role=alert]").waitFor();
+  failure = null;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#chat-empty h3").waitFor();
+  assert.equal(await page.locator("[role=alert]:visible").count(), 0);
   for (failure of ["signed-out", "me", "state", "agents"]) {
     await page.goto("about:blank");
     await cold(model);

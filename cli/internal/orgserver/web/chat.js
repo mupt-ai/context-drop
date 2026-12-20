@@ -461,7 +461,12 @@
       if (chat.on && !chat.list) {
         $("chat-rows").replaceChildren();
         $("chat-thread").replaceChildren();
-        return fail("Couldn't load messages: " + e.message);
+        // Before we have a list, the thread (including chat-error) may be
+        // hidden on phones. Use the page's empty view until drawFrame recovers.
+        $("v-messages").classList.add("none");
+        show("chat-none", true);
+        return fillEmpty("chat-empty", "error:" + e.message,
+          el("p", { role: "alert" }, "Couldn't load messages: " + e.message));
       }
       if (chat.on) chatFail("Couldn't load messages: " + e.message);
     } finally {
@@ -1469,7 +1474,7 @@
       chat.gen++; // what is still being read for the page is dropped: it must not draw or move the address now
       return drawBadge();
     }
-    if (!chat.list) chatHooks.pending();
+    if (!chat.list && $("chat-none").hidden) chatHooks.pending();
     if (!was) {
       // Coming back to the page reads the open conversation again.
       chat.shown = "";
