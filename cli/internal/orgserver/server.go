@@ -80,6 +80,8 @@ type Server struct {
 	// Logins are the ways people sign in to the dashboard. With none, the server has no accounts: a
 	// machine opens the dashboard with `cdrop web` and joins with an invite.
 	Logins []*Login
+	// OnSignup queues a notification for a newly registered dashboard account.
+	OnSignup func(email string)
 	// Tailnet is set when the server runs inside a Tailscale network: requests that arrive over it
 	// carry who they come from (see tailnet.go), which stands in for sign-in and for invites.
 	Tailnet bool

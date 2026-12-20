@@ -57,7 +57,7 @@ func TestMainPrintsHelp(t *testing.T) {
 		os.Args, exit, os.Stdout = oldArgs, oldExit, oldStdout
 		_ = reader.Close()
 	}()
-	Main()
+	Main(nil)
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestMainPrintsHelp(t *testing.T) {
 
 func TestRunRejectsInvalidTTL(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_DEFAULT_TTL", "bad")
-	err := run()
+	err := run(nil)
 	if err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_DEFAULT_TTL") {
 		t.Fatalf("run() error = %v", err)
 	}
@@ -96,7 +96,7 @@ func TestMainErrorExits(t *testing.T) {
 		}
 		_ = writer.Close()
 	}()
-	Main()
+	Main(nil)
 	t.Fatal("main returned without exiting")
 }
 
@@ -107,7 +107,7 @@ func TestRunWithConfigReturnsServeError(t *testing.T) {
 	}
 	defer listener.Close()
 	cfg := config.ServerConfig{Addr: listener.Addr().String(), Storage: "local", DataDir: t.TempDir(), UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
-	err = runWithConfig(context.Background(), cfg)
+	err = runWithConfig(context.Background(), cfg, nil)
 	if err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("runWithConfig() error = %v", err)
 	}
@@ -115,7 +115,7 @@ func TestRunWithConfigReturnsServeError(t *testing.T) {
 
 func TestRunWithConfigReturnsStoreError(t *testing.T) {
 	cfg := config.ServerConfig{Storage: "unknown", UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
-	if err := runWithConfig(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "unknown CONTEXT_DROP_STORAGE") {
+	if err := runWithConfig(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "unknown CONTEXT_DROP_STORAGE") {
 		t.Fatalf("runWithConfig() error = %v", err)
 	}
 }

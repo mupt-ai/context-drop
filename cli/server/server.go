@@ -21,5 +21,11 @@ import "contextdrop.dev/context-drop/internal/servermain"
 // Main runs the Context Drop HTTP server CLI entrypoint.
 // Extensions compiled into the binary register themselves via init() before Main runs.
 func Main() {
-	servermain.Main()
+	servermain.Main(nil)
+}
+
+// MainWithSignup runs Main with a callback for new dashboard accounts.
+// The callback must not block sign-in.
+func MainWithSignup(onSignup func(email string)) {
+	servermain.Main(onSignup)
 }

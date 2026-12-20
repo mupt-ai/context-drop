@@ -168,3 +168,19 @@ Terraform enforces `peak_database_connections <= database_max_connections` via a
 ## Rollback
 
 `terraform apply` with the earlier image tag. The database is not touched by a deploy, and has `deletion_protection`.
+
+## Optional signup alerts (managed server only)
+
+Leave `SIGNUP_SLACK_WEBHOOK_URL` unset to keep alerts off. To enable them, create a dedicated
+Slack incoming webhook bound to the approved internal channel. Verify the channel ID and restrict
+membership before enabling it: each message contains a verified email address. The server cannot
+check the channel from the URL and never supplies a channel override.
+
+Store the HTTPS `hooks.slack.com/services/…` URL in Secret Manager. Grant read access only to the
+managed server identity and inject it as `SIGNUP_SLACK_WEBHOOK_URL` through a runtime secret
+reference. This requires separate operator configuration; never put the URL in source, Terraform
+variables or state, client settings, logs, or shell history. Revoke and replace it if exposed.
+
+Only new dashboard accounts trigger a post, after the OAuth session commits. There is no backfill
+or retry. Delivery is best effort: timeouts, shutdown, and more than 16 simultaneous posts per
+instance can lose alerts without delaying sign-in.

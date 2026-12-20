@@ -685,3 +685,42 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		t.Errorf("cdrop web link: %q %v", link, err)
 	}
 }
+
+func TestSignupCommit(t *testing.T) {
+	s := newOrg(t).server.store
+	// A session collision rolls back the signup, including its retry.
+	if _, _, err := s.signIn("github", bob.ID, bob.Email, bob.Name, "taken"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := s.signIn("github", ada.ID, ada.Email, ada.Name, "taken"); err == nil || created {
+		t.Fatal("failed session reported as signup")
+	}
+	const n = 12
+	results := make(chan bool, n)
+	for range n {
+		go func() {
+			_, created, err := s.signIn("github", ada.ID, ada.Email, ada.Name, "cdu_"+secret())
+			if err != nil {
+				t.Error(err)
+			}
+			results <- created
+		}()
+	}
+	count := 0
+	for range n {
+		if <-results {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("got %d signups", count)
+	}
+	t.Logf("%d concurrent sign-ins: %d committed signup", n, count)
+	if _, err := s.db.Exec(`INSERT INTO users VALUES (?, ?, ?, ?)`, "placeholder", mallory.Email, mallory.Name, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := s.signIn("github", mallory.ID, mallory.Email, mallory.Name, "new"); err != nil || created {
+		t.Fatalf("existing placeholder: signup=%v err=%v", created, err)
+	}
+	t.Log("Existing placeholder: no alert")
+}

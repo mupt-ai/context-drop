@@ -3,6 +3,8 @@
 package main
 
 import (
+	"os"
+
 	_ "contextdrop.dev/context-drop/extensions/github"
 	_ "contextdrop.dev/context-drop/extensions/linear"
 	_ "contextdrop.dev/context-drop/extensions/slack"
@@ -11,5 +13,5 @@ import (
 )
 
 func main() {
-	server.Main()
+	server.MainWithSignup(signupAlerts(os.Getenv("SIGNUP_SLACK_WEBHOOK_URL"), nil))
 }

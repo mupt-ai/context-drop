@@ -439,7 +439,8 @@ func browserAs(t *testing.T, o *staffed, userID string) *browser {
 		userID, roleMember, now()); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := o.server.store.userSessionFor(userID)
+	tok := "cdu_" + secret()
+	_, err := o.server.store.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,7 +36,7 @@ var exit = os.Exit
 
 // Main runs the Context Drop HTTP server CLI entrypoint.
 // Extensions compiled into the binary register themselves via init() before Main runs.
-func Main() {
+func Main(onSignup func(string)) {
 	if wantsHelp(os.Args[1:]) {
 		fmt.Fprint(os.Stdout, serverHelp)
 		return
@@ -48,7 +48,7 @@ func Main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(onSignup); err != nil {
 		slog.Error("server failed", "err", err)
 		exit(1)
 	}
@@ -134,15 +134,15 @@ func wantsHelp(args []string) bool {
 	return len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help")
 }
 
-func run() error {
+func run(onSignup func(string)) error {
 	cfg, err := config.LoadServerConfig()
 	if err != nil {
 		return err
 	}
-	return runWithConfig(context.Background(), cfg)
+	return runWithConfig(context.Background(), cfg, onSignup)
 }
 
-func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
+func runWithConfig(ctx context.Context, cfg config.ServerConfig, onSignup func(string)) error {
 	var node *tsnode.Node
 	if cfg.Tailscale {
 		// The server's address in the tailnet is its base URL, so it joins before anything is built.
@@ -175,6 +175,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	if err != nil {
 		return err
 	}
+	orgs.OnSignup = onSignup
 	defer func() {
 		if stopMods != nil {
 			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

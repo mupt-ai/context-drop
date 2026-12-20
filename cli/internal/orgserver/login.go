@@ -260,12 +260,10 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u User
-	var session string
+	var created bool
+	session := "cdu_" + secret()
 	if err == nil {
-		u, err = s.store.SignIn(l.Name, who.subject, who.email, who.name)
-	}
-	if err == nil {
-		session, err = s.store.userSessionFor(u.ID)
+		u, created, err = s.store.signIn(l.Name, who.subject, who.email, who.name, session)
 	}
 	if err != nil {
 		s.log.Warn("sign-in failed", "provider", l.Name, "err", err)
@@ -273,6 +271,9 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSession(w, r, session, userSessionTTL)
+	if created && s.OnSignup != nil {
+		s.OnSignup(u.Email)
+	}
 	s.log.Info("dashboard sign-in", "user", u.ID, "provider", l.Name)
 	// A person signs in to every org they are in at once, so each org's log has it.
 	if orgs, err := s.store.OrgsOf(u.ID); err == nil {
