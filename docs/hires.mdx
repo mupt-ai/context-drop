@@ -36,18 +36,20 @@ The org's own app still reaches them too: a DM or mention there goes to the one 
 | Slack messages it gets | mentions of the app, and DMs from people with no hire of their own | your DMs to the app |
 | Who changes it | anyone, with an owner's [approval](/cli#changes-an-owner-approves) once the org has an owner | only you |
 
-Each of these is a default. Change any of them when you make it, or later with `edit`:
+Every signed-in org member can message an org hire in the console, even one set to `--people owner`. The conversation is shared, not a private chat. Messaging a hire does not change its machine permissions or give it permission to start agents.
+
+Configure the hire’s other permissions when you make it, or later with `edit`:
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
-cdrop hire edit sam --people org          # anyone may message it, and it may DM anyone
+cdrop hire edit sam --people org          # accept messages from all org agents and DM anyone in the org
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
 | Flag | What it gives |
 | --- | --- |
 | `--machines` | The machines whose agents it reads and messages: names, `all`, or `mine` |
-| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
+| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and whose agents it hears from. On personal hires this also controls console messages |
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged, and one with a bot of its own also posts in and reads the channels its bot was invited to, given or not. One with no bot of its own also [hears](/slack#what-hires-overhear), in auto mode, what nobody tagged in these channels when it is a question or request it could help with, or its business, by its prompt; one with a bot hears that in the channels its bot was invited to |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
 | `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message, and says what in its channels is its business |
@@ -249,7 +251,7 @@ Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-
 
 Saving a checkbox change replaces automatic machine access with the selected list. Machines hidden by a search or on other pages keep their selections. Use `cdrop hire edit NAME --machines all` or `cdrop hire edit NAME --machines mine` to restore automatic access.
 
-Messaging access is separate. Set it at the terminal with `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org`.
+Use `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org` at the terminal to choose whom the hire can DM and whose agents it hears from. This setting limits who can message a personal hire in the console, but any signed-in org member can message an org hire there.
 
 Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 

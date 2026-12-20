@@ -31,7 +31,7 @@ type senderGrant struct {
 }
 
 func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice Model) (senderGrant, error) {
-	if !e.SenderPlans || a.ModelFrom != senderPlan || a.Personal || a.KeySealed != "" || a.Model != (Model{}) || user == "" || user == CredsOrg || (a.People == PeopleOwner && a.Owner != user) {
+	if !e.SenderPlans || a.ModelFrom != senderPlan || a.Personal || a.KeySealed != "" || a.Model != (Model{}) || user == "" || user == CredsOrg {
 		return senderGrant{}, errors.New(needConsent)
 	}
 	kinds := e.subKinds(ctx)
@@ -150,7 +150,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 			return err
 		}
 		fresh = c.Unsettled == ""
-		if c.ModelFrom != senderPlan || !current(c) || (c.People == PeopleOwner && c.Owner != j.Requester) || (c.Unsettled != "" && c.Unsettled != j.ID) {
+		if c.ModelFrom != senderPlan || !current(c) || c.Personal || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled = j.ID

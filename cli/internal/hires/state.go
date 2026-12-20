@@ -86,7 +86,8 @@ type hire struct {
 	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
 	// for a personal one, every one for the org's), or a list, in which All is every machine.
 	Machines []string `json:"machines,omitempty"`
-	// People is who it messages directly and who messages it: PeopleOwner or PeopleOrg.
+	// People controls DMs and incoming agent messages. Only personal hires
+	// apply it to people messaging them in the console.
 	People string `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
@@ -146,7 +147,8 @@ type job struct {
 	// Requester is the ID of the person it is from, as the server knew them when it arrived
 	// (pool.Origin.Requester), never as its text says: whose request the turn it starts works on. Empty
 	// when the server knew of nobody in particular.
-	Requester string `json:"requester,omitempty"`
+	Requester   string `json:"requester,omitempty"`
+	MemberSince string `json:"member_since,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

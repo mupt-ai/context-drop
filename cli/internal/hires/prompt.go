@@ -28,7 +28,9 @@ func systemPrompt(org string, c hire, clonePaths ...bool) string {
 		// A hire's machine is nobody's, so the machines it was given do not keep it from the others.
 		reach.WriteString("- The org's other hires: message_agent reaches them as agent-NAME or by full ID, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
 	}
-	if c.People == PeopleOwner {
+	if !c.Personal && c.People == PeopleOwner {
+		fmt.Fprintf(&reach, "- People: anyone in the org may message you in the console. You may DM only %s.\n", firstOf(c.OwnerName, "the person who made you"))
+	} else if c.People == PeopleOwner {
 		fmt.Fprintf(&reach, "- People: you hear from %s and message only them directly. Others' messages do not reach you.\n", firstOf(c.OwnerName, "the person who made you"))
 	} else {
 		reach.WriteString("- People: anyone in the org may message you, and you may DM anyone in the org.\n")

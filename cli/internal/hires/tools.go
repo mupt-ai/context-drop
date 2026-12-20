@@ -53,6 +53,12 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
+	if j := ch.turnJob(); j != nil {
+		if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
+			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
+			return
+		}
+	}
 	// An app's message gives the hire only what its key was given (see api.go).
 	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", why)

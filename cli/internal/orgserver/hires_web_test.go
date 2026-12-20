@@ -364,3 +364,76 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	}
 	check(false)
 }
+
+func TestOrgHireConsoleAccessIsNotAMachineGrant(t *testing.T) {
+	l, _, _, laptop, desk := staffedLab(t)
+	in := hires.Settings{People: hires.PeopleOwner, Machines: []string{"laptop"}}
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, in, nil); code != 200 {
+		t.Fatal(code)
+	}
+	a := consoleAgents(t, l.bob)["ops"]
+	if !a.CanMessage || a.CanEdit || a.People != hires.PeopleOwner || !slices.Equal(a.Machines, in.Machines) {
+		t.Fatalf("unexpected member view: %+v", a)
+	}
+	if _, err := desk.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: a.Agent}, Text: "from machine"}); code(err) != "forbidden" {
+		t.Fatalf("machine send: %v", err)
+	}
+	for _, org := range []string{"other", "lab"} {
+		want := http.StatusForbidden
+		if org == "lab" {
+			want = http.StatusAccepted
+		}
+		if got := l.bob.call("POST", "agents/ops/messages?org="+org, true, map[string]string{"text": "hello from Bob"}, nil); got != want {
+			t.Fatalf("%s: got %d want %d", org, got, want)
+		}
+	}
+	waitFor(t, "shared reply", func() bool { return handledOnce(laptop.Client, a.Agent, "hello from Bob") })
+	for _, msg := range []struct{ text, tool string }{{"tell desk/cc-00000002: hello", "message_agent"}, {"start claude on desk as Fix Build: fix it", "start_agent"}} {
+		if got := l.bob.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": msg.text, "requester": "Ada"}, nil); got != 202 {
+			t.Fatal(got)
+		}
+		if got := said(t, laptop.Client, a.Agent, "tool "+msg.tool+":"); !strings.Contains(got, "was not given machine desk") {
+			t.Fatalf("%s: %q", msg.tool, got)
+		}
+	}
+}
+
+func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-w.resume:
+		default:
+			close(w.resume)
+		}
+	}()
+	l := newLab(t, ext)
+	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOwner, Key: "sk-ant-right"}, nil); got != 201 {
+		t.Fatal(got)
+	}
+	send := func(b *browser, text string) {
+		t.Helper()
+		if got := b.call("POST", "agents/team/messages?org=lab", true, map[string]string{"text": text}, nil); got != 202 {
+			t.Fatal(got)
+		}
+	}
+	send(l.ada, "stall once")
+	<-w.stalled
+	send(l.bob, "stale")
+	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
+		t.Fatal(err)
+	}
+	close(w.resume)
+	waitFor(t, "stale membership refused", func() bool {
+		a := consoleAgents(t, l.ada)["team"]
+		return a.Waiting == 0 && strings.Contains(a.Failed, "membership changed")
+	})
+	w.down.Store(1)
+	send(l.bob, "fresh")
+	waitFor(t, "fresh message retried", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
+	if turns := w.given(); len(turns) != 2 || !strings.HasSuffix(turns[1].Text, "fresh") || turns[1].Agent != turns[0].Agent || turns[1].Key != turns[0].Key {
+		t.Fatal("wrong message, conversation or payer")
+	}
+}

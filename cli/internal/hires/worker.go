@@ -249,6 +249,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 
 	}
 	with = st.thinking()
+	if j.MemberSince != "" {
+		if ok, err := r.e.currentMember(r.org, j); err != nil {
+			return "", with, false, err
+		} else if !ok {
+			return "the sender's org membership changed", with, false, nil
+		}
+	}
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
 		return refused, with, false, nil
@@ -330,6 +337,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 				return "", with, false, checkErr
 			}
 			return checkErr.Error(), with, false, nil
+		}
+	} else if j.MemberSince != "" && st.Sandbox {
+		if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
+			if hold != "" {
+				r.counted(hold, new(int64), nil)
+			}
+			return "the sender's org membership changed", with, false, err
 		}
 	}
 	err = r.e.worker(ctx, "turn", req, &res)
