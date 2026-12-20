@@ -1135,6 +1135,8 @@
     const note = el("div", { class: "hire-note hire-faint" });
     const range = el("span", { class: "hire-count", role: "status" });
     const size = 6;
+    // Only the server can say which machines belong to another person.
+    const needsReport = !a.can_edit && was === "mine";
     let page = 0, machines = [], starts, report;
     const prev = el("button", { type: "button", class: "btn outline sm", onclick: () => { page--; render(); } }, "Previous");
     const next = el("button", { type: "button", class: "btn outline sm", onclick: () => { page++; render(); } }, "Next");
@@ -1157,6 +1159,12 @@
     }
 
     function render() {
+      if (needsReport && !machines) {
+        count.textContent = "";
+        rows.replaceChildren();
+        pager.hidden = true;
+        return;
+      }
       const query = search.value.trim().toLowerCase();
       const matches = machines.filter(m => (filter.value === "all" || granted(m)) &&
         (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
@@ -1208,7 +1216,7 @@
       el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Access"), el("span", {}, "Starts Agents In")),
       rows, pager, ...(a.can_edit ? foot.nodes : []));
     node.updateMachines = (got, enabled) => {
-      const inventory = state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, added_by_id, online }) => ({ name, added_by, added_by_id, online }));
+      const inventory = needsReport ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, added_by_id, online }) => ({ name, added_by, added_by_id, online }));
       const key = keyOf([got?.list, got?.error, enabled, inventory]);
       if (key === report) return;
       report = key;
@@ -1219,7 +1227,7 @@
       for (const m of got?.list || []) byName.set(m.name, { ...byName.get(m.name), ...m });
       // Keep saved names even when their machines are absent from the latest report.
       for (const name of [...saved, ...picked]) if (!byName.has(name)) byName.set(name, { name });
-      machines = [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
+      machines = needsReport && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
       render();
     };
     return node;

@@ -108,6 +108,26 @@ async function checkMachines(page) {
   assert.equal(await card.getByRole("checkbox").count(), 0);
   assert.equal(await card.getByText("Save").count(), 0);
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
+
+  // The inventory alone cannot identify another person's machines.
+  await page.evaluate(() => {
+    hireHooks.reset();
+    const previous = api;
+    api = async (method, path) => {
+      if (path.includes("/machines")) return new Promise(resolve => {
+        window.report = () => resolve([{ name: "desk-520", given: true }]);
+      });
+      const data = await previous(method, path);
+      Object.assign(data.agents[0], { personal: true, owner: "Bob", machines: ["mine"] });
+      return data;
+    };
+    hireHooks.render();
+  });
+  await card.getByText("Bob's").waitFor();
+  assert.equal(await card.getByText(/of \d+ granted/).count(), 0);
+  assert.equal(await card.getByText("No", { exact: true }).count(), 0);
+  await page.evaluate(() => window.report());
+  await card.getByText("1 of 1 granted").waitFor();
 }
 
 // Keep writes under manual control so a refresh, a reversal and a failure can
