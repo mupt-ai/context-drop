@@ -38,11 +38,11 @@ The org's own app still reaches them too: a DM or mention there goes to the one 
 
 Every signed-in org member can message an org hire in the console, even one set to `--people owner`. The conversation is shared, not a private chat. Messaging a hire does not change its machine permissions or give it permission to start agents.
 
-These are the defaults. Change any of them when you make it, or later with `edit`:
+Configure the hire’s other permissions when you make it, or later with `edit`:
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
-cdrop hire edit sam --people org          # anyone may message it, and it may DM anyone
+cdrop hire edit sam --people org          # accept messages from all org agents and DM anyone in the org
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
@@ -239,7 +239,7 @@ Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-
 
 ## In the console
 
-Everything `cdrop hire` does, the console does too. **Hires** lists the org's agents, and **New Hire** makes one: an owner the org's, anyone one of their own. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
+**Hires** lists the org's agents, and **New Hire** makes one: an owner the org's, anyone one of their own. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
 
 | Tab | What it holds | At a terminal |
 | --- | --- | --- |
@@ -247,8 +247,11 @@ Everything `cdrop hire` does, the console does too. **Hires** lists the org's ag
 | Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
 | Model & Computer | Its provider and model, picked from a list with each model's price per million tokens, the API key for it, and the E2B account its computer is on. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key`, `--e2b-key` |
 | Messaging | A small card for each place people message it, starting with Slack. In the card's title bar, whether its bot is installed, or that Slack isn't connected to the org. Under it, the bot: the picture people see in Slack, its name, **Install in Slack** until it is installed (**Approve in Slack** for a bot made before bots could open images), and a menu to change its icon, edit it in Slack, or remove it; or, with no bot, the button to make one or to connect Slack. It is given a channel by inviting its bot there, in Slack; the channels it was given otherwise are set at a terminal. Which agent answers the org's own Slack app (what people say to it when no other agent is waiting on them) an owner picks on the Slack connection page, under **Who Answers** | `--channels`, `cdrop hire app`, `--front` |
-| Machines | Every machine in the org: whether it reaches it, whether the machine lets it start agents there, and the folders it starts them in, which the console asks each machine. Only the machine's owner changes that, there | `cdrop hire start-here` on that machine |
-| Permissions | Who it messages and hears from, the machines whose agents it reads and messages, and each tool, given or taken away | `--people`, `--machines`, `--allow`, `--deny` |
+| Permissions | Machine access, where the hire can start agents, and the tools it can use. Search by machine or owner, or choose **Granted** to see only machines it reaches. Only a machine's owner can allow starts there. | `--machines`, `cdrop hire start-here`, `--allow`, `--deny` |
+
+Saving a checkbox change replaces automatic machine access with the selected list. Machines hidden by a search or on other pages keep their selections. Use `cdrop hire edit NAME --machines all` or `cdrop hire edit NAME --machines mine` to restore automatic access.
+
+Use `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org` at the terminal to choose whom the hire can DM and whose agents it hears from. This setting limits who can message a personal hire in the console, but any signed-in org member can message an org hire there.
 
 Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 
