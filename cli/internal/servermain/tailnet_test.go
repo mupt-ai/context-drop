@@ -32,7 +32,7 @@ func TestInATailnetTheServerIsReachedThereAndTheHostsOwnListenerKnowsNobody(t *t
 		Tailscale: true, TailscaleHostname: "context-drop", TailscaleDir: filepath.Join(t.TempDir(), "tailscale")}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runWithConfig(ctx, cfg, nil) }()
+	go func() { done <- runWithConfig(ctx, cfg) }()
 	t.Cleanup(func() {
 		cancel()
 		select {

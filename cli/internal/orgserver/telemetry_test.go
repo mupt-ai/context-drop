@@ -108,7 +108,7 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 		got = append(got, line)
 	}
 	want := []string{"org_created via=admin in northwind", "machine_joined via=join token in northwind", "console_signed_in provider=machine in northwind",
-		"console_viewed view=machines in northwind", "org_created via=admin in contoso", "org_created via=console in fabrikam",
+		"console_viewed view=machines in northwind", "org_created via=admin in contoso", "console_signed_up", "org_created via=console in fabrikam",
 		"console_viewed view=people in fabrikam", "console_viewed view=agents"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PostHog got %q, want %q", got, want)
@@ -340,4 +340,48 @@ func TestNoMessageIsCountedWithoutTelemetry(t *testing.T) {
 	if err := o.server.store.db.QueryRow(`SELECT COUNT(*) FROM extension_once WHERE name = ?`, evMessageSent).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a server without telemetry kept %d messages to count (%v)", n, err)
 	}
+}
+
+func TestSignupTelemetry(t *testing.T) {
+	col := telemetrytest.New(t)
+	tel, err := telemetry.New(telemetry.Config{PostHogKey: "phc_test", PostHogHost: col.PostHogHost, Salt: "salt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, p := newAccounts(t)
+	o.server.Telemetry = tel
+	_, user := signInAs(t, o, p, ada)
+	t.Log("Synthetic OAuth signup: session active, no org")
+	signInAs(t, o, p, ada)
+	b := newBrowser(t, o.srv.URL)
+	b.signIn("google", "/")
+	if got := b.me().User; got == nil || got.ID != user.ID {
+		t.Fatal("provider did not link")
+	}
+	t.Log("Repeat login and second provider: same account")
+	for _, tc := range []struct {
+		header string
+		who    logintest.Person
+	}{{"DNT", bob}, {"Sec-GPC", mallory}} {
+		b := newBrowser(t, o.srv.URL)
+		b.c.CheckRedirect = func(r *http.Request, _ []*http.Request) error { r.Header.Set(tc.header, "1"); return nil }
+		p.Seat(tc.who)
+		b.signIn("github", "/")
+		if b.me().User == nil {
+			t.Fatal("opt-out prevented signup")
+		}
+		signInAs(t, o, p, tc.who) // a later login must not backfill
+	}
+	tel.Close(context.Background())
+	events := col.Events()
+	if len(events) != 1 || events[0]["event"] != "console_signed_up" || events[0]["distinct_id"] != tel.Pseudonym("person", user.ID) {
+		t.Fatalf("unexpected PostHog events: %v", events)
+	}
+	props := events[0]["properties"].(map[string]any)
+	if len(props) != 2 || props["$lib"] != "context-drop-server" || props["$geoip_disable"] != true || strings.Contains(col.Raw(), "@") || strings.Contains(col.Raw(), user.ID) {
+		t.Fatal("unexpected signup data")
+	}
+	t.Logf("Mock PostHog: %d event total / %s", len(events), events[0]["event"])
+	t.Log("Keyed person ID only. No email, org or custom properties.")
+	t.Log("DNT and Sec-GPC signups: no events, no login backfill")
 }

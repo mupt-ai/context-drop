@@ -722,5 +722,5 @@ func TestSignupCommit(t *testing.T) {
 	if _, created, err := s.signIn("github", mallory.ID, mallory.Email, mallory.Name, "new"); err != nil || created {
 		t.Fatalf("existing placeholder: signup=%v err=%v", created, err)
 	}
-	t.Log("Existing placeholder: no alert")
+	t.Log("Existing placeholder: not a signup")
 }

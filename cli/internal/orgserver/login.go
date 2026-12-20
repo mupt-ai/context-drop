@@ -271,8 +271,9 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSession(w, r, session, userSessionTTL)
-	if created && s.OnSignup != nil {
-		s.OnSignup(u.Email)
+	// A signup belongs to the person, even before they join an org.
+	if created && s.Telemetry != nil && s.Telemetry.Analytics() && !optedOut(r) {
+		s.Telemetry.Capture("console_signed_up", s.Telemetry.Pseudonym("person", u.ID), "", nil)
 	}
 	s.log.Info("dashboard sign-in", "user", u.ID, "provider", l.Name)
 	// A person signs in to every org they are in at once, so each org's log has it.

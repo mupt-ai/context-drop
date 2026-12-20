@@ -36,7 +36,7 @@ var exit = os.Exit
 
 // Main runs the Context Drop HTTP server CLI entrypoint.
 // Extensions compiled into the binary register themselves via init() before Main runs.
-func Main(onSignup func(string)) {
+func Main() {
 	if wantsHelp(os.Args[1:]) {
 		fmt.Fprint(os.Stdout, serverHelp)
 		return
@@ -48,7 +48,7 @@ func Main(onSignup func(string)) {
 		}
 		return
 	}
-	if err := run(onSignup); err != nil {
+	if err := run(); err != nil {
 		slog.Error("server failed", "err", err)
 		exit(1)
 	}
@@ -120,8 +120,8 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
                                      pay for them, and are billed by the second
   CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
-  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, a few activity-log
-                                     events, and a count of messages sent, by IDs hashed with
+  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, signups, a few
+                                     activity-log events and message counts, by IDs hashed with
                                      CONTEXT_DROP_TOKEN_KEY (which it needs), as product analytics (unset: none
                                      are sent)
   CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
@@ -134,15 +134,15 @@ func wantsHelp(args []string) bool {
 	return len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help")
 }
 
-func run(onSignup func(string)) error {
+func run() error {
 	cfg, err := config.LoadServerConfig()
 	if err != nil {
 		return err
 	}
-	return runWithConfig(context.Background(), cfg, onSignup)
+	return runWithConfig(context.Background(), cfg)
 }
 
-func runWithConfig(ctx context.Context, cfg config.ServerConfig, onSignup func(string)) error {
+func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	var node *tsnode.Node
 	if cfg.Tailscale {
 		// The server's address in the tailnet is its base URL, so it joins before anything is built.
@@ -175,7 +175,6 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig, onSignup func(s
 	if err != nil {
 		return err
 	}
-	orgs.OnSignup = onSignup
 	defer func() {
 		if stopMods != nil {
 			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
