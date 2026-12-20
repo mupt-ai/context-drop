@@ -474,7 +474,7 @@ type webMe struct {
 }
 
 func (s *Server) handleWebMe(w http.ResponseWriter, r *http.Request, c webCaller) {
-	me := webMe{Logins: []string{}, Tailnet: s.Tailnet, GrantsOnly: s.Tailnet && s.GrantsOnly, User: c.user, Machine: c.machine, Orgs: []OrgRole{}, Telemetry: s.webTelemetry()}
+	me := webMe{Logins: []string{}, Tailnet: s.Tailnet, GrantsOnly: s.Tailnet && s.GrantsOnly, User: c.user, Machine: c.machine, Orgs: []OrgRole{}, Telemetry: s.webTelemetry(r)}
 	for _, l := range s.Logins {
 		me.Logins = append(me.Logins, l.Name)
 	}
