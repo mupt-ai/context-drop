@@ -350,8 +350,9 @@ func TestSignupTelemetry(t *testing.T) {
 	}
 	o, p := newAccounts(t)
 	o.server.Telemetry = tel
+	o.server.SignupEmail = true // ordinary sign-in without consent
 	_, user := signInAs(t, o, p, ada)
-	t.Log("Synthetic OAuth signup: session active, no org")
+	t.Log("Unchecked: synthetic OAuth signup, no org")
 	signInAs(t, o, p, ada)
 	b := newBrowser(t, o.srv.URL)
 	b.signIn("google", "/")
@@ -384,4 +385,101 @@ func TestSignupTelemetry(t *testing.T) {
 	t.Logf("Mock PostHog: %d event total / %s", len(events), events[0]["event"])
 	t.Log("Keyed person ID only. No email, org or custom properties.")
 	t.Log("DNT and Sec-GPC signups: no events, no login backfill")
+}
+
+func TestSignupEmail(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		hosted          bool
+		start, callback string
+		want            int
+		email           bool
+	}{
+		{"hosted", true, "", "", 1, true},
+		{"self-hosted", false, "", "", 1, false},
+		{"DNT", true, "DNT", "", 0, false},
+		{"GPC", true, "", "Sec-GPC", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			col := telemetrytest.New(t)
+			tel, err := telemetry.New(telemetry.Config{PostHogKey: "phc_test", PostHogHost: col.PostHogHost, Salt: "salt"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tel.Close(context.Background())
+			o, p := newAccounts(t)
+			o.server.Telemetry = tel
+			o.server.SignupEmail = tc.hosted
+			b := newBrowser(t, o.srv.URL)
+			if b.me().Telemetry.SignupEmail != tc.hosted {
+				t.Fatal("wrong consent offer")
+			}
+			p.Seat(ada)
+			start := o.srv.URL + "/auth/github/start"
+			req, _ := http.NewRequest("POST", start, nil)
+			req.Header.Set(webHeader, "web")
+			req.Header.Set("Origin", o.srv.URL)
+			if tc.start != "" {
+				req.Header.Set(tc.start, "1")
+			}
+			resp, err := b.c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var out struct{ URL string }
+			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+			if tc.callback != "" {
+				b.c.CheckRedirect = func(r *http.Request, _ []*http.Request) error { r.Header.Set(tc.callback, "1"); return nil }
+			}
+			resp, err = b.c.Get(out.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			user := b.me().User
+			if user == nil {
+				t.Fatal("no signed-in user")
+			}
+			signInAs(t, o, p, ada)
+			tel.Close(context.Background())
+			events := col.Events()
+			if len(events) != tc.want || strings.Contains(col.Raw(), "@") != tc.email {
+				t.Fatalf("unexpected event count or email disclosure: %d", len(events))
+			}
+			if tc.email {
+				e := events[0]
+				props := e["properties"].(map[string]any)
+				id, _ := e["distinct_id"].(string)
+				if e["event"] != "console_signed_up" || id == "" || id == tel.Pseudonym("person", user.ID) || id == user.ID ||
+					props["signup_email"] != "ada@example.com" || props["$process_person_profile"] != false || len(props) != 4 {
+					t.Fatal("expected an isolated signup event")
+				}
+				t.Logf("Mock PostHog: %s / signup_email=%s", e["event"], props["signup_email"])
+				t.Log("One-time ID; person profiles off; repeat login: no second event")
+			} else {
+				t.Logf("%s: event count %d, no email", tc.name, len(events))
+			}
+		})
+	}
+}
+
+func TestSignupConsentRequiresConsole(t *testing.T) {
+	o, _ := newAccounts(t)
+	o.server.SignupEmail = true
+	for _, tc := range []struct{ origin, header string }{{o.srv.URL, ""}, {"https://other.example", "web"}} {
+		req, _ := http.NewRequest("POST", o.srv.URL+"/auth/google/start", nil)
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set(webHeader, tc.header)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
+			t.Fatal("accepted consent outside console")
+		}
+	}
 }

@@ -4,7 +4,8 @@
 //
 // Nothing here takes a payload as given: callers hand over an allowlisted event name with a few
 // enumerated properties, or an error that is reduced to its type, a scrubbed message, and code
-// locations. People and orgs are named only by keyed hashes, and no request address goes out, so
+// locations. People and orgs use keyed hashes except for the hosted console’s optional signup
+// email, sent with a one-time ID. No request address goes out, so
 // PostHog's geolocation is turned off too. Everything is sent from the server, so the console loads
 // no third-party script and its content policy stays as strict as it is.
 package telemetry
@@ -90,7 +91,7 @@ func New(cfg Config) (*Client, error) {
 	c := &Client{cfg: cfg, http: cfg.HTTP, log: cfg.Log, queue: make(chan request, queueSize), done: make(chan struct{}),
 		server: budget{max: serverErrorsPerMinute}, console: budget{max: consoleErrorsPerMinute}}
 	if c.http == nil {
-		c.http = &http.Client{Timeout: sendTimeout}
+		c.http = &http.Client{Timeout: sendTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	if c.log == nil {
 		c.log = slog.Default()
@@ -196,8 +197,8 @@ func (c *Client) send(r request) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// The error names the host only; the request's address carries no secret.
-		c.log.Warn("telemetry not sent", "host", req.URL.Host, "err", err)
+		// Do not log transport errors or response bodies that could echo payload data.
+		c.log.Warn("telemetry not sent", "host", req.URL.Host)
 		return
 	}
 	resp.Body.Close()

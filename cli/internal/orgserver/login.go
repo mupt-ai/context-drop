@@ -175,6 +175,7 @@ const (
 
 func (s *Server) registerLogin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/{provider}/start", s.console(s.handleAuthStart))
+	mux.HandleFunc("POST /auth/{provider}/start", s.console(s.handleAuthStart))
 	mux.HandleFunc("GET /auth/{provider}/callback", s.console(s.handleAuthCallback))
 }
 
@@ -211,7 +212,20 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Only the console's explicit consent action may request an email alert.
+	// A link or cross-site form cannot set the custom header. Bind the choice
+	// to this attempt through PKCE, not a reusable preference or callback URL.
+	consent := r.Method == http.MethodPost
+	if consent && (r.Header.Get(webHeader) != "web" || r.Header.Get("Origin") != s.consoleOrigin(r)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	state, verifier := secret(), secret()+secret()
+	if optedOut(r) {
+		verifier = "private~" + verifier
+	} else if consent && s.SignupEmail {
+		verifier = "email~" + verifier
+	}
 	next := base64.RawURLEncoding.EncodeToString([]byte(localPath(r.URL.Query().Get("next"))))
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{"response_type": {"code"}, "client_id": {l.ClientID}, "scope": {l.Scope}, "state": {state},
@@ -219,7 +233,12 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
 	webHeaders(w)
 	http.SetCookie(w, s.oauthCookie(r, state+"."+verifier+"."+next, int(oauthTTL.Seconds())))
-	http.Redirect(w, r, l.AuthURL+"?"+q.Encode(), http.StatusFound)
+	target := l.AuthURL + "?" + q.Encode()
+	if consent {
+		writeJSON(w, http.StatusOK, map[string]string{"url": target})
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 // handleAuthCallback finishes a sign-in: it checks the state, asks the provider who signed in, and
@@ -266,14 +285,19 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		u, created, err = s.store.signIn(l.Name, who.subject, who.email, who.name, session)
 	}
 	if err != nil {
-		s.log.Warn("sign-in failed", "provider", l.Name, "err", err)
+		s.log.Warn("sign-in failed", "provider", l.Name)
 		refuse("failed")
 		return
 	}
 	s.setSession(w, r, session, userSessionTTL)
 	// A signup belongs to the person, even before they join an org.
-	if created && s.Telemetry != nil && s.Telemetry.Analytics() && !optedOut(r) {
-		s.Telemetry.Capture("console_signed_up", s.Telemetry.Pseudonym("person", u.ID), "", nil)
+	if created && s.Telemetry != nil && s.Telemetry.Analytics() && !optedOut(r) && !strings.HasPrefix(parts[1], "private~") {
+		if s.SignupEmail && strings.HasPrefix(parts[1], "email~") && u.Email != "" {
+			// Never attach an address to the stable ID used for other activity.
+			s.Telemetry.Capture("console_signed_up", secret(), "", map[string]string{"signup_email": u.Email})
+		} else {
+			s.Telemetry.Capture("console_signed_up", s.Telemetry.Pseudonym("person", u.ID), "", nil)
+		}
 	}
 	s.log.Info("dashboard sign-in", "user", u.ID, "provider", l.Name)
 	// A person signs in to every org they are in at once, so each org's log has it.

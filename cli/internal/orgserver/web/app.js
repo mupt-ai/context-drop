@@ -2542,6 +2542,10 @@ function signedOut(why) {
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
+  const offer = !!me?.telemetry?.signupEmail;
+  show("signup-notice", offer);
+  const consent = $("signup-email");
+  consent.checked = false;
   $("signin-why").textContent = why || "";
   show("signin-why", !!why);
   show("signin-logins", logins.length > 0);
@@ -2560,7 +2564,20 @@ function signedOut(why) {
   const next = encodeURIComponent(location.pathname + location.search);
   for (const name of ["github", "google"]) {
     show("login-" + name, logins.includes(name));
-    $("login-" + name).href = "/auth/" + name + "/start?next=" + next;
+    const link = $("login-" + name);
+    link.href = "/auth/" + name + "/start?next=" + next;
+    link.onclick = async (event) => {
+      if (!offer || !consent.checked) return;
+      event.preventDefault();
+      consent.checked = false;
+      try {
+        const response = await fetch(link.href, { method: "POST", referrerPolicy: "same-origin", headers: { "X-Context-Drop": "web" } });
+        if (!response.ok) throw new Error();
+        location.assign((await response.json()).url);
+      } catch {
+        location.assign(link.href); // Sign in without sharing if the opt-in failed.
+      }
+    };
   }
   solo("signin");
 }

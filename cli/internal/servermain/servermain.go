@@ -121,9 +121,9 @@ Configuration is provided with environment variables:
                                      pay for them, and are billed by the second
   CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
   CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, signups, a few
-                                     activity-log events and message counts, by IDs hashed with
-                                     CONTEXT_DROP_TOKEN_KEY (which it needs), as product analytics (unset: none
-                                     are sent)
+                                     activity-log events and message counts (needs CONTEXT_DROP_TOKEN_KEY).
+                                     Only hosted production offers signup email sharing with consent.
+                                     Unset: nothing is sent.
   CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
   CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
                                      console's script errors, scrubbed of data (unset: none are sent)
@@ -185,6 +185,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	httpServer := newHTTPServer(cfg, store, orgs)
 	if tel != nil {
 		orgs.Telemetry = tel
+		orgs.SignupEmail = tel.Analytics() && productionConsole(cfg)
 		httpServer.Handler = tel.Recover(httpServer.Handler)
 	}
 	var onTailnet []listening
@@ -213,6 +214,14 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		slog.Warn("stopped before the org server had put everything away")
 	}
 	return err
+}
+
+// productionConsole uses deployment settings, never a request's Host header.
+func productionConsole(cfg config.ServerConfig) bool {
+	return os.Getenv("K_SERVICE") == "context-drop" && cfg.BaseURL == "https://contextdrop.dev" &&
+		cfg.ConsoleURL == "https://console.contextdrop.dev" &&
+		(cfg.PostHogHost == "" || cfg.PostHogHost == telemetry.DefaultPostHogHost) &&
+		(cfg.SentryEnvironment == "" || cfg.SentryEnvironment == "production")
 }
 
 // newTelemetry is where the server sends product events and errors, when its environment names
