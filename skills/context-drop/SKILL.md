@@ -82,7 +82,7 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for.
+One command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line

@@ -121,15 +121,15 @@ func TestAFirstSetupAsksLittleAndChangesNothingBeforeItsLastAnswer(t *testing.T)
 		{pageShare, "3"},
 		{pageFolders, enter},
 		{pageAccept, "2"},
-		{pageStart, enter},                  // no: only I start agents here
-		{pageHarness, down + space + enter}, // not Codex
+		{pageStart, enter},                                 // no: only I start agents here
+		{pageHarness, down + space + down + space + enter}, // skip Codex, opt into MCP
 	}
 	_, screen, err = atTerminal(t, append(again, press{pageReview, ""}), "setup")
 	if err == nil {
 		t.Fatalf("leaving at the last look: %v\n%s", err, screen)
 	}
 	lastLook := screen[strings.LastIndex(screen, pageReview):]
-	if !strings.Contains(lastLook, "Claude Code   MCP server (user scope, in ~/.claude.json)") || !strings.Contains(lastLook, "~/Library/LaunchAgents/dev.contextdrop.daemon.plist") || strings.Contains(lastLook, "Codex") {
+	if !strings.Contains(lastLook, "Claude Code   cdrop skill in ~/.claude/skills/context-drop/SKILL.md") || !strings.Contains(lastLook, "MCP server (user scope, in ~/.claude.json)") || !strings.Contains(lastLook, "~/Library/LaunchAgents/dev.contextdrop.daemon.plist") || strings.Contains(lastLook, "Codex") {
 		t.Errorf("the last look does not list what would change, file by file, and only that:\n%s", lastLook)
 	}
 	if ran := f.commands(); ran != "" {
@@ -180,6 +180,9 @@ func TestAFirstSetupAloneInAnOrgIsNotAskedWhatToShare(t *testing.T) {
 	_, screen, err := atTerminal(t, []press{{pageHarness, enter}, {pageDone, ""}}, "join", "--server", server, "--name", "laptop", token)
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, screen)
+	}
+	if !strings.Contains(screen, "cdrop CLI skill") || !strings.Contains(screen, "◻ Add MCP server") || strings.Contains(f.commands(), "mcp add") || strings.Contains(f.read(t, ".claude/settings.json"), "SessionStart") {
+		t.Errorf("first setup did not default to CLI skill only:\n%s", screen)
 	}
 	for _, page := range []string{pageShare, pageAccept} {
 		if strings.Contains(screen, page) {
@@ -434,7 +437,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 	if err != nil || inbound() != "" {
 		t.Fatalf("setup, back to nobody: %v, crossSessionInbound %q\n%s", err, inbound(), screen)
 	}
-	if !strings.Contains(screen, "◼ Messages without asking      for Claude Code sessions that run") || !strings.Contains(screen[strings.LastIndex(screen, pageHarness):], "◻ Messages without asking      for Claude Code sessions that run") {
+	if !strings.Contains(screen, "◼ Messages without asking") || !strings.Contains(screen[strings.LastIndex(screen, pageHarness):], "◻ Messages without asking") {
 		t.Errorf("the page does not offer messages without asking, checked while the machine took messages and unchecked after:\n%s", screen)
 	}
 

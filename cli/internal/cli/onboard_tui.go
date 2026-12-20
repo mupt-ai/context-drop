@@ -53,11 +53,8 @@ type setupPages struct {
 	starterIDs []string
 	// people are the org's people's names by their IDs, from its machines.
 	people map[string]string
-	// give are the harness page's lines for what to give the harnesses, on a machine set up before:
-	// tools, no approval prompts, and a briefing. deliver is its line for messages without asking, on
-	// such a machine with Claude Code.
-	give    []*checkItem
-	deliver *checkItem
+	// First setup offers MCP. Later runs also offer permissions, a briefing and Claude Code delivery.
+	mcp, permissions, brief, deliver *checkItem
 	// sessions are the agents running here now; found once, when a page first needs them.
 	sessions []agents.Session
 	idx      agents.Index
@@ -155,7 +152,7 @@ func (s *setupPages) steps() []pageStep {
 		{"accept", func() bool { return sharing() && !p.acceptFromFlags }, s.accept},
 		{"start", func() bool { return again() && daemon() && !p.allowStartFromFlags }, s.allowStart},
 		{"agents", before(func() bool {
-			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
+			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.mcp && !f.agents.briefing && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
 		{"launch", before(func() bool { _, values, apps := launchChoices(); return again() && (len(values) > 2 || apps != "") }), s.askLaunch},
@@ -886,7 +883,7 @@ func (s *setupPages) orgAgents() []hires.Status {
 }
 
 // askHarnesses is one page for the agent harnesses: which ones to set up. A machine set up before is
-// also asked what to give them; a first setup gives them everything, as the page says.
+// also asked what to give them; a first setup offers MCP separately.
 func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	p := s.p
 	kinds := installedKinds(p.state.steps)
@@ -899,15 +896,18 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			}
 			s.harness.items = append(s.harness.items, it)
 		}
+		s.mcp = &checkItem{heading: "Options", label: "Add MCP server", note: "optional", checked: p.tools, uncounted: true}
+		if slices.Contains(kinds, "pi") {
+			s.mcp.note = "optional; includes Pi's messaging extension"
+		}
+		s.harness.items = append(s.harness.items, s.mcp)
 		if s.fresh {
-			s.harness.details = []string{"Each gets Context Drop's tools and a briefing on them, and runs them without asking."}
+			s.harness.details = []string{"Install the cdrop CLI skill. No session-start briefing.", "Allow Context Drop commands and tools without prompting."}
 		} else {
-			s.give = []*checkItem{
-				{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
-				{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true},
-				{label: "A briefing at session start", note: "what Context Drop is for", checked: p.briefing, uncounted: true},
-			}
-			s.harness.items = append(s.harness.items, s.give...)
+			s.harness.details = []string{"Install the cdrop CLI skill. Existing integrations stay in place."}
+			s.permissions = &checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true}
+			s.brief = &checkItem{label: "Add session-start briefing", note: "what Context Drop is for", checked: p.briefing, uncounted: true}
+			s.harness.items = append(s.harness.items, s.permissions, s.brief)
 			// Only Claude Code holds messages for its person to let in, so only a machine with it is asked.
 			if slices.Contains(kinds, "claude") {
 				s.deliver = &checkItem{label: "Messages without asking", note: "for Claude Code sessions that run commands without asking", checked: p.deliver, uncounted: true}
@@ -949,8 +949,9 @@ func (s *setupPages) readHarnesses(kinds []string) {
 	for i, k := range kinds {
 		s.p.kinds[k] = items[i].checked
 	}
-	if len(s.give) == 3 {
-		s.p.tools, s.p.reply, s.p.briefing = s.give[0].checked, s.give[1].checked, s.give[2].checked
+	s.p.tools = s.mcp.checked
+	if s.permissions != nil {
+		s.p.reply, s.p.briefing = s.permissions.checked, s.brief.checked
 	}
 	if s.deliver != nil {
 		s.p.deliver = s.deliver.checked
@@ -1185,7 +1186,7 @@ func (s *setupPages) finish() {
 		}
 	}
 	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
-		body = append(body, "Restart running agents to give them the tools.")
+		body = append(body, "Restart running agents to pick up the changes.")
 	}
 	if p.state.joined && !p.flags.agentsOnly {
 		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})
