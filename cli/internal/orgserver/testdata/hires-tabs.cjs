@@ -106,7 +106,15 @@ async function checkMachines(page) {
     assert.ok(await setup.evaluate(b => document.activeElement === b));
   }
   await card.getByText("Granted", { exact: true }).click();
-  await card.getByText("Next").click();
+  assert.equal(await card.getByText("Agents On").count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Reach" }).count(), 0);
+  const next = card.getByRole("button", { name: "Next page" });
+  const prev = card.getByRole("button", { name: "Previous page" });
+  assert.ok(await prev.isDisabled());
+  await next.click();
+  await prev.click();
+  assert.ok(await box("desk-001").isChecked());
+  await next.click();
   await box("desk-007").click();
   await card.getByText("All", { exact: true }).click();
   await search.fill("lovelace");
@@ -121,8 +129,22 @@ async function checkMachines(page) {
   assert.deepEqual(await page.evaluate(() => window.saved), { machines: expected });
   await search.fill("desk-007");
   assert.equal(await box("desk-007").isChecked(), false);
+  // A wildcard remains automatic on discard. Saving a single exception keeps
+  // the grants on every other page, not just those matching the search.
+  await page.evaluate(() => { window.saved = { machines: ["*"] }; hireHooks.render(); });
+  await card.getByText("520 of 520 granted").waitFor();
+  await search.fill("desk-520");
+  await box("desk-520").click();
+  await card.getByText("Discard").click();
+  assert.ok(await box("desk-520").isChecked());
+  assert.deepEqual(await page.evaluate(() => window.saved.machines), ["*"]);
+  await box("desk-520").click();
+  await card.getByText("Save").click();
+  await card.getByText("519 of 520 granted").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.saved.machines),
+    Array.from({ length: 519 }, (_, i) => `desk-${String(i + 1).padStart(3, "0")}`));
   await page.evaluate(() => { window.editable = false; hireHooks.render(); });
-  await card.locator("button[value=pick]").waitFor({ state: "detached" });
+  await card.getByRole("checkbox").first().waitFor({ state: "detached" });
   assert.equal(await card.getByRole("checkbox").count(), 0);
   assert.equal(await card.getByText("Save").count(), 0);
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
@@ -141,7 +163,7 @@ async function checkMachines(page) {
     };
     hireHooks.render();
   });
-  await card.getByText("Bob's").waitFor();
+  await card.getByText("Asking the machines…").waitFor();
   assert.equal(await card.getByText(/of \d+ granted/).count(), 0);
   assert.equal(await card.getByText("No", { exact: true }).count(), 0);
   await page.evaluate(() => window.report());

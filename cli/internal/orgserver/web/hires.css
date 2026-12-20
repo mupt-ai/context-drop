@@ -205,13 +205,17 @@
 .hire-machine-search .input { flex: 1 1 200px; min-width: 0; height: 32px; font-size: 13px; }
 .hire-place > *, .hire-place-name .status { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .hire-access:has(input) { display: flex; }
+.hire-pages { display: flex; gap: 4px; }
+.hire-pages .icon-btn:disabled { opacity: .35; pointer-events: none; }
+@media (max-width: 860px) {
+  .hire-pages { gap: 20px; padding-inline: 10px; }
+}
 @media (max-width: 680px) {
   .hire-place-head { display: none; }
   .hire-place { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding-block: 10px; }
   .hire-place .hire-access { grid-column: 2; grid-row: 1 / 3; }
   .hire-place > :last-child { grid-column: 1 / -1; }
   .hire-place > :last-child[aria-label] { display: none; }
-  .hire-card:is([aria-label="Machines"], [aria-label="Reach"]) .hire-seg button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 32px; min-width: 0; }
 }
 .hire-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
 .hire-faint { color: hsl(var(--faint)); }

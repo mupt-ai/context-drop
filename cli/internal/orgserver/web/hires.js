@@ -1124,11 +1124,14 @@
   }
 
   function machineEditor(a) {
-    const was = a.machines.includes("*") ? "*" : a.machines.includes("mine") ? "mine" : "pick";
-    const options = [["*", "Every Machine"], a.personal ? ["mine", person(a) + "'s"] : null, ["pick", "Picked"]];
-    const mode = choice("Machines whose agents it reads and messages", options, was);
-    const saved = was === "pick" ? a.machines : [];
-    let picked = new Set(saved);
+    // Keep automatic grants intact until the user saves a per-machine change.
+    const all = a.machines.includes("*"), mine = a.machines.includes("mine");
+    const automatic = all || mine;
+    const saved = new Set(automatic ? [] : a.machines);
+    const edits = new Map();
+    const original = m => all || (mine ? m.given : saved.has(m.name));
+    const granted = m => edits.get(m.name) ?? original(m);
+    const warning = el("p", { class: "hire-note note", hidden: "" });
     const search = text("Search by machine or owner", "Search by machine or owner");
     search.type = "search";
     const filter = choice("Show machines", [["all", "All"], ["granted", "Granted"]], "all");
@@ -1137,31 +1140,21 @@
     const note = el("div", { class: "hire-note hire-faint" });
     const range = el("span", { class: "hire-count", role: "status" });
     const size = 6;
-    // Only the server can say which machines belong to another person.
-    const needsReport = !a.can_edit && was === "mine";
-    let page = 0, machines = [], starts, report;
-    const prev = el("button", { type: "button", class: "btn outline sm", onclick: () => { page--; render(); } }, "Previous");
-    const next = el("button", { type: "button", class: "btn outline sm", onclick: () => { page++; render(); } }, "Next");
-    const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-acts" }, prev, next));
-    const foot = saving(() => {
-      mode.set(was);
-      picked = new Set(saved);
-      render();
-    });
+    let page = 0, machines = [], starts, report, failed;
+    const arrow = (label, symbol, step) => el("button", { type: "button", class: "icon-btn sm", title: label, "aria-label": label,
+      onclick: () => { page += step; render(); } }, icon(symbol));
+    const prev = arrow("Previous page", "chevron-left", -1), next = arrow("Next page", "chevron", 1);
+    const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, prev, next));
+    const foot = saving(() => { edits.clear(); render(); });
     const reset = () => { page = 0; render(); };
     search.addEventListener("input", reset);
     search.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
-    mode.onchange(() => { filter.set("all"); reset(); });
     filter.onchange(reset);
 
-    function granted(m) {
-      if (mode.value === "pick") return picked.has(m.name);
-      if (mode.value === "*") return true;
-      return a.can_edit ? m.added_by_id === me.user.id : m.given;
-    }
-
     function render() {
-      if (needsReport && !machines) {
+      if (!machines) {
+        foot.show(false, false);
+        warning.hidden = true;
         count.textContent = "";
         rows.replaceChildren();
         pager.hidden = true;
@@ -1170,9 +1163,13 @@
       const query = search.value.trim().toLowerCase();
       const matches = machines.filter(m => (filter.value === "all" || granted(m)) &&
         (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
-      const changed = mode.value !== was || (was === "pick" && (picked.size !== saved.length || saved.some(name => !picked.has(name))));
-      foot.show(changed, mode.value !== "pick" || picked.size > 0);
-      count.textContent = machines.filter(granted).length + " of " + machines.length + (changed ? " selected" : " granted");
+      const total = machines.filter(granted).length;
+      const changed = edits.size > 0;
+      // An empty list would restore default access, not revoke all access.
+      foot.show(changed, total > 0 && !(automatic && failed));
+      warning.hidden = !changed || (!automatic && total > 0);
+      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Select at least one machine.";
+      count.textContent = total + " of " + machines.length + (changed ? " selected" : " granted");
       page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
       const start = page * size;
       pager.hidden = matches.length <= size;
@@ -1186,12 +1183,12 @@
       rows.replaceChildren(...matches.slice(start, start + size).map(m => {
         const on = granted(m);
         let access = on ? "Yes" : "No";
-        if (a.can_edit && mode.value === "pick") {
+        if (a.can_edit) {
           access = tick("Grant access to " + m.name, on);
           access.value = m.name;
           access.addEventListener("change", () => {
-            if (access.checked) picked.add(m.name);
-            else picked.delete(m.name);
+            if (access.checked === original(m)) edits.delete(m.name);
+            else edits.set(m.name, access.checked);
             render();
           });
         }
@@ -1211,32 +1208,32 @@
 
     const tip = "Access lets this hire read and message agents. To allow starts, the machine owner runs `cdrop hire start-here " + a.name + "` there.";
     const form = a.can_edit ? async () => {
-      if (foot.save.disabled || node.inert) return;
+      if (!edits.size || foot.save.disabled || node.inert) return;
       node.inert = true;
       try {
-        await edit(a, foot.save, foot.error, { machines: mode.value === "pick" ? [...picked].sort() : [mode.value] });
+        await edit(a, foot.save, foot.error, { machines: machines.filter(granted).map(m => m.name).sort() });
       } finally {
         node.inert = false;
       }
     } : null;
     const node = card("Machines", { tip, side: count, form },
-      row("Agents On", a.can_edit ? mode.node : options.find(o => o && o[0] === was)[1]),
       el("div", { class: "hire-row hire-machine-search" }, search, filter.node), note,
       el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Access"), el("span", {}, "Starts Agents In")),
-      rows, pager, ...(a.can_edit ? foot.nodes : []));
+      rows, pager, warning, ...(a.can_edit ? foot.nodes : []));
     node.updateMachines = (got, enabled) => {
-      const inventory = needsReport ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, added_by_id, online }) => ({ name, added_by, added_by_id, online }));
+      const inventory = automatic ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, online }) => ({ name, added_by, online }));
       const key = keyOf([got?.list, got?.error, enabled, inventory]);
       if (key === report) return;
       report = key;
       starts = enabled;
+      failed = !!got?.error;
       note.textContent = got?.error ? "Can't ask the machines: " + got.error : !got?.list ? "Asking the machines…" : starts ? "" : "Start is off in Tools.";
       note.hidden = !note.textContent;
       const byName = new Map(inventory.map(m => [m.name, m]));
       for (const m of got?.list || []) byName.set(m.name, { ...byName.get(m.name), ...m });
       // Keep saved names even when their machines are absent from the latest report.
-      for (const name of [...saved, ...picked]) if (!byName.has(name)) byName.set(name, { name });
-      machines = needsReport && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
+      for (const name of [...saved, ...edits.keys()]) if (!byName.has(name)) byName.set(name, { name });
+      machines = automatic && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
       render();
     };
     return node;
@@ -1366,16 +1363,7 @@
       if (et && et.requires_repos && !reposReady) return false;
       return a.sandbox || !list.sandbox_tools.includes(t);
     };
-    const cards = [machinesCard(a), part(a, "reach", [a.agent, a.people, a.owner, a.can_edit], () => {
-      const was = a.people === "org" ? "org" : "owner";
-      const options = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
-      if (!a.can_edit) return card("Reach", {}, row("People", options.find(([v]) => v === was)[1]));
-      const people = choice("Who it messages and hears from", options, was);
-      const foot = saving(() => { people.set(was); foot.show(false); });
-      people.onchange(() => foot.show(people.value !== was));
-      return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value }) },
-        row("People", people.node, "Who it messages and hears from."), ...foot.nodes);
-    })];
+    const cards = [machinesCard(a)];
     if (connection && catalog) {
       cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
     }
