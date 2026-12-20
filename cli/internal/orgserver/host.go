@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -137,6 +138,7 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
+		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
 	}
 	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)

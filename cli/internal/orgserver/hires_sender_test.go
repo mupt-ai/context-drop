@@ -17,7 +17,7 @@ func TestSenderPlans(t *testing.T) {
 	s := newFakeSubs()
 	w.subs = s
 	l := newLab(t, ext)
-	in := hires.Settings{Name: "team", SenderPlan: true}
+	in := hires.Settings{Name: "team", People: hires.PeopleOwner, SenderPlan: true}
 	var made consoleAgent
 	if code := l.bob.call("POST", "agents?org=lab", true, in, nil); code != 403 {
 		t.Fatal(code)

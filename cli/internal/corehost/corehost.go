@@ -10,6 +10,10 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
+// ConsoleMembership keys the membership epoch the console verified for a hire
+// message. Deliver passes it to the hosting server alongside the requester.
+type ConsoleMembership struct{}
+
 // AgentMachine is one of the org's machines as a hire has it.
 type AgentMachine struct {
 	Name    string `json:"name"`

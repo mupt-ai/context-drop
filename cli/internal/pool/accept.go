@@ -49,6 +49,8 @@ type Origin struct {
 	// message starts, and starts agents on another person's machine only with that person's approval.
 	// Empty when the server knows of nobody in particular.
 	Requester string `json:"requester,omitempty"`
+	// MemberSince binds a console message to one uninterrupted org membership.
+	MemberSince string `json:"member_since,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

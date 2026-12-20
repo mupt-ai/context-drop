@@ -36,7 +36,9 @@ The org's own app still reaches them too: a DM or mention there goes to the one 
 | Slack messages it gets | mentions of the app, and DMs from people with no hire of their own | your DMs to the app |
 | Who changes it | anyone, with an owner's [approval](/cli#changes-an-owner-approves) once the org has an owner | only you |
 
-Each of these is a default. Change any of them when you make it, or later with `edit`:
+Every signed-in org member can message an org hire in the console, even one set to `--people owner`. The conversation is shared, not a private chat. Messaging a hire does not change its machine permissions or give it permission to start agents.
+
+These are the defaults. Change any of them when you make it, or later with `edit`:
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
@@ -47,7 +49,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 | Flag | What it gives |
 | --- | --- |
 | `--machines` | The machines whose agents it reads and messages: names, `all`, or `mine` |
-| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
+| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and whose agents it hears from. On personal hires this also controls console messages |
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged, and one with a bot of its own also posts in and reads the channels its bot was invited to, given or not. One with no bot of its own also [hears](/slack#what-hires-overhear), in auto mode, what nobody tagged in these channels when it is a question or request it could help with, or its business, by its prompt; one with a bot hears that in the channels its bot was invited to |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
 | `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message, and says what in its channels is its business |

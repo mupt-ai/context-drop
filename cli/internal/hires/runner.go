@@ -206,6 +206,20 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	}
 }
 
+// currentMember checks the same membership on each dispatch and tool call.
+// Sender-funded jobs also verify this epoch with the subscription grant.
+func (e *Ext) currentMember(org string, j job) (bool, error) {
+	epoch := j.MemberSince
+	if j.Grant != nil {
+		epoch = j.Grant.Since
+	}
+	if epoch == "" {
+		return true, nil
+	}
+	_, since, ok, err := e.host.Member(org, j.Requester)
+	return ok && since == epoch, err
+}
+
 // work gives the hire one message and finishes it. When it returns with ctx live, the message is off
 // the queue, answered or given up on, unless the hire's storage could not be written: then it stays
 // queued, and serve gives it to work again after a pause.
@@ -489,6 +503,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
 	if in.Origin != nil {
 		j.Requester = in.Origin.Requester
+		j.MemberSince = in.Origin.MemberSince
 	}
 	r.mu.Lock()
 	if !r.hosting {

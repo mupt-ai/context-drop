@@ -1265,13 +1265,16 @@
     const cards = [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
       const all = a.machines.includes("*"), mine = a.machines.includes("mine");
       const peopleWas = a.people === "org" ? "org" : "owner", was = all ? "*" : mine ? "mine" : "pick";
+      const inbound = a.personal ? null : row("Console Messages From", "Anyone in the Org", "The conversation is shared with the org.");
+      const label = a.personal ? "People" : "Direct Messages To";
+      const hint = a.personal ? "Who it messages and hears from." : "Who it can DM and whose agents it hears from.";
       const peopleWords = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
       const machineWords = [["*", "Every Machine"], a.personal ? ["mine", person(a) + "'s"] : null, ["pick", "Picked"]];
       if (!a.can_edit) {
-        return card("Reach", {}, row("People", peopleWords.find(([v]) => v === peopleWas)[1]),
+        return card("Reach", {}, inbound, row(label, peopleWords.find(([v]) => v === peopleWas)[1], a.personal ? null : hint),
           row("Agents On", was === "pick" ? a.machines.join(", ") || "No Machine" : machineWords.find((w) => w && w[0] === was)[1]));
       }
-      const people = choice("Who it messages and hears from", peopleWords, peopleWas);
+      const people = choice(a.personal ? "Who it messages and hears from" : label, peopleWords, peopleWas);
       const which = choice("Machines whose agents it reads and messages", machineWords, was);
       const ticks = machines.map((m) => {
         const box = tick(m, was === "pick" && a.machines.includes(m));
@@ -1298,7 +1301,7 @@
       for (const box of ticks) box.addEventListener("change", typed);
       typed();
       return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
-        row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
+        inbound, row(label, people.node, hint), row("Agents On", which.node, "The machines whose agents it reads and messages."),
         ...picks, none, ...foot.nodes);
     })];
     if (connection && catalog) {

@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -24,8 +26,8 @@ type webAgent struct {
 	// owner removes anyone's.
 	CanEdit   bool `json:"can_edit"`
 	CanRemove bool `json:"can_remove"`
-	// CanMessage is whether they may message it from the console: anyone in the org, or for one that
-	// hears only from its person, that person.
+	// CanMessage is whether they may message it from the console: anyone in the org, except for a
+	// personal hire restricted to its person.
 	CanMessage bool `json:"can_message"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as an agent's messaging app.
@@ -140,9 +142,9 @@ func mayRemove(c extensionapi.WebCaller, a hire) bool {
 }
 
 // mayMessage reports whether a person in the console may message a hire: anyone in the org,
-// unless it hears only from its person.
+// regardless of an org hire's DM and agent policy. Web authenticates membership.
 func mayMessage(c extensionapi.WebCaller, a hire) bool {
-	return c.UserID != "" && (a.People != PeopleOwner || a.Owner == c.UserID)
+	return c.UserID != "" && (!a.Personal || a.People != PeopleOwner || a.Owner == c.UserID)
 }
 
 func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire, tools toolCatalog) webAgent {
@@ -381,7 +383,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	}
 	if !mayMessage(c, cur) {
 		who := "people in " + c.Org
-		if cur.People == PeopleOwner {
+		if cur.Personal && cur.People == PeopleOwner {
 			who = firstOf(cur.OwnerName, "its person")
 		}
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the hire %s takes messages only from %s", cur.Name, who))
@@ -409,7 +411,16 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,
 	// and as who they signed in as, whose request the turn is.
-	if perr := e.host.Deliver(extensionapi.WithRequester(r.Context(), c.UserID), c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
+	ctx := extensionapi.WithRequester(r.Context(), c.UserID)
+	if !cur.Personal {
+		_, since, member, err := e.host.Member(c.Org, c.UserID)
+		if err != nil || !member || since == "" {
+			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "could not verify org membership")
+			return
+		}
+		ctx = context.WithValue(ctx, corehost.ConsoleMembership{}, since)
+	}
+	if perr := e.host.Deliver(ctx, c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
 		extensionapi.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return
 	}

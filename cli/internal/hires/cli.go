@@ -51,7 +51,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
-	fs.StringVar(&f.people, "people", "", "who it messages directly and hears from: owner (only you) or org (anyone) (default: owner for --personal, else org)")
+	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from (org hires always take console messages from members): owner (only you) or org (anyone) (default: owner for --personal, else org)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
 	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools")
@@ -389,7 +389,9 @@ func describe(w io.Writer, st Status, starts string) {
 		machines = st.Owner + "'s machines"
 	}
 	people := "anyone in the org may message it"
-	if st.People == PeopleOwner {
+	if !st.Personal && st.People == PeopleOwner {
+		people = "anyone in the org may message it in the console; it may DM only " + st.Owner
+	} else if st.People == PeopleOwner {
 		people = "only " + st.Owner + " may message it"
 	}
 	model := st.Model.Model
