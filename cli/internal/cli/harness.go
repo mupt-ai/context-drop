@@ -19,19 +19,20 @@ import (
 type harnessPart int
 
 const (
-	partTools harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
+	partSkill harnessPart = iota
+	partTools             // optional MCP server and Pi messaging extension
 	// partReply is permission to use Context Drop's tools and commands without asking. Context Drop is
 	// meant to run hands off: an agent uses it without stopping to ask, in a harness's auto mode as much
 	// as in one that approves everything. So setup allows every Context Drop tool and every cdrop
 	// command, in each harness that asks. The MCP server is registered as context-drop, so a rule for
 	// its tools names that.
 	partReply
-	partBriefing // a session-start hook that tells each session who else is running
+	partBriefing // optional session-start instructions
 	partDeliver  // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
+var partNames = map[harnessPart]string{partSkill: "cdrop skill", partTools: "MCP", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
 
 // harness is one agent harness setup knows. What setup gives it and what uninstall takes back sit side
 // by side in its own file, harness_<kind>.go, so a change to one is made beside the other.
@@ -67,7 +68,7 @@ func init() {
 	}
 }
 
-// harnessSteps lists what each installed harness can be given: Context Drop's tools (an MCP server, and
+// harnessSteps lists what each installed harness can be given: the CLI skill, tools (an MCP server, and
 // for Pi an extension), permission to use them and its commands without asking where the harness would
 // ask, where the harness runs something as a session starts, the briefing, and, where the harness holds
 // messages for its person to let in, the setting that takes them.
@@ -79,6 +80,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	var steps []harnessStep
 	for _, h := range harnesses {
 		if bin, err := harnessBin(h.kind); err == nil {
+			steps = append(steps, skillStep(h.kind, home))
 			steps = append(steps, h.steps(bin, home, exe)...)
 			if old := legacyMCPCommand(h.kind, home, exe); old != "" {
 				kind := h.kind
@@ -335,20 +337,25 @@ func parseObject(data []byte) (*jsonObject, error) {
 
 // agentChoices are what to change in the agent harnesses, as flags.
 type agentChoices struct {
-	yes       bool     // make the changes without asking
-	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply   bool     // leave the permission to run `cdrop reply` out
-	noBrief   bool     // leave the session-start briefing out
-	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
-	only      []string // --agents: the harnesses to change; all of them when empty
+	yes           bool // make the changes without asking
+	mcp, briefing bool
+	noMCP         bool     // leave Context Drop's tools (MCP, and Pi's extension) out
+	noReply       bool     // leave the permission to run `cdrop reply` out
+	noBrief       bool     // leave the session-start briefing out
+	noDeliver     bool     // leave Claude Code's setting for messages from other sessions as it is
+	only          []string // --agents: the harnesses to change; all of them when empty
 }
 
 func (c *agentChoices) register(cmd *cobra.Command) {
-	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
+	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "apply the selected changes without asking")
 	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
-	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
+	cmd.Flags().BoolVar(&c.mcp, "mcp", false, "also add the MCP server (and Pi's messaging extension)")
+	cmd.Flags().BoolVar(&c.briefing, "briefing", false, "also add a session-start briefing")
+	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "leave MCP registration and Pi's messaging extension alone (default)")
 	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
-	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
+	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "leave session-start briefings alone (default)")
+	cmd.MarkFlagsMutuallyExclusive("mcp", "no-mcp")
+	cmd.MarkFlagsMutuallyExclusive("briefing", "no-briefing")
 	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
 

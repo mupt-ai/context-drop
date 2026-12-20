@@ -25,13 +25,13 @@ import (
 func newMCPCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "mcp",
-		// Harnesses run this; people add it to them with `setup agents`.
+		// Harnesses run this; people add it to them with `setup agents --mcp`.
 		Hidden: true,
 		Short:  "Serve the org's commands and mods to agents as MCP tools",
 		Long: "Run an MCP server on standard input and output. Agents get list, read, ask, send, start, stop, machines,\n" +
 			"mods, and upload, plus every mod the org has deployed, as tools. When a mod is deployed or removed the\n" +
 			"agent's list of tools changes, and the next tool it calls here says which mods came and went.\n\n" +
-			"Agent harnesses run it. `cdrop setup agents` adds it to the ones installed here.",
+			"Agent harnesses run it. `cdrop setup agents --mcp` adds it to the ones installed here.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()

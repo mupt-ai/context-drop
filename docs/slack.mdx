@@ -205,7 +205,7 @@ An owner gives the org's app, or a hire's bot, a picture with **Change Icon**: o
 ## Linking yourself
 
 `slack connect` asks the server for a link tied to your machine, opens it, and waits until you have signed in (up to 10 minutes). The page first says which org and machine started it, so a forwarded link is easy to spot. It uses Sign in with Slack (OpenID Connect, scopes `openid profile`), which asks only for your identity; the server reads who you are, checks you're in the org's workspace, links you, and keeps no token. A link expires after 10 minutes. Use `--no-open` to print it without opening a browser.
-Agents reach Slack through Context Drop's tools (`cdrop setup agents` adds them) or `cdrop send`.
+Agents reach Slack through Context Drop's tools (`cdrop setup agents --mcp` adds them) or `cdrop send`.
 
 ## Limits
 
