@@ -12,8 +12,10 @@
   const DOCS_PAGE = DOCS + "hires";
   // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
   const TOOLS = [
-    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
+    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", peek_pane: "Read Terminal", send_keys: "Send Control Keys" }],
+    ["Machines", { list_machines: "List", list_sessions: "List Sessions" }],
     ["People", { list_people: "List" }],
+    ["Apps", { message_app: "Reply to App" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];
@@ -1253,10 +1255,7 @@
 
   function startSetup(a, m) {
     const setup = () => openDialog("Set Up Agent Starts", "",
-      copyRow("cdrop hire start-here " + a.name + (m.lets ? " DIR" : ""), "Run on " + m.name + " as the machine owner"),
-      note(m.lets ? "Replace DIR with the folder where " + a.name + " can start agents."
-        : "This keeps existing folders. If none are set, " + a.name + " can start agents in the current folder and its subfolders."),
-      note("Agents run as the machine owner. Anyone who can message " + a.name + " can ask it to start one."));
+      copyRow("cdrop hire start-here " + a.name + (m.lets ? " DIR" : ""), "Run on " + m.name + " as the machine owner"));
     return el("div", { class: "hire-place-off" },
       el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
       el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
@@ -1387,15 +1386,17 @@
       // An extension's tools go under its connection's title, in the order the Connections page lists them.
       const titles = new Map(connections().map((i) => [i.name, i.title]));
       const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
+      const toolLabel = name => name.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
       const extGroups = new Map();
       for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
-        const g = titles.get(et.extension) || et.extension || "Other";
+        const g = titles.get(et.extension) || et.extension || "Extensions";
         if (!extGroups.has(g)) extGroups.set(g, {});
-        extGroups.get(g)[et.name] = et.label || et.name;
+        extGroups.get(g)[et.name] = et.label || toolLabel(et.name);
       }
       const allGroups = [...TOOLS, ...extGroups.entries()];
       const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
-      const groups = [...allGroups, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      // Keep newer server tools editable even when this console doesn't know them yet.
+      const groups = [...allGroups, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
       const count = el("span", { class: "hire-count", role: "status" });
       const buttons = new Map();
       const disclosures = [];

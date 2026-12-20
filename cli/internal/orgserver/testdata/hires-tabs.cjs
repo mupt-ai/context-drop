@@ -153,25 +153,30 @@ async function checkMachines(page) {
 async function checkTools(page) {
   await page.evaluate(() => {
     state.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }];
+    const core = ["ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys", "message_app"];
+    const tools = [...core, "watch", "merge"];
     const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
-      repos: ["team/demo"], denied: ["merge", "watch"], tools: ["ask_agent"] };
+      repos: ["team/demo"], denied: ["merge", "watch"], tools: core };
     window.writes = [];
     api = async (method, path, body) => {
       if (path.includes("/machines")) return [];
       if (path.startsWith("repos")) return { repos: hire.repos };
       if (method === "PUT") return new Promise((resolve, reject) => writes.push({ body, reject, save() {
         hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
-        hire.tools = ["merge", "watch", "ask_agent"].filter(t => !hire.denied.includes(t));
+        hire.tools = tools.filter(t => !hire.denied.includes(t));
         resolve(structuredClone(hire));
       } }));
-      return { agents: [structuredClone(hire)], providers: [], sandbox_tools: [], tools: ["ask_agent", "watch", "merge"],
+      return { agents: [structuredClone(hire)], providers: [], sandbox_tools: [], tools,
         extension_tools: ["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" })) };
     };
     location.hash = "#hires/atlas/permissions";
   });
   const button = name => page.getByRole("button", { name, exact: true });
-  const watch = button("Code: watch"), merge = button("Code: merge"), advanced = button("Code: Advanced");
+  const watch = button("Code: Watch"), merge = button("Code: Merge"), advanced = button("Code: Advanced");
   await watch.waitFor();
+  for (const label of ["Machines: List", "Machines: List Sessions", "Agents: Read Terminal", "Agents: Send Control Keys", "Apps: Reply to App"]) {
+    assert.equal(await button(label).getAttribute("aria-pressed"), "true");
+  }
   assert.ok(await merge.isHidden());
   await advanced.focus();
   await page.keyboard.press("Enter");
