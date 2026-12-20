@@ -18,15 +18,22 @@ async function check(browser, mobile) {
       body: fs.readFileSync(asset, "utf8").replace(/\nstart\(\);\s*$/, "") });
     return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
-  await page.goto("https://console.invalid/#hires/atlas/permissions");
+  await page.goto("https://console.invalid/#hires/atlas/machines");
   await page.evaluate(async () => {
     me = { user: { id: "ada" } };
-    state = { keeps_agents: true, machines: Array.from({ length: 20 }, (_, i) => ({ name: `desk-${i}` })) };
+    const machines = Array.from({ length: 520 }, (_, i) => ({ name: `desk-${String(i + 1).padStart(3, "0")}`,
+      added_by: i === 519 ? "Ada Lovelace" : "Bob" }));
+    state = { keeps_agents: true, machines };
     $("app").hidden = $("v-hires").hidden = false;
-    api = async () => ({ providers: [], tools: [], sandbox_tools: [], agents: [{
-      name: "atlas", can_edit: true, tools: [], machines: [], denied: [],
-      sources: [{ kind: "chat", title: "Chat", apps: [] }],
-    }] });
+    window.editable = true;
+    api = async (method, path, body) => {
+      if (path.includes("/machines")) return machines;
+      if (method === "PUT") window.saved = body;
+      return { providers: [], tools: [], sandbox_tools: [], agents: [{
+        name: "atlas", can_edit: window.editable, tools: [], machines: window.saved?.machines || machines.slice(0, 250).map(m => m.name), denied: [],
+        sources: [{ kind: "chat", title: "Chat", apps: [] }],
+      }] };
+    };
     hireHooks.render();
     await document.fonts.ready;
   });
@@ -48,16 +55,18 @@ async function check(browser, mobile) {
   if (mobile) {
     const y = await page.evaluate(() => { scrollTo(0, 160); return scrollY; });
     assert.ok(y > 0);
-    await page.setViewportSize({ width: 340, height: 720 });
+    await page.setViewportSize({ width: 320, height: 720 });
     await checkRow();
     assert.equal(await page.evaluate(() => scrollY), y);
     await page.evaluate(() => scrollTo(0, 0));
+    await checkMachines(page);
     await nav.evaluate(n => n.scrollLeft = 100);
     await nav.getByText("Messaging").tap();
   } else {
     await page.setViewportSize({ width: 861, height: 900 });
     await checkRow();
     assert.ok(await nav.evaluate(n => n.scrollWidth <= n.clientWidth));
+    await checkMachines(page);
     await nav.getByText("Messaging").focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('.hire-tabs [aria-current][data-title="Messaging"]');
@@ -69,6 +78,38 @@ async function check(browser, mobile) {
   assert.deepEqual(errors, []);
 }
 
+async function checkMachines(page) {
+  const nav = page.locator(".hire-tabs");
+  assert.equal(await nav.getByText("Machines").count(), 0);
+  assert.equal(await nav.locator("[aria-current]").textContent(), "Permissions");
+  const card = page.locator('.hire-card[aria-label="Machines"]');
+  const search = card.getByRole("searchbox");
+  const box = name => card.getByLabel("Grant access to " + name, { exact: true });
+  await card.getByText("250 of 520 granted").waitFor();
+  assert.equal(await card.locator(".hire-place").count(), 6);
+  await card.getByText("Granted", { exact: true }).click();
+  await card.getByText("Next").click();
+  await box("desk-007").click();
+  await card.getByText("All", { exact: true }).click();
+  await search.fill("lovelace");
+  assert.equal(await card.locator(".hire-place").count(), 1);
+  await box("desk-520").click();
+  await search.fill("desk-001");
+  await page.evaluate(() => hireHooks.render());
+  await card.getByText("Save").click();
+  const expected = Array.from({ length: 250 }, (_, i) => `desk-${String(i + 1).padStart(3, "0")}`);
+  expected.splice(6, 1);
+  expected.push("desk-520");
+  assert.deepEqual(await page.evaluate(() => window.saved), { machines: expected });
+  await search.fill("desk-007");
+  assert.equal(await box("desk-007").isChecked(), false);
+  await page.evaluate(() => { window.editable = false; hireHooks.render(); });
+  await card.locator("button[value=pick]").waitFor({ state: "detached" });
+  assert.equal(await card.getByRole("checkbox").count(), 0);
+  assert.equal(await card.getByText("Save").count(), 0);
+  assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
+}
+
 // Keep writes under manual control so a refresh, a reversal and a failure can
 // all arrive while the first click is outstanding, without relying on timers.
 async function checkTools(page) {
@@ -78,6 +119,7 @@ async function checkTools(page) {
       repos: ["team/demo"], denied: ["merge", "watch"], tools: ["ask_agent"] };
     window.writes = [];
     api = async (method, path, body) => {
+      if (path.includes("/machines")) return [];
       if (path.startsWith("repos")) return { repos: hire.repos };
       if (method === "PUT") return new Promise((resolve, reject) => writes.push({ body, reject, save() {
         hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];

@@ -42,9 +42,7 @@
 .hire-pick { cursor: pointer; }
 .hire-pick:hover { background: hsl(var(--accent)); }
 .hire-pick:has(:disabled) { background: none; cursor: default; }
-.hire-machine { color: hsl(var(--foreground)); }
-.hire-machine { display: inline-flex; align-items: center; gap: 8px; }
-.hire-machine .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+
 .hire-bot { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 550; }
 .hire-bot .status { font-weight: 450; }
 .hire-bot-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; object-fit: cover; background: hsl(var(--muted)); color: hsl(var(--faint)); }
@@ -204,7 +202,18 @@
 .hire-place-head, .hire-place { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, 0.8fr) 64px minmax(0, 2fr); align-items: center; column-gap: 12px; padding: 0 16px; }
 .hire-place-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
 .hire-place { min-height: 44px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
-.hire-place-name { min-width: 0; overflow: hidden; }
+.hire-machine-search .input { flex: 1 1 200px; min-width: 0; height: 32px; font-size: 13px; }
+.hire-place > *, .hire-place-name .status, .hire-place .hire-command { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.hire-place .hire-command { max-width: 100%; }
+.hire-access:has(input) { display: flex; }
+@media (max-width: 680px) {
+  .hire-place-head { display: none; }
+  .hire-place { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding-block: 10px; }
+  .hire-place .hire-access { grid-column: 2; grid-row: 1 / 3; }
+  .hire-place > :last-child { grid-column: 1 / -1; }
+  .hire-place > :last-child[aria-label] { display: none; }
+  .hire-card:is([aria-label="Machines"], [aria-label="Reach"]) .hire-seg button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 32px; min-width: 0; }
+}
 .hire-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
 .hire-faint { color: hsl(var(--faint)); }
 .hire-warn { color: hsl(var(--warning)); }
