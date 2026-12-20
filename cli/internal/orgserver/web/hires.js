@@ -1255,7 +1255,7 @@
 
   function startSetup(a, m) {
     const setup = () => openDialog("Set Up Agent Starts", "",
-      copyRow("cdrop hire start-here " + a.name + (m.lets ? " DIR" : ""), "Run on " + m.name + " as the machine owner"));
+      copyRow("cdrop hire start-here " + a.name, "As the owner of " + m.name + ", run in the desired folder"));
     return el("div", { class: "hire-place-off" },
       el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
       el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
