@@ -2,8 +2,8 @@
 
 // Hires: the org's hires in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
-// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop hire`
-// does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
+// hears people (whatever messaging extensions the server loads), and what it may reach. An agent is made, changed, and removed here.
+// Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
 //
@@ -12,16 +12,18 @@
   const DOCS_PAGE = DOCS + "hires";
   // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
   const TOOLS = [
-    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
+    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", peek_pane: "Read Terminal", send_keys: "Send Control Keys" }],
+    ["Machines", { list_machines: "List", list_sessions: "List Sessions" }],
     ["People", { list_people: "List" }],
+    ["Apps", { message_app: "Reply to App" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];
   // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
   const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model & Computer"]];
-  const LAST = [["machines", "Machines"], ["permissions", "Permissions"]];
+  const LAST = [["permissions", "Permissions"]];
   // Tabs that were once their own, for a link kept from then.
-  const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
+  const MOVED = { overview: "activity", computer: "model", machines: "permissions", access: "permissions", tools: "permissions" };
 
   let list = null; // what the server last said: the agents, and what any of them can be given
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
@@ -591,8 +593,8 @@
       current.setAttribute("aria-current", "page");
       revealTab(nav);
     }
-    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, machines, permissions };
-    const note = tab === "activity" || tab === "machines" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
+    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
+    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
     body.dataset.tab = a.name + "/" + tab;
@@ -1024,19 +1026,6 @@
     return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name.", side }, ...lines, iconError, error);
   }
 
-  // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and
-  // whether it starts agents there and in which folders, which only each machine's owner changes, from
-  // its terminal. The machines are asked when the tab is open, and again every few seconds while it is.
-  function machines(a) {
-    const got = places.get(a.name);
-    if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
-    const starts = a.tools.includes("start_agent");
-    const off = starts ? null : part(a, "machines-off", [a.can_edit], () => el("div", { class: "notice warning hire-install" },
-      el("span", {}, "Start is off in its tools, so it starts agents nowhere."),
-      a.can_edit ? el("a", { class: "btn outline sm", href: href(a.name, "permissions") }, "Permissions") : null));
-    return [off, part(a, "machines", [got && got.list, got && got.error, starts, a.can_edit], () => placesCard(a, got, starts))];
-  }
-
   // api is how apps message an agent: its keys, and the two calls an app makes with one.
   function apiTab(a) {
     const got = apiKeys.get(a.name);
@@ -1124,35 +1113,166 @@
     if (onPage()) draw();
   }
 
-  function placesCard(a, got, starts) {
-    const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop hire start-here " + a.name + "` there.";
-    if (!got || !got.list) {
-      return card("Machines", { tip }, got && got.error ? el("div", { class: "notice error hire-note", role: "alert" }, "Can't ask the machines: " + got.error)
-        : el("p", { class: "hire-none", role: "status" }, "Asking the machines…"));
+  // Cache the editor by saved policy, not by the live machine report. Polling or
+  // saving another card must not replace a draft, its search or its current page.
+  function machinesCard(a) {
+    const got = places.get(a.name);
+    if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
+    const node = part(a, "machines", [a.agent, a.machines, a.personal, a.owner, a.can_edit], () => machineEditor(a));
+    node.updateMachines(got, a.tools.includes("start_agent"));
+    return node;
+  }
+
+  function machineEditor(a) {
+    // Keep automatic grants intact until the user saves a per-machine change.
+    const all = a.machines.includes("*"), mine = a.machines.includes("mine");
+    const automatic = all || mine;
+    const saved = new Set(automatic ? [] : a.machines);
+    const edits = new Map();
+    const original = m => all || (mine ? m.given : saved.has(m.name));
+    const granted = m => edits.get(m.name) ?? original(m);
+    const warning = el("p", { class: "hire-note note", hidden: "" });
+    const search = text("Search by machine or owner", "Search by machine or owner");
+    search.type = "search";
+    const filter = choice("Show machines", [["all", "All"], ["granted", "Granted"]], "all");
+    const count = el("span", { class: "hire-count", role: "status" });
+    const rows = el("div", {});
+    const note = el("div", { class: "hire-note hire-faint" });
+    const range = el("span", { class: "hire-count", role: "status" });
+    const size = 6;
+    let page = 0, machines = [], starts, report, failed;
+    const arrow = (label, symbol, step) => el("button", { type: "button", class: "icon-btn sm", title: label, "aria-label": label,
+      onclick: () => { page += step; render(); } }, icon(symbol));
+    const prev = arrow("Previous page", "chevron-left", -1), next = arrow("Next page", "chevron", 1);
+    const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, prev, next));
+    const foot = saving(() => { edits.clear(); render(); });
+    const reset = () => { page = 0; render(); };
+    search.addEventListener("input", reset);
+    search.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+    filter.onchange(reset);
+
+    function render() {
+      if (!machines) {
+        foot.show(false, false);
+        warning.hidden = true;
+        count.textContent = "";
+        rows.replaceChildren();
+        pager.hidden = true;
+        return;
+      }
+      const query = search.value.trim().toLowerCase();
+      const matches = machines.filter(m => (filter.value === "all" || granted(m)) &&
+        (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
+      const total = machines.filter(granted).length;
+      const changed = edits.size > 0;
+      // An empty list would restore default access, not revoke all access.
+      foot.show(changed, total > 0 && !(automatic && failed));
+      warning.hidden = !changed || (!automatic && total > 0);
+      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Select at least one machine.";
+      count.textContent = total + " of " + machines.length + (changed ? " selected" : " granted");
+      page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
+      const start = page * size;
+      pager.hidden = matches.length <= size;
+      prev.disabled = !page;
+      next.disabled = start + size >= matches.length;
+      range.textContent = (start + 1) + "–" + Math.min(start + size, matches.length) + " of " + matches.length;
+      // Live reports can replace a focused control, including the dialog's return target.
+      const inDialog = $("dialog").open;
+      const target = inDialog ? opener : document.activeElement;
+      const restore = rows.contains(target);
+      rows.replaceChildren(...matches.slice(start, start + size).map(m => {
+        const on = granted(m);
+        let access = on ? "Yes" : "No";
+        if (a.can_edit) {
+          access = tick("Grant access to " + m.name, on);
+          access.value = m.name;
+          access.addEventListener("change", () => {
+            if (access.checked === original(m)) edits.delete(m.name);
+            else edits.set(m.name, access.checked);
+            render();
+          });
+        }
+        return el("div", { class: "hire-place" },
+          el("span", { class: "hire-place-name" }, status(m.online ? "online" : "offline", m.name)),
+          el("span", { class: "hire-faint" }, m.added_by || "—"),
+          el("span", { class: "hire-access" }, access),
+          startPlace(a, m, starts, on));
+      }));
+      if (restore) {
+        const replacement = [...rows.querySelectorAll("input, button")].find(c => c.type === target.type && c.value === target.value) || search;
+        if (inDialog) opener = replacement;
+        else replacement.focus({ preventScroll: true });
+      }
+      if (!matches.length) rows.append(el("p", { class: "hire-none" }, machines.length ? "No matching machines." : "No machines in the org yet."));
     }
-    if (!got.list.length) return card("Machines", { tip }, el("p", { class: "hire-none" }, "No machines in the org yet."));
-    // The ones it starts agents on first, then the ones it reaches, then the rest.
-    const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
-    const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
-    const command = "cdrop hire start-here " + a.name;
-    // The command for a machine's owner to run there, copied when pressed; shown, so it can be selected too.
-    const copyable = (m, text) => copyCell("start-here/" + a.name + "/" + m.name, text, text, "hire-command");
-    const where = (m) => {
-      if (!m.given) return el("span", { class: "hire-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
-      if (!m.lets) return el("span", { class: "hire-place-off" }, el("span", { class: "hire-faint" }, "Not Let In"), copyable(m, command));
-      if (!starts) return el("span", { class: "hire-faint" }, "Start Is Off");
-      if (m.folders === null) return el("span", { class: "hire-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
-      if (!m.folders.length) return el("span", { class: "hire-place-off" }, el("span", { class: "hire-warn" }, "No Folders"), copyable(m, command + " DIR"));
-      return el("span", { class: "hire-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
-        m.named ? null : el("span", { class: "hire-faint" }, "Shared"));
+
+    const tip = "Access lets this hire read and message agents. To allow starts, the machine owner runs `cdrop hire start-here " + a.name + "` there.";
+    const form = a.can_edit ? async () => {
+      if (!edits.size || foot.save.disabled || node.inert) return;
+      node.inert = true;
+      try {
+        await change(foot.save, foot.error, async () => {
+          let source = machines;
+          if (automatic) {
+            // Resolve automatic grants at save time, not from the cached page.
+            // Include new machines, but never convert a missing or incomplete report.
+            const fresh = await api("GET", path(a, "/machines"));
+            const names = new Set(fresh?.map(m => m.name));
+            if (!names.size || source.some(m => !names.has(m.name)) || !node.isConnected)
+              throw new Error("Machine list changed. Reload and review access before saving.");
+            source = fresh;
+          }
+          const selected = source.filter(granted).map(m => m.name).sort();
+          if (!selected.length) throw new Error("Select at least one machine.");
+          const url = path(a);
+          const guard = a.agent ? (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent) : "";
+          await api("PUT", url + guard, { machines: selected });
+        });
+      } finally {
+        node.inert = false;
+      }
+    } : null;
+    const node = card("Machines", { tip, side: count, form },
+      el("div", { class: "hire-row hire-machine-search" }, search, filter.node), note,
+      el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Access"), el("span", {}, "Starts Agents In")),
+      rows, pager, warning, ...(a.can_edit ? foot.nodes : []));
+    node.updateMachines = (got, enabled) => {
+      const inventory = automatic ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, online }) => ({ name, added_by, online }));
+      const key = keyOf([got?.list, got?.error, enabled, inventory]);
+      if (key === report) return;
+      report = key;
+      starts = enabled;
+      failed = !!got?.error;
+      note.textContent = got?.error ? "Can't ask the machines: " + got.error : !got?.list ? "Asking the machines…" : starts ? "" : "Start is off in Tools.";
+      note.hidden = !note.textContent;
+      const byName = new Map(inventory.map(m => [m.name, m]));
+      for (const m of got?.list || []) byName.set(m.name, { ...byName.get(m.name), ...m });
+      // Keep saved names even when their machines are absent from the latest report.
+      for (const name of [...saved, ...edits.keys()]) if (!byName.has(name)) byName.set(name, { name });
+      machines = automatic && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
+      render();
     };
-    return card("Machines", { tip },
-      el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Reaches"), el("span", {}, "Starts Agents In")),
-      ...sorted.map((m) => el("div", { class: "hire-place" },
-        el("span", { class: "hire-place-name" }, status(m.online ? "online" : "offline", m.name)),
-        el("span", { class: "hire-faint" }, m.added_by || "—"),
-        el("span", {}, m.given ? "Yes" : "No"),
-        where(m))));
+    return node;
+  }
+
+  function startPlace(a, m, starts, on) {
+    if (!on) return el("span", { class: "hire-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
+    if (m.lets === undefined) return el("span", { class: "hire-faint" }, "Unknown");
+    if (!m.lets) return startSetup(a, m);
+    if (!starts) return el("span", { class: "hire-faint" }, "Start Is Off");
+    if (m.folders === null) return el("span", { class: "hire-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
+    if (!m.folders.length) return startSetup(a, m);
+    return el("span", { class: "hire-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
+      m.named ? null : el("span", { class: "hire-faint" }, "Shared"));
+  }
+
+  function startSetup(a, m) {
+    const setup = () => openDialog("Set Up Agent Starts", "",
+      copyRow("cdrop hire start-here " + a.name, "Run on " + m.name + " as the machine owner"));
+    return el("div", { class: "hire-place-off" },
+      el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
+      el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
+        "aria-label": "Set up agent starts on " + m.name, onclick: setup }, icon("terminal"), "Set Up"));
   }
 
   hireHooks.redraw = () => { if (list && onPage()) draw(); };
@@ -1248,6 +1368,7 @@
   }
 
   function permissions(a) {
+    // Messaging policy stays CLI-only (--people), independent of machine and tool grants.
     const connection = (state.integrations || []).find(i => i.repos_endpoint);
     const catalog = connection ? repositories(connection) : null;
     const tools = list.tools;
@@ -1259,48 +1380,7 @@
       if (et && et.requires_repos && !reposReady) return false;
       return a.sandbox || !list.sandbox_tools.includes(t);
     };
-    // The machines people added: a hire's own is the server's.
-    const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
-      .filter((m) => !m.startsWith("agent-")).sort();
-    const cards = [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
-      const all = a.machines.includes("*"), mine = a.machines.includes("mine");
-      const peopleWas = a.people === "org" ? "org" : "owner", was = all ? "*" : mine ? "mine" : "pick";
-      const peopleWords = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
-      const machineWords = [["*", "Every Machine"], a.personal ? ["mine", person(a) + "'s"] : null, ["pick", "Picked"]];
-      if (!a.can_edit) {
-        return card("Reach", {}, row("People", peopleWords.find(([v]) => v === peopleWas)[1]),
-          row("Agents On", was === "pick" ? a.machines.join(", ") || "No Machine" : machineWords.find((w) => w && w[0] === was)[1]));
-      }
-      const people = choice("Who it messages and hears from", peopleWords, peopleWas);
-      const which = choice("Machines whose agents it reads and messages", machineWords, was);
-      const ticks = machines.map((m) => {
-        const box = tick(m, was === "pick" && a.machines.includes(m));
-        box.value = m;
-        return box;
-      });
-      const picks = ticks.map((box) => pick(el("span", { class: "hire-machine" }, icon("monitor"), box.value), box));
-      const none = el("p", { class: "hire-none" }, "No machines in the org yet.");
-      const chosen = () => ticks.filter((c) => c.checked).map((c) => c.value);
-      const foot = saving(() => {
-        people.set(peopleWas);
-        which.set(was);
-        for (const box of ticks) box.checked = was === "pick" && a.machines.includes(box.value);
-        typed();
-      });
-      const typed = () => {
-        for (const node of picks) node.hidden = which.value !== "pick";
-        none.hidden = which.value !== "pick" || ticks.length > 0;
-        foot.show(people.value !== peopleWas || which.value !== was || (was === "pick" && keyOf(chosen()) !== keyOf([...a.machines].sort())),
-          which.value !== "pick" || chosen().length > 0);
-      };
-      people.onchange(typed);
-      which.onchange(typed);
-      for (const box of ticks) box.addEventListener("change", typed);
-      typed();
-      return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
-        row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
-        ...picks, none, ...foot.nodes);
-    })];
+    const cards = [machinesCard(a)];
     if (connection && catalog) {
       cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
     }
@@ -1311,15 +1391,17 @@
       // An extension's tools go under its connection's title, in the order the Connections page lists them.
       const titles = new Map(connections().map((i) => [i.name, i.title]));
       const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
+      const toolLabel = name => name.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
       const extGroups = new Map();
       for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
-        const g = titles.get(et.extension) || et.extension || "Other";
+        const g = titles.get(et.extension) || et.extension || "Extensions";
         if (!extGroups.has(g)) extGroups.set(g, {});
-        extGroups.get(g)[et.name] = et.label || et.name;
+        extGroups.get(g)[et.name] = et.label || toolLabel(et.name);
       }
       const allGroups = [...TOOLS, ...extGroups.entries()];
       const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
-      const groups = [...allGroups, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      // Keep newer server tools editable even when this console doesn't know them yet.
+      const groups = [...allGroups, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
       const count = el("span", { class: "hire-count", role: "status" });
       const buttons = new Map();
       const disclosures = [];
