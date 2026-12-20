@@ -458,6 +458,11 @@
       drawLive();
     } catch (e) {
       if (e.status === 401 || e.status === 403) return; // the page's own refresh deals with a session that ended
+      if (chat.on && !chat.list) {
+        $("chat-rows").replaceChildren();
+        $("chat-thread").replaceChildren();
+        return fail("Couldn't load messages: " + e.message);
+      }
       if (chat.on) chatFail("Couldn't load messages: " + e.message);
     } finally {
       polling = false;
@@ -587,7 +592,7 @@
     chat.fresh = 0;
     chat.firstNew = "";
     chat.nodes.clear();
-    $("chat-thread").replaceChildren(el("p", { class: "chat-note" }, "Loading…"));
+    loadingThread();
     drawDay();
     drawHead();
     drawSide();
@@ -1445,6 +1450,18 @@
 
   // ———— Wiring ————
 
+  function loadingThread() {
+    pending($("chat-thread"), "conversation", [58, 76, 42, 64].map(w =>
+      el("div", { class: "chat-row" }, bone(30, 30), el("div", { class: "chat-row-text" }, bone(92), bone(w + "%")))));
+  }
+
+  chatHooks.pending = () => {
+    $("v-messages").classList.toggle("reading", !!chatRoute().at);
+    pending($("chat-rows"), "conversations", [120, 104, 136, 86, 96, 108].map(w =>
+      el("div", { class: "chat-row" }, bone(32, 32), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
+    loadingThread();
+  };
+
   chatHooks.page = (on) => {
     const was = chat.on;
     chat.on = on;
@@ -1452,6 +1469,7 @@
       chat.gen++; // what is still being read for the page is dropped: it must not draw or move the address now
       return drawBadge();
     }
+    if (!chat.list) chatHooks.pending();
     if (!was) {
       // Coming back to the page reads the open conversation again.
       chat.shown = "";

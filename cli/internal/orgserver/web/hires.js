@@ -39,7 +39,7 @@
 
   const onPage = () => page() === "hires";
   const onCreds = () => page() === "credentials";
-  const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
+  const at = routeParts; // [agent, tab]
   const href = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + encodeURIComponent(tab) : "");
   const path = (a, rest) => inOrg("agents/" + encodeURIComponent(a.name) + (rest || ""));
   // An install link is made anew for every load, so it is no change to what is shown.
@@ -97,6 +97,13 @@
         list = null;
         if (onPage() || onCreds()) location.hash = "#agents";
         return;
+      }
+      if (!list) {
+        show("hire-panel", false);
+        tabSizes.disconnect();
+        $("hire-detail").replaceChildren();
+        $("hire-list").querySelector(".page-actions .bone")?.remove();
+        $("hire-saved").replaceChildren();
       }
       if (onPage() || onCreds()) fail("Couldn't load the hires: " + e.message);
       return;
@@ -476,8 +483,60 @@
 
   // ———— The list ————
 
+  // Before the first list arrives we know the address, not the permissions,
+  // messaging sources or provider. Keep the real tab rail and card grids.
+  function loadingKey() {
+    return el("div", { class: "hire-row hire-key-name" }, el("span", { class: "sr-only", role: "status" }, "Loading keys…"), bone(240, 32), bone(88, 28));
+  }
+
+  function loadingCards(tab) {
+    const control = width => bone(width, 36);
+    const field = label => row(label, el("span", { class: "select" }, bone("100%", 32)));
+    const line = width => el("div", { class: "hire-row" }, bone(width), bone(56));
+    switch (tab) {
+      case "prompt":
+        return [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" },
+          [88, 94, 60, 78, 40].map(w => bone(w + "%"))))];
+      case "model":
+        return [card("Model", { side: control(116) },
+          el("div", { class: "hire-model-head" }, ["Model", "In", "Out"].map(t => el("span", {}, t))),
+          [104, 88, 112].map(w => el("div", { class: "hire-model" }, bone(16, 16),
+            el("div", { class: "hire-model-name" }, bone(w), bone(w + 32, 8)),
+            el("span", { class: "hire-price" }, bone(36)), el("span", { class: "hire-price" }, bone(40)))),
+          el("div", { class: "hire-model other" }, el("span", { class: "hire-model-pick" }, bone(16, 16), bone(88))),
+          field("API Key")), card("Computer", { side: control(188) })];
+      case "messaging":
+        return [card("Messaging", { side: control(100) }, line(128), line(84))];
+      case "api":
+        return [card("Keys", { side: bone(64) }, loadingKey())];
+      case "permissions":
+        return [card("Machines", {}, field("Search"), line(84), line(108)),
+          card("Tools", { side: bone(56) }, line(72), line(84), line(64))];
+      default:
+        return [el("div", { class: "entries hire-log" }, loadingLog()),
+          el("div", { class: "hire-say hire-say-row" }, control("100%"), control(68))];
+    }
+  }
+
+  hireHooks.pending = () => {
+    if (onCreds()) {
+      const scope = (name, titles) => el("section", { class: "hire-scope" }, el("h2", {}, name),
+        el("div", { class: "hire-credentials" }, titles.map(title => card(title, { side: bone(92, 28) }))));
+      return pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+        scope("Personal", ["Subscriptions"]), scope("Organization", ["API Keys", "Sandboxes"]));
+    }
+    if (!onPage()) return;
+    const [name, tab] = at();
+    show("hire-list", !name);
+    show("hire-detail", !!name);
+    if (name) return drawAgent(null, MOVED[tab] || tab || "activity");
+    loadingTable("hire");
+    const actions = $("hire-list").querySelector(".page-actions");
+    if (!actions.querySelector(".bone")) actions.append(bone(98, 32));
+  };
+
   function draw() {
-    if (!list) return;
+    if (!list) return hireHooks.pending();
     $("n-hires").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
@@ -498,6 +557,7 @@
     show("hire-list", !a);
     show("hire-detail", !!a);
     if (a) return drawAgent(a, MOVED[tab] || tab || "activity");
+    $("hire-list").querySelector(".page-actions .bone")?.remove();
     show("hire-new", list.can_make);
     const none = list.agents.length === 0;
     show("hire-panel", !none);
@@ -544,8 +604,9 @@
   const tabSizes = new ResizeObserver(() => revealTab($("hire-detail").querySelector(".hire-tabs")));
 
   function drawAgent(a, tab) {
-    const tabs = tabsOf(a);
-    if (a.sources.some((s) => s.kind === tab)) tab = "messaging"; // a link to the tab each place had
+    const name = a ? a.name : at()[0];
+    const tabs = a ? tabsOf(a) : [...FIRST, ["messaging", "Messaging"], ["api", "API"], ...LAST];
+    if (a && a.sources.some((s) => s.kind === tab)) tab = "messaging"; // a link to the tab each place had
     if (!tabs.some(([id]) => id === tab)) tab = "activity";
     const box = $("hire-detail");
     let head = box.querySelector(".page-head"), nav = box.querySelector(".hire-tabs"), body = box.querySelector(".hire-stack");
@@ -554,6 +615,32 @@
       nav = el("nav", { class: "hire-tabs", "aria-label": "Parts of This Agent" });
       body = el("div", { class: "hire-stack" });
       box.replaceChildren(head, el("div", { class: "notice hire-picture-note", role: "status", hidden: "" }), nav, body);
+    }
+    const navKey = keyOf([name, tabs]);
+    if (nav.dataset.key !== navKey) {
+      nav.dataset.key = navKey;
+      tabSizes.disconnect();
+      nav.replaceChildren(...tabs.map(([id, title]) => el("a", { href: href(name, id), "data-title": title }, title)));
+      tabSizes.observe(nav);
+      for (const link of nav.children) tabSizes.observe(link);
+    }
+    const current = nav.children[tabs.findIndex(([id]) => id === tab)];
+    if (!current.hasAttribute("aria-current")) {
+      nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      current.setAttribute("aria-current", "page");
+      revealTab(nav);
+    }
+    body.inert = !a;
+    if (!a) {
+      delete head.dataset.key;
+      head.replaceChildren(el("div", { class: "heading" },
+        el("a", { class: "back", href: "#hires", "aria-label": "Back to Hires" }, icon("chevron-left")),
+        el("span", { class: "avatar agent-avatar lg" }), bone(48, 18), bone(62),
+        el("span", { class: "hire-facts" }, bone(64, 20), bone(84, 20), bone(76, 20))),
+        el("div", { class: "page-actions" }, el("span", { class: "icon-btn" }, icon("more"))));
+      const title = current.textContent;
+      body.replaceChildren(...loadingCards(tab));
+      return head.append(el("span", { class: "sr-only", role: "status" }, "Loading " + title + "…"));
     }
     drawPictureNote(a.name);
     const [kind, words] = standing(a);
@@ -579,20 +666,6 @@
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
-    const navKey = keyOf([a.name, tabs]);
-    if (nav.dataset.key !== navKey) {
-      nav.dataset.key = navKey;
-      tabSizes.disconnect();
-      nav.replaceChildren(...tabs.map(([id, title]) => el("a", { href: href(a.name, id), "data-title": title }, title)));
-      tabSizes.observe(nav);
-      for (const link of nav.children) tabSizes.observe(link);
-    }
-    const current = nav.children[tabs.findIndex(([id]) => id === tab)];
-    if (!current.hasAttribute("aria-current")) {
-      nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
-      current.setAttribute("aria-current", "page");
-      revealTab(nav);
-    }
     const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
     const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
@@ -1060,7 +1133,7 @@
       "give a key only to an app of your own. A Reply Only key, made before keys had its tools, only gets answers: replace it to give it the tools.";
     if (!got || !got.list) {
       return card("Keys", { tip, side: docs }, got && got.error ? el("div", { class: "notice error hire-note", role: "alert" }, "Can't read its keys: " + got.error)
-        : el("p", { class: "hire-none", role: "status" }, "Reading its keys…"));
+        : loadingKey());
     }
     const box = text("Label", "billing-app");
     box.maxLength = 40;
@@ -1864,11 +1937,11 @@
     show("nav-hires", !!state.keeps_agents);
     // Credentials is in the sidebar from the first load for a person, who always has their own to save.
     show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
-    if (!state.keeps_agents) return void (onPage() && (location.hash = "#agents"));
+    if (!state.keeps_agents) return;
     if (asked && !onPage() && !onCreds()) return;
     asked = true;
     draw();
-    load();
+    if (!loading || list) load();
   };
   hireHooks.reset = () => {
     list = null;
@@ -1883,6 +1956,6 @@
   addEventListener("hashchange", () => {
     if (!state || !(onPage() || onCreds())) return;
     draw();
-    load();
+    if (!loading || list) load();
   });
 })();

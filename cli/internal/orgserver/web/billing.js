@@ -63,6 +63,7 @@
   // drawError shows what failed above whatever the page has, with a way to look again.
   function drawError(message) {
     const body = $("billing-body");
+    if (!status) body.replaceChildren();
     const retry = el("button", { type: "button", class: "btn outline sm" }, "Try Again");
     retry.addEventListener("click", () => { waits = 0; load(); });
     const note = el("div", { class: "notice error billing-error", role: "alert" }, el("span", {}, message), retry);
@@ -201,7 +202,7 @@
     }
     shown = true;
     waits = 10;
-    if (loaded !== org) $("billing-body").replaceChildren();
+    if (loaded !== org) loadingBilling();
     load();
   };
   // Back from Stripe with the browser's Back button, the page comes back as it was left, its button
