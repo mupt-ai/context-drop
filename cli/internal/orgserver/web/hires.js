@@ -2,8 +2,8 @@
 
 // Hires: the org's hires in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
-// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop hire`
-// does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
+// hears people (whatever messaging extensions the server loads), and what it may reach. An agent is made, changed, and removed here.
+// Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // hireHooks.
 //
@@ -1211,7 +1211,23 @@
       if (!edits.size || foot.save.disabled || node.inert) return;
       node.inert = true;
       try {
-        await edit(a, foot.save, foot.error, { machines: machines.filter(granted).map(m => m.name).sort() });
+        await change(foot.save, foot.error, async () => {
+          let source = machines;
+          if (automatic) {
+            // Resolve automatic grants at save time, not from the cached page.
+            // Include new machines, but never convert a missing or incomplete report.
+            const fresh = await api("GET", path(a, "/machines"));
+            const names = new Set(fresh?.map(m => m.name));
+            if (!names.size || source.some(m => !names.has(m.name)) || !node.isConnected)
+              throw new Error("Machine list changed. Reload and review access before saving.");
+            source = fresh;
+          }
+          const selected = source.filter(granted).map(m => m.name).sort();
+          if (!selected.length) throw new Error("Select at least one machine.");
+          const url = path(a);
+          const guard = a.agent ? (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent) : "";
+          await api("PUT", url + guard, { machines: selected });
+        });
       } finally {
         node.inert = false;
       }
@@ -1352,6 +1368,7 @@
   }
 
   function permissions(a) {
+    // Messaging policy stays CLI-only (--people), independent of machine and tool grants.
     const connection = (state.integrations || []).find(i => i.repos_endpoint);
     const catalog = connection ? repositories(connection) : null;
     const tools = list.tools;

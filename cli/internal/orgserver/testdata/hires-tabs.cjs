@@ -139,10 +139,24 @@ async function checkMachines(page) {
   assert.ok(await box("desk-520").isChecked());
   assert.deepEqual(await page.evaluate(() => window.saved.machines), ["*"]);
   await box("desk-520").click();
+  // An incomplete refresh must not replace the wildcard. A newly added
+  // machine outside the current search must survive a successful retry.
+  await page.evaluate(() => {
+    const previous = api;
+    let empty = true;
+    api = async (...args) => {
+      if (args[1].includes("/machines") && empty) { empty = false; return []; }
+      return previous(...args);
+    };
+  });
   await card.getByText("Save").click();
-  await card.getByText("519 of 520 granted").waitFor();
+  await card.getByText(/Machine list changed/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.saved.machines), ["*"]);
+  await page.evaluate(() => state.machines.push({ name: "new-device" }));
+  await card.getByText("Save").click();
+  await card.getByText("520 of 521 granted").waitFor();
   assert.deepEqual(await page.evaluate(() => window.saved.machines),
-    Array.from({ length: 519 }, (_, i) => `desk-${String(i + 1).padStart(3, "0")}`));
+    Array.from({ length: 519 }, (_, i) => `desk-${String(i + 1).padStart(3, "0")}`).concat("new-device"));
   await page.evaluate(() => { window.editable = false; hireHooks.render(); });
   await card.getByRole("checkbox").first().waitFor({ state: "detached" });
   assert.equal(await card.getByRole("checkbox").count(), 0);
