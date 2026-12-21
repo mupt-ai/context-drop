@@ -2241,7 +2241,7 @@ function renderIntegrations() {
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
   const catalog = at.repos_endpoint && page() === "connections" ? repositories(at) : null;
-  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.error]);
+  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.repo_base_url, catalog?.error]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
@@ -2315,6 +2315,49 @@ function answersPicker(i) {
   return block;
 }
 
+// Keep the catalog closed until requested. Search full names even when the
+// whole installation shares one owner, and bound the DOM for large catalogs.
+function repositoryList({ repos, repo_base_url: base, error }) {
+  if (error) return el("p", { role: "alert" }, error);
+  if (!repos?.length) return el("p", { role: "status" }, repos ? "No repositories" : "Loading repositories…");
+  const prefix = repos[0].split("/")[0] + "/";
+  const shared = repos.every(name => name.startsWith(prefix));
+  const search = el("input", { class: "input", type: "search", placeholder: "Search repositories", "aria-label": "Search repositories" });
+  const list = el("ul", { "aria-label": "Repositories" });
+  const count = el("span", { class: "conn-line", role: "status" });
+  const size = 50;
+  let matches, start;
+  const prev = el("button", { class: "btn outline sm", onclick: () => draw(start - size) }, "Previous");
+  const next = el("button", { class: "btn outline sm", onclick: () => draw(start + size) }, "Next");
+  function draw(offset) {
+    start = offset;
+    const page = matches.slice(start, start + size);
+    list.replaceChildren(...page.map(name => {
+      const label = shared ? name.slice(prefix.length) : name;
+      const href = /^https:\/\//.test(base) && base + name.split("/").map(encodeURIComponent).join("/");
+      return el("li", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": name }, label, icon("out")) : label);
+    }));
+    list.scrollTop = 0;
+    prev.hidden = next.hidden = matches.length <= size;
+    prev.disabled = !start;
+    next.disabled = start + size >= matches.length;
+    if (!matches.length) count.textContent = "No matches";
+    else if (matches.length > size) count.textContent = `${start + 1}–${start + page.length} of ${matches.length}`;
+    else count.textContent = matches === repos ? "" : `${matches.length} of ${repos.length}`;
+  }
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    matches = query ? repos.filter(name => name.toLowerCase().includes(query)) : repos;
+    draw(0);
+  }
+  search.addEventListener("input", filter);
+  const details = el("details", { class: "conn-repos" },
+    el("summary", {}, repos.length + (repos.length === 1 ? " repository" : " repositories"), shared ? " · " + prefix.slice(0, -1) : ""),
+    search, list, el("div", { class: "conn-acts" }, count, prev, next));
+  details.addEventListener("toggle", () => { if (details.open && !matches) filter(); });
+  return details;
+}
+
 // connection is one connection's controls: what the person looking can change or do there, and nothing
 // to read but its status.
 function connection(i, owner, catalog) {
@@ -2333,9 +2376,6 @@ function connection(i, owner, catalog) {
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
-  const help = i.link && i.apps_url ? el("details", { class: "conn-line" },
-    el("summary", {}, "Trouble opening the app?"),
-    el("div", { class: "conn-next" }, el("p", {}, i.link_note), out(i.apps_url, "Your Apps"))) : null;
   // Where setting it up takes more than a click, an owner fills the server's form in here.
   const form = canSetUp(i) ? setupForm(i) : null;
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
@@ -2343,14 +2383,12 @@ function connection(i, owner, catalog) {
   if (!i.connected) {
     // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
     const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
-    return el("div", { class: "conn-open" }, top, iconError, help, setup, command ? block("Connect From a Terminal", command) : null);
+    return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
   const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
-  return el("div", { class: "conn-open" }, top, iconError, help, next,
-    catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
-      : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
-      : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
+  return el("div", { class: "conn-open" }, top, iconError, next,
+    catalog ? block(catalog.error || !catalog.repos?.length ? "Repositories" : "", repositoryList(catalog)) : null,
     i.front_picker && owner ? answersPicker(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
