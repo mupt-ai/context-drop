@@ -69,7 +69,7 @@ func CLIConfigPath() (string, error) {
 
 // SetUploadEndpoint never carries a previous server's token to a new endpoint.
 func (cfg *CLIConfig) SetUploadEndpoint(endpoint string) {
-	if strings.TrimRight(cfg.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
+	if cfg.Endpoint != "" && strings.TrimRight(cfg.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
 		cfg.UploadToken = ""
 	}
 	cfg.Endpoint = endpoint
@@ -220,7 +220,7 @@ func withoutRuntimeEnvOverrides(path string, cfg CLIConfig) (CLIConfig, error) {
 	if err := loadCLIConfigFile(path, &persisted); err != nil {
 		return cfg, err
 	}
-	if v := os.Getenv("CONTEXT_DROP_ENDPOINT"); v != "" && cfg.Endpoint == v {
+	if v := os.Getenv("CONTEXT_DROP_ENDPOINT"); v != "" && cfg.Endpoint == v && cfg.Endpoint != persisted.Endpoint {
 		cfg.Endpoint, cfg.UploadToken = persisted.Endpoint, persisted.UploadToken
 	}
 	cfg.UploadToken = preserveEnvString(cfg.UploadToken, persisted.UploadToken, "CONTEXT_DROP_UPLOAD_TOKEN")

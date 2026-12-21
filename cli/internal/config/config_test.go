@@ -345,3 +345,34 @@ func TestRetirementRequiresCompletedMigration(t *testing.T) {
 		t.Fatalf("retirement: %v", err)
 	}
 }
+
+func TestUploadEndpointBinding(t *testing.T) {
+	useTempConfig(t)
+	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "")
+	t.Setenv("CONTEXT_DROP_ENDPOINT", "")
+	cfg := CLIConfig{UploadToken: "unbound"}
+	cfg.SetUploadEndpoint("https://first.example")
+	if cfg.UploadToken != "unbound" {
+		t.Fatal("first endpoint lost its token")
+	}
+	if err := SaveCLIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTEXT_DROP_ENDPOINT", cfg.Endpoint)
+	cfg.UploadToken = "replacement"
+	if err := SaveCLIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTEXT_DROP_ENDPOINT", "https://other.example")
+	runtime, err := LoadCLIConfig()
+	if err != nil || runtime.UploadToken != "" {
+		t.Fatalf("runtime override inherited token: %v", err)
+	}
+	if err := SaveCLIConfig(runtime); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadCLIConfigFile()
+	if err != nil || saved.Endpoint != cfg.Endpoint || saved.UploadToken != "replacement" {
+		t.Fatalf("saved pair changed: %v", err)
+	}
+}
