@@ -69,6 +69,9 @@ func TestSenderPlans(t *testing.T) {
 	}()
 	send(l.ada, "stall once", made.Agent, 202)
 	<-w.stalled
+	if w.given()[0].SteerUntil != 0 {
+		t.Fatal("sender-paid turn was opened to steering")
+	}
 	if m, key := givenKey(t, w, 0); m.Model != subAstra || key != "at-1" {
 		t.Fatal("not Ada's plan")
 	}

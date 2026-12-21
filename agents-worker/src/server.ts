@@ -1,7 +1,7 @@
 // The agents' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every org's agents and
 // keeps nothing they need (see session.ts), so any number of instances can run, and it can stop at any time.
 //
-//   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?} → {failed?, computer_seconds?}
+//   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?, steer_until?} → {failed, steered, computer_seconds?}
 //   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
 //   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
@@ -15,7 +15,8 @@
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
 // org server for the agent: its log, and its tools. computer is {key, template?, metered?}: the E2B account the agent's
 // own computer is in, for an agent that has one (sandbox/). A metered computer is paused at the end of each message,
-// and computer_seconds is how long it ran for it, which the server bills the org for.
+// and computer_seconds is how long it ran for it, which the server bills the org for. steer_until lets other messages
+// join the turn until then, and steered names those that did (steer.ts).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";

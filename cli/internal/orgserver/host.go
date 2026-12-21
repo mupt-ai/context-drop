@@ -18,6 +18,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -354,6 +355,19 @@ func (h host) Each(name string, fn func(string, json.RawMessage) error) error {
 func (h host) Get(name, org string, v any) (bool, error) { return h.s.store.GetExtension(name, org, v) }
 func (h host) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	return h.s.store.UpdateExtension(ctx, name, org, v, fn)
+}
+func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		return fn(func(userID, since string) (bool, error) {
+			// A separate Member call here would deadlock on SQLite's single connection.
+			var epoch string
+			err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+			if db.NoRows(err) {
+				return false, nil
+			}
+			return err == nil && epoch == since, err
+		})
+	})
 }
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {

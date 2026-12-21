@@ -56,6 +56,12 @@ type fakeWorker struct {
 	// until it is closed, as a worker that has to be sent a long log does.
 	reads atomic.Int32
 	held  chan struct{}
+	// steers has a turn the server lets other messages join ask it for them while it runs, as the worker does, and
+	// answer each it was given after the turn's own message. refuseSteers has it take none of them, as when the
+	// run ended before they could join; tookSteer is sent each message it was given.
+	steers       atomic.Bool
+	refuseSteers atomic.Bool
+	tookSteer    chan string
 	// subs stands in for Dari's SDK, which signs people in to their subscriptions. Nil is a worker built without
 	// it, which has none.
 	subs *fakeSubs
@@ -77,6 +83,8 @@ func (f *fakeWorker) hold() (release func()) {
 
 // workerTurn is one message as the server gave it to the worker.
 type workerTurn struct {
+	ID               string
+	SteerUntil       int64
 	Computer         *computer
 	Agent, Text, Key string
 	Model            workerModel
@@ -239,6 +247,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Tools           []struct{ Name string }
 		Computer        *computer
 		Images          []workerImage
+		SteerUntil      int64 `json:"steer_until"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -306,9 +315,19 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		f.turns = append(f.turns, workerTurn{ID: in.ID, SteerUntil: in.SteerUntil, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
 		f.mu.Unlock()
+		var steering *steering
+		if in.SteerUntil > 0 && f.steers.Load() {
+			steering = f.steer(log, in.ID)
+		}
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
+		var steered []string
+		if steering != nil && err == nil {
+			steered, code, err = steering.finish(log)
+		} else if steering != nil {
+			steering.halt()
+		}
 		switch {
 		case code == http.StatusConflict:
 			send(http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true})
@@ -320,13 +339,88 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(in.Text, "run: ") {
 				ran = meteredSeconds
 			}
-			send(http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran})
+			send(http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "steered": steered})
 		default:
-			send(http.StatusOK, map[string]string{"failed": failed})
+			send(http.StatusOK, map[string]any{"failed": failed, "steered": steered})
 		}
 	default:
 		send(http.StatusNotFound, map[string]string{"error": "not found"})
 	}
+}
+
+// steering is one turn's asking for the messages that may join it.
+type steering struct {
+	f    *fakeWorker
+	stop chan struct{}
+	done chan struct{}
+	mu   sync.Mutex
+	got  []steerMessage
+}
+
+type steerMessage struct{ ID, Text string }
+
+// steer asks the server, every few milliseconds until finish, for the messages that may join turn.
+func (f *fakeWorker) steer(log *logAt, turn string) *steering {
+	s := &steering{f: f, stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		for {
+			s.mu.Lock()
+			have := []string{}
+			for _, m := range s.got {
+				have = append(have, m.ID)
+			}
+			s.mu.Unlock()
+			var res struct{ Messages []steerMessage }
+			if _, err := log.call("steer", map[string]any{"turn": turn, "have": have}, &res); err == nil {
+				s.mu.Lock()
+				s.got = append(s.got, res.Messages...)
+				s.mu.Unlock()
+				for _, m := range res.Messages {
+					if f.tookSteer != nil {
+						f.tookSteer <- m.Text[strings.LastIndex(m.Text, "\n")+1:]
+					}
+				}
+			}
+			select {
+			case <-s.stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	return s
+}
+
+// halt stops asking for messages.
+func (s *steering) halt() {
+	close(s.stop)
+	<-s.done
+}
+
+// finish answers the messages that joined the turn, after its own, once each, and returns them.
+func (s *steering) finish(log *logAt) ([]string, int, error) {
+	s.halt()
+	if s.f.refuseSteers.Load() {
+		return nil, 0, nil
+	}
+	if err := log.load(); err != nil {
+		return nil, 0, err
+	}
+	var took []string
+	for _, m := range s.got {
+		took = append(took, m.ID)
+		if slices.ContainsFunc(log.entries, func(e entry) bool { return e.Role == "user" && e.Job == m.ID }) {
+			continue // the conversation took it before
+		}
+		if code, err := log.add(entry{Role: "user", Job: m.ID, Text: m.Text}); err != nil {
+			return nil, code, err
+		}
+		if code, err := log.add(entry{Role: "assistant", Text: "handled: " + m.Text[strings.LastIndex(m.Text, "\n")+1:]}); err != nil {
+			return nil, code, err
+		}
+	}
+	return took, 0, nil
 }
 
 func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }, box *computer, images []workerImage) (failed string, code int, err error) {

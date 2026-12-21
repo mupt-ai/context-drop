@@ -53,10 +53,15 @@ type Movable interface {
 	Idle() bool
 }
 
+// CheckMembership checks and locks one membership epoch until the update ends.
+type CheckMembership func(userID, since string) (bool, error)
+
 // CoreHost extends extensionapi.Host with internal-only server hosting hooks used by built-in core
 // components such as hires.
 type CoreHost interface {
 	extensionapi.Host
+	// UpdateWithMembership is Update with a membership check on the same transaction.
+	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
 	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine

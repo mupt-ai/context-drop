@@ -186,6 +186,29 @@ test("a page that is empty but says more is an error, not a copy cut short", asy
 	await assert.rejects(openCopy(log), /empty page/);
 });
 
+test("reads cannot see a prepared batch before the log acknowledges it", async () => {
+	const log = new LogFake();
+	let begin!: () => void;
+	const started = new Promise<void>((resolve) => { begin = resolve; });
+	let release!: () => void;
+	const ack = new Promise<void>((resolve) => { release = resolve; });
+	const commit = log.commit.bind(log);
+	log.commit = async (entry) => {
+		begin();
+		await ack;
+		await commit(entry);
+	};
+	const storage = new JournalStorage(await copyOf(log), log);
+	const id = await storage.mintId<ConversationId>();
+	const write = storage.commit([[{ type: "conversation", value: { id } as never }]], () => {}, ctx);
+	await started;
+	const read = storage.conversation(id, ctx);
+	assert.equal(await Promise.race([read, new Promise((resolve) => setImmediate(resolve, "pending"))]), "pending");
+	release();
+	await write;
+	assert.equal((await read)?.id, id);
+});
+
 test("a log another instance wrote the next place of refuses the commit: the storage is broken, and the caller is told", async () => {
 	const log = new LogFake();
 	const copy = await copyOf(log);

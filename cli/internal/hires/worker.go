@@ -50,9 +50,11 @@ type modelSpec struct {
 }
 
 type turnRequest struct {
-	SenderPlan bool   `json:"sender_plan,omitempty"`
-	Org        string `json:"org"`
-	Agent      string `json:"agent"`
+	SteerUntil int64    `json:"steer_until,omitempty"`
+	Replay     []string `json:"steer_replay,omitempty"`
+	SenderPlan bool     `json:"sender_plan,omitempty"`
+	Org        string   `json:"org"`
+	Agent      string   `json:"agent"`
 	// ID names the message: one sent twice runs once.
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -242,23 +244,23 @@ func (e *Ext) forgetWorker(org string, c hire) {
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
 // any other is not, and the model is told. with is what the hire thought with for it.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, confirmedSender bool, err error) {
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, confirmedSender bool, steered []string, err error) {
 	st, err := r.get()
 	if err != nil {
-		return "", with, false, err
+		return "", with, false, nil, err
 
 	}
 	with = st.thinking()
 	if j.MemberSince != "" {
 		if ok, err := r.e.currentMember(r.org, j); err != nil {
-			return "", with, false, err
+			return "", with, false, nil, err
 		} else if !ok {
-			return "the sender's org membership changed", with, false, nil
+			return "the sender's org membership changed", with, false, nil, nil
 		}
 	}
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, with, false, nil
+		return refused, with, false, nil, nil
 
 	}
 	var model Model
@@ -271,9 +273,9 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	}
 	if err != nil {
 		if sender && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
-			return "", with, false, err
+			return "", with, false, nil, err
 		}
-		return err.Error(), with, false, nil
+		return err.Error(), with, false, nil, nil
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
@@ -315,7 +317,8 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		}
 	}
 	var res struct {
-		Failed string `json:"failed"`
+		Steered []string `json:"steered"`
+		Failed  string   `json:"failed"`
 		// ComputerSeconds is how long a metered computer ran for the message.
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
@@ -331,19 +334,32 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 				r.counted(hold, new(int64), nil)
 			}
 			if err != nil {
-				return "", with, false, err
+				return "", with, false, nil, err
 			}
 			if ctx.Err() != nil || errors.Is(checkErr, errSenderUnavailable) {
-				return "", with, false, checkErr
+				return "", with, false, nil, checkErr
 			}
-			return checkErr.Error(), with, false, nil
+			return checkErr.Error(), with, false, nil, nil
 		}
 	} else if j.MemberSince != "" && st.Sandbox {
 		if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
 			if hold != "" {
 				r.counted(hold, new(int64), nil)
 			}
-			return "the sender's org membership changed", with, false, err
+			return "the sender's org membership changed", with, false, nil, err
+		}
+	}
+	if !sender && j.API == nil {
+		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
+		// Only previously offered messages may already be in the durable log.
+		for _, p := range st.Pending {
+			if p.ID == j.ID {
+				continue
+			}
+			if !st.steered(p) || !steerable(j, p) {
+				break
+			}
+			req.Replay = append(req.Replay, p.ID)
 		}
 	}
 	err = r.e.worker(ctx, "turn", req, &res)
@@ -357,9 +373,12 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		r.counted(hold, res.ComputerSeconds, err)
 	}
 	if err != nil {
-		return "", with, false, err
+		return "", with, false, nil, err
 	}
-	return res.Failed, with, sender, nil
+	if req.SteerUntil != 0 {
+		steered = res.Steered
+	}
+	return res.Failed, with, sender, steered, nil
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the
