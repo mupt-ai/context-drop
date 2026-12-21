@@ -312,6 +312,10 @@ func (c *CLI) Statuses(ctx context.Context, ids []string) (map[string]Lookup, er
 		return nil, err
 	}
 	defer conn.close()
+	return conn.statuses(ctx, ids)
+}
+
+func (conn *acpConn) statuses(ctx context.Context, ids []string) (map[string]Lookup, error) {
 	want := map[string]bool{}
 	for _, id := range ids {
 		want[id] = true
@@ -450,6 +454,30 @@ func (c *CLI) Stop(ctx context.Context, id string) (string, error) {
 	if err := conn.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": id}}); err != nil {
 		return "", err
 	}
-	time.Sleep(500 * time.Millisecond) // the notification is on its way before the pipe closes
+	// Cancel is a notification. Follow it on the same pipe with a request and
+	// keep tracking the session unless the CLI confirms it is no longer working.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		found, err := conn.statuses(ctx, []string{id})
+		if err != nil {
+			return "", err
+		}
+		l, ok := found[id]
+		if !ok {
+			return "", fmt.Errorf("cannot confirm cancellation: Devin session %s not listed", id)
+		}
+		if l.Err != nil {
+			return "", l.Err
+		}
+		if l.Session.Ended() || l.Session.StatusDetail == DetailWaitingForUser {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("cannot confirm cancellation of %s: %w", id, ctx.Err())
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 	return "cancelled its turn and stopped following Devin session " + id + "; it stays on Devin until archived (" + SessionURL(id) + ")", nil
 }

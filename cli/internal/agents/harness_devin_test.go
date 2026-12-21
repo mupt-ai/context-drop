@@ -119,7 +119,7 @@ func TestDevinDiscoverDropsEndedSessions(t *testing.T) {
 		t.Fatalf("listed %+v, want only the new devin-3, working", got)
 	}
 	records, _ := env.devinRecords()
-	if len(records) != 2 || records[0].ID != "devin-2" || records[1].ID != "devin-3" {
+	if len(records) != 1 || records[0].ID != "devin-3" {
 		t.Fatalf("records = %+v", records)
 	}
 }
@@ -340,5 +340,31 @@ func TestDevinRelayConfirmsAnAnswerWithNoEventID(t *testing.T) {
 	}
 	if err := relay.Pass(ctx); err != nil || len(got) != 1 {
 		t.Fatalf("pass = %v, deliveries %+v", err, got)
+	}
+}
+
+func TestDevinEndedAnswerKeepsANewerPendingReply(t *testing.T) {
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
+	env, _ := newEnv()
+	ctx := context.Background()
+	if _, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Prompt: "task", StartedBy: Starter{ID: "cc-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	api.SetStatus("devin-1", "exit", "")
+	Discover(ctx, env, []Provider{devinProvider{}})
+	calls := 0
+	relay := DevinRelay{NewEnv: newEnv, Deliver: func(context.Context, string, string, string) error {
+		calls++
+		return env.expectDevinReply("devin-1", "cc-2")
+	}}
+	for i := 0; i < 2; i++ {
+		if err := relay.Pass(ctx); err != nil || calls != i {
+			t.Fatalf("pass %d: calls %d, err %v", i, calls, err)
+		}
+	}
+	records, err := env.devinRecords()
+	if err != nil || len(records) != 1 || !records[0].Pending || records[0].ReplyTo != "cc-2" {
+		t.Fatalf("records %+v, err %v", records, err)
 	}
 }

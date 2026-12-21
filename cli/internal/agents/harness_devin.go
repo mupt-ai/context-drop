@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,12 +96,14 @@ func (e *Env) expectDevinReply(id, replyTo string) error {
 	})
 }
 
-func (e *Env) forgetDevin(id string) error {
+func (e *Env) forgetDevin(id string) error { return e.removeDevin(id, false) }
+
+func (e *Env) removeDevin(id string, keepPending bool) error {
 	var records []devinRecord
 	return updateJSON(e.devinPath(), &records, func() (bool, error) {
 		kept := records[:0]
 		for _, r := range records {
-			if r.ID != id {
+			if r.ID != id || (keepPending && r.Pending) {
 				kept = append(kept, r)
 			}
 		}
@@ -197,14 +200,14 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 		return nil, err
 	}
 	backend, err := env.devinBackend()
-	if err != nil {
-		return nil, err
+	var found map[string]devin.Lookup
+	if err == nil {
+		ids := make([]string, len(records))
+		for i, r := range records {
+			ids[i] = r.ID
+		}
+		found, err = backend.Statuses(ctx, ids)
 	}
-	ids := make([]string, len(records))
-	for i, r := range records {
-		ids[i] = r.ID
-	}
-	found, err := backend.Statuses(ctx, ids)
 	if err != nil {
 		// Nothing could be read: the sessions stay listed, so they can still be messaged or stopped.
 		var sessions []Session
@@ -226,7 +229,11 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 		case l.Err != nil:
 			sessions = append(sessions, devinSession(r, devin.Session{}))
 			errs = append(errs, l.Err)
-		case !l.Session.Ended():
+		case l.Session.Ended():
+			if err := env.removeDevin(r.ID, true); err != nil {
+				errs = append(errs, err)
+			}
+		default:
 			sessions = append(sessions, devinSession(r, l.Session))
 		}
 	}
@@ -265,7 +272,11 @@ func (devinProvider) Send(ctx context.Context, env *Env, s Session, text string,
 		return err
 	}
 	// Whoever wrote to it gets its answer, as an agent that sends to another gets the other's reply.
-	return env.expectDevinReply(s.NativeID, opts.ReplyTo)
+	if err := env.expectDevinReply(s.NativeID, opts.ReplyTo); err != nil {
+		// A retry would send the same prompt twice.
+		slog.Warn("Devin accepted the message but its answer may not be relayed; read the session directly", "session", s.ID, "err", err)
+	}
+	return nil
 }
 
 // devinBriefing is the prompt of a session started for an agent, with what that agent cannot say to a session

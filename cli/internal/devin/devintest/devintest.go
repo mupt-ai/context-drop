@@ -325,11 +325,8 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 		}
 		var list []any
 		for _, sid := range ids[min(at, len(ids)):min(at+1, len(ids))] {
-			s := sessions[sid]
 			enum := "blocked"
-			if s.Cancelled {
-				enum = "working"
-			}
+
 			list = append(list, map[string]any{"sessionId": sid, "title": "t-" + sid, "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
 				"_meta": map[string]any{"cognition.ai/sessionStatus": "running", "cognition.ai/statusEnum": enum, "cognition.ai/isArchived": false}})
 		}

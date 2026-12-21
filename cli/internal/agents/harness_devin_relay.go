@@ -57,6 +57,15 @@ func (r *DevinRelay) log() *slog.Logger {
 	return slog.Default()
 }
 
+// A send can arm a new turn while a pass is reading or delivering the previous answer.
+func (e *Env) finishDevinReply(rec devinRecord) error {
+	return e.updateDevin(rec.ID, func(x *devinRecord) {
+		if x.ReplyTo == rec.ReplyTo && x.PendingSince.Equal(rec.PendingSince) {
+			x.Pending = false
+		}
+	})
+}
+
 // Pass reads the sessions an answer is awaited from, once, and relays the answers that are ready. With none
 // awaited it touches nothing: no Devin CLI runs.
 func (r *DevinRelay) Pass(ctx context.Context) error {
@@ -72,19 +81,26 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 	if within <= 0 {
 		within = 24 * time.Hour
 	}
+	var failed []error
+	finish := func(rec devinRecord) {
+		delete(r.seen, rec.ID)
+		if err := env.finishDevinReply(rec); err != nil {
+			failed = append(failed, err)
+		}
+	}
 	var awaited []devinRecord
 	for _, rec := range records {
 		if !rec.Pending || rec.ReplyTo == "" {
 			continue
 		}
 		if time.Since(rec.PendingSince) > within {
-			_ = env.updateDevin(rec.ID, func(x *devinRecord) { x.Pending = false })
+			finish(rec)
 			continue
 		}
 		awaited = append(awaited, rec)
 	}
 	if len(awaited) == 0 {
-		return nil
+		return errors.Join(failed...)
 	}
 	if r.seen == nil {
 		r.seen = map[string]string{}
@@ -101,14 +117,13 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var failed []error
 	for _, rec := range awaited {
 		l, ok := found[rec.ID]
 		switch {
 		case !ok && time.Since(rec.Started) < devinListLag:
 			continue // too new to be listed yet: its answer is still to come
 		case !ok:
-			_ = env.updateDevin(rec.ID, func(x *devinRecord) { x.Pending = false }) // gone from Devin
+			finish(rec) // gone from Devin
 			continue
 		case l.Err != nil:
 			failed = append(failed, l.Err)
@@ -126,12 +141,13 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 		}
 		answer, last := devinAnswer(msgs)
 		if len(answer) == 0 {
+			delete(r.seen, rec.ID)
 			continue // nothing after the last message sent to it yet
 		}
 		// The answer is known by its last message's ID and its words, so one whose messages carry no ID is
 		// still found twice before it goes.
-		mark := last + "\x00" + strings.Join(answer, "\x00")
-		if prev, ok := r.seen[rec.ID]; !ended && (!ok || prev != mark) {
+		mark := rec.PendingSince.Format(time.RFC3339Nano) + "\x00" + last + "\x00" + strings.Join(answer, "\x00")
+		if prev, ok := r.seen[rec.ID]; !ok || prev != mark {
 			r.seen[rec.ID] = mark
 			continue
 		}
@@ -140,8 +156,7 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 			failed = append(failed, fmt.Errorf("relaying %s to %s: %w", id, rec.ReplyTo, err))
 			continue
 		}
-		delete(r.seen, rec.ID)
-		_ = env.updateDevin(rec.ID, func(x *devinRecord) { x.Pending = false })
+		finish(rec)
 	}
 	return errors.Join(failed...)
 }
