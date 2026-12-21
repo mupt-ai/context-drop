@@ -19,8 +19,9 @@ import (
 // Round-trip through JSON like the store, including the lock on a quota update.
 type cloudHost struct {
 	corehost.CoreHost
-	mu   sync.Mutex
-	data []byte
+	mu           sync.Mutex
+	data         []byte
+	beforeUpdate func()
 }
 
 func (h *cloudHost) Get(_, _ string, v any) (bool, error) {
@@ -29,6 +30,9 @@ func (h *cloudHost) Get(_, _ string, v any) (bool, error) {
 	return true, json.Unmarshal(h.data, v)
 }
 func (h *cloudHost) Update(_ context.Context, _, _ string, v any, fn func() error) error {
+	if h.beforeUpdate != nil {
+		h.beforeUpdate()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := json.Unmarshal(h.data, v); err != nil {
@@ -242,5 +246,38 @@ func TestDevinCloudConcurrentQuota(t *testing.T) {
 	}
 	if success != 1 {
 		t.Fatalf("%d successful launches", success)
+	}
+}
+
+func TestDevinCloudConcurrentFollowUps(t *testing.T) {
+	e, _, in := newCloudTest(t)
+	cloudRequest(t, e, "PUT", in, 204)
+	h, _ := e.get("lab", "ops")
+	if _, err := cloudCall(e, h, "start_agent", cloudStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.update("lab", "ops", func(c *hire) error {
+		c.Cloud.Sessions = map[string]cloudSession{"devin-1": {Name: "Fix CI"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Make both requests read the same snapshot before either reserves the session.
+	var ready sync.WaitGroup
+	ready.Add(2)
+	e.host.(*cloudHost).beforeUpdate = func() { ready.Done(); ready.Wait() }
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := cloudCall(e, h, "message_agent", `{"id":"@devin/devin-1","text":"test it"}`)
+			results <- err
+		}()
+	}
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, errAwaitingCloud) {
+		t.Fatalf("follow-ups: %v, %v", a, b)
 	}
 }

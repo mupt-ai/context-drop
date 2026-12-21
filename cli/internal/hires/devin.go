@@ -175,11 +175,14 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 		}
 		if !start {
 			old, ok := c.Cloud.Sessions[id]
-			if !ok || old != sessions[id] || current.has("read_agent") != c.has("read_agent") {
+			if !ok || current.has("read_agent") != c.has("read_agent") {
 				return errCloudDenied
 			}
 			if old.Pending != "" {
 				return errAwaitingCloud
+			}
+			if old != sessions[id] {
+				return errors.New("Devin session changed; retry the follow-up")
 			}
 			next.Name = old.Name
 		}
