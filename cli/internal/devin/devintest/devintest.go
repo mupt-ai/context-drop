@@ -321,6 +321,10 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 			save()
 		}
 	case "session/list":
+		if os.Getenv("FAKE_ACP_EMPTY_LIST") != "" {
+			reply(map[string]any{"sessions": []any{}})
+			return
+		}
 		// One session a page, in order of their IDs, so a list is read by following its cursor.
 		ids := slices.Sorted(maps.Keys(sessions))
 		at, _ := strconv.Atoi(req.Params.Cursor)

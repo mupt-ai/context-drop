@@ -122,3 +122,19 @@ func TestCLIStopRejectsStaleIdleStatus(t *testing.T) {
 		t.Fatalf("stale idle status: %v", err)
 	}
 }
+
+func TestCLIStopCancelsEvenBeforeSessionAppearsInList(t *testing.T) {
+	cli, acp := fakeCLI(t)
+	cli.Env = append(cli.Env, "FAKE_ACP_EMPTY_LIST=1")
+	ctx := context.Background()
+	s, err := cli.Create(ctx, CreateRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.Stop(ctx, s.ID); err == nil {
+		t.Fatal("reported an unconfirmed cancellation")
+	}
+	if !acp.Sessions()[s.ID].Cancelled {
+		t.Fatal("missing cancellation for a loaded but unlisted session")
+	}
+}

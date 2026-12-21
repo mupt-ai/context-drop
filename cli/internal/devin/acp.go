@@ -466,10 +466,9 @@ func (c *CLI) Stop(ctx context.Context, id string) (string, error) {
 		}
 		return l.Session, l.Err
 	}
-	before, err := read()
-	if err != nil {
-		return "", err
-	}
+	// A loaded session may not be listed yet. The baseline is only for
+	// confirmation; its absence must never prevent the cancellation request.
+	before, baselineErr := read()
 	if err := conn.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": id}}); err != nil {
 		return "", err
 	}
@@ -481,6 +480,9 @@ func (c *CLI) Stop(ctx context.Context, id string) (string, error) {
 		}
 		if now.Ended() {
 			break
+		}
+		if baselineErr != nil {
+			return "", fmt.Errorf("sent cancellation but cannot verify the prior state: %w", baselineErr)
 		}
 		if now.StatusDetail == DetailWaitingForUser && before.UpdatedAt > 0 && now.UpdatedAt > before.UpdatedAt {
 			if idleRevision == now.UpdatedAt {
