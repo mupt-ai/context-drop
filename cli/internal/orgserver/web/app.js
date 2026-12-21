@@ -187,6 +187,7 @@ const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
 // solo shows one of the one-off screens: sign in, create, join, approve, or a message.
 function solo(id) {
+  endLoading();
   show("app", false);
   show("solo", true);
   for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
@@ -201,18 +202,20 @@ function solo(id) {
 // page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
+  if (!Object.hasOwn(PAGES, p)) return "agents";
+  if (!state) return p;
   if ((p === "people" || p === "settings") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
-  if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
-  if (p === "billing" && (!state || !state.billing)) return "agents";
+  if (p === "org-settings" && state.role !== "owner") return "agents";
+  if (p === "billing" && !state.billing) return "agents";
   if (p === "mods" && !me.user) return "agents";
-  if (p === "credentials" && (!state || !state.keeps_agents)) return "agents";
-  return PAGES[p] ? p : "agents";
+  if ((p === "hires" || p === "credentials") && !state.keeps_agents) return "agents";
+  return p;
 }
 
 function showPage() {
   const p = page();
-  trackView(p);
+  if (state) trackView(p);
   for (const id of Object.keys(PAGES)) show("v-" + id, id === p);
   for (const a of document.querySelectorAll(".nav-item[data-view]")) {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
@@ -1784,12 +1787,15 @@ let activity = { events: [], next: "", older: false };
 
 async function loadActivity(before) {
   if (!before && activity.older) return;
+  if (!$("activity-rows").dataset.key) loadingTable("activity");
   let page;
   try {
     const after = before ? (me.user ? "&" : "?") + "before=" + encodeURIComponent(before) : "";
     page = await api("GET", inOrg("activity") + after);
   } catch (e) {
-    return fail("Couldn't load the activity: " + e.message);
+    if (!$("activity-rows").dataset.key) show("activity-panel", false);
+    if (!$("v-activity").hidden) fail("Couldn't load the activity: " + e.message);
+    return;
   }
   activity = before
     ? { events: activity.events.concat(page.events), next: page.next, older: true }
@@ -1821,7 +1827,12 @@ $("activity-more").addEventListener("click", (e) => working(e.currentTarget, () 
 let modList = null;
 let modPage = null; // the mod on screen, with every source it has run
 
-const openMod = () => decodeURIComponent(location.hash.slice(1).split("/")[1] || "");
+function routeParts() {
+  return location.hash.slice(1).split("/").slice(1).map(part => {
+    try { return decodeURIComponent(part); } catch { return part; }
+  });
+}
+const openMod = () => routeParts()[0] || "";
 
 let modLoads = 0; // only the latest load is drawn: an older answer must not put an old source back
 let modEditing = ""; // the mod whose editor is open; a refresh leaves its page alone
@@ -1835,7 +1846,8 @@ async function loadMods() {
     if (name) modPage = res;
     else modList = res;
   } catch (e) {
-    if (load !== modLoads) return;
+    if (load !== modLoads || page() !== "mods" || !state) return;
+    if (!name && !modList) show("mods-panel", false);
     if (name && e.status === 404) return void (location.hash = "#mods");
     if (name && openMod() === name && !$("mod-detail").dataset.key) {
       $("mod-detail").replaceChildren(el("a", { class: "back", href: "#mods" }, "Back to Mods"));
@@ -1998,10 +2010,11 @@ function renderMods() {
   show("mods-list", !name);
   show("mod-detail", !!name);
   if (name) return renderMod();
-  const list = modList ? modList.mods : [];
-  const off = !!modList && !modList.enabled;
+  if (!modList) return loadingTable("mods");
+  const list = modList.mods;
+  const off = !modList.enabled;
   show("mods-off", off);
-  show("mods-empty", !!modList && !off && list.length === 0);
+  show("mods-empty", !off && list.length === 0);
   show("mods-panel", list.length > 0);
   $("n-mods").textContent = list.length || "";
   for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
@@ -2034,7 +2047,7 @@ function renderMod() {
   if (modEditing) return;
   if (!modPage || modPage.mod.name !== openMod()) {
     delete $("mod-detail").dataset.key;
-    return $("mod-detail").replaceChildren(el("p", { class: "empty", role: "status" }, "Loading mod…"));
+    return loadingMod();
   }
   const m = modPage.mod, canEdit = modPage.can_edit;
   const key = JSON.stringify(modPage);
@@ -2476,6 +2489,7 @@ function connectReturned() {
 }
 
 function render() {
+  endLoading();
   show("solo", false);
   show("app", true);
   $("org-name").textContent = state.org_name || state.org;
@@ -2605,6 +2619,10 @@ async function refresh() {
   } catch (e) {
     if (e.status === 401) return signedOut();
     if (e.status === 403 && me.user) return location.replace("/");
+    if (!state) {
+      solo("message");
+      $("message-title").textContent = "Can't Reach the Server";
+    }
     fail("Couldn't reach the server: " + e.message);
   }
 }
@@ -2886,7 +2904,97 @@ function pickOrg() {
   history.replaceState(null, "", dashboard(org) + location.hash);
 }
 
+// Use the real shell and page controls while identity and capabilities are unknown.
+// Only fill empty data slots. Secondary reads keep their own placeholders until
+// their first answer; a poll never clears a page that already has data.
+function bone(width, height = 10) {
+  const bar = el("span", { class: "bone", "aria-hidden": "true" });
+  bar.style.width = typeof width === "number" ? width + "px" : width;
+  bar.style.height = height + "px";
+  return bar;
+}
+
+function pending(box, label, ...nodes) {
+  box.replaceChildren(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"), ...nodes.flat());
+}
+
+function tableBones(body) {
+  const cols = [...body.closest("table").tHead.rows[0].cells];
+  body.replaceChildren(...Array.from({ length: 6 }, (_, i) => el("tr", { "aria-hidden": "true" },
+    cols.map((th, j) => el("td", { class: th.className }, bone(["78%", "52%", "44%", "66%"][(i + j) % 4]))))));
+}
+
+function loadingTable(id) {
+  show(id + "-panel", true);
+  const body = $(id + "-rows");
+  if (body.querySelector(".bone")) return;
+  tableBones(body);
+  const label = id === "hire" ? "hires" : id;
+  body.firstChild.removeAttribute("aria-hidden");
+  body.firstChild.firstChild.append(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"));
+}
+
+function loadingBilling() {
+  pending($("billing-body"), "billing", el("section", { class: "settings-card plan-card" },
+    bone(112, 16), bone("68%"), bone("46%"), bone(104, 36)));
+}
+
+function loadingMod() {
+  pending($("mod-detail"), "mod", el("div", { class: "page-head" },
+    el("div", { class: "heading" }, icon("chevron-left"), bone(144, 20)), bone(96, 32)),
+    el("div", { class: "mod-lead" }, bone("65%")), el("div", { class: "mod-facts" }, bone(116), bone(72)),
+    el("div", { class: "section settings-card" }, [52, 72, 65, 38, 54, 30].map(w => bone(w + "%"))));
+}
+
+function loadingPage() {
+  const p = page();
+  show("app", true);
+  $("app").inert = true;
+  $("app").setAttribute("aria-busy", "true");
+  $("loading").textContent = "Loading " + PAGES[p] + "…";
+  for (const id of ["hires", "credentials", "mods", "billing", "org-settings"]) show("nav-" + id, true);
+  showPage();
+  const view = $("v-" + p);
+  if (p === "hires" || p === "credentials") hireHooks.pending();
+  if (p === "messages") chatHooks.pending();
+  if (p === "billing") loadingBilling();
+  if (p === "mods") renderMods();
+  if (p === "activity") loadingTable("activity");
+  if (p === "machines" || p === "people") tableBones($(p + "-rows"));
+  if (p === "agents") {
+    show("agents-filters", true);
+    for (const tile of view.querySelectorAll(".tile")) {
+      tile.querySelector("dd").replaceChildren(bone(32, 20));
+      tile.querySelector(".detail").replaceChildren(bone(80));
+    }
+    const table = $("agents-table-template").content.firstElementChild.cloneNode(true);
+    table.querySelector(".agent-group-name").append(bone(100));
+    $("agents-panel").replaceChildren(el("div", { class: "panel scroll" }, table));
+    tableBones(table.tBodies[0]);
+  }
+  if (p === "connections") $("integrations").replaceChildren(
+    el("div", { class: "conn-list" }, [88, 64, 80].map(w => el("div", { class: "conn-pick" }, bone(w)))),
+    el("div", { class: "conn-open" }, el("div", { class: "conn-top" }, bone(100, 16), bone(92, 32)),
+      el("div", { class: "conn-block" }, bone("64%"), bone("42%"))));
+  if (p === "settings") $("settings-profile-name").replaceChildren(bone(120));
+  if (p === "org-settings") {
+    $("org-name-text").replaceChildren(bone(120));
+    $("org-id-text").replaceChildren(bone(80));
+  }
+}
+
+function endLoading() {
+  if (!$("app").inert) return;
+  $("app").inert = false;
+  $("app").removeAttribute("aria-busy");
+  $("loading").textContent = "";
+  $("agents-panel").replaceChildren();
+}
+
 async function start() {
+  // The deferred page scripts install their hooks after app.js.
+  await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  if (location.pathname === "/" && !/^#(login|signin)=/.test(location.hash)) loadingPage();
   bindAgentFilters();
   let why = await machineSignIn();
   const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
@@ -2897,6 +3005,7 @@ async function start() {
   // A sign-in link opened in a tab already on this page changes only the address.
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#login=")) return location.reload();
+    if ($("app").inert) return loadingPage();
     if (state) {
       const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();

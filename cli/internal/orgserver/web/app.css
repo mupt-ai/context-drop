@@ -692,7 +692,7 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-params td { height: 40px; font-size: 13px; }
 .mod-params td:first-child { white-space: nowrap; }
 .mod-params tr:last-child { border-bottom: 0; }
-#mod-detail .panel { overflow-x: auto; }
+#mods-panel, #mod-detail .panel { overflow-x: auto; }
 #mod-detail .mod-can { flex-wrap: wrap; }
 .mod-source { margin-top: 22px; }
 .source-bar, .source-nav, .source-tools, .source-bar h2 { display: flex; align-items: center; gap: 8px; }
@@ -763,3 +763,20 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
   /* A heading's pin and menu sit side by side: each keeps its own width to press. */
   .item-tools .icon-btn.sm::before { width: 100%; }
 }
+
+/* The first read uses the same grids, controls and breakpoints as the data. */
+.bone, .shell[inert] :is(#org-name, #account-name, #account-sub, #topbar-org):empty {
+  display: block; min-width: 0; max-width: 100%; width: 88px; height: 10px;
+  background: hsl(var(--foreground) / .09); border-radius: 4px;
+}
+:is(.hire-model-name, .hire-prompt-input, .chat-row-text) > .bone + .bone { margin-top: 8px; }
+.shell[inert] .tile dd { display: flex; align-items: center; min-height: 32px; }
+.shell[inert] .tile .detail { display: flex; align-items: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .bone { animation: bone-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes bone-pulse { 50% { opacity: .52; } }
+.shell[inert] .account-text { row-gap: 8px; }
+.shell[inert] #account-sub:empty { width: 56px; }
+.hire-price > .bone { margin-left: auto; }
+:is(.hire-model-name, .chat-row-text):has(.bone) { grid-template-columns: minmax(0, 1fr); }
