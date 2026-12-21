@@ -40,6 +40,7 @@ type API struct {
 	messages map[string][]map[string]any
 	auth     []string
 	n        int
+	maxACU   int
 }
 
 // NewAPI serves an API until the test ends.
@@ -116,6 +117,9 @@ func (a *API) say(id, source, text string) {
 	a.messages[id] = append(a.messages[id], m)
 }
 
+// MaxACU reports the limit sent on the most recent create request.
+func (a *API) MaxACU() int { a.mu.Lock(); defer a.mu.Unlock(); return a.maxACU }
+
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -131,6 +135,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	switch {
 	case r.Method == http.MethodPost && path == "":
+		limit, _ := body["max_acu_limit"].(float64)
+		a.maxACU = int(limit)
 		id := fmt.Sprintf("devin-%d", len(a.sessions)+1)
 		now := time.Now().Unix()
 		s := map[string]any{"session_id": id, "url": "https://app.devin.ai/sessions/" + id, "status": "running", "status_detail": "waiting_for_user",

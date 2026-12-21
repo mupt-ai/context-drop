@@ -261,7 +261,8 @@ Not verified live:
 - **ACP needs a PAT-level login**: the CLI's own. Service-user keys over ACP need Cognition's account
   team. REST takes either kind of key.
 - **Only `stop` over REST ends a session.**
-- **Org-wide reach.** Sessions are shared through the machine that started them, like any other agent. A
-  Devin session belongs in the org server, so it survives that machine going to sleep, but that needs a key
-  (REST) held sealed on the server, as `persistent` does with `host.Seal`.
-- **Cost.** Every session uses ACUs. `max_acu_limit` is not set yet.
+- **Server connection.** Machine-backed sessions still depend on their daemon. Separately, the console's
+  Devin Cloud connection seals an org REST key and grants individual hires direct access using `@devin`.
+  These sessions stay private to the starting hire. See `cli/internal/hires/devin*.go`.
+- **Cost.** The server sends `max_acu_limit` on direct session starts, and atomically reserves monthly prompt
+  capacity before starts and follow-ups. These limits do not affect separate machine credentials.

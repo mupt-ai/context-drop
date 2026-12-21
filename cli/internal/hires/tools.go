@@ -85,6 +85,9 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		Name     string          `json:"name"`
 		Input    json.RawMessage `json:"input"`
 	}
+	if text, handled, err := e.cloudTool(ctx, org, ch, in); handled {
+		return text, err
+	}
 	// Core tools decode into a; extension tools pass raw in.Args straight through the registry.
 	_ = json.Unmarshal(in.Args, &a)
 	server := func(path string, body, out any) error { return e.server(ctx, auth, org, path, body, out) }

@@ -98,6 +98,9 @@ func webProviders() []webProvider {
 }
 
 func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/devin-cloud", h.Web(e.webDevin))
+	}
 	mux.HandleFunc("GET /api/agents", h.Web(e.handleWebList))
 	mux.HandleFunc("POST /api/agents", h.Web(e.handleWebCreate))
 	mux.HandleFunc("POST /api/agents/{name}/rename", h.Web(e.handleWebRename))

@@ -281,6 +281,9 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	var hold string
 	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
+	if st.Cloud != nil {
+		req.System += cloudInstructions
+	}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
