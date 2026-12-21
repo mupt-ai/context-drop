@@ -470,3 +470,14 @@ func TestNewHireRequiresExplicitMachineGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestBlankHireKeyStillRequiresApproval(t *testing.T) {
+	l := newLab(t, newAgents(t, ""))
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	for _, key := range []string{"", " \t\n"} {
+		err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "scout", Key: key}, nil)
+		if code(err) != "approval_required" {
+			t.Fatalf("key %q: %v, want approval_required", key, err)
+		}
+	}
+}

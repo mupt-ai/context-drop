@@ -85,6 +85,13 @@ func digest(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+func canonicalPeople(value string) string {
+	if value == "me" || value == "mine" {
+		return PeopleOwner
+	}
+	return value
+}
+
 // apply makes the settings' changes to c, a hire being made when fresh. It returns the error for the
 // caller, if the settings ask for something that cannot be.
 func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
@@ -112,7 +119,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 			sort.Strings(c.Machines)
 		}
 	}
-	switch in.People {
+	switch people := canonicalPeople(in.People); people {
 	case "":
 		if fresh {
 			c.People = PeopleOrg
@@ -121,9 +128,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 			}
 		}
 	case PeopleOwner, PeopleOrg:
-		c.People = in.People
-	case "me", "mine":
-		c.People = PeopleOwner
+		c.People = people
 	default:
 		return fmt.Errorf(`people is "owner" (only the person it works for) or "org" (anyone in the org), not %q`, in.People)
 	}
@@ -556,7 +561,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensionap
 		return
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
-	if (isSub(in.Provider) || in.People == PeopleOwner) && user == "" {
+	if (isSub(in.Provider) || canonicalPeople(in.People) == PeopleOwner) && user == "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in to bind a creator")
 		return
 	}
@@ -605,7 +610,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	// A fixed subscription can only be controlled by its payer. No grant
 	// makes the hire speak as its creator or inherit their start rights.
 	usesAdminResources := in.SenderPlan || (in.Front != nil && *in.Front) || in.E2BSaved ||
-		(!isSub(in.Provider) && (in.KeySaved || in.Key == ""))
+		(!isSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
 	draft.CreatorEdits = m.user != "" && (!m.admin || !usesAdminResources)
 	draft.MemberConsole = in.SenderPlan
 	draft.PrivateHistory = m.user != "" && !in.SenderPlan
