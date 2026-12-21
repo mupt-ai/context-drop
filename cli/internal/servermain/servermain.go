@@ -218,8 +218,8 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 
 // productionConsole uses deployment settings, never a request's Host header.
 func productionConsole(cfg config.ServerConfig) bool {
-	return os.Getenv("K_SERVICE") == "context-drop" && cfg.BaseURL == "https://contextdrop.dev" &&
-		cfg.ConsoleURL == "https://console.contextdrop.dev" &&
+	return os.Getenv("K_SERVICE") == "context-drop" && (cfg.BaseURL == "https://contextdrop.dev" || cfg.BaseURL == "https://cdrop.dev") &&
+		(cfg.ConsoleURL == "https://console.contextdrop.dev" || cfg.ConsoleURL == "https://console.cdrop.dev") &&
 		(cfg.PostHogHost == "" || cfg.PostHogHost == telemetry.DefaultPostHogHost) &&
 		(cfg.SentryEnvironment == "" || cfg.SentryEnvironment == "production")
 }
@@ -327,6 +327,8 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
 	s.PublicURL = cfg.BaseURL
 	s.ConsoleURL = cfg.ConsoleURL
+	s.OldConsoleURL = cfg.OldConsoleURL
+	s.CallbackURL = cfg.CallbackURL
 	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, nil, err
@@ -637,9 +639,13 @@ func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver
 		Orgs:               orgs,
 	})
 
+	handler := apiServer.Handler()
+	if cfg.RetireLegacyHosts {
+		handler = retireLegacyHosts(handler)
+	}
 	return &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           apiServer.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       70 * time.Second,
 		WriteTimeout:      70 * time.Second,
