@@ -98,7 +98,7 @@ func (m *modelPages) askModel(w clikit.Wizard) (model Model, key, summary string
 	for i, e := range entries {
 		labels[i] = e.label
 	}
-	i, err := w.Choose("Which Model?", "Pick whose model it thinks with. You bring the key; the server tries it, then keeps it sealed.", labels, 0)
+	i, err := w.Choose("Which Model?", "Choosing a subscription lets this hire use your plan for every request it accepts. The server tests and seals any API key you provide.", labels, 0)
 	if err != nil {
 		return Model{}, "", "", err
 	}

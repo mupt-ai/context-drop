@@ -776,9 +776,22 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
-	err := e.update(org, cur.Name, func(ch *hire) error {
-		if ch.Session != cur.Session {
+	errChanged := errors.New("billing or grants changed during validation")
+	err := e.change(org, func(st *orgState) error {
+		ch := st.Agents[cur.Name]
+		if ch == nil || ch.Session != cur.Session {
 			return errRemade // what was changed is gone
+		}
+		// A provider check can take minutes. Do not restore a disconnected
+		// payer, or overwrite a newer machine revocation with a stale list.
+		if ch.thinking() != cur.thinking() || ch.E2BFrom != cur.E2BFrom || ch.E2BSealed != cur.E2BSealed || ch.Sandbox != cur.Sandbox ||
+			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
+			return errChanged
+		}
+		if in.Front != nil && *in.Front {
+			for _, other := range st.Agents {
+				other.Front = false
+			}
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
@@ -827,13 +840,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if err == nil && drop {
 		e.throwAway(org, cur)
 	}
-	if err == nil && draft.Front {
-		err = e.change(org, func(st *orgState) error {
-			for n, o := range st.Agents {
-				o.Front = n == cur.Name
-			}
-			return nil
-		})
+	if errors.Is(err, errChanged) {
+		extensionapi.WriteError(w, http.StatusConflict, "conflict", "The hire's settings changed. Reload before editing again.")
+		return false
 	}
 	if errors.Is(err, errRemade) {
 		extensionapi.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")

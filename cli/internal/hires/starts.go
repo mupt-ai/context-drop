@@ -440,7 +440,7 @@ func askStarts(w clikit.Wizard, name, machine string) ([]string, error) {
 	i, err := w.Choose(asked, fmt.Sprintf("%s can start a new coding agent when the work needs one, on a machine that lets it. "+
 		"One it starts on %s runs as you in a new terminal pane, without asking for permission, since nobody is there to answer, and whoever may message %s can have it start one. "+
 		"Other machines let it with `cdrop hire start-here %s`.", name, machine, name, name),
-		[]string{"Yes, on " + machine, "No: it only messages agents that are already running"}, 0)
+		[]string{"Yes, on " + machine, "No: it only messages agents that are already running"}, 1)
 	if err != nil {
 		return nil, err
 	}

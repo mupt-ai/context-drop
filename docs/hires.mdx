@@ -169,7 +169,7 @@ cdrop hire start-here ops ~/code/app ~/code/api  # in these folders, and below t
 cdrop hire start-here ops --anywhere           # in any folder
 cdrop hire start-here ops --args               # and let it give the agents it starts arguments of their own
 cdrop hire start-here ops --off                # take it back
-cdrop hire create ops --start-here             # make it, and let it start agents in this folder
+cdrop hire create ops --machines laptop --start-here # make it, and let it start agents in this folder
 ```
 
 `cdrop hire create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's hires under "Who can start agents here?", beside the people and machines it can let in, and `cdrop hire list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.

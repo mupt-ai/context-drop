@@ -1591,6 +1591,7 @@
       typed();
     };
 
+    consent.addEventListener("change", () => { error.hidden = true; });
     sender.addEventListener("change", rebuild);
     e2b.addEventListener("input", typed);
     typed();

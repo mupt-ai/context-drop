@@ -118,8 +118,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
 }
 
-// mayEdit reports whether a person in the console may change a hire: its own person, or for
-// the org's, an owner.
+// Creator-only editing protects the payer's credentials. Otherwise an administrator must edit.
 func mayEdit(c extensionapi.WebCaller, a hire) bool {
 	if c.UserID == "" {
 		return false
