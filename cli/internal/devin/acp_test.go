@@ -108,3 +108,17 @@ func TestCLIBackendSaysWhichSessionsAShortListDidNotReach(t *testing.T) {
 		t.Fatalf("a session on an unread page = %+v, %v; want it reported with an error", l, ok)
 	}
 }
+
+func TestCLIStopRejectsStaleIdleStatus(t *testing.T) {
+	cli, _ := fakeCLI(t)
+	cli.Env = append(cli.Env, "FAKE_ACP_IGNORE_CANCEL=1")
+	s, err := cli.Create(context.Background(), CreateRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	if _, err := cli.Stop(ctx, s.ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stale idle status: %v", err)
+	}
+}

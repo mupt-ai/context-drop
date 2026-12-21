@@ -192,6 +192,7 @@ func NewACP(t testing.TB) ACP {
 // ACPSession is a session the Devin CLI has, as it keeps it.
 type ACPSession struct {
 	Msgs      [][2]string `json:"msgs"` // source, text
+	Updated   time.Time   `json:"updated"`
 	Cancelled bool        `json:"cancelled"`
 }
 
@@ -277,7 +278,7 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 		reply(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}})
 	case "session/new":
 		id = fmt.Sprintf("devin-%d", len(sessions)+1)
-		sessions[id] = &ACPSession{}
+		sessions[id] = &ACPSession{Updated: time.Now().UTC()}
 		save()
 		reply(map[string]any{"sessionId": id, "_meta": map[string]any{"cognition.ai/orgId": OrgID}})
 	case "session/load":
@@ -312,7 +313,11 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 		reply(map[string]any{"stopReason": "end_turn"})
 	case "session/cancel":
 		if s := sessions[id]; s != nil {
+			if os.Getenv("FAKE_ACP_IGNORE_CANCEL") != "" {
+				return
+			}
 			s.Cancelled = true
+			s.Updated = s.Updated.Add(time.Second)
 			save()
 		}
 	case "session/list":
@@ -327,7 +332,7 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 		for _, sid := range ids[min(at, len(ids)):min(at+1, len(ids))] {
 			enum := "blocked"
 
-			list = append(list, map[string]any{"sessionId": sid, "title": "t-" + sid, "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			list = append(list, map[string]any{"sessionId": sid, "title": "t-" + sid, "updatedAt": sessions[sid].Updated.Format(time.RFC3339Nano),
 				"_meta": map[string]any{"cognition.ai/sessionStatus": "running", "cognition.ai/statusEnum": enum, "cognition.ai/isArchived": false}})
 		}
 		page["sessions"] = list

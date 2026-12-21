@@ -451,27 +451,44 @@ func (c *CLI) Stop(ctx context.Context, id string) (string, error) {
 	if err := conn.load(ctx, id); err != nil {
 		return "", err
 	}
-	if err := conn.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": id}}); err != nil {
-		return "", err
-	}
-	// Cancel is a notification. Follow it on the same pipe with a request and
-	// keep tracking the session unless the CLI confirms it is no longer working.
+	// An idle snapshot can predate the prompt. Only accept a new idle revision,
+	// observed twice, or a terminal state. Otherwise keep the local handle.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	for {
+	read := func() (Session, error) {
 		found, err := conn.statuses(ctx, []string{id})
 		if err != nil {
-			return "", err
+			return Session{}, err
 		}
 		l, ok := found[id]
 		if !ok {
-			return "", fmt.Errorf("cannot confirm cancellation: Devin session %s not listed", id)
+			return Session{}, fmt.Errorf("cannot confirm cancellation: Devin session %s not listed", id)
 		}
-		if l.Err != nil {
-			return "", l.Err
+		return l.Session, l.Err
+	}
+	before, err := read()
+	if err != nil {
+		return "", err
+	}
+	if err := conn.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": id}}); err != nil {
+		return "", err
+	}
+	var idleRevision int64
+	for {
+		now, err := read()
+		if err != nil {
+			return "", err
 		}
-		if l.Session.Ended() || l.Session.StatusDetail == DetailWaitingForUser {
+		if now.Ended() {
 			break
+		}
+		if now.StatusDetail == DetailWaitingForUser && before.UpdatedAt > 0 && now.UpdatedAt > before.UpdatedAt {
+			if idleRevision == now.UpdatedAt {
+				break
+			}
+			idleRevision = now.UpdatedAt
+		} else {
+			idleRevision = 0
 		}
 		select {
 		case <-ctx.Done():
