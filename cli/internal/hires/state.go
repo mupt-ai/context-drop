@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -67,12 +68,10 @@ type hire struct {
 	// Host is a hash of the credential the server running it now gave its worker: the worker's calls act as this
 	// hire only with that credential, so a worker still finishing a turn for one removed since never
 	// acts as one made again under the name.
-	Host string `json:"host,omitempty"`
-	// Personal is set for one that works for one person, Owner; one that is not works for the org.
-	// Owner is the person who made it either way, and OwnerName their name.
-	Personal  bool   `json:"personal,omitempty"`
-	Owner     string `json:"owner,omitempty"`
-	OwnerName string `json:"owner_name,omitempty"`
+	Host        string `json:"host,omitempty"`
+	Permissions `json:"permissions"`
+	Owner       string `json:"owner,omitempty"`
+	OwnerName   string `json:"owner_name,omitempty"`
 	Model
 	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
 	// (ModelFrom), or else the server's model and key.
@@ -83,12 +82,9 @@ type hire struct {
 	Unsettled string    `json:"unsettled,omitempty"`
 	By        string    `json:"by,omitempty"`
 	At        time.Time `json:"at,omitzero"`
-	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
-	// for a personal one, every one for the org's), or a list, in which All is every machine.
-	Machines []string `json:"machines,omitempty"`
-	// People controls DMs and incoming agent messages. Only personal hires
-	// apply it to people messaging them in the console.
-	People string `json:"people,omitempty"`
+	// Empty means no machine access, including after a restart.
+	Machines []string `json:"machines"`
+	People   string   `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
 	Repos        []string `json:"repos,omitempty"`
@@ -524,4 +520,48 @@ func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read ex
 		}
 	}
 	return repo == "" || slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo)
+}
+
+// Permissions are independent of the model and of the machine allowlist.
+// Only imported records can delegate the creator's identity or receive their DMs.
+type Permissions struct {
+	CreatorEdits    bool `json:"creator_edits"`
+	PrivateHistory  bool `json:"private_history"`
+	MemberConsole   bool `json:"member_console"`
+	DelegateCreator bool `json:"delegate_creator"`
+	CreatorDM       bool `json:"creator_dm"`
+	OrgKeys         bool `json:"org_keys"`
+}
+
+// Decode at the record boundary so reads, cached lists and transactional updates
+// agree before the first write. Never infer grants from an empty new allowlist.
+func (c *hire) UnmarshalJSON(data []byte) error {
+	type record hire
+	var in struct {
+		*record
+		Legacy bool            `json:"personal"`
+		Policy json.RawMessage `json:"permissions"`
+	}
+	in.record = (*record)(c)
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if in.Policy != nil {
+		if string(in.Policy) == "null" {
+			return errors.New("missing hire permissions")
+		}
+		return json.Unmarshal(in.Policy, &c.Permissions)
+	}
+	if in.Legacy {
+		c.Permissions = Permissions{CreatorEdits: true, PrivateHistory: true, DelegateCreator: true, CreatorDM: true}
+		if c.Machines == nil {
+			c.Machines = []string{"mine"}
+		}
+	} else {
+		c.Permissions = Permissions{MemberConsole: true, OrgKeys: true}
+		if c.Machines == nil {
+			c.Machines = []string{All}
+		}
+	}
+	return nil
 }

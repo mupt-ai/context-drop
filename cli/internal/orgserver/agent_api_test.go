@@ -383,7 +383,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := l.app(t, "lab", "bob", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {

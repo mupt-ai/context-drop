@@ -411,8 +411,8 @@ const subAgain = "sign in again under Credentials in the console, or with `cdrop
 // provider gave, renewed first when it is close to running out. Anything else is why the message gets no
 // answer, worded for the person.
 func (e *Ext) subAccess(ctx context.Context, org string, c hire) (Model, string, error) {
-	if !c.Personal || c.ModelFrom == "" || c.ModelFrom != c.scope(c.Owner) {
-		return Model{}, "", fmt.Errorf("only a personal hire can use its owner's subscription; choose another model")
+	if c.ModelFrom == "" || c.ModelFrom != c.credentialSource(c.Owner, c.Provider) {
+		return Model{}, "", fmt.Errorf("subscription requires payer control; choose another model")
 	}
 	defer e.subLock(org, c.ModelFrom, c.Provider)()
 	plain, err := e.subRenewed(ctx, org, c, true)

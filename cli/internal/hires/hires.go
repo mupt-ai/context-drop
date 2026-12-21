@@ -216,7 +216,11 @@ func (e *Ext) Front(org string, from extensionapi.Sender) (string, bool) {
 	if !e.ready {
 		return "", false
 	}
-	st := e.recent(org)
+	// Routing a private message cannot use a stale destination.
+	st, err := e.all(org)
+	if err != nil {
+		return "", false
+	}
 	names := make([]string, 0, len(st.Agents))
 	for n := range st.Agents {
 		names = append(names, n)
@@ -225,7 +229,7 @@ func (e *Ext) Front(org string, from extensionapi.Sender) (string, bool) {
 	pick := ""
 	if from.Machine != "" && strings.HasPrefix(from.Channel, "D") {
 		for _, n := range names {
-			if c := st.Agents[n]; c.Personal && e.host.Owns(org, c.Owner, from.Machine) {
+			if c := st.Agents[n]; c.CreatorDM && e.host.Owns(org, c.Owner, from.Machine) {
 				pick = n
 				break
 			}
@@ -233,7 +237,7 @@ func (e *Ext) Front(org string, from extensionapi.Sender) (string, bool) {
 	}
 	if pick == "" {
 		for _, n := range names {
-			if c := st.Agents[n]; c.Front && !c.Personal {
+			if c := st.Agents[n]; c.Front && !c.CreatorEdits {
 				pick = n
 				break
 			}
@@ -563,9 +567,8 @@ type Status struct {
 	Agent   string `json:"agent"`
 	ByName  bool   `json:"by_name,omitempty"`
 	Running bool   `json:"running"`
-	// Personal is set when it works for one person, Owner; Owner made it either way.
-	Personal bool   `json:"personal"`
-	Owner    string `json:"owner,omitempty"`
+	Permissions
+	Owner string `json:"owner,omitempty"`
 	Model
 	// OwnKey is set when it has what it thinks with from the org and not the server: a key of its own, or saved
 	// credentials. KeyFrom is whose saved credentials those are: "org",
@@ -632,7 +635,7 @@ func from(st orgState, id string) string {
 
 // statusIn is status, with the org's saved credentials as st has them and its tools as tools has them.
 func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
-	out := Status{SenderPlan: c.ModelFrom == senderPlan, Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{SenderPlan: c.ModelFrom == senderPlan, Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Permissions: c.Permissions, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
 		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), By: c.By, At: c.At}
@@ -640,10 +643,7 @@ func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, too
 		out.KeyFrom = ""
 	}
 	if out.Machines == nil {
-		out.Machines = []string{All}
-		if c.Personal {
-			out.Machines = []string{"mine"}
-		}
+		out.Machines = []string{}
 	}
 	if out.Channels == nil {
 		out.Channels = []string{}

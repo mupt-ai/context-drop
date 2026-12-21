@@ -12,7 +12,7 @@ import (
 )
 
 // senderPlan names a policy, never a credential owner. It is fixed for the life
-// of a new shared hire: an existing journal may contain unfinished work.
+// of a new hire: an existing journal may contain unfinished work.
 const senderPlan = "@sender"
 
 // Keep a queued grant through transient infrastructure failures, but never
@@ -31,7 +31,7 @@ type senderGrant struct {
 }
 
 func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice Model) (senderGrant, error) {
-	if !e.SenderPlans || a.ModelFrom != senderPlan || a.Personal || a.KeySealed != "" || a.Model != (Model{}) || user == "" || user == CredsOrg {
+	if !e.SenderPlans || a.ModelFrom != senderPlan || a.CreatorEdits || a.KeySealed != "" || a.Model != (Model{}) || user == "" || user == CredsOrg {
 		return senderGrant{}, errors.New(needConsent)
 	}
 	kinds := e.subKinds(ctx)
@@ -122,7 +122,7 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 	if err := r.checkGrant(ctx, a, j); err != nil {
 		return Model{}, "", err
 	}
-	// Resolve with the same renewal lock as a personal hire. The copy points at
+	// Resolve with the same renewal lock as a fixed subscription. The copy points at
 	// this sender only for this call, never in persistent state.
 	defer r.e.subLock(r.org, j.Requester, choice.Provider)()
 	ref := a
@@ -150,7 +150,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 			return err
 		}
 		fresh = c.Unsettled == ""
-		if c.ModelFrom != senderPlan || !current(c) || c.Personal || (c.Unsettled != "" && c.Unsettled != j.ID) {
+		if c.ModelFrom != senderPlan || !current(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled = j.ID

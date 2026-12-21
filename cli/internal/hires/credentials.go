@@ -1,7 +1,6 @@
 package hires
 
-// Personal hires can use their owner's subscriptions. Shared hires can use the
-// org's saved API keys. A hire references the saved entry rather than copying it.
+// A saved credential is referenced, never copied.
 // Legacy personal keys stay private and removable, never candidates for selection.
 
 import (
@@ -200,13 +199,17 @@ func (e *Ext) dropComputers(org, whose, sealed string) {
 	}
 }
 
-// scope is the only collection a caller can select from for this hire.
-func (c hire) scope(who string) string {
-	if !c.Personal {
-		return CredsOrg
+// A subscription must be named. Neither an omitted provider nor a generic
+// saved-key request can spend a user's plan.
+func (c hire) credentialSource(who, provider string) string {
+	if isSub(provider) {
+		if c.CreatorEdits && who == c.Owner && who != CredsOrg {
+			return who
+		}
+		return ""
 	}
-	if who == c.Owner && who != CredsOrg {
-		return who
+	if c.OrgKeys {
+		return CredsOrg
 	}
 	return ""
 }
@@ -264,7 +267,7 @@ func whose(st orgState, id string) string {
 
 // savedKey is the saved key a hire on someone's credentials thinks with.
 func (e *Ext) savedKey(org string, c hire) (string, error) {
-	if c.Personal || c.ModelFrom != CredsOrg {
+	if !c.OrgKeys || c.ModelFrom != CredsOrg {
 		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
 	}
 	st, err := e.all(org)
@@ -287,7 +290,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 
 // savedE2B is the saved E2B key a hire's computer is on.
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
-	if c.Personal || c.E2BFrom != CredsOrg {
+	if !c.OrgKeys || c.E2BFrom != CredsOrg {
 		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
 	}
 	st, err := e.all(org)
@@ -309,11 +312,11 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 	if c.ModelFrom == "" {
 		return c.KeySealed != ""
 	}
-	if c.scope(c.Owner) != c.ModelFrom || c.Personal != isSub(c.Provider) {
+	if c.credentialSource(c.Owner, c.Provider) != c.ModelFrom {
 		return false
 	}
 	cr := e.saved(st, org, c.ModelFrom)
-	return cr != nil && cr.Keys[c.Provider] != nil && cr.Keys[c.Provider].BaseURL == c.BaseURL && (cr.Keys[c.Provider].Sub != nil) == c.Personal
+	return cr != nil && cr.Keys[c.Provider] != nil && cr.Keys[c.Provider].BaseURL == c.BaseURL && (cr.Keys[c.Provider].Sub != nil) == isSub(c.Provider)
 }
 
 // SavedItem is one saved credential, as it is shown: never the key.

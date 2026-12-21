@@ -20,7 +20,7 @@ func TestAHiresPromptIsAddedToItsSystemPrompt(t *testing.T) {
 	if !strings.HasPrefix(org, plain) || !strings.Contains(org, "# What the org told you") || !strings.HasSuffix(org, "Be brief.\n") {
 		t.Fatalf("org prompt not added after the base prompt:\n%s", org)
 	}
-	own := systemPrompt("acme", hire{Name: "sam", Personal: true, OwnerName: "Sam", Prompt: "Page me."})
+	own := systemPrompt("acme", hire{Name: "sam", Permissions: Permissions{CreatorEdits: true}, OwnerName: "Sam", Prompt: "Page me."})
 	if !strings.Contains(own, "# What Sam told you") {
 		t.Fatalf("a personal agent's prompt does not say whose it is:\n%s", own)
 	}
@@ -74,9 +74,9 @@ func TestAHireKeptToSomeMachinesIsToldItMessagesTheHires(t *testing.T) {
 
 // A hire is told its own address, agent-NAME, so it can give it out and know it when it sees it.
 func TestAHireKnowsItsAddress(t *testing.T) {
-	for _, c := range []hire{{Name: "ops"}, {Name: "ops", Personal: true, OwnerName: "Sam"}} {
+	for _, c := range []hire{{Name: "ops"}, {Name: "ops", Permissions: Permissions{CreatorEdits: true}, OwnerName: "Sam"}} {
 		if got := systemPrompt("acme", c); !strings.HasPrefix(got, "You are ops (agent-ops), ") {
-			t.Fatalf("personal=%v: prompt does not open with the agent's address:\n%s", c.Personal, got)
+			t.Fatalf("personal=%v: prompt does not open with the agent's address:\n%s", c.CreatorEdits, got)
 		}
 	}
 }

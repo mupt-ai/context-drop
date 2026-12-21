@@ -54,7 +54,7 @@ func (e *Ext) keyTarget(w http.ResponseWriter, c extensionapi.Caller, name strin
 // mayKey admits making or revoking a key of cur's: from its person for one of their own, and with an owner's
 // approval of what for the org's.
 func (e *Ext) mayKey(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, cur hire, what string) bool {
-	if cur.Personal {
+	if cur.CreatorEdits {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they make and revoke its API keys, from a machine they added", cur.Name, firstOf(cur.OwnerName, "someone else")))
 			return false
@@ -148,7 +148,7 @@ func (e *Ext) handleKeyList(w http.ResponseWriter, r *http.Request, c extensiona
 	if !ok {
 		return
 	}
-	if cur.Personal {
+	if cur.CreatorEdits {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they see its API keys", cur.Name, firstOf(cur.OwnerName, "someone else")))
 			return
@@ -176,8 +176,8 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok {
 		return
 	}
-	// Whether a personal agent has a key is its person's to know.
-	if cur.Personal {
+	// Key metadata follows creator edit restrictions.
+	if cur.CreatorEdits {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they make and revoke its API keys, from a machine they added", cur.Name, firstOf(cur.OwnerName, "someone else")))
 			return

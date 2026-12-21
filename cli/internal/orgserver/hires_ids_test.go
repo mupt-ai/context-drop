@@ -188,7 +188,7 @@ func TestAHiresNameReachesNoMoreThanItsID(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
 	_, desk := o.people(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
+	ada := o.create(t, o.c, hires.Settings{Name: "ada"})
 	_, byID := desk.Read(ctx, ada, pool.ReadOptions{})
 	_, byName := desk.Read(ctx, hires.Machine("ada"), pool.ReadOptions{})
 	if code(byID) != code(byName) {

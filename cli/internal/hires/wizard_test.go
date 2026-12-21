@@ -264,7 +264,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if m.Model == "" {
 				m.Model = "server-model"
 			}
-			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
+			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
 				st.Apps = slices.Clone(a.apps)
 				a.list.Agents = append(a.list.Agents, st)
@@ -320,8 +320,8 @@ func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, err
 func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	srv := newAgentsServer(t, List{})
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"The org"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"Anthropic"},
 		"Which Anthropic Model?":     {"Claude Opus 5.5"},
 		"Anthropic API Key":          {"sk-ant-secret"},
@@ -347,17 +347,17 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 		t.Fatalf("closed %v, notes %v, said:\n%s", s.closed, s.notes, out)
 	}
 	// The checklist says what each run of pages came to, in a few words, and never a key.
-	if want := map[string]string{"Name": "ops", "For": "the org", "Model": "Claude Opus 5.5 (Anthropic)", "Reaches": "laptop, devbox",
+	if want := map[string]string{"Name": "ops", "Model": "Claude Opus 5.5 (Anthropic)", "Reaches": "laptop, devbox",
 		"Computer": "an E2B sandbox, in your E2B account"}; !reflect.DeepEqual(s.done, want) {
 		t.Fatalf("the checklist says %v, want %v", s.done, want)
 	}
-	for _, page := range []string{"Name It", "Who Is It For?", "Which Model?", "Which Anthropic Model?", "Anthropic API Key", "Which Machines?", "E2B API Key"} {
+	for _, page := range []string{"Name It", "Which Model?", "Which Anthropic Model?", "Anthropic API Key", "Which Machines?", "E2B API Key"} {
 		if !slices.Contains(s.forgot, page) {
 			t.Errorf("the page %q is left in the checklist", page)
 		}
 	}
 	// Only a personal agent has machines of its own, so the org's is not offered them.
-	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "Let me choose"}) {
+	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "No machines", "Let me choose"}) {
 		t.Fatalf("offered %v for the org's agent", o)
 	}
 	// A server with no model of its own offers none, and every provider a key is brought from is there to pick:
@@ -373,8 +373,8 @@ func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true})
 	srv.creds = &Credentials{Org: []SavedItem{{Kind: "anthropic", Model: "claude-opus-5-5"}, {Kind: KindE2B}}, Mine: &[]SavedItem{}}
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"The org"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"Saved"},
 		"Which Anthropic Model?":     {"Claude Opus 5.5"},
 		"Which Agents Can It Reach?": {"Every machine"},
@@ -404,8 +404,8 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 	srv := newAgentsServer(t, List{})
 	srv.creds = &Credentials{Mine: &[]SavedItem{}, Org: []SavedItem{}}
 	first := &script{answers: map[string][]any{
-		"Name It":                         {"ops"},
-		"Who Is It For?":                  {"The org"},
+		"Name It": {"ops"},
+
 		"Which Model?":                    {"Anthropic"},
 		"Which Anthropic Model?":          {"Claude Opus 5.5"},
 		"Anthropic API Key":               {"sk-ant-secret"},
@@ -428,8 +428,8 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 		t.Fatalf("the checklist says %v, having forgotten %v", first.done, first.forgot)
 	}
 	second := &script{answers: map[string][]any{
-		"Name It":                    {"docs"},
-		"Who Is It For?":             {"The org"},
+		"Name It": {"docs"},
+
 		"Which Model?":               {"Saved"},
 		"Which Anthropic Model?":     {"Claude Haiku 5.5"},
 		"Which Agents Can It Reach?": {"Every machine"},
@@ -450,8 +450,8 @@ func TestKeysTypedInTheWizardCanBeTheAgentsOwn(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerSandbox: true})
 	srv.creds = &Credentials{Mine: &[]SavedItem{}, Org: []SavedItem{}}
 	s := &script{answers: map[string][]any{
-		"Name It":                         {"ops"},
-		"Who Is It For?":                  {"The org"},
+		"Name It": {"ops"},
+
 		"Which Model?":                    {"Anthropic"},
 		"Which Anthropic Model?":          {"Claude Opus 5.5"},
 		"Anthropic API Key":               {"sk-ant-secret"},
@@ -569,21 +569,21 @@ func TestTheWizardPutsAnAgentOnASubscriptionThePersonIsSignedInTo(t *testing.T) 
 	srv.creds = &Credentials{Subscriptions: []SubKind{{ID: "openai_codex", Name: "ChatGPT"}, {ID: "xai_grok", Name: "Grok"}}, Org: []SavedItem{},
 		Mine: &[]SavedItem{{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Account: "sam@example.com", Model: astra.ID, Models: []SubModel{astra, sol}}}}
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"Just me"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"Subscription"},
 		"Which Subscription?":        {"ChatGPT"},
 		"Which ChatGPT Model?":       {"gpt-6.2-sol"},
-		"Which Agents Can It Reach?": {"Only my machines"},
+		"Which Agents Can It Reach?": {"No machines"},
 	}}
 	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if want := (Settings{Name: "ops", Personal: true, Model: Model{Provider: "openai_codex", Model: sol.ID}, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+	if want := (Settings{Name: "ops", Model: Model{Provider: "openai_codex", Model: sol.ID}, Machines: []string{None}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent, want)
 	}
-	if o := s.options["Which Model?"]; len(o) < 3 || !strings.HasPrefix(o[0], "Saved: ") || o[1] != "Subscription  (ChatGPT, Grok)" || o[2] != "Anthropic" {
+	if o := s.options["Which Model?"]; len(o) < 2 || o[0] != "Subscription  (ChatGPT, Grok)" || o[1] != "Anthropic" {
 		t.Fatalf("offered %v, want the subscription before every provider", o)
 	}
 	if o := s.options["Which Subscription?"]; !reflect.DeepEqual(o, []string{"ChatGPT  (signed in as sam@example.com)", "Grok"}) {
@@ -606,17 +606,17 @@ func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
 	srv.finishes = []any{SubFinished{Status: "pending", RetryAfter: 1}, SubFinished{Status: "connected", Name: "ChatGPT"}}
 	srv.signed = &SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Model: "openai/gpt-6.3-astra", Models: []SubModel{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}}
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"Just me"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"Subscription"},
-		"Which Agents Can It Reach?": {"Only my machines"},
+		"Which Agents Can It Reach?": {"No machines"},
 	}}
 	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	// One kind and one model are not asked about.
-	if want := (Settings{Name: "ops", Personal: true, Model: Model{Provider: "openai_codex", Model: "openai/gpt-6.3-astra"}, Machines: []string{"mine"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+	if want := (Settings{Name: "ops", Model: Model{Provider: "openai_codex", Model: "openai/gpt-6.3-astra"}, Machines: []string{None}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent, want)
 	}
 	if !slices.Equal(srv.signIns, []string{"openai_codex"}) || len(srv.finishes) != 0 {
@@ -634,12 +634,12 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	srv.refuse = []*pool.Error{{Code: "model", Message: `openai did not answer as gpt-6.2-sol: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"Just me"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"OpenAI", "This server's model"},
 		"Which OpenAI Model?":        {"GPT-6.2 Sol"},
 		"OpenAI API Key":             {"sk-wrong"},
-		"Which Agents Can It Reach?": {"Only my machines"},
+		"Which Agents Can It Reach?": {"No machines"},
 		"That Model Did Not Work":    {"Choose another"},
 	}}
 	out, err := srv.run(t, s, "create")
@@ -650,7 +650,7 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 		t.Fatalf("sent %d creates, want the refused one and another", len(srv.sent))
 	}
 	first, second := srv.sent[0], srv.sent[1]
-	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
+	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !reflect.DeepEqual(first.Machines, []string{None}) {
 		t.Fatalf("first %+v", first)
 	}
 	// The checklist names the model that was settled on, not the one that was refused.
@@ -658,7 +658,7 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 		t.Fatalf("the checklist says %v, having forgotten %v", s.done, s.forgot)
 	}
 	// The server's own model: no key and no model named. What was answered before is kept.
-	if second.Key != "" || second.Model != (Model{}) || !second.Personal || second.E2BKey != "" {
+	if second.Key != "" || second.Model != (Model{}) || second.E2BKey != "" {
 		t.Fatalf("second %+v", second)
 	}
 }
@@ -671,8 +671,8 @@ func (s *script) running(name string) bool {
 // onServerModel answers the pages for the org's agent on the server's own model.
 func onServerModel() map[string][]any {
 	return map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {"The org"},
+		"Name It": {"ops"},
+
 		"Which Model?":               {"This server's model"},
 		"Which Agents Can It Reach?": {"Every machine"},
 	}
@@ -884,7 +884,7 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 				let = append(let, who)
 				return true, nil
 			}
-			answers := map[string][]any{"Name It": {"ops"}, "Who Is It For?": {"The org"}, "Which Model?": {"This server's model"}, "Which Agents Can It Reach?": {tc.machines}}
+			answers := map[string][]any{"Name It": {"ops"}, "Which Model?": {"This server's model"}, "Which Agents Can It Reach?": {tc.machines}}
 			if tc.machines == "devbox" {
 				answers["Which Agents Can It Reach?"], answers["Which Machines?"] = []any{"Let me choose"}, []any{[]string{"devbox"}}
 			}
@@ -914,7 +914,7 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 	const samID = "agent-sam/pi-0b1c2d3e"
 	ops := Status{Name: "ops", Agent: opsID, Tools: Tools, Machines: []string{All}}
-	sam := Status{Name: "sam", Agent: samID, Personal: true, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
+	sam := Status{Name: "sam", Agent: samID, Permissions: Permissions{DelegateCreator: true}, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
 	here, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -1054,8 +1054,8 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	srv.apps = []StatusApp{app}
 	s := &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {0},
+		"Name It": {"ops"},
+
 		"Which Model?":               {0},
 		"Which Agents Can It Reach?": {0},
 	}}
@@ -1075,8 +1075,8 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	srv.apps = []StatusApp{app}
 	s = &script{answers: map[string][]any{
-		"Name It":                    {"ops"},
-		"Who Is It For?":             {0},
+		"Name It": {"ops"},
+
 		"Which Model?":               {0},
 		"Which Agents Can It Reach?": {0},
 	}}
@@ -1097,11 +1097,11 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 func TestTheWizardNamesNoSubscriptionThatServesNothing(t *testing.T) {
 	bare := SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT"}
 	key := SavedItem{Kind: "anthropic", Model: "claude-sonnet-5-5"}
-	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); model != "" {
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}); model != "" {
 		t.Fatalf("with a sign-in that serves nothing and a saved key: %q, want no legacy key", model)
 	}
 	bare.Models, bare.Model = []SubModel{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}, "openai/gpt-6.3-astra"
-	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}, true); !strings.Contains(model, "ChatGPT") {
-		t.Fatalf("with a sign-in that serves a model: %q, want the subscription", model)
+	if model, _ := savedFor(Credentials{Mine: &[]SavedItem{bare, key}}); model != "" {
+		t.Fatalf("with a sign-in that serves a model: %q, want no automatic subscription", model)
 	}
 }

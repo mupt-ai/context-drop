@@ -139,7 +139,7 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 	}
 
 	// A person's own agent takes only that person's saved keys, never the org's.
-	if code, _ := make(l.bob, hires.Settings{Name: "bobs", Personal: true}); code != http.StatusBadRequest {
+	if code, _ := make(l.bob, hires.Settings{Name: "bobs"}); code != http.StatusBadRequest {
 		t.Fatalf("Bob making his own agent with only the org's keys saved: %d, want 400", code)
 	}
 	for _, b := range []*browser{l.ada, l.bob} {
@@ -149,10 +149,10 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 			}
 		}
 	}
-	if code, _ := make(l.bob, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BSaved: true}); code != http.StatusBadRequest {
+	if code, _ := make(l.bob, hires.Settings{Name: "bobs", Key: "sk-ant-right", E2BSaved: true}); code != http.StatusBadRequest {
 		t.Fatalf("personal hire with saved sandbox: %d", code)
 	}
-	if code, bobs := make(l.bob, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusCreated || bobs.E2BFrom != "" || bobs.KeyFrom != "" {
+	if code, bobs := make(l.bob, hires.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}); code != http.StatusCreated || bobs.E2BFrom != "" || bobs.KeyFrom != "" {
 		t.Fatalf("inline personal hire: %d", code)
 	}
 	if used := item(credentials(t, l.ada, "").Org, "anthropic").UsedBy; !slices.Equal(used, []string{"ops"}) {
@@ -221,7 +221,7 @@ func TestASavedKeyThatCannotBeReadIsNotAsIfNothingWereSaved(t *testing.T) {
 		t.Fatal("scout was made though its saved key could not be read")
 	}
 	// Bob, who has nothing saved, is not held up by Ada's.
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true}, nil); code != http.StatusCreated {
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs"}, nil); code != http.StatusCreated {
 		t.Fatalf("Bob making a hire on the server's model: %d, want 201", code)
 	}
 }
@@ -230,7 +230,7 @@ func TestAnAgentIsMovedOntoSavedKeysAndItsComputerGoesWithItsAccount(t *testing.
 	ext := newAgents(t, "")
 	worker := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-org-key"}, nil); code != http.StatusCreated {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right", E2BKey: "e2b-org-key"}, nil); code != http.StatusCreated {
 		t.Fatalf("making ops with keys of its own: %d", code)
 	}
 	killed := func() int {
@@ -360,7 +360,7 @@ func TestAnAgentIsPutOnTheSavedKeyThatIsNamed(t *testing.T) {
 			t.Fatalf("saving %+v: %d", in, code)
 		}
 	}
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "own", Key: "sk-ant-right", Model: hires.Model{Model: "claude-opus-5-5"}}, nil); code != http.StatusCreated {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "own", Front: new(true), Key: "sk-ant-right", Model: hires.Model{Model: "claude-opus-5-5"}}, nil); code != http.StatusCreated {
 		t.Fatalf("making own: %d", code)
 	}
 	// The OpenAI key was saved last, so with no provider named the org's agent would not be told which.
@@ -385,7 +385,7 @@ func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.E2BKey = ""
 	l := newLab(t, ext)
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true, Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil); code != 201 {
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil); code != 201 {
 		t.Fatal(code)
 	}
 	var id, since string
@@ -402,7 +402,7 @@ func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	if got := credentials(t, l.ada, ""); len(*got.Mine) != 0 || len(got.Org) != 0 {
 		t.Fatalf("private credentials disclosed: %+v", got)
 	}
-	for _, in := range []hires.Settings{{Name: "other", Personal: true, E2BKey: "e2b-bob-key", KeySaved: true}, {Name: "other", Personal: true, Key: "sk-ant-right"}} {
+	for _, in := range []hires.Settings{{Name: "other", E2BKey: "e2b-bob-key", KeySaved: true}, {Name: "other", Key: "sk-ant-right"}} {
 		if code := l.bob.call("POST", "agents?org=lab", true, in, nil); code != 400 {
 			t.Fatalf("used old credentials: %d", code)
 		}

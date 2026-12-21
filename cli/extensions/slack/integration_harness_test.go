@@ -148,6 +148,11 @@ func newStaffed(t *testing.T, installed bool, exts ...*hires.Ext) *staffed {
 
 func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string {
 	t.Helper()
+	if in.Name == "ops" {
+		in.Front = new(true)
+		in.People = hires.PeopleOrg
+		in.Machines = []string{hires.All}
+	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
@@ -182,7 +187,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
 	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, pool.AcceptOrg)
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Front: new(true), People: hires.PeopleOrg, Key: "sk-ant-right"}, nil)
 	})
 	if code := decide(l.Ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("Ada approving ops: %d", code)
@@ -190,7 +195,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return l, ext, fs, laptop, desk

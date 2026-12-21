@@ -21,10 +21,11 @@ import (
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
-	SenderPlan bool   `json:"sender_plan,omitempty"`
-	Name       string `json:"name"`
-	// Personal makes one that works for the person who added the machine making it. Only on create.
-	Personal bool `json:"personal,omitempty"`
+	// Older clients must not silently turn a private request into an org key charge.
+	ObsoleteScope *bool  `json:"personal,omitempty"`
+	SenderPlan    bool   `json:"sender_plan,omitempty"`
+	Name          string `json:"name"`
+
 	// Key is a key of its own for the model, sealed once tried. Without one, a new agent thinks with saved
 	// credentials (see credentials.go), or else the server's model. KeySaved puts one that has a key of its own,
 	// or the server's model, on saved credentials: the provider's named, or the first there is.
@@ -33,7 +34,7 @@ type Settings struct {
 	Model
 	// Machines are the machines whose agents it reads and messages: ["*"] for every one, ["mine"] for
 	// its person's, or their names.
-	Machines []string `json:"machines,omitempty"`
+	Machines []string `json:"machines"`
 	// People is who it messages directly and who messages it: "owner" or "org".
 	People string `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, or ["*"] for every one; "none"
@@ -84,16 +85,28 @@ func digest(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+func canonicalPeople(value string) string {
+	if value == "me" || value == "mine" {
+		return PeopleOwner
+	}
+	return value
+}
+
 // apply makes the settings' changes to c, a hire being made when fresh. It returns the error for the
 // caller, if the settings ask for something that cannot be.
 func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
+	if in.ObsoleteScope != nil {
+		return errors.New("update cdrop and specify permissions instead of a hire type")
+	}
 	if in.Machines != nil {
 		switch {
 		case len(in.Machines) == 1 && in.Machines[0] == "mine":
-			if !c.Personal {
-				return errors.New(`only a personal hire has machines of its own ("mine"); name the machines, or give it every one with "*"`)
+			if !c.DelegateCreator {
+				return errors.New("name machines explicitly instead of mine")
 			}
-			c.Machines = nil
+			c.Machines = []string{"mine"}
+		case len(in.Machines) == 1 && in.Machines[0] == None:
+			c.Machines = []string{}
 		case slices.Contains(in.Machines, All):
 			c.Machines = []string{All}
 		default:
@@ -106,18 +119,16 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 			sort.Strings(c.Machines)
 		}
 	}
-	switch in.People {
+	switch people := canonicalPeople(in.People); people {
 	case "":
 		if fresh {
 			c.People = PeopleOrg
-			if c.Personal {
+			if c.Owner != "" && !in.SenderPlan {
 				c.People = PeopleOwner
 			}
 		}
 	case PeopleOwner, PeopleOrg:
-		c.People = in.People
-	case "me", "mine":
-		c.People = PeopleOwner
+		c.People = people
 	default:
 		return fmt.Errorf(`people is "owner" (only the person it works for) or "org" (anyone in the org), not %q`, in.People)
 	}
@@ -191,8 +202,8 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		if *in.Front && (in.SenderPlan || c.ModelFrom == senderPlan) {
 			return errors.New("a sender-funded hire only takes messages in the console")
 		}
-		if *in.Front && c.Personal {
-			return errors.New("a personal hire takes its own person's DMs; only the org's can take what everyone says to the app")
+		if *in.Front && c.CreatorEdits {
+			return errors.New("app routing requires administrator control")
 		}
 		c.Front = *in.Front
 	}
@@ -294,13 +305,13 @@ func refused(w http.ResponseWriter, err error) {
 
 // model works out the model a hire runs with from what it asks for: a key of its own, the key it
 // had before, saved credentials, or the server's. who is the person asking, whose saved credentials it may be
-// put on beside the org's (see scopesFor), and fresh is set for one being made. It tries the model, so a wrong
+// put on beside the org's (see credentialSource), and fresh is set for one being made. It tries the model, so a wrong
 // key fails here and not on the first message. It returns the model, the sealed key (empty for none of its
 // own), and whose saved credentials it thinks with (empty for none).
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Settings, was hire, who string, fresh bool) (Model, string, string, bool) {
 	if in.SenderPlan {
-		if !fresh || !e.SenderPlans || in.Personal || in.KeySaved || in.Key != "" || in.Model != (Model{}) {
-			bad(w, "sender subscriptions require a new shared hire, an enabled server and no fixed model or key")
+		if !fresh || !e.SenderPlans || in.KeySaved || in.Key != "" || in.Model != (Model{}) {
+			bad(w, "sender subscriptions require a new hire, an enabled server and no fixed model or key")
 			return Model{}, "", "", false
 		}
 		return in.Model, "", senderPlan, true
@@ -336,7 +347,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		return unread != nil
 	}
-	scope := was.scope(who)
+	scope := was.credentialSource(who, model.Provider)
 	saved := func(provider string) bool {
 		// Once something saved could not be read, nothing else is looked for in its place.
 		if unread != nil {
@@ -435,10 +446,6 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	case saved(model.Provider):
 		// Another provider's model takes that provider's saved key, of the org's or of whoever asks.
 	case isSub(model.Provider):
-		if !was.Personal {
-			bad(w, "only a personal hire can use a subscription")
-			return Model{}, "", "", false
-		}
 		if unreadable() {
 			return Model{}, "", "", false
 		}
@@ -506,9 +513,9 @@ func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settin
 	if !fresh && !in.E2BSaved {
 		return true
 	}
-	if draft.Personal {
+	if !draft.OrgKeys {
 		if in.E2BSaved {
-			bad(w, "personal hires use the server's sandbox or a key of their own")
+			bad(w, "using a saved sandbox requires owner approval")
 			return false
 		}
 		return true
@@ -535,7 +542,7 @@ func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensionapi.C
 }
 
 func (e *Ext) allowChange(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, ch hire, action, what string) bool {
-	if ch.Personal {
+	if ch.CreatorEdits {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != ch.Owner {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
 			return false
@@ -554,12 +561,12 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensionap
 		return
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
-	if in.Personal && user == "" {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "a personal hire works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
+	if (isSub(in.Provider) || canonicalPeople(in.People) == PeopleOwner) && user == "" {
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in to bind a creator")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	by := maker{user: user, name: firstOf(person, c.Machine), by: c.Machine}
+	by := maker{admin: true, user: user, name: firstOf(person, c.Machine), by: c.Machine}
 	if e.create(w, r, c.Org, in, by, func(draft hire) bool { return e.mayChange(w, r, c, draft, "create", in) }) {
 		cur, err := e.get(c.Org, in.Name)
 		if err != nil {
@@ -573,9 +580,11 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensionap
 	}
 }
 
-// maker is who makes a hire: the person it is made by, and for when it is personal, by their
-// ID and name, and what the activity log calls whoever asked, a machine or a person.
-type maker struct{ user, name, by string }
+// A machine request requires a separate approval before it may use admin resources.
+type maker struct {
+	user, name, by string
+	admin          bool
+}
 
 // create makes a hire with in for m, once allowed says whoever asks may. It reports whether
 // it did; when not, it has answered the request.
@@ -597,7 +606,20 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
-	draft := &hire{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
+	draft := &hire{Name: in.Name, Session: newSession(), Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
+	// A fixed subscription can only be controlled by its payer. No grant
+	// makes the hire speak as its creator or inherit their start rights.
+	usesAdminResources := in.SenderPlan || (in.Front != nil && *in.Front) || in.E2BSaved ||
+		(!isSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
+	draft.CreatorEdits = m.user != "" && (!m.admin || !usesAdminResources)
+	draft.MemberConsole = in.SenderPlan
+	draft.PrivateHistory = m.user != "" && !in.SenderPlan
+	draft.OrgKeys = m.admin && !draft.CreatorEdits
+	draft.Machines = []string{}
+	if isSub(in.Provider) && !draft.CreatorEdits {
+		bad(w, "a subscription requires payer control")
+		return false
+	}
 	if !e.computer(w, org, draft, in, true) {
 		return false
 	}
@@ -611,7 +633,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	if !allowed(*draft) {
 		return false
 	}
-	model, sealed, from, ok := e.model(w, r, org, in, hire{Name: in.Name, Personal: draft.Personal, Owner: draft.Owner}, m.user, true)
+	model, sealed, from, ok := e.model(w, r, org, in, *draft, m.user, true)
 	if !ok {
 		return false
 	}
@@ -623,10 +645,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		if st.named(in.Name) != nil {
 			return errTaken
 		}
-		if !draft.Personal && !in.SenderPlan && in.Front == nil {
-			// The org's first is the one people reach when they message the app.
-			draft.Front = !slices.ContainsFunc(mapValues(st.Agents), func(o *hire) bool { return o.Front })
-		}
+
 		if draft.Front {
 			for _, o := range st.Agents {
 				o.Front = false
@@ -646,7 +665,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	}
 	e.forget(org)
 	e.host.Connection(r, org, m.by, "Hire "+in.Name, model.Provider+" "+model.Model, true)
-	e.host.Log().Info("hire made", "org", org, "agent", in.Name, "personal", in.Personal, "by", m.by)
+	e.host.Log().Info("hire made", "org", org, "agent", in.Name, "by", m.by)
 	e.wake()
 	e.waitRunning(r.Context(), org, in.Name, 5*time.Second)
 	return true
@@ -762,15 +781,41 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
-	err := e.update(org, cur.Name, func(ch *hire) error {
-		if ch.Session != cur.Session {
+	errChanged := errors.New("billing or grants changed during validation")
+	err := e.change(org, func(st *orgState) error {
+		ch := st.Agents[cur.Name]
+		if ch == nil || ch.Session != cur.Session {
 			return errRemade // what was changed is gone
+		}
+		// A provider check can take minutes. Do not restore a disconnected
+		// payer, or overwrite a newer machine revocation with a stale list.
+		if ch.thinking() != cur.thinking() || ch.E2BFrom != cur.E2BFrom || ch.E2BSealed != cur.E2BSealed || ch.Sandbox != cur.Sandbox ||
+			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
+			return errChanged
+		}
+		if in.Front != nil && *in.Front {
+			for _, other := range st.Agents {
+				other.Front = false
+			}
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
 		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || moved)
+		// A model check may have raced a revocation. Never reinstate stale grants.
+		if in.Machines == nil {
+			draft.Machines = ch.Machines
+		}
+		if in.People == "" {
+			draft.People = ch.People
+		}
+		if in.Front == nil {
+			draft.Front = ch.Front
+		}
+		if in.Channels == nil {
+			draft.Channels, draft.ChannelNames = ch.Channels, ch.ChannelNames
+		}
 		if in.Repos == nil {
 			draft.Repos = ch.Repos
 		}
@@ -800,13 +845,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if err == nil && drop {
 		e.throwAway(org, cur)
 	}
-	if err == nil && draft.Front {
-		err = e.change(org, func(st *orgState) error {
-			for n, o := range st.Agents {
-				o.Front = n == cur.Name
-			}
-			return nil
-		})
+	if errors.Is(err, errChanged) {
+		extensionapi.WriteError(w, http.StatusConflict, "conflict", "The hire's settings changed. Reload before editing again.")
+		return false
 	}
 	if errors.Is(err, errRemade) {
 		extensionapi.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")

@@ -2291,7 +2291,7 @@ function answersPicker(i) {
   };
   (async () => {
     try {
-      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.personal);
+      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
       now = (org.find((a) => a.front) || {}).name || "";
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;

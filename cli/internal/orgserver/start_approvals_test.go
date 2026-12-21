@@ -359,14 +359,11 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	}
 }
 
-// A personal hire works for its own person when no other requester is bound to the turn (such as
-// a scheduled mod, an unlinked Slack message, or a coding agent reporting back): it starts agents on its
-// person's machine without asking them to approve their own agent, while still needing approval on someone
-// else's machine or when another person explicitly asks it to start on its person's machine.
-func TestAPersonalHireStartsOnItsOwnPersonsMachineWithoutApproval(t *testing.T) {
+// Creating a hire never supplies a requester identity.
+func TestHireStartsWithBoundRequester(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
-	adaCos := o.create(t, o.c, hires.Settings{Name: "ada-cos", Personal: true, People: hires.PeopleOrg, Machines: []string{hires.All}})
+	adaCos := o.create(t, o.c, hires.Settings{Name: "ada-cos", People: hires.PeopleOrg, Machines: []string{hires.All}})
 
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
 	o.joinAs("mini", pool.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
@@ -402,33 +399,37 @@ func TestAPersonalHireStartsOnItsOwnPersonsMachineWithoutApproval(t *testing.T) 
 		}
 	}
 
-	// Turn with no bound requester: ada-cos defaults to Ada, so mini (Ada's) starts immediately as Ada's.
-	deliver("", "start claude on mini as Fix Build: fix the build")
+	// Ada is the authenticated requester on her own machine.
+	deliver("u_ada", "start claude on mini as Fix Build: fix the build")
 	if got := toolSaid(t, o, adaCos, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
-		t.Fatalf("Ada's personal agent on her machine with no bound requester said %q, and mini started %d", got, mini.starts())
+		t.Fatalf("the hire on her machine with Ada bound said %q, and mini started %d", got, mini.starts())
 	}
 	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_ada" {
-		t.Fatalf("the agent started by Ada's personal agent is %q's, want u_ada", who)
+		t.Fatalf("the agent started by the hire is %q's, want u_ada", who)
 	}
 
-	// list_machines on a no-requester turn recognizes Ada as who the personal agent works for.
-	deliver("", "call list_machines {}")
+	// list_machines recognizes the bound requester.
+	deliver("u_ada", "call list_machines {}")
 	if got := toolSaid(t, o, adaCos, "list_machines", 1); !strings.Contains(got, "mini: owned by Ada, who you are working for now, online,") {
-		t.Fatalf("list_machines for Ada's personal agent said %q", got)
+		t.Fatalf("list_machines for the hire said %q", got)
 	}
 
 	// Starting on Bob's machine still asks Bob, attributing the request to Ada (not nobody).
-	deliver("", "start claude on bobbox as Check Logs: check the logs")
+	deliver("u_ada", "start claude on bobbox as Check Logs: check the logs")
 	got := toolSaid(t, o, adaCos, "start_agent", 2)
 	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "bobbox is Bob's machine and Ada asked for it, so Bob approves this start first") || bobbox.starts() != 0 {
-		t.Fatalf("Ada's personal agent on Bob's machine said %q, and bobbox started %d", got, bobbox.starts())
+		t.Fatalf("the hire on Bob's machine said %q, and bobbox started %d", got, bobbox.starts())
 	}
 
-	// When Bob explicitly messages Ada's personal agent, starting on Ada's machine still requires Ada's approval.
+	// When Bob explicitly messages the hire, starting on Ada's machine still requires Ada's approval.
 	deliver("u_bob", "start claude on mini as Bobs Task: run bob's task")
 	got = toolSaid(t, o, adaCos, "start_agent", 3)
 	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "mini is Ada's machine and Bob asked for it, so Ada approves this start first") || mini.starts() != 1 {
-		t.Fatalf("Bob asking Ada's personal agent to start on mini said %q, and mini started %d", got, mini.starts())
+		t.Fatalf("Bob asking the hire to start on mini said %q, and mini started %d", got, mini.starts())
+	}
+	deliver("", "start claude on mini as Unknown Task: test")
+	if got := toolSaid(t, o, adaCos, "start_agent", 4); !approvalCodeRE.MatchString(got) || mini.starts() != 1 {
+		t.Fatalf("unbound request inherited creator access: %s", got)
 	}
 }
 
@@ -538,5 +539,30 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	})
 	if mini.starts() != 1 {
 		t.Fatalf("denied start ran on mini: starts=%d", mini.starts())
+	}
+}
+
+func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
+	for name, in := range map[string]hires.Settings{"machines": {Machines: []string{}}, "tool": {Deny: []string{"start_agent"}}} {
+		t.Run(name, func(t *testing.T) {
+			o, ops, mini := ownedMini(t)
+			ada := browserAs(t, o, "u_ada")
+			o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
+			m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
+			if m == nil {
+				t.Fatal("missing approval")
+			}
+			in.Name = "ops"
+			if err := o.c.Post(t.Context(), "agents/edit", in, nil); err != nil {
+				t.Fatal(err)
+			}
+			if status := ada.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
+				t.Fatal(status)
+			}
+			said(t, o.c, ops, "was not given machine mini")
+			if mini.starts() != 0 {
+				t.Fatal("revoked grant used")
+			}
+		})
 	}
 }

@@ -16,8 +16,6 @@ import (
 
 // The console's pages for hires do what `cdrop hire` does at a terminal: make one, change
 // what it was given, and remove it. Everyone in the org sees each agent; whoever it belongs to changes it.
-// The org's belong to its owners, whose say in the console is the approval a machine's change waits for,
-// and a personal one belongs to its person.
 
 // webAgent is a hire as the console shows it.
 type webAgent struct {
@@ -26,8 +24,7 @@ type webAgent struct {
 	// owner removes anyone's.
 	CanEdit   bool `json:"can_edit"`
 	CanRemove bool `json:"can_remove"`
-	// CanMessage is whether they may message it from the console: anyone in the org, except for a
-	// personal hire restricted to its person.
+	// Console messaging is independent of transcript access.
 	CanMessage bool `json:"can_message"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as an agent's messaging app.
@@ -45,9 +42,7 @@ type webList struct {
 	// E2B account for their computers.
 	ServerModel   bool `json:"server_model"`
 	ServerSandbox bool `json:"server_sandbox"`
-	// CanMake is whether whoever is looking may make an agent of their own, and CanMakeOrgs one for the org.
-	CanMake     bool `json:"can_make"`
-	CanMakeOrgs bool `json:"can_make_orgs"`
+	CanMake       bool `json:"can_make"`
 	// Tools are every tool an agent can be given, SandboxTools the ones that run on its computer, and
 	// Providers whose keys it can think with, each with the models offered for it.
 	Tools          []string      `json:"tools"`
@@ -123,13 +118,12 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
 }
 
-// mayEdit reports whether a person in the console may change a hire: its own person, or for
-// the org's, an owner.
+// Creator-only editing protects the payer's credentials. Otherwise an administrator must edit.
 func mayEdit(c extensionapi.WebCaller, a hire) bool {
 	if c.UserID == "" {
 		return false
 	}
-	if a.Personal {
+	if a.CreatorEdits {
 		return a.Owner == c.UserID
 	}
 	return c.Owner
@@ -141,10 +135,9 @@ func mayRemove(c extensionapi.WebCaller, a hire) bool {
 	return mayEdit(c, a) || (c.UserID != "" && c.Owner)
 }
 
-// mayMessage reports whether a person in the console may message a hire: anyone in the org,
-// regardless of an org hire's DM and agent policy. Web authenticates membership.
+// Web authenticates membership; older records may grant console access separately.
 func mayMessage(c extensionapi.WebCaller, a hire) bool {
-	return c.UserID != "" && (!a.Personal || a.People != PeopleOwner || a.Owner == c.UserID)
+	return c.UserID != "" && (a.MemberConsole || a.People != PeopleOwner || a.Owner == c.UserID)
 }
 
 func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire, tools toolCatalog) webAgent {
@@ -182,7 +175,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		}
 		providers = append(providers, p)
 	}
-	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
+	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
@@ -210,7 +203,7 @@ func webMine(w http.ResponseWriter, c extensionapi.WebCaller, a hire) bool {
 		return true
 	}
 	whose := "an owner of " + c.Org + " changes"
-	if a.Personal {
+	if a.CreatorEdits {
 		whose = firstOf(a.OwnerName, "its person") + " changes"
 	}
 	extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("only %s the hire %s", whose, a.Name))
@@ -249,7 +242,6 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extensionapi
 	return in, true
 }
 
-// handleWebCreate makes a hire, as `hire create` does: a person their own, an owner the org's.
 func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	in, ok := e.webSettings(w, r, c)
 	if !ok {
@@ -259,11 +251,11 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	case c.UserID == "":
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop hire create`")
 		return
-	case !in.Personal && !c.Owner:
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" makes it a hire; make one of your own instead")
+	case (in.SenderPlan || (in.Front != nil && *in.Front)) && !c.Owner:
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "owner approval required")
 		return
 	}
-	if !e.create(w, r, c.Org, in, maker{user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true }) {
+	if !e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true }) {
 		return
 	}
 	cur, err := e.get(c.Org, strings.TrimSpace(in.Name))
@@ -383,7 +375,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	}
 	if !mayMessage(c, cur) {
 		who := "people in " + c.Org
-		if cur.Personal && cur.People == PeopleOwner {
+		if !cur.MemberConsole && cur.People == PeopleOwner {
 			who = firstOf(cur.OwnerName, "its person")
 		}
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the hire %s takes messages only from %s", cur.Name, who))
@@ -412,7 +404,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,
 	// and as who they signed in as, whose request the turn is.
 	ctx := extensionapi.WithRequester(r.Context(), c.UserID)
-	if !cur.Personal {
+	{
 		_, since, member, err := e.host.Member(c.Org, c.UserID)
 		if err != nil || !member || since == "" {
 			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "could not verify org membership")

@@ -174,22 +174,22 @@ func (e *Ext) toolCaller(org string, ch hire) extensionapi.ToolCaller {
 	if send {
 		tc.Access = "send"
 	}
-	if ch.Personal {
+	if ch.DelegateCreator {
 		// It speaks for its person: the machines they added take its messages as theirs.
 		tc.UserID, tc.For = ch.Owner, ch.OwnerName
-		tc.Mine = ch.Machines == nil
+		tc.Mine = slices.Contains(ch.Machines, "mine")
 	} else {
 		tc.Machine = Machine(ch.Name)
 	}
-	if ch.Machines != nil && !slices.Contains(ch.Machines, All) {
-		tc.Machines = slices.Clone(ch.Machines)
+	if !tc.Mine && !slices.Contains(ch.Machines, All) {
+		tc.Machines = append([]string{}, ch.Machines...)
 	}
 	// It works for whoever sent the message it is on, as the server bound them to the turn.
-	// A personal hire defaults to its own person when no requester is bound to the turn.
+	// Only an existing delegation can supply a fallback requester.
 	if j := ch.turnJob(); j != nil {
 		tc.Requester = j.Requester
 	}
-	if tc.Requester == "" && ch.Personal {
+	if tc.Requester == "" && ch.DelegateCreator {
 		tc.Requester = ch.Owner
 	}
 	return tc
@@ -250,4 +250,21 @@ func pretty(raw json.RawMessage) string {
 		return clip(string(raw))
 	}
 	return clip(b.String())
+}
+
+// AllowsStart rechecks durable grants before a deferred machine approval runs.
+func (e *Ext) AllowsStart(org, id, machine string) bool {
+	name, _, ok := pool.SplitID(id)
+	if !ok {
+		return false
+	}
+	c, err := e.get(org, strings.TrimPrefix(name, pool.AgentPrefix))
+	if err != nil || c.id(org) != id || !c.has("start_agent") {
+		return false
+	}
+	tc := e.toolCaller(org, c)
+	if tc.Mine {
+		return tc.UserID != "" && e.host.Owns(org, tc.UserID, machine)
+	}
+	return tc.Machines == nil || slices.Contains(tc.Machines, machine)
 }
