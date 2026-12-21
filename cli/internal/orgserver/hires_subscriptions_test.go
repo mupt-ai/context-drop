@@ -279,7 +279,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 
 	// One with a key of its own is moved onto it, on a model it serves and no other.
 	edit := func(in hires.Settings) int { return l.ada.call("PUT", "agents/ops?org=lab", true, in, nil) }
-	if code := edit(hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, Model: subSol}}); code != http.StatusOK {
+	if code := edit(opsPlan(t, l, subSol)); code != http.StatusOK {
 		t.Fatalf("Ada putting ops on her subscription: %d", code)
 	}
 	for why, in := range map[string]hires.Settings{
@@ -333,7 +333,7 @@ func TestASignInIsRenewedBeforeItRunsOutAndSaysWhenItHasEnded(t *testing.T) {
 	// What the provider gives lasts less than a message may run.
 	s.set(func(s *fakeSubs) { s.lasts = 10 * time.Minute })
 	signIn(t, l.ada, s)
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusOK {
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, opsPlan(t, l, ""), nil); code != http.StatusOK {
 		t.Fatalf("Ada putting ops on her subscription: %d", code)
 	}
 
@@ -403,7 +403,7 @@ func TestASubscriptionTakenAwayIsGoneAndASignInDeclinedChangesNothing(t *testing
 	}
 
 	signIn(t, l.ada, s)
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusOK {
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, opsPlan(t, l, ""), nil); code != http.StatusOK {
 		t.Fatalf("Ada putting ops on what she saved: %d", code)
 	}
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != subChatGPT {
@@ -483,7 +483,7 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 	l, s, w := subsLab(t)
 	s.set(func(s *fakeSubs) { s.lasts = 10 * time.Minute })
 	signIn(t, l.ada, s)
-	onSub := hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT, Model: subSol}}
+	onSub := opsPlan(t, l, subSol)
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, onSub, nil); code != http.StatusOK {
 		t.Fatalf("Ada putting ops on her subscription: %d", code)
 	}
@@ -532,10 +532,15 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 	}
 }
 
+func opsPlan(t *testing.T, l lab, model string) hires.Settings {
+	t.Helper()
+	return hires.Settings{Name: "ops", UsePlan: consoleAgents(t, l.ada)["ops"].Agent, PlanAt: item(*credentials(t, l.ada, "").Mine, subChatGPT).At, Model: hires.Model{Provider: subChatGPT, Model: model}}
+}
+
 func TestSharedHireCannotReuseLegacySignIn(t *testing.T) {
 	l, s, w := subsLab(t)
 	signIn(t, l.ada, s)
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != 200 {
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, opsPlan(t, l, ""), nil); code != 200 {
 		t.Fatal(code)
 	}
 	changeAgentsState(t, l, func(st map[string]any) { delete(st["agents"].(map[string]any)["ops"].(map[string]any), "permissions") })
@@ -546,5 +551,75 @@ func TestSharedHireCannotReuseLegacySignIn(t *testing.T) {
 	failedWith(t, l, "subscription requires payer control")
 	if len(w.given()) != 0 || s.count("refresh") != 0 {
 		t.Fatal("legacy shared plan reached worker")
+	}
+}
+
+func TestLegacyHirePlanSwitch(t *testing.T) {
+	for _, personal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("personal=%v", personal), func(t *testing.T) {
+			l, s, w := subsLab(t)
+			signIn(t, l.ada, s)
+			changeAgentsState(t, l, func(st map[string]any) {
+				a := st["agents"].(map[string]any)["ops"].(map[string]any)
+				delete(a, "permissions")
+				a["personal"] = personal
+				a["machines"] = []string{"desk"}
+			})
+			before := consoleAgents(t, l.ada)["ops"]
+			plan := opsPlan(t, l, subSol)
+			edit := func(b *browser, in hires.Settings, want int) {
+				t.Helper()
+				if code := b.call("PUT", "agents/ops?org=lab", true, in, nil); code != want {
+					t.Fatalf("edit: %d want %d", code, want)
+				}
+			}
+			edit(l.bob, plan, 403)
+			invalid := plan
+			invalid.UsePlan = ""
+			edit(l.ada, invalid, 400)
+			invalid = plan
+			invalid.PlanAt = plan.PlanAt.Add(time.Second)
+			edit(l.ada, invalid, 400)
+			edit(l.ada, plan, 200)
+			check := func() consoleAgent {
+				a := consoleAgents(t, l.ada)["ops"]
+				if a.Agent != before.Agent || a.Permissions != before.Permissions || !slices.Equal(a.Machines, before.Machines) || a.People != before.People {
+					t.Fatal("changed identity or permissions")
+				}
+				return a
+			}
+			if a := check(); !a.OwnKey || a.KeyFrom != "Ada Lovelace" || a.Model != plan.Model {
+				t.Fatal("wrong subscription")
+			}
+			w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+			say(t, l, "stall once")
+			select {
+			case <-w.stalled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("worker did not start")
+			}
+			back := hires.Settings{Key: "sk-ant-right"}
+			func() {
+				defer close(w.resume)
+				say(t, l, "queued")
+				edit(l.ada, back, 409)
+			}()
+			if _, token := givenKey(t, w, 0); token != "at-1" {
+				t.Fatal("wrong payer")
+			}
+			waitFor(t, "turn to finish", func() bool { return check().Waiting == 0 })
+			if !personal {
+				signIn(t, l.ada, s)
+				if check().OwnKey {
+					t.Fatal("reconnected without consent")
+				}
+				edit(l.ada, plan, 400)
+				edit(l.ada, opsPlan(t, l, subSol), 200)
+			}
+			edit(l.ada, back, 200)
+			if a := check(); !a.OwnKey || a.KeyFrom != "" || a.Provider == subChatGPT {
+				t.Fatal("not back on key")
+			}
+		})
 	}
 }

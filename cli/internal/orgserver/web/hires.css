@@ -133,6 +133,7 @@
 @keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
 .hire-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-card > .hire-check { margin: 16px; }
 .hire-payment { display: grid; gap: 6px; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .hire-payment .hire-check { margin-top: 0; }
 .hire-payment .select { min-width: 0; max-width: 100%; }

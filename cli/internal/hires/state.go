@@ -23,9 +23,10 @@ import (
 type thinking struct {
 	model           Model
 	sealed, fromWho string
+	sharedPlanAt    time.Time
 }
 
-func (c hire) thinking() thinking { return thinking{c.Model, c.KeySealed, c.ModelFrom} }
+func (c hire) thinking() thinking { return thinking{c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt} }
 
 // Model is the model a hire thinks with, and where it is served.
 type Model struct {
@@ -78,10 +79,13 @@ type hire struct {
 	KeySealed string `json:"key_sealed,omitempty"`
 	// ModelFrom is whose saved credentials it thinks with, in place of a key of its own: a person's
 	// ID, or CredsOrg. Model is then what it asks them for.
-	ModelFrom string    `json:"model_from,omitempty"`
-	Unsettled string    `json:"unsettled,omitempty"`
-	By        string    `json:"by,omitempty"`
-	At        time.Time `json:"at,omitzero"`
+	ModelFrom string `json:"model_from,omitempty"`
+	// SharedPlanAt binds an administrator's explicit offer to pay to one sign-in.
+	// Legacy shared ModelFrom values alone never authorize spending.
+	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
+	Unsettled    string    `json:"unsettled,omitempty"`
+	By           string    `json:"by,omitempty"`
+	At           time.Time `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
 	Machines []string `json:"machines"`
 	People   string   `json:"people,omitempty"`
