@@ -264,7 +264,7 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
 	defer close(w.resume)
 	l := newLab(t, ext)
-	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOwner, Key: "sk-ant-right"}, nil); got != 201 {
+	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
 		t.Fatal(got)
 	}
 	send := func(text string) {
