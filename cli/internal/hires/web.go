@@ -283,6 +283,18 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensiona
 		return
 	}
 	in.Name = cur.Name
+	if isSub(in.Provider) {
+		if in.UsePlan != cur.id(c.Org) || in.PlanAt.IsZero() || in.Key != "" {
+			bad(w, "Confirm use of your subscription for this hire first.")
+			return
+		}
+		if !cur.CreatorEdits && c.Owner {
+			in.sharedPayer = c.UserID
+		}
+	} else if in.UsePlan != "" || !in.PlanAt.IsZero() {
+		bad(w, "Choose a subscription provider first.")
+		return
+	}
 	if !e.edit(w, r, c.Org, cur, in, c.UserID, func() bool { return true }) {
 		return
 	}

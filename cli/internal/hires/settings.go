@@ -22,9 +22,12 @@ import (
 // what it was.
 type Settings struct {
 	// Older clients must not silently turn a private request into an org key charge.
-	ObsoleteScope *bool  `json:"personal,omitempty"`
-	SenderPlan    bool   `json:"sender_plan,omitempty"`
-	Name          string `json:"name"`
+	ObsoleteScope *bool     `json:"personal,omitempty"`
+	SenderPlan    bool      `json:"sender_plan,omitempty"`
+	UsePlan       string    `json:"use_plan,omitempty"`
+	PlanAt        time.Time `json:"plan_at,omitzero"`
+	sharedPayer   string    // set only by the authenticated console edit handler
+	Name          string    `json:"name"`
 
 	// Key is a key of its own for the model, sealed once tried. Without one, a new agent thinks with saved
 	// credentials (see credentials.go), or else the server's model. KeySaved puts one that has a key of its own,
@@ -326,6 +329,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		return Model{}, "", "", false
 	}
 	named := model != Model{}
+	// A partial model edit must neither spend the current payer's subscription
+	// by inference nor fall through to the most recent organization key.
+	if isSub(was.Provider) && named && model.Provider == "" && key == "" {
+		bad(w, "name the provider when changing a subscription model")
+		return Model{}, "", "", false
+	}
 	// wasKeyed is whether it was on a provider a key is for, and wasTaken on one this server takes at all. What
 	// was kept for one it does not take is never used as a key for another.
 	_, wasKeyed := defaultModels[was.Provider]
@@ -348,6 +357,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		return unread != nil
 	}
 	scope := was.credentialSource(who, model.Provider)
+	if isSub(model.Provider) && in.sharedPayer != "" && in.sharedPayer != CredsOrg {
+		scope = in.sharedPayer
+	}
 	saved := func(provider string) bool {
 		// Once something saved could not be read, nothing else is looked for in its place.
 		if unread != nil {
@@ -461,6 +473,8 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	if sub != nil {
 		// A subscription serves the models it lists, and is not tried: nothing is spent on a plan to make a hire.
 		switch {
+		case !in.PlanAt.IsZero() && !sub.At.Equal(in.PlanAt):
+			bad(w, "Your sign-in changed. Reload and confirm your subscription again.")
 		case sub.Sub.Ended:
 			bad(w, "that %s sign-in ended: %s", sub.Sub.Name, subAgain)
 		case model.BaseURL != "":
@@ -781,6 +795,12 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
+	if in.sharedPayer != "" {
+		draft.SharedPlanAt = in.PlanAt.UTC()
+	} else if !isSub(model.Provider) {
+		draft.SharedPlanAt = time.Time{}
+	}
+	errBusy := errors.New("Wait for outstanding messages to finish before switching subscriptions.")
 	errChanged := errors.New("billing or grants changed during validation")
 	err := e.change(org, func(st *orgState) error {
 		ch := st.Agents[cur.Name]
@@ -792,6 +812,17 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if ch.thinking() != cur.thinking() || ch.E2BFrom != cur.E2BFrom || ch.E2BSealed != cur.E2BSealed || ch.Sandbox != cur.Sandbox ||
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
 			return errChanged
+		}
+		if !in.PlanAt.IsZero() && isSub(model.Provider) {
+			cr := st.Creds[from]
+			if cr == nil || cr.Keys[model.Provider] == nil || !cr.Keys[model.Provider].At.Equal(in.PlanAt) {
+				return errChanged
+			}
+		}
+		if (isSub(ch.Provider) || isSub(model.Provider)) &&
+			ch.thinking() != (thinking{model, sealed, from, draft.SharedPlanAt}) &&
+			(len(ch.Pending) != 0 || ch.Turn != "" || ch.Unsettled != "") {
+			return errBusy
 		}
 		if in.Front != nil && *in.Front {
 			for _, other := range st.Agents {
@@ -834,7 +865,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		// Why its model failed is said of the model it had: another, or a key given for it, which was tried
 		// before it was kept, has not failed yet. Its next message says how that one fares. The key it had,
 		// sealed again for the model it names, is no new key.
-		if ch.Model != cur.Model || from != cur.ModelFrom || strings.TrimSpace(in.Key) != "" {
+		if ch.thinking() != cur.thinking() || strings.TrimSpace(in.Key) != "" {
 			ch.Failed = ""
 		}
 		return nil
@@ -844,6 +875,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	}
 	if err == nil && drop {
 		e.throwAway(org, cur)
+	}
+	if errors.Is(err, errBusy) {
+		extensionapi.WriteError(w, http.StatusConflict, "busy", errBusy.Error())
+		return false
 	}
 	if errors.Is(err, errChanged) {
 		extensionapi.WriteError(w, http.StatusConflict, "conflict", "The hire's settings changed. Reload before editing again.")

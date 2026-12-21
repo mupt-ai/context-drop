@@ -307,16 +307,24 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	return e.host.Unseal(cr.E2B)
 }
 
+// authorizedSource checks stored billing, not what an editor may select.
+func (c hire) authorizedSource() bool {
+	if !c.CreatorEdits && isSub(c.Provider) {
+		return c.ModelFrom != "" && c.ModelFrom != CredsOrg && !c.SharedPlanAt.IsZero()
+	}
+	return c.ModelFrom != "" && c.credentialSource(c.Owner, c.Provider) == c.ModelFrom
+}
+
 // hasKey reports whether the agent has what it thinks with, of its own or saved.
 func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 	if c.ModelFrom == "" {
 		return c.KeySealed != ""
 	}
-	if c.credentialSource(c.Owner, c.Provider) != c.ModelFrom {
+	if !c.authorizedSource() {
 		return false
 	}
 	cr := e.saved(st, org, c.ModelFrom)
-	return cr != nil && cr.Keys[c.Provider] != nil && cr.Keys[c.Provider].BaseURL == c.BaseURL && (cr.Keys[c.Provider].Sub != nil) == isSub(c.Provider)
+	return cr != nil && cr.Keys[c.Provider] != nil && (c.SharedPlanAt.IsZero() || cr.Keys[c.Provider].At.Equal(c.SharedPlanAt)) && cr.Keys[c.Provider].BaseURL == c.BaseURL && (cr.Keys[c.Provider].Sub != nil) == isSub(c.Provider)
 }
 
 // SavedItem is one saved credential, as it is shown: never the key.

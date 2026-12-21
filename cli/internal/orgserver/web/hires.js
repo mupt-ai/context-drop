@@ -346,7 +346,7 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const eligible = start.allowPlans ? plans() : [];
+    const eligible = plans();
     const onPlan = () => eligible.some((p) => p.id === start.provider);
     const was = () => (onPlan() ? SUB : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
@@ -952,13 +952,14 @@
 
   function model(a) {
     // What is saved for it: its model may be put on it, and its computer.
-    const onSaved = a.can_edit ? savedKind(a.creator_edits, a.provider, a.org_keys) : null;
+    const onSaved = a.can_edit ? savedKind(false, a.provider, a.org_keys) : null;
     const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
-    const kinds = a.can_edit ? savedFor(a.creator_edits, a.org_keys).map((i) => i.kind) : [];
+    const kinds = a.can_edit ? savedFor(false, a.org_keys).map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
+    const signIns = plans().map(p => savedPlan(p.id)?.at);
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
+    return [part(a, "model", [a.agent, a.creator_edits, signIns, a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
       if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
       const onSub = !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
@@ -968,23 +969,41 @@
           m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
           provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
             : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
-          onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
+          onSub ? row("Subscription", a.own_key ? whose : "Not authorized") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
-      const fields = modelPicker({ allowPlans: a.creator_edits, allowKeys: a.org_keys, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
+      const fields = modelPicker({ allowKeys: a.org_keys, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
         // The card drawn again takes it; one that was not drawn again has nothing to open on.
         signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
+      const consent = tick("Use my subscription", false);
+      const payer = el("label", { class: "hire-check" }, consent, el("span", {},
+        "Use my subscription for every request this hire accepts.",
+        a.creator_edits ? "" : " Other people and integrations can use it. Org owners can still edit this hire."));
       const typed = () => {
         const out = fields.body();
+        const sub = provider(out.provider).sub;
+        payer.hidden = !sub;
+        consent.disabled = !!sub && (!!fields.unsigned() || !savedPlan(out.provider)?.at);
         fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
-        foot.show(fields.differs() || !!out.key, !!out.model && !fields.unsigned() && (!needsKey() || !!out.key));
+        const ready = sub ? consent.checked && !consent.disabled : !needsKey() || out.key;
+        foot.show(fields.differs() || !!out.key || consent.checked, !!out.model && !!ready);
       };
-      fields.onchange(typed);
+      consent.addEventListener("change", typed);
+      fields.onchange(() => { consent.checked = false; typed(); });
+      const submit = () => {
+        const body = fields.body();
+        if (provider(body.provider).sub) {
+          if (!consent.checked || consent.disabled) return said(foot.error, "Confirm use of your subscription first.");
+          body.use_plan = a.agent;
+          body.plan_at = savedPlan(body.provider)?.at;
+        }
+        return edit(a, foot.save, foot.error, body);
+      };
       typed();
       // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
       // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
@@ -997,7 +1016,8 @@
         fields.key.after(use);
       }
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
-        side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
+        side: fields.side, form: submit }, onSub ? row("Current subscription", a.own_key ? whose : "Not authorized") : null,
+        ...fields.nodes, payer, ...foot.nodes);
     }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
