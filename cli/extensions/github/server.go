@@ -102,7 +102,7 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 				return
 			}
 		}
-		extensionapi.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names})
+		extensionapi.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
 	}))
 	for _, tool := range slices.Concat(Reads, Writes) {
 		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {

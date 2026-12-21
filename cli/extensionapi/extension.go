@@ -429,9 +429,6 @@ type Summary struct {
 	ConnectLabel string `json:"connect_label,omitempty"`
 	Link         string `json:"link,omitempty"`
 	LinkText     string `json:"link_text,omitempty"`
-	// AppsURL and LinkNote help someone find the app when Link won't open.
-	AppsURL  string `json:"apps_url,omitempty"`
-	LinkNote string `json:"link_note,omitempty"`
 	// IconApp is the org's own app, whose icon an owner changes from the dashboard (see Iconer).
 	IconApp string `json:"icon_app,omitempty"`
 	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
