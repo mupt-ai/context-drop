@@ -211,6 +211,13 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if s.onOldConsole(r) {
+		// The provider sends people back to the console's own host, so that is where a sign-in starts:
+		// its state cookie and the session it ends in are that host's alone.
+		webHeaders(w)
+		http.Redirect(w, r, s.ConsoleURL+"/auth/"+l.Name+"/start?next="+url.QueryEscape(localPath(r.URL.Query().Get("next"))), http.StatusFound)
+		return
+	}
 	state, verifier := secret(), secret()+secret()
 	if optedOut(r) {
 		verifier = "private~" + verifier

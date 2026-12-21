@@ -87,4 +87,8 @@ func readError(resp *http.Response) error {
 	return errors.New(message)
 }
 
-var httpClient = &http.Client{Timeout: 60 * time.Second}
+var httpClient = &http.Client{
+	Timeout: 60 * time.Second,
+	// A 307 or 308 can replay the file even if the transport drops Authorization.
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

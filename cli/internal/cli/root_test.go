@@ -148,3 +148,31 @@ func TestUploadRequiresEndpoint(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestUploadDoesNotMoveSecrets(t *testing.T) {
+	useTempCLIConfig(t)
+	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: "https://original.test", UploadToken: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "hello.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("upload body replayed") }))
+	defer target.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("token reached a different endpoint")
+		}
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"upload", file, "--endpoint", server.URL}, {"upload", file}} {
+		if len(args) == 2 {
+			t.Setenv("CONTEXT_DROP_ENDPOINT", server.URL)
+		}
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "307") {
+			t.Fatalf("redirect: %v", err)
+		}
+	}
+}
