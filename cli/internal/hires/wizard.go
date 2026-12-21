@@ -221,7 +221,7 @@ func askPlan(w clikit.Wizard, plans []planChoice, connect func(SubKind) ([]SubMo
 				}
 			}
 		}
-		i, err := w.Choose("Which Subscription?", "A plan you pay for. One you are not signed in to is signed in to next, with a code.", labels, max(def, 0))
+		i, err := w.Choose("Which Subscription?", "Your subscription pays for every request the hire accepts.", labels, max(def, 0))
 		if err != nil {
 			return Model{}, "", "", err
 		}
@@ -332,12 +332,8 @@ func reaches(machines []string) string {
 }
 
 // askMachines asks which machines' agents it reads and messages.
-func askMachines(ctx context.Context, w clikit.Wizard, c pool.Client, personal bool) ([]string, error) {
-	// Only a personal agent has machines of its own; the org's is given every machine, or named ones.
-	options, answers, def := []string{"Every machine in the org"}, [][]string{{All}}, 0
-	if personal {
-		options, answers, def = append(options, "Only my machines"), append(answers, []string{"mine"}), 1
-	}
+func askMachines(ctx context.Context, w clikit.Wizard, c pool.Client) ([]string, error) {
+	options, answers, def := []string{"Every machine in the org", "No machines"}, [][]string{{All}, {None}}, 1
 	i, err := w.Choose("Which Agents Can It Reach?", "It reads and messages the coding agents on these machines.", append(options, "Let me choose"), def)
 	switch {
 	case err != nil:
@@ -534,17 +530,17 @@ func sendAsking(w clikit.Wizard, in Settings, model *modelPages, send func(Setti
 
 // createWizard asks for everything a new hire needs that was not said and makes it.
 // in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, askPersonal, startHere, noOpen bool) (Status, error) {
+func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, startHere, noOpen bool) (Status, error) {
 	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
 	h, starts := hereOf(cmd.Context(), env, c), []string(nil)
-	st, err := makeWithWizard(cmd, w, c, in, askPersonal, func(in Settings) error {
+	st, err := makeWithWizard(cmd, w, c, in, func(in Settings) error {
 		var err error
 		switch {
 		case startHere:
 			// Said by flag, for the folder this is run in: it holds for an agent that reaches this machine.
-			if !h.reaches(in.Machines, h.maker(in.Personal)) {
+			if !h.reaches(in.Machines, "") {
 				w.Done("Starts", "no agents on "+c.Machine+", which it was not given")
 				return nil
 			}
@@ -582,7 +578,7 @@ func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Cl
 
 // makeWithWizard asks for what in lacks and makes the agent. more, where not nil, asks whatever else
 // the command wants to know once the agent's name and machines are settled, before it is made.
-func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Settings, askPersonal bool, more func(Settings) error) (Status, error) {
+func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Settings, more func(Settings) error) (Status, error) {
 	ctx := cmd.Context()
 	var l List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
@@ -611,38 +607,28 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 		in.Name = strings.TrimSpace(in.Name)
 		settled(w, "Name", in.Name, "Name It")
 	}
-	if askPersonal {
-		i, err := w.Choose("Who Is It For?", "", []string{
-			"The org: anyone in it may message it",
-			"Just me: it hears from me and messages only me",
-		}, 0)
-		if err != nil {
-			return Status{}, err
-		}
-		in.Personal = i == 1
-		settled(w, "For", map[bool]string{false: "the org", true: "you"}[in.Personal], "Who Is It For?")
-	}
+
 	// What is saved serves a new agent with nothing asked: the model page offers it first, and its computer
 	// is on the saved E2B key.
 	has := saved(cmd, c)
-	savedModel, savedComputer := savedFor(has, in.Personal)
+	savedModel, savedComputer := savedFor(has)
 	flagKey, flagE2B := in.Key, in.E2BKey
 	model := &modelPages{w: w, serverModel: l.ServerModel, saved: savedModel, connect: signInPage(cmd, w, c)}
-	if in.Personal {
-		model.plans = plansOf(has)
-	} else {
-		model.keys = has.Org
-	}
+	model.plans = plansOf(has)
+	model.keys = has.Org
 	if in.Key == "" && !in.KeySaved && in.Model == (Model{}) {
 		if err = model.ask(&in); err != nil {
 			return Status{}, err
 		}
 	}
 	if in.Machines == nil {
-		if in.Machines, err = askMachines(ctx, w, c, in.Personal); err != nil {
+		if in.Machines, err = askMachines(ctx, w, c); err != nil {
 			return Status{}, err
 		}
 		settled(w, "Reaches", reaches(in.Machines), "Which Agents Can It Reach?", "Which Machines?")
+	}
+	if isSub(in.Provider) || in.Key != "" {
+		savedComputer = ""
 	}
 	if more != nil {
 		if err := more(in); err != nil {
@@ -674,7 +660,7 @@ func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Setti
 		if in.E2BKey != flagE2B {
 			keys.E2BKey = in.E2BKey
 		}
-		if !in.Personal && has.Org != nil && (keys.Key != "" || keys.E2BKey != "") {
+		if !isSub(in.Provider) && has.Org != nil && (keys.Key != "" || keys.E2BKey != "") {
 			if save < 0 {
 				picked, err := w.Choose(saveTitle, "", []string{"Save them for shared agents (owner approval required)", "Only for " + in.Name}, 1)
 				if err != nil {
@@ -732,9 +718,10 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 	}
 	in := Settings{Name: name}
 	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, connect: signInPage(cmd, w, c)}
-	if was.Personal {
+	if was.CreatorEdits {
 		model.plans = plansOf(saved(cmd, c))
-	} else {
+	}
+	if was.OrgKeys {
 		model.keys = saved(cmd, c).Org
 	}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
@@ -751,7 +738,7 @@ func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string)
 			return *was, nil // kept
 		}
 	case 1:
-		if in.Machines, err = askMachines(ctx, w, c, was.Personal); err != nil {
+		if in.Machines, err = askMachines(ctx, w, c); err != nil {
 			return Status{}, err
 		}
 	case 2:

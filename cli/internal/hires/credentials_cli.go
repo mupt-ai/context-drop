@@ -26,7 +26,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 		Use:     "credentials",
 		Aliases: []string{"creds"},
 		Short:   "Save what hires think and work with once, for every agent made after",
-		Long: "Personal hires can use your subscriptions. Shared hires can use organization API keys saved with owner approval.\n\n" +
+		Long: "Choose your subscription explicitly, or use organization keys saved with owner approval.\n\n" +
 			"An agent holds no copy of a saved key: one saved again reaches every agent on it with its next message, and\n" +
 			"one removed stops them until they are given another. `cdrop hire edit NAME --key saved` or `--e2b-key saved`\n" +
 			"puts an agent that has a key of its own on the saved one. No key is shown once it is saved.\n\n" +
@@ -141,10 +141,10 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	var printOnly bool
 	connect := &cobra.Command{
 		Use:   "connect [KIND]",
-		Short: "Sign in to a plan you pay for, such as ChatGPT, for your personal agents to think with",
+		Short: "Sign in to a plan you pay for, such as ChatGPT, for a hire",
 		Long: "Signs you in to a subscription of your own, in place of an API key. It prints a link and a code: open the\n" +
 			"link, type the code, and approve. The server keeps the sign-in, sealed, as one of your saved credentials, and\n" +
-			"each personal agent you make thinks with it. Signing in again takes the place of the sign-in before.\n" +
+			"you select it with --provider when making a hire. Signing in again takes the place of the sign-in before.\n" +
 			"`cdrop hire credentials remove KIND` deletes it from the server; it does not sign you out at the provider.\n\n" +
 			"KIND is which subscription, as `cdrop hire credentials` lists the ones this server takes; it is asked for\n" +
 			"where there is more than one.",
@@ -339,23 +339,13 @@ func savedLine(i SavedItem) string {
 	return what + "  (" + strings.Join(i.UsedBy, ", ") + ")"
 }
 
-// savedFor is what a new agent would take from saved credentials, as the wizard says it: its model and where
-// its computer runs, each empty where nothing saved serves it. personal is whether the agent is the asker's own.
-func savedFor(c Credentials, personal bool) (model, computer string) {
+// Only approved organization keys can supply defaults. Plans must always be chosen.
+func savedFor(c Credentials) (model, computer string) {
 	items := c.Org
-	if personal {
-		if c.Mine == nil {
-			return "", ""
-		}
-		items = *c.Mine
-	}
 	var last *SavedItem
 	for n := range items {
 		i := &items[n]
-		if i.Subscription != personal {
-			continue
-		}
-		if i.Subscription && (i.Reconnect != "" || len(i.Models) == 0) {
+		if i.Subscription {
 			continue
 		}
 		if i.Kind == KindE2B {
@@ -367,11 +357,7 @@ func savedFor(c Credentials, personal bool) (model, computer string) {
 		}
 	}
 	if last != nil {
-		if personal {
-			model = last.Model + " (your " + firstOf(last.Name, last.Kind) + " subscription)"
-		} else {
-			model = last.Kind + " (the org's saved key)"
-		}
+		model = last.Kind + " (the org's saved key)"
 	}
 	return model, computer
 }

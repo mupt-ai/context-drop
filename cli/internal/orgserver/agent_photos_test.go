@@ -90,7 +90,7 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 		t.Fatalf("removing bob: %d", code)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if again := madeAt(t, l.bob, "bob"); again == first {

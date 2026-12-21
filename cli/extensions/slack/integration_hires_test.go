@@ -182,7 +182,17 @@ func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	orgAgent := o.ops(t)
-	mine := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
+	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
+	// An upgrade preserves an existing creator DM route without implicitly assigning one to new hires.
+	var saved map[string]any
+	if err := o.Server.Store().UpdateExtension(t.Context(), "agents", "acme", &saved, func() error {
+		a := saved["agents"].(map[string]any)["ada"].(map[string]any)
+		delete(a, "permissions")
+		a["personal"] = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	o.dm(t, "E1", "what am I on today?", "1700000070.000000")
 	if got := said(t, o.c, mine, "Slack message from"); !strings.Contains(got, "what am I on today?") {
 		t.Fatalf("Ada's hire was told %q", got)
@@ -200,10 +210,10 @@ func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
 	}
 }
 
-func TestAPersonalHireReachesOnlyItsPersonAndTheirMachines(t *testing.T) {
+func TestHireReachesOnlyGrantedPeopleAndMachines(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
-	mine := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
+	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
 	ctx := context.Background()
 	send := func(c pool.Client, text string) error {
 		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: text})

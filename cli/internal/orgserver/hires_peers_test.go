@@ -64,7 +64,7 @@ func TestAPersonalHireMessagesTheOrgsHire(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
+	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
 	tell(t, o.c, ada, "tell "+ops+": is the deploy done?")
 	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q, want it from Ada's agent", got)
@@ -122,8 +122,8 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
-	bob := o.create(t, desk, hires.Settings{Name: "bob", Personal: true})
+	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
+	bob := o.create(t, desk, hires.Settings{Name: "bob", People: hires.PeopleOwner})
 
 	tell(t, o.c, ops, "tell "+ada+": are you free?")
 	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
@@ -174,9 +174,9 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
 	ops := o.ops(t)
-	bob := o.create(t, desk, hires.Settings{Name: "bob", Personal: true})
+	bob := o.create(t, desk, hires.Settings{Name: "bob", People: hires.PeopleOwner})
 	qa := o.create(t, o.c, hires.Settings{Name: "qa", Machines: []string{"laptop"}})
-	cos := o.create(t, o.c, hires.Settings{Name: "ada-cos", Personal: true, Machines: []string{"laptop"}})
+	cos := o.create(t, o.c, hires.Settings{Name: "ada-cos", Machines: []string{"laptop"}})
 
 	tell(t, o.c, qa, "tell "+ops+": is the build green?")
 	if got := said(t, o.c, ops, "is the build green?"); !strings.Contains(got, "From agent "+qa+".") {

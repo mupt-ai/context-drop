@@ -571,15 +571,13 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 	return out, nil
 }
 
-// reads refuses a read of a personal hire's conversation by anyone but its person: they read it
-// signed in as themselves, or from a machine they added. A read that says nobody is refused. The org's
-// hires are read as any agent is.
+// Restricted transcripts are only readable by their creator or their machines.
 func (r *runner) reads(o *pool.Origin) error {
 	c, err := r.e.get(r.org, r.name)
 	switch {
 	case err != nil:
 		return err
-	case !c.Personal:
+	case !c.PrivateHistory:
 		return nil
 	case o == nil || c.Owner == "":
 	case o.Owner != "" && o.Owner == c.Owner:
@@ -605,7 +603,7 @@ func (r *runner) admits(o *pool.Origin) error {
 	case o.Machine != "" && c.Owner != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
 		return nil
 	case o.Owner != "":
-		// A personal agent speaking for someone is told by who they are, not by their name.
+		// A delegated caller speaking for someone is told by who they are, not by their name.
 		if o.Owner == c.Owner {
 			return nil
 		}

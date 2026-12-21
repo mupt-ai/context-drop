@@ -146,7 +146,7 @@ func subsLab(t *testing.T) (lab, *fakeSubs, *fakeWorker) {
 	w := fakeWorkerOf(t, agents)
 	w.subs = newFakeSubs()
 	l := newLab(t, agents)
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Personal: true, Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("Ada making ops: %d", code)
 	}
 	return l, w.subs, w
@@ -194,7 +194,7 @@ func givenKey(t *testing.T, w *fakeWorker, n int) (workerModel, string) {
 	return turn.Model, key.AccessToken
 }
 
-func TestAPersonSignsInToAPlanOnceAndOnlyTheirPersonalAgentsUseIt(t *testing.T) {
+func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 	l, s, w := subsLab(t)
 
 	// The server takes the kinds a person signs in to with a code, and the Model tab offers them.
@@ -250,20 +250,20 @@ func TestAPersonSignsInToAPlanOnceAndOnlyTheirPersonalAgentsUseIt(t *testing.T) 
 	if theirs := credentials(t, l.bob, ""); len(*theirs.Mine) != 0 || len(theirs.Org) != 0 {
 		t.Fatalf("Bob's credentials: %+v, want none", theirs)
 	}
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Personal: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusBadRequest {
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bobs", Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusBadRequest {
 		t.Fatalf("Bob making an agent on a subscription he has not connected: %d, want 400", code)
 	}
 
 	if code := l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, map[string]bool{"org": true}, nil); code != 400 {
 		t.Fatalf("org sign-in: %d", code)
 	}
-	for _, in := range []hires.Settings{{Name: "team"}, {Name: "team", KeySaved: true}, {Name: "team", Model: hires.Model{Provider: subChatGPT}}} {
+	for _, in := range []hires.Settings{{Name: "team"}, {Name: "team", KeySaved: true}} {
 		if code := l.ada.call("POST", "agents?org=lab", true, in, nil); code != 400 {
-			t.Fatalf("shared hire on private plan: %d", code)
+			t.Fatalf("implicit subscription selection: %d", code)
 		}
 	}
-	// An agent she makes with nothing but a name thinks with it, and holds no copy.
-	for _, in := range []hires.Settings{{Name: "scout", Personal: true}, {Name: "adas", Personal: true}} {
+	// Only explicitly naming the provider selects her subscription; no copy is stored.
+	for _, in := range []hires.Settings{{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, {Name: "adas", Model: hires.Model{Provider: subChatGPT}}} {
 		var made consoleAgent
 		if code := l.ada.call("POST", "agents?org=lab", true, in, &made); code != http.StatusCreated {
 			t.Fatalf("Ada making %s: %d", in.Name, code)
@@ -366,7 +366,7 @@ func TestASignInIsRenewedBeforeItRunsOutAndSaysWhenItHasEnded(t *testing.T) {
 	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); got.Reconnect != "sign_in" {
 		t.Fatalf("Ada's subscription once ended: %+v", got)
 	}
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late", Personal: true}, nil); code != http.StatusBadRequest {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late"}, nil); code != http.StatusBadRequest {
 		t.Fatalf("Ada making an agent on an ended sign-in: %d, want 400", code)
 	}
 
@@ -403,7 +403,7 @@ func TestASubscriptionTakenAwayIsGoneAndASignInDeclinedChangesNothing(t *testing
 	}
 
 	signIn(t, l.ada, s)
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true}, nil); code != http.StatusOK {
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != http.StatusOK {
 		t.Fatalf("Ada putting ops on what she saved: %d", code)
 	}
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != subChatGPT {
@@ -465,7 +465,7 @@ func TestAPersonSignsInFromTheirMachineAsTheyDoInTheConsole(t *testing.T) {
 		t.Fatalf("Ada's credentials in the console: %+v", got)
 	}
 	var made hires.Status
-	if err := laptop.Post(ctx, "agents/create", hires.Settings{Name: "scout", Personal: true}, &made); err != nil || made.Model.Provider != "xai_grok" || made.KeyFrom != "Ada Lovelace" {
+	if err := laptop.Post(ctx, "agents/create", hires.Settings{Name: "scout", Model: hires.Model{Provider: "xai_grok"}}, &made); err != nil || made.Model.Provider != "xai_grok" || made.KeyFrom != "Ada Lovelace" {
 		t.Fatalf("a hire made from her machine: %+v %v", made, err)
 	}
 	// Bob's machine has none of it.
@@ -508,7 +508,7 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 		t.Fatalf("Ada's subscription once the plan dropped a model: %+v", got)
 	}
 	var made consoleAgent
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Personal: true}, &made); code != http.StatusCreated || made.Model.Model != subSol {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, &made); code != http.StatusCreated || made.Model.Model != subSol {
 		t.Fatalf("a hire made with no model named: %d %+v", code, made.Model)
 	}
 
@@ -527,7 +527,7 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); !got.Subscription || len(got.Models) != 0 || got.Reconnect != "" {
 		t.Fatalf("a subscription signed in to with nothing listed: %+v", got)
 	}
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late", Personal: true}, nil); code != http.StatusBadRequest {
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "late"}, nil); code != http.StatusBadRequest {
 		t.Fatalf("a hire made on a subscription that serves nothing: %d, want 400", code)
 	}
 }
@@ -535,15 +535,15 @@ func TestARenewalFollowsWhatThePlanServesAndIsKeptWhenThatCannotBeListed(t *test
 func TestSharedHireCannotReuseLegacySignIn(t *testing.T) {
 	l, s, w := subsLab(t)
 	signIn(t, l.ada, s)
-	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true}, nil); code != 200 {
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true, Model: hires.Model{Provider: subChatGPT}}, nil); code != 200 {
 		t.Fatal(code)
 	}
-	changeAgentsState(t, l, func(st map[string]any) { st["agents"].(map[string]any)["ops"].(map[string]any)["personal"] = false })
+	changeAgentsState(t, l, func(st map[string]any) { delete(st["agents"].(map[string]any)["ops"].(map[string]any), "permissions") })
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, Model: subSol}}, nil); code != 400 {
 		t.Fatalf("legacy edit: %d", code)
 	}
 	say(t, l, "test")
-	failedWith(t, l, "only a personal hire")
+	failedWith(t, l, "subscription requires payer control")
 	if len(w.given()) != 0 || s.count("refresh") != 0 {
 		t.Fatal("legacy shared plan reached worker")
 	}

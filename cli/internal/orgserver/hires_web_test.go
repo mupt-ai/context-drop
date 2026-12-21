@@ -37,7 +37,7 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
 	// The org's waits for its owner, as any change a machine asks for does; Bob's own is his to make.
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hires.All}, People: hires.PeopleOrg}, nil)
 	})
 	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("Ada approving ops: %d", code)
@@ -45,9 +45,19 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	// Exercise pre-upgrade access rules through real storage reads.
+	changeAgentsState(t, l, func(st map[string]any) {
+		agents := st["agents"].(map[string]any)
+		for name, a := range agents {
+			h := a.(map[string]any)
+			delete(h, "permissions")
+			delete(h, "machines")
+			h["personal"] = name == "bob"
+		}
+	})
 	return l, ext, struct{}{}, laptop, desk
 }
 
@@ -162,7 +172,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	}
 
 	// A member makes an agent of their own, and only an owner the org's. A model's key is tried first.
-	if code := make(l.bob, map[string]any{"name": "triage", "key": "sk-ant-right"}); code != http.StatusForbidden {
+	if code := make(l.bob, map[string]any{"front": true, "name": "triage", "key": "sk-ant-right"}); code != http.StatusForbidden {
 		t.Fatalf("a member making the org an agent: %d, want it refused", code)
 	}
 	if code := make(l.ada, map[string]any{"name": "triage", "key": "sk-ant-wrong"}); code != http.StatusBadGateway {
@@ -171,10 +181,10 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	if code := make(l.ada, map[string]any{"name": "triage", "key": "sk-ant-right", "prompt": "You triage bug reports."}); code != http.StatusCreated {
 		t.Fatalf("an owner making the org an agent: %d", code)
 	}
-	if code := make(l.ada, map[string]any{"name": "ada", "personal": true, "key": "sk-ant-right"}); code != http.StatusCreated {
+	if code := make(l.ada, map[string]any{"name": "ada", "key": "sk-ant-right"}); code != http.StatusCreated {
 		t.Fatalf("Ada making her own agent: %d", code)
 	}
-	if got := consoleAgents(t, l.bob); got["ada"].CanEdit || got["ada"].Owner != "Ada Lovelace" || !got["ada"].Personal || got["triage"].Personal {
+	if got := consoleAgents(t, l.bob); got["ada"].CanEdit || got["ada"].Owner != "Ada Lovelace" {
 		t.Fatalf("made in the console, Bob sees ada as %+v and triage as %+v", got["ada"], got["triage"])
 	}
 
@@ -194,7 +204,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 				t.Fatalf("bob after the console's changes: prompt %q, people %q", a.Prompt, a.People)
 			}
 		case "triage":
-			if a.Prompt != "You triage bug reports." || a.Personal || !a.OwnKey {
+			if a.Prompt != "You triage bug reports." || !a.OwnKey {
 				t.Fatalf("triage as made in the console: %+v", a)
 			}
 		}
@@ -344,7 +354,7 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bob", Personal: true, Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bob", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
 		t.Fatal(code)
 	}
 	check := func(on bool) {
@@ -410,7 +420,7 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 		}
 	}()
 	l := newLab(t, ext)
-	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOwner, Key: "sk-ant-right"}, nil); got != 201 {
+	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
 		t.Fatal(got)
 	}
 	send := func(b *browser, text string) {
@@ -435,5 +445,28 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 	waitFor(t, "fresh message retried", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
 	if turns := w.given(); len(turns) != 2 || !strings.HasSuffix(turns[1].Text, "fresh") || turns[1].Agent != turns[0].Agent || turns[1].Key != turns[0].Key {
 		t.Fatal("wrong message, conversation or payer")
+	}
+}
+
+func TestNewHireRequiresExplicitMachineGrants(t *testing.T) {
+	l := newLab(t, newAgents(t, ""))
+	l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	var got consoleAgent
+	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "test", Key: "sk-ant-right"}, &got); code != 201 {
+		t.Fatal(code)
+	}
+	if got.Machines == nil || len(got.Machines) != 0 || got.Front || got.DelegateCreator || !got.PrivateHistory || !got.CanEdit {
+		t.Fatalf("unexpected grants: %+v", got.Status)
+	}
+	for _, machines := range [][]string{{"desk"}, {}} {
+		if status := l.ada.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: machines}, nil); status != 403 {
+			t.Fatal(status)
+		}
+		if status := l.bob.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: machines}, nil); status != 200 {
+			t.Fatal(status)
+		}
+		if a := consoleAgents(t, l.ada)["test"]; a.CanMessage || a.Machines == nil || !slices.Equal(a.Machines, machines) {
+			t.Fatalf("wrong access: %+v", a.Status)
+		}
 	}
 }

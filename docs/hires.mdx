@@ -8,11 +8,11 @@ A hire is an agent that lives on the org's server, not on anyone's computer. Its
 
 ```sh
 cdrop hire create                  # asks for everything
-cdrop hire create ops              # the org's, with the usual settings
-cdrop hire create sam --personal   # yours
+cdrop hire create ops              # no machine access
+cdrop hire create sam --machines laptop
 ```
 
-With no name, at a terminal, `create` asks one question at a time, each a list to pick from: a name, whether it is for the org or for you, which model ([a subscription](#bring-your-own-subscription) first, where the server takes any, then Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of its models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop hire edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks one question at a time, each a list to pick from: a name, which model ([a subscription](#bring-your-own-subscription) first, where the server takes any, then Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of its models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop hire edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 With [credentials saved](#saved-credentials), or on a server with a model of its own for hires, a name is all it needs. Otherwise it asks which model and for its API key, and whether to save what you type for the agents you make after. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 
@@ -25,19 +25,15 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 The org's own app still reaches them too: a DM or mention there goes to the one that takes the app's messages (below).
 
-## The org's, or yours
+## Permissions
 
-|  | The org's | Yours (`--personal`) |
-| --- | --- | --- |
-| Works for | the org | the person who added the machine that made it |
-| Hears from | anyone | you, and agents on your machines |
-| DMs | anyone in the org | only you |
-| Reads and messages agents on | every machine | your machines |
-| Slack messages it gets | mentions of the app, and DMs from people with no hire of their own | your DMs to the app |
-| Who changes it | anyone, with an owner's [approval](/cli#changes-an-owner-approves) once the org has an owner | only you |
+A new hire has no machine access. Grant a named list under **Permissions** or with `--machines`. Access lets it read and message agents, not launch them. The machine owner separately allows starts and folders with `cdrop hire start-here NAME`. Removing the last machine leaves no access, even after a restart.
 
-Every signed-in org member can message an org hire in the console, even one set to `--people owner`. The conversation is shared, not a private chat. Messaging a hire does not change its machine permissions or give it permission to start agents.
+With a known creator, messaging defaults to `owner`. The creator alone reads the history, even after opening messaging to more people. A hire configured for each sender to pay instead accepts member console messages in a shared conversation. Changing who can message a hire never grants machine access.
 
+A creator manages their own credentials and hires using them. Organization credentials, app routing and sender-funded setup require owner control. An owner can still remove a hire without gaining access to its private history or credentials.
+
+**Upgrading:** Existing history, editor, messaging, delegation and credential restrictions are preserved. Existing automatic machine lists remain until replaced. Update the server and workers together before updating clients. Do not run older server versions against rewritten records; back up state first. Old creation requests specifying a hire type are rejected.
 Configure the hire’s other permissions when you make it, or later with `edit`:
 
 ```sh
@@ -48,12 +44,12 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 | Flag | What it gives |
 | --- | --- |
-| `--machines` | The machines whose agents it reads and messages: names, `all`, or `mine` |
-| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and whose agents it hears from. On personal hires this also controls console messages |
+| `--machines` | A list of names, `all` (including future machines), or `none` |
+| `--people` | `owner` or `org` for DMs and incoming agents. Also controls console messages unless member access is already granted |
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged, and one with a bot of its own also posts in and reads the channels its bot was invited to, given or not. One with no bot of its own also [hears](/slack#what-hires-overhear), in auto mode, what nobody tagged in these channels when it is a question or request it could help with, or its business, by its prompt; one with a bot hears that in the channels its bot was invited to |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
 | `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message, and says what in its channels is its business |
-| `--front` | Makes it the org's hire that takes mentions and DMs from people with no hire of their own. The org's first hire is |
+| `--front` | Route mentions and otherwise unmatched DMs to this hire. Requires owner approval; never automatic |
 | `--e2b-key` | An E2B key of its own for its computer, or `saved` to put it on the [saved](#saved-credentials) one |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model. `--key saved` puts it on [saved credentials](#saved-credentials). A [Dari router](#a-dari-router) takes a Dari key, and `--base-url` for a router other than the account's default |
 
@@ -61,7 +57,7 @@ The server checks every tool call against these, not the model: a hire told to p
 
 ## Saved credentials
 
-Personal hires use your own [subscription](#bring-your-own-subscription). Shared hires use organization model and sandbox keys, saved with owner approval.
+Choose your own [subscription](#bring-your-own-subscription) or use organization model and sandbox keys with owner approval.
 
 ```sh
 cdrop hire credentials                              # what is saved, and the agents on each
@@ -72,9 +68,9 @@ cdrop hire credentials remove --org e2b
 cdrop hire create ops                               # asks for nothing
 ```
 
-Personal hires cannot draw on organization keys. They use the server’s sandbox account or a key supplied for that hire with `--e2b-key`. Inline keys stay with a single hire. Existing private keys are not copied to the organization or used for new requests. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` without `--org`. Reconfigure hires that referenced a private key or a shared sign-in before using them again.
+Hires using a subscription use the server’s sandbox account or a key supplied for that hire with `--e2b-key`. Inline keys stay with a single hire. Existing private keys are not copied to the organization or used for new requests. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` without `--org`. Reconfigure hires that referenced a private key or a shared sign-in before using them again.
 
-Save a provider key once, then choose a model for each shared hire. For example:
+Save a provider key once, then choose a model for each hire. For example:
 
 ```sh
 cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-5-5
@@ -105,15 +101,15 @@ A hire can think with a plan you already pay for, such as ChatGPT, in place of a
 ```sh
 cdrop hire credentials connect                # prints a link and a code, and waits until you approve
 cdrop hire credentials connect openai_codex   # which plan, where the server takes more than one
-cdrop hire create ops --personal              # thinks with it
+cdrop hire create ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire edit ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire credentials remove openai_codex
 ```
 
-In **Credentials → Personal → Subscriptions**, choose **Connect**. Personal hires offer **Subscription** in their model picker. Only your own saved plans are available.
+Under **New Hire → Provider**, choose **Subscription**, select a plan and model, and confirm that you will pay for every request the hire accepts. You can connect a plan there or in **Credentials**. Connecting alone never selects it. If enabled, **Each sender uses their own subscription** instead requires each sender to confirm their own plan for each console message.
 
 - **The server keeps your sign-in.** What the provider gives back when you approve, which is enough to use your plan until you end it, is sealed on the Context Drop server like a saved key, and is never shown again. No other service holds it. Each message of an agent on it goes to the hires' worker with it, and the worker calls the provider with Dari's SDK, which keeps nothing.
-- **It is yours alone.** Shared hires cannot use your sign-in. Reconnecting replaces the sign-in for your personal hires.
+- **Only your sign-in is offered.** Naming a subscription provider in the CLI authorizes that plan for all accepted messages, including any other senders or integrations you allow. Reconnecting replaces that sign-in.
 - **It is renewed before it runs out.** A sign-in close to its end is renewed before a message, one at a time, and the new one is kept before it is used. If the provider says the sign-in is over, the agents on it say so, **Sign In Again** shows beside it, and nothing new is put on it until you have.
 - **Removing it deletes it here.** **Disconnect**, or `cdrop hire credentials remove KIND`, deletes what the server keeps, and the agents on it get no answer until they are given another model. It does not sign you out at the provider: end the sign-in there too if you want it gone everywhere.
 - **Making or changing an agent spends nothing.** A subscription is not tried with a prompt as a key is. It serves the models it lists and no other, and a model it does not serve is refused when it is chosen.
@@ -157,9 +153,9 @@ Nobody sees what a hire writes outside a tool call. It speaks by calling a tool 
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
 
-A machine set to `--accept mine` or `none` takes messages only as it would from the hire's person (a personal hire) or from nobody (the org's).
+A new hire acts under its own identity. It does not inherit the machine permissions of the person who created it.
 
-A personal hire's conversation is its person's: only they read it, from the machines they added or signed in to the console, whichever tool or command reads it (`read_agent`, `cdrop read`, the console's Activity). Anyone it takes messages from still messages it, and is told it got the message, but not shown its answer: `send --wait` and `send_to_agent` do not wait for one. What agents told each other, in `agent_messages` and the console's messages between agents, is not covered by this.
+Only the creator reads restricted history, from the machines they added or signed in to the console, whichever tool or command reads it (`read_agent`, `cdrop read`, the console's Activity). Anyone it takes messages from still messages it, and is told it got the message, but not shown its answer: `send --wait` and `send_to_agent` do not wait for one. What agents told each other, in `agent_messages` and the console's messages between agents, is not covered by this.
 
 `message_agent` reaches the org's other hires too, as `agent-NAME` or by their full ID, whichever machines the sender was given: `--machines` names the people's machines whose agents it reaches, and `--deny message_agent` takes messaging away. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Hires talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
 
@@ -178,9 +174,9 @@ cdrop hire create ops --start-here             # make it, and let it start agent
 
 `cdrop hire create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's hires under "Who can start agents here?", beside the people and machines it can let in, and `cdrop hire list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
 
-**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every hire; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
+**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every hire. A `mine` grant does not include new hires.
 
-**For whom.** A hire works for whoever sent the message it is on. The server binds that person to the turn when the message arrives, from how they reached it, never from what the message says: the account they signed in to the console with, the machine their Slack account was linked from, or for a coding agent's message, whoever started that agent (else its machine's owner). A personal hire defaults to its own person when no requester is bound to the turn. On a machine that person owns, `start_agent` starts the agent at once. On anyone else's machine, or when the server knows of nobody on an org hire (Linear, an app, a mod, a machine nobody owns), the machine's owner approves that one start first: `start_agent` starts nothing and answers with a link to the console, which the hire sends the owner. There the owner sees who asked, the harness, folder and prompt, and approves or turns it down; an owner of the org who does not own the machine cannot. Once the owner approves, the server starts the agent automatically (as the requester's) and sends the hire a message with the result, or tells it if the owner turned it down. An approval is for that one start, with those arguments, once. A machine nobody owns, in an org without sign-in, has nobody to ask, and starts agents as before.
+**For whom.** A hire works for whoever sent the message it is on. The server binds that person to the turn when the message arrives, from how they reached it, never from what the message says: the account they signed in to the console with, the machine their Slack account was linked from, or for a coding agent's message, whoever started that agent (else its machine's owner). New hires never substitute their creator for an unknown requester. On a machine that person owns, `start_agent` starts the agent at once. On anyone else's machine, or when the server knows of nobody on a hire (Linear, an app, a mod, a machine nobody owns), the machine's owner approves that one start first: `start_agent` starts nothing and answers with a link to the console, which the hire sends the owner. There the owner sees who asked, the harness, folder and prompt, and approves or turns it down; an owner of the org who does not own the machine cannot. Once the owner approves, the server starts the agent automatically (as the requester's) and sends the hire a message with the result, or tells it if the owner turned it down. An approval is for that one start, with those arguments, once. A machine nobody owns, in an org without sign-in, has nobody to ask, and starts agents as before.
 
 **Finding the agents you started.** Call `list_agents({"started_by":"me"})` to list your direct starts, the agents they started in turn, and subagents of those sessions. You can also give a current hire name such as `agent-tingus`, an exact session ID, or the machine name of someone who ran `cdrop start`. A hire created again under the same name has its own fleet. The filter follows starts only through machines you can read, including recorded starts by a worker that has since exited. Starter records are retained for 30 days.
 
@@ -219,7 +215,7 @@ It asks only the machines it was given (`--machines`), and `--deny start_agent,s
 ## Commands
 
 ```sh
-cdrop hire create [NAME] [--personal] [flags]
+cdrop hire create [NAME] [flags]
 cdrop hire edit NAME [flags]
 cdrop hire rename NAME NEW-NAME
 cdrop hire list
@@ -239,21 +235,21 @@ Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-
 
 ## In the console
 
-**Hires** lists the org's agents, and **New Hire** makes one: an owner the org's, anyone one of their own. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
+**Hires** lists the org's agents, and **New Hire** makes one. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve.
 
 | Tab | What it holds | At a terminal |
 | --- | --- | --- |
-| Activity | Its conversation, and a box to message it in. Its answer shows there. A person's own agent hears only from them, unless it was given `--people org` | `read`, `send` |
+| Activity | Its conversation, and a box to message it in. Its answer shows there. Messaging and history access are separate | `read`, `send` |
 | Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
 | Model & Computer | Its provider and model, picked from a list with each model's price per million tokens, the API key for it, and the E2B account its computer is on. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key`, `--e2b-key` |
 | Messaging | A small card for each place people message it, starting with Slack. In the card's title bar, whether its bot is installed, or that Slack isn't connected to the org. Under it, the bot: the picture people see in Slack, its name, **Install in Slack** until it is installed (**Approve in Slack** for a bot made before bots could open images), and a menu to change its icon, edit it in Slack, or remove it; or, with no bot, the button to make one or to connect Slack. It is given a channel by inviting its bot there, in Slack; the channels it was given otherwise are set at a terminal. Which agent answers the org's own Slack app (what people say to it when no other agent is waiting on them) an owner picks on the Slack connection page, under **Who Answers** | `--channels`, `cdrop hire app`, `--front` |
 | Permissions | Machine access, where the hire can start agents, and the tools it can use. Search by machine or owner, or choose **Granted** to see only machines it reaches. Only a machine's owner can allow starts there. | `--machines`, `cdrop hire start-here`, `--allow`, `--deny` |
 
-Saving a checkbox change replaces automatic machine access with the selected list. Machines hidden by a search or on other pages keep their selections. Use `cdrop hire edit NAME --machines all` or `cdrop hire edit NAME --machines mine` to restore automatic access.
+Saving a checkbox change replaces automatic machine access with the selected list. Machines hidden by a search or on other pages keep their selections. Use `cdrop hire edit NAME --machines all` to restore automatic access.
 
-Use `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org` at the terminal to choose whom the hire can DM and whose agents it hears from. This setting limits who can message a personal hire in the console, but any signed-in org member can message an org hire there.
+Use `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org` at the terminal to choose whom the hire can DM and whose agents it hears from. To revoke all machine access, use `cdrop hire edit NAME --machines none`.
 
-Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
+Who created it, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 
 ### Its picture
 
@@ -308,6 +304,6 @@ A hire is on the org's network while a server hosts it, so a server that has a w
 ## Limits
 
 - A hire cannot start or stop the org's agents, and does not answer `cdrop ask`.
-- A personal hire knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal hire posted in reaches it whoever they are.
+- Older DM routes and thread replies keep their previous destinations.
 - With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack access restricted` limits who that is.
 - The log is kept whole, so a worker that starts cold replays all of it, a page at a time; a hire with a very long history starts slower.

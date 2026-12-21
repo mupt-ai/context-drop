@@ -73,13 +73,12 @@ func hereOf(ctx context.Context, env clikit.CLI, c pool.Client) here {
 }
 
 // reaches reports whether an agent given machines reaches this one: its starts are asked only of those.
-// person is the name of whoever a personal agent works for, whose machines "mine" and a personal
-// agent's default are; "" for the org's agent, whose default is every machine.
+// Only a migrated delegation has a creator machine list.
 func (h here) reaches(machines []string, person string) bool {
 	switch {
-	case slices.Contains(machines, All), slices.Contains(machines, h.machine), machines == nil && person == "":
+	case slices.Contains(machines, All), slices.Contains(machines, h.machine):
 		return true
-	case machines == nil, slices.Contains(machines, "mine"):
+	case slices.Contains(machines, "mine"):
 		return person != "" && h.owner() == person
 	}
 	return false
@@ -95,7 +94,7 @@ func (h here) list() (who []string, installed bool) {
 }
 
 // lets reports whether this machine's list lets the agent in: by name, as anyone in the org, or, for a
-// personal agent, as its owner's, where the machine lets its owner's machines and is that person's.
+// delegated caller, as its owner's, where the machine lets its owner's machines and is that person's.
 func (h here) lets(st Status, person string) bool {
 	who, _ := h.list()
 	return pool.MayStart(who, "", origin(st)) || h.letsOwners(person)
@@ -125,23 +124,14 @@ func (h here) folders(st Status) (named, shared []string) {
 // has the tool, it reaches the machine, and the machine has a list that does not let it in yet.
 func (h here) asks(in Settings) bool {
 	_, installed := h.list()
-	maker := h.maker(in.Personal)
+
 	// A new agent has no ID yet: only the machine's own words for who may start agents let it in.
-	return installed && !h.lets(Status{Name: in.Name}, maker) && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, maker)
+	return installed && !h.lets(Status{Name: in.Name}, "") && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, "")
 }
 
-// maker is the person a new agent made from this machine works for, if it is personal: whoever added
-// the machine.
-func (h here) maker(personal bool) string {
-	if !personal {
-		return ""
-	}
-	return h.owner()
-}
-
-// person is the person an agent works for, "" for the org's.
+// Only a migrated delegation can stand in for a creator.
 func person(st Status) string {
-	if !st.Personal {
+	if !st.DelegateCreator {
 		return ""
 	}
 	return st.Owner
@@ -247,7 +237,7 @@ func (h here) let(st Status, dirs []string) (string, error) {
 
 // drop takes every agent called name off this machine's list, by its machine or by the full ID of any made
 // under the name, with their folders, and says what came of it: what else the list says may still let it in.
-// person is whom a personal agent works for.
+// person is whom a delegated caller works for.
 func (h here) drop(name, person, retiredID string) (string, error) {
 	if h.env.LetStart == nil || h.env.SetStartFolders == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")

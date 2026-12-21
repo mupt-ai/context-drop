@@ -3,9 +3,7 @@
 // Hires: the org's hires in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
 // hears people (whatever messaging extensions the server loads), and what it may reach. An agent is made, changed, and removed here.
-// Whoever an agent belongs to changes it
-// (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
-// hireHooks.
+// The server returns permissions separately for each viewer.
 //
 // Credentials: personal subscriptions and organization API keys.
 (() => {
@@ -51,9 +49,12 @@
   const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
   // Older personal keys are removable, never choices for a hire.
-  const savedFor = (personal) => !creds ? [] : personal ? (creds.mine || []).filter((i) => i.subscription) : creds.org.filter((i) => !i.subscription);
-  const savedKind = (personal, kind) => savedFor(personal).find((i) => i.kind === kind);
-  const savedModel = (personal) => savedFor(personal)
+  const savedFor = (allowPlans, allowKeys = true) => !creds ? [] : [
+    ...(allowPlans ? (creds.mine || []).filter(i => i.subscription) : []),
+    ...(allowKeys ? (creds.org || []).filter(i => !i.subscription) : []),
+  ];
+  const savedKind = (allowPlans, kind, allowKeys) => savedFor(allowPlans, allowKeys).find(i => i.kind === kind);
+  const savedModel = () => savedFor(false)
     .filter((i) => !sandboxFor(i) && (!i.subscription || (!i.reconnect && (i.models || []).length)))
     .sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
@@ -254,9 +255,9 @@
   // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
   // the model there already, which the fields open on. first, if given, is a choice before the providers
   // that names none of them: what is saved, or the server's own model. wrap puts a label to each field.
-  function modelFields({ start, first, wrap, personal }) {
+  function modelFields({ start, first, wrap }) {
     const none = el("option", { value: "" }, first || "");
-    const offered = personal && plans().length > 0;
+    const offered = plans().length > 0;
     const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.name)));
     const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
@@ -307,7 +308,7 @@
       offer(start.model || "");
     };
     who.addEventListener("change", () => {
-      const saved = savedKind(personal, who.value);
+      const saved = savedKind(false, who.value);
       base.value = router.value = saved?.base_url || "";
       key.value = "";
       offer("");
@@ -345,7 +346,7 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const eligible = start.personal ? plans() : [];
+    const eligible = start.allowPlans ? plans() : [];
     const onPlan = () => eligible.some((p) => p.id === start.provider);
     const was = () => (onPlan() ? SUB : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
@@ -424,7 +425,7 @@
       // Back on the plan it is on, it is on the model it has.
       picked = p.id === start.provider ? start.model || "" : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
       other.value = "";
-      base.value = p.id === start.provider ? start.base || "" : savedKind(start.personal, p.id)?.base_url || "";
+      base.value = p.id === start.provider ? start.base || "" : savedKind(false, p.id, start.allowKeys)?.base_url || "";
       key.value = "";
       draw();
       changed();
@@ -569,10 +570,10 @@
       return empty.replaceChildren(...(list.off
         ? [el("h3", {}, "This Server Runs No Hires"), el("p", {}, "Whoever runs it sets CONTEXT_DROP_AGENTS_WORKER to a worker's address.")]
         : [el("h3", {}, "No Hires Yet"),
-          el("p", {}, "An agent the server keeps running, for the org or for one person."),
+          el("p", {}, "Create an agent, then grant access to the machines it needs."),
           list.can_make ? el("button", { type: "button", class: "btn primary sm", onclick: newAgent }, icon("plus"), "New Hire") : null]));
     }
-    const body = $("hire-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.personal, x.owner, x.provider, x.model, x.sources, x.photo]));
+    const body = $("hire-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.owner, x.provider, x.model, x.sources, x.photo]));
     if (body.dataset.key === key) return;
     body.dataset.key = key;
     body.replaceChildren(...list.agents.map((x) => {
@@ -582,7 +583,7 @@
       return el("tr", { class: "mod-row", onclick: () => { location.hash = href(x.name); } },
         el("td", {}, el("a", { class: "hire-name", href: href(x.name), onclick: (e) => e.stopPropagation() }, agentAvatar(x), x.name)),
         el("td", {}, status(kind, words)),
-        el("td", {}, x.personal ? x.owner || "One Person" : "The Org"),
+        el("td", {}, x.owner || x.by || "—"),
         el("td", { class: "muted" }, modelName(x)),
         el("td", {}, el("div", { class: "hire-sources" }, reached)));
     }));
@@ -644,7 +645,7 @@
     }
     drawPictureNote(a.name);
     const [kind, words] = standing(a);
-    const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
+    const headKey = keyOf([a.name, kind, a.creator_edits, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
       const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
@@ -656,7 +657,7 @@
         el("a", { class: "back", href: "#hires", "aria-label": "Back to Hires" }, icon("chevron-left")),
         a.can_edit ? pictureButton(a) : agentAvatar(a, "lg"),
         el("h1", {}, a.name), status(kind, words),
-        el("span", { class: "hire-facts" }, el("span", { class: "chip" }, a.personal ? "For " + person(a) : "The Org's"),
+        el("span", { class: "hire-facts" }, el("span", { class: "chip" }, "Created by " + (a.owner || a.by || "—")),
           a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
           !a.sender_plan ? a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))) : el("span", { class: "chip" }, "Sender’s choice"),
           a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
@@ -667,7 +668,7 @@
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
     const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
-    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
+    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.creator_edits, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
     body.dataset.tab = a.name + "/" + tab;
@@ -761,7 +762,7 @@
     if (a.can_edit) return null;
     return el("div", { class: "notice quiet" },
       !me.user ? "Sign in as a person to change this agent."
-        : a.personal ? "Only " + person(a) + " changes this agent."
+        : a.creator_edits ? "Only " + person(a) + " changes this agent."
           : "Only an owner of " + (state.org_name || state.org) + " changes this agent.");
   }
 
@@ -796,7 +797,7 @@
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const choices = a.sender_plan ? plans().filter(signedIn).flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m.id, label: p.name + " · " + m.name }))) : [];
     if (a.sender_plan && !choices.length) return el("div", { class: "notice" },
-      el("a", { href: "#credentials" }, "Connect a personal subscription"), " to message this shared agent.");
+      el("a", { href: "#credentials" }, "Connect a personal subscription"), " to message this hire.");
     const select = el("select", { "aria-label": "Your subscription and model" }, choices.map((c) => el("option", {}, c.label)));
     const consent = tick("Use my subscription for this message and its retries", false);
     let sending = false;
@@ -951,9 +952,9 @@
 
   function model(a) {
     // What is saved for it: its model may be put on it, and its computer.
-    const onSaved = a.can_edit ? savedKind(a.personal, a.provider) : null;
-    const savedE2B = a.can_edit && savedKind(a.personal, "e2b") ? "The Org's" : "";
-    const kinds = a.can_edit ? savedFor(a.personal).map((i) => i.kind) : [];
+    const onSaved = a.can_edit ? savedKind(a.creator_edits, a.provider, a.org_keys) : null;
+    const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
+    const kinds = a.can_edit ? savedFor(a.creator_edits, a.org_keys).map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
@@ -972,7 +973,7 @@
       const foot = saving(() => fields.reset());
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
-      const fields = modelPicker({ personal: a.personal, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
+      const fields = modelPicker({ allowPlans: a.creator_edits, allowKeys: a.org_keys, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
         // The card drawn again takes it; one that was not drawn again has nothing to open on.
         signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
@@ -1032,7 +1033,7 @@
 
   // reachedOn is one place an agent is messaged: a card of its own on the Messaging tab.
   function reachedOn(a, s) {
-    return [part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg(), a.photo, a.at], () => bots(a, s))];
+    return [part(a, s.kind + "/bot", [s, a.creator_edits, a.owner, a.can_edit, ownsOrg(), a.photo, a.at], () => bots(a, s))];
   }
 
   // ownsOrg is whether the person looking is a signed-in owner of the org.
@@ -1191,7 +1192,7 @@
   function machinesCard(a) {
     const got = places.get(a.name);
     if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
-    const node = part(a, "machines", [a.agent, a.machines, a.personal, a.owner, a.can_edit], () => machineEditor(a));
+    const node = part(a, "machines", [a.agent, a.machines, a.creator_edits, a.owner, a.can_edit], () => machineEditor(a));
     node.updateMachines(got, a.tools.includes("start_agent"));
     return node;
   }
@@ -1238,10 +1239,10 @@
         (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
       const total = machines.filter(granted).length;
       const changed = edits.size > 0;
-      // An empty list would restore default access, not revoke all access.
-      foot.show(changed, total > 0 && !(automatic && failed));
+
+      foot.show(changed, !(automatic && failed));
       warning.hidden = !changed || (!automatic && total > 0);
-      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Select at least one machine.";
+      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Saving removes access to all machines.";
       count.textContent = total + " of " + machines.length + (changed ? " selected" : " granted");
       page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
       const start = page * size;
@@ -1296,7 +1297,7 @@
             source = fresh;
           }
           const selected = source.filter(granted).map(m => m.name).sort();
-          if (!selected.length) throw new Error("Select at least one machine.");
+
           const url = path(a);
           const guard = a.agent ? (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent) : "";
           await api("PUT", url + guard, { machines: selected });
@@ -1543,22 +1544,18 @@
 
   // ———— A new agent ————
 
-  // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where nothing is saved
-  // and the server has none, or another is wanted, a key for its computer where neither has one, and its prompt.
   // Keys typed here stay with this hire unless an owner opts into sharing them.
   function newAgent() {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
-    const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
-    const personal = () => forWhom.value === "me";
-    // What is saved comes before the server's model, as it does on the server.
-    // A subscription signed in to is under Subscription, which the form then opens on.
     const makeFields = () => {
-      const saved = savedModel(personal());
+      const saved = creds?.can_org && savedModel();
       const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
-      return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field, personal: personal() });
+      return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field });
     };
+    const consent = tick("Use my subscription", false);
+    const payer = el("label", { class: "hire-check" }, consent, "Use my subscription for every request this hire accepts");
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
@@ -1570,38 +1567,42 @@
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    const asOrg = () => !personal() && !!creds && creds.can_org;
+    const asOrg = () => !!creds && creds.can_org;
     const typed = () => {
-      senderField.hidden = personal() || !list.sender_plans || !plans().length;
-      fields.key.placeholder = savedKind(personal(), fields.chosen()) ? "Saved" : "Your key for this model";
-      e2bField.hidden = list.server_sandbox || !!savedKind(personal(), "e2b");
+      payer.hidden = sender.checked || !provider(fields.chosen()).sub;
+      if (payer.hidden || consent.dataset.provider !== fields.chosen()) consent.checked = false;
+      consent.dataset.provider = fields.chosen();
+      senderField.hidden = !list.sender_plans || !plans().length;
+      fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
+      e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
-      keepField.hidden = !keys || !asOrg();
+      keepField.hidden = !keys || !asOrg() || !payer.hidden;
     };
     const watch = () => fields.onchange(() => { typed(); error.hidden = true; });
     watch();
     const rebuild = () => {
       for (const node of fields.nodes) node.remove();
       fields = makeFields();
-      if (!sender.checked) e2bField.before(...fields.nodes);
+      if (!sender.checked) payer.before(...fields.nodes);
       e2b.value = "";
       keep.checked = false;
       error.hidden = true;
       watch();
       typed();
     };
-    forWhom.onchange(() => { sender.checked = false; rebuild(); });
+
     sender.addEventListener("change", rebuild);
     e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      const body = { name: name.value.trim(), personal: personal(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
+      const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
       const chosen = !sender.checked && fields.chosen();
       if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
-      if (!sender.checked && !chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (chosen && provider(chosen).sub && !consent.checked) return said(error, "Confirm use of your subscription first.");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
-      if (chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
+      if (chosen && !body.key && !savedKind(true, chosen, asOrg())) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
       // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
@@ -1635,21 +1636,22 @@
         location.hash = href(body.name);
       });
     } },
-      el("div", { class: "hire-two" }, field("Name", name), field("Works For", forWhom.node)),
+      field("Name", name),
       senderField,
       ...fields.nodes,
+      payer,
       e2bField,
       keepField,
       field("Prompt", told),
       error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
-    openDialog("New Hire", "The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
+    openDialog("New Hire", "No machines are granted. Choose machines in Permissions after creation. Each machine owner controls starts.", form);
     name.focus();
   }
 
   // ———— Credentials ————
 
-  const orgKeyNotice = () => el("p", { class: "page-sub" }, "This key is saved for the organization’s shared agents.");
+  const orgKeyNotice = () => el("p", { class: "page-sub" }, "This key is saved for the organization’s hires.");
   const sandboxes = [{ kind: "e2b", name: "E2B", hint: "From e2b.dev", field: "e2b_key" }];
   const sandboxFor = (item) => sandboxes.find((p) => p.kind === item.kind);
 
@@ -1892,7 +1894,7 @@
         onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
           : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
         icon("plus"), "Connect") : null;
-      personal.push(card("Subscriptions", { tip: "Connect a plan for your personal agents. Shared agents cannot use your sign-in.", side: go },
+      personal.push(card("Subscriptions", { tip: "Connect a plan, then choose it explicitly when creating a hire.", side: go },
         ...rows, error));
     }
 

@@ -513,6 +513,12 @@ func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 // waits until it is listed.
 func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string {
 	t.Helper()
+	if in.Machines == nil {
+		in.Machines = []string{hires.All}
+	}
+	if in.People == "" {
+		in.People = hires.PeopleOrg
+	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
@@ -587,7 +593,7 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 func TestAPersonalHireIsItsPersonsToChange(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
-	o.create(t, o.c, hires.Settings{Name: "ada", Personal: true})
+	o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
 	ctx := context.Background()
 	if err := desk.Post(ctx, "agents/edit", hires.Settings{Name: "ada", People: "org"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Bob changing Ada's hire: %v, want it refused", err)
@@ -597,7 +603,7 @@ func TestAPersonalHireIsItsPersonsToChange(t *testing.T) {
 	}
 	// A machine the org knows no person for makes no personal hire.
 	nobody := o.join(&fakeMachine{name: "kiosk"})
-	if err := nobody.Post(ctx, "agents/create", hires.Settings{Name: "kiosk", Personal: true, Key: "sk-ant-right"}, nil); code(err) != "forbidden" {
+	if err := nobody.Post(ctx, "agents/create", hires.Settings{Name: "kiosk", People: hires.PeopleOwner, Key: "sk-ant-right"}, nil); code(err) != "forbidden" {
 		t.Fatalf("a personal hire from a machine with no person: %v, want it refused", err)
 	}
 }

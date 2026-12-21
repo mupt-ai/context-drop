@@ -486,7 +486,19 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 		defer cancel()
 		var text string
 		var err error
-		if _, err = s.starter(c, run.Request.Machine, func(string) bool { return true }); err != nil {
+		// An approval consents to one request. It cannot restore a revoked
+		// machine or start tool grant while the approval was waiting.
+		given := func(machine string) bool {
+			for _, ext := range s.Extensions {
+				if grants, ok := ext.(interface {
+					AllowsStart(org, id, machine string) bool
+				}); ok {
+					return grants.AllowsStart(org, run.ReplyTo, machine)
+				}
+			}
+			return false
+		}
+		if _, err = s.starter(c, run.Request.Machine, given); err != nil {
 			restore()
 		} else {
 			text, err = s.finishStart(ctx, c, asker, run.Request, restore)

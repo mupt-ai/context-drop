@@ -52,7 +52,7 @@ func TestAPersonalHireIsReadThroughToolsOnlyByItsPerson(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", Personal: true, People: "org"})
+	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: "org"})
 	ctx := context.Background()
 	args := func(v map[string]any) json.RawMessage { raw, _ := json.Marshal(v); return raw }
 	connector := func(user, name string) Caller {

@@ -20,10 +20,10 @@ import (
 func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hire",
-		Short: "Give the org, or yourself, a hire: always on, remembers its conversation",
+		Short: "Create a hire: always on, remembers its conversation",
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
-			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
+			"(an E2B sandbox) to run commands on. Choose\n" +
 			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
 			"What it thinks and works with is saved once, with `cdrop hire credentials`: a plan you pay for, model keys,\n" +
 			"and an E2B key. After that `cdrop hire create NAME` asks for nothing.\n\n" +
@@ -50,12 +50,12 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
-	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
-	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from (org hires always take console messages from members): owner (only you) or org (anyone) (default: owner for --personal, else org)")
+	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
+	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from: owner (only you) or org (anyone) (default: owner when known)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
 	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools")
-	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app (default: the org's first hire does)")
+	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {
 		promptHelp += " (empty takes it away)"
@@ -174,23 +174,20 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 
 func createCommand(env clikit.CLI) *cobra.Command {
 	var f flags
-	var personal, startHere, noOpen bool
+	var startHere, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
-		Short: "Make a hire for the org, or for yourself",
-		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and whether it\n" +
+		Short: "Make a hire",
+		Long: "With no NAME, at a terminal, it asks: a name, which model, the machines it reaches, and whether it\n" +
 			"may start agents on this machine. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
 			"server has none, and takes the rest from flags.\n\n" +
-			"Makes a hire named NAME. With --personal it works for you: it hears from you, messages only you\n" +
-			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
-			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
-			"With credentials saved (`cdrop hire credentials`), or on a server with a model of its own for hires,\n" +
+			"No machines are granted by default. Select a subscription explicitly with --provider and --model. With credentials saved (`cdrop hire credentials`), or on a server with a model of its own for hires,\n" +
 			"that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
 			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
 			"--key). The server tries the model first, and keeps the key sealed.",
 		Example: "  cdrop hire create ops\n" +
-			"  cdrop hire create sam --personal\n" +
+			"  cdrop hire create sam --machines laptop\n" +
 			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
 			"  cdrop hire create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
 			"  cdrop hire create docs --prompt-file docs-agent.md",
@@ -208,12 +205,12 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in.Personal = personal
+
 			var st Status
 			if name != "" {
 				st, err = post(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
-				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), startHere, noOpen)
+				_, err = createWizard(cmd, env, w, c, in, startHere, noOpen)
 				w.Close()
 				return err
 			} else {
@@ -222,11 +219,7 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			whose := "the org's"
-			if st.Personal {
-				whose = st.Owner + "'s"
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Made %s hire %s in org %s.\n\n", whose, st.Name, m.Org)
+			fmt.Fprintf(cmd.OutOrStdout(), "Made hire %s in org %s.\n\n", st.Name, m.Org)
 			h := hereOf(cmd.Context(), env, c)
 			if startHere {
 				// Its row below then says this machine lets it.
@@ -242,7 +235,6 @@ func createCommand(env clikit.CLI) *cobra.Command {
 		},
 	}
 	f.add(cmd, false)
-	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
 	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop hire start-here` names others, on any machine)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print app approval links without opening them in a browser")
 	return cmd
@@ -333,11 +325,7 @@ func listCommand(env clikit.CLI) *cobra.Command {
 				if i > 0 {
 					fmt.Fprintln(out)
 				}
-				whose := "the org's"
-				if st.Personal {
-					whose = st.Owner + "'s"
-				}
-				fmt.Fprintf(out, "%s, %s hire\n\n", st.Name, whose)
+				fmt.Fprintf(out, "%s\n\n", st.Name)
 				describe(out, st, h.row(st))
 			}
 			return nil
@@ -383,13 +371,15 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 func describe(w io.Writer, st Status, starts string) {
 	machines := strings.Join(st.Machines, ", ")
 	switch machines {
+	case "":
+		machines = "none"
 	case All:
 		machines = "every machine"
 	case "mine":
 		machines = st.Owner + "'s machines"
 	}
 	people := "anyone in the org may message it"
-	if !st.Personal && st.People == PeopleOwner {
+	if st.MemberConsole && st.People == PeopleOwner {
 		people = "anyone in the org may message it in the console; it may DM only " + st.Owner
 	} else if st.People == PeopleOwner {
 		people = "only " + st.Owner + " may message it"
@@ -456,7 +446,7 @@ func describe(w io.Writer, st Status, starts string) {
 	}
 	if st.Front {
 		rows = append(rows, [2]string{"messaging", "takes what people say to the org's messaging app"})
-	} else if st.Personal {
+	} else if st.CreatorDM {
 		rows = append(rows, [2]string{"messaging", "takes " + st.Owner + "'s DMs to the org's messaging app"})
 	}
 	if st.Waiting > 0 {

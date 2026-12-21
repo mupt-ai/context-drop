@@ -94,7 +94,7 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c extensionapi.C
 	}
 	slices.Sort(does)
 	what := fmt.Sprintf("%s app on=%s remove=%t %s", agent, in.On, in.Remove, strings.Join(does, " "))
-	if (cur.Personal || changes) && !e.allowChange(w, r, c, cur, "edit", what) {
+	if (cur.CreatorEdits || changes) && !e.allowChange(w, r, c, cur, "edit", what) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
