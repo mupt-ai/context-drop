@@ -115,25 +115,3 @@ func TestSharePickerHeadsEachAgentType(t *testing.T) {
 		t.Fatalf("headings %q %q", headings[1], headings[2])
 	}
 }
-
-func TestScrollingPageAtItsTopStartsUnderTheTitle(t *testing.T) {
-	page := []string{"◆ Title"}
-	for i := 0; i < 30; i++ {
-		line := "item"
-		if i == 0 {
-			line += focusMark
-		}
-		page = append(page, line)
-	}
-	page = append(page, "", "keys")
-	shown := scrollToFocus(page, 12)
-	if shown[0] != "◆ Title" {
-		t.Fatalf("first line %q, want the title", shown[0])
-	}
-	if len(shown) != 12 {
-		t.Fatalf("%d lines, want all 12 rows", len(shown))
-	}
-	if !strings.Contains(shown[len(shown)-3], "↓ more") {
-		t.Fatalf("no ↓ more line: %q", shown)
-	}
-}

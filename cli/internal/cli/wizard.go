@@ -11,8 +11,8 @@ import (
 	"contextdrop.dev/context-drop/internal/clikit"
 )
 
-// wizard is setup's pages for a command of an extension (clikit.Wizard): the same frame, keys and
-// checklist as `cdrop setup`.
+// wizard is setup's pages for a command of an extension (clikit.Wizard): the same look and keys as
+// `cdrop setup`.
 type wizard struct{ t *tui }
 
 // openWizard is clikit.CLI's Wizard: nil without a terminal to draw on.
@@ -68,7 +68,7 @@ func (w wizard) Pick(title, desc string, items []string, on []bool) ([]bool, err
 	if shown == "" {
 		shown = "none"
 	}
-	w.t.step(title, title+"  "+ansiGray+shown+ansiReset)
+	w.t.step(title, title, shown)
 	return out, nil
 }
 
@@ -84,13 +84,13 @@ func (w wizard) Work(title string, work func(ctx context.Context, say func(lines
 		mu.Lock()
 		details := said
 		mu.Unlock()
-		return append(pageHead(title, details, width), "", "  "+ansiMint+frame+ansiReset+" "+ansiGray+"working…"+ansiReset)
+		return pageHead(title, details, width)
 	}, func(ctx context.Context) error { return work(ctx, say) })
 	switch {
 	case n != navNext:
 		return clikit.ErrAborted
 	case err != nil:
-		// The command says why, once, under the checklist.
+		// The command says why, once, under the answers.
 		w.t.step(title, "✗ "+title)
 	default:
 		w.t.step(title, title)
@@ -105,7 +105,7 @@ func (w wizard) Forget(titles ...string) {
 }
 
 func (w wizard) Done(label, value string) {
-	w.t.step(label, label+"  "+ansiGray+value+ansiReset)
+	w.t.step(label, label, value)
 }
 
 func (w wizard) Note(text string) { w.t.note(text) }

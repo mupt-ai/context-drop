@@ -106,7 +106,7 @@ func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus,
 func (e *Ext) subscribe(ctx context.Context, c extensionapi.Caller, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
 	if c.FollowUpRef == "" || !ok || c.Mod != "" || machine != c.Machine {
-		return "", errors.New("only a persistent agent can watch a PR")
+		return "", errors.New("only a hire can watch a PR")
 	}
 	var in struct {
 		Repo string

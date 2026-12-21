@@ -49,7 +49,7 @@ var productEvents = map[string]productEvent{
 
 // consoleViews are the console's screens, as app.js names them: its pages, and the one-off screens of
 // someone signed in.
-var consoleViews = []string{"agents", "persistent", "messages", "machines", "people", "connections", "activity", "mods",
+var consoleViews = []string{"agents", "hires", "messages", "machines", "people", "connections", "credentials", "activity", "mods",
 	"org-settings", "billing", "settings", "create", "join", "device", "approve", "message"}
 
 // Each address may send the console's views and errors this often an hour.
@@ -163,7 +163,7 @@ const (
 const (
 	viaCdrop     = "cdrop"     // an agent's or a machine's send through the server
 	viaLocal     = "local"     // between two agents on one machine, which reported it
-	viaTools     = "tools"     // a persistent agent's, or a personal agent's, through the org's tools
+	viaTools     = "tools"     // a hire's, or a personal agent's, through the org's tools
 	viaExtension = "extension" // an extension an org added
 )
 

@@ -5,7 +5,7 @@ import "contextdrop.dev/context-drop/extensionapi"
 // An org can say how its agents write to people: wherever a message reaches a
 // person and not an agent. Its owners set it in the dashboard, and `cdrop style` sets it from a
 // machine. Agents are told it where they are about to write: in the send tool's description, and
-// under each message a person sends them. Persistent agents are not: they have instructions of their
+// under each message a person sends them. Hires are not: they have instructions of their
 // own.
 
 // DefaultStyle is how agents are told to write to people in an org that hasn't said.
@@ -28,6 +28,6 @@ type StyleResult struct {
 // DefaultStyle.
 func StyleNote(style string) string { return extensionapi.StyleNote(style) }
 
-// WithStyle is a message from a person, as an agent other than a persistent one gets it, with the
+// WithStyle is a message from a person, as an agent that is no hire gets it, with the
 // org's style under it. An org with none of its own leaves the message as it is.
 func WithStyle(text, style string) string { return extensionapi.WithStyle(text, style) }

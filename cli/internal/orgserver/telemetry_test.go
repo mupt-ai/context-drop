@@ -3,8 +3,11 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -108,7 +111,7 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 		got = append(got, line)
 	}
 	want := []string{"org_created via=admin in northwind", "machine_joined via=join token in northwind", "console_signed_in provider=machine in northwind",
-		"console_viewed view=machines in northwind", "org_created via=admin in contoso", "org_created via=console in fabrikam",
+		"console_viewed view=machines in northwind", "org_created via=admin in contoso", "console_signed_up", "org_created via=console in fabrikam",
 		"console_viewed view=people in fabrikam", "console_viewed view=agents"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PostHog got %q, want %q", got, want)
@@ -340,4 +343,151 @@ func TestNoMessageIsCountedWithoutTelemetry(t *testing.T) {
 	if err := o.server.store.db.QueryRow(`SELECT COUNT(*) FROM extension_once WHERE name = ?`, evMessageSent).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a server without telemetry kept %d messages to count (%v)", n, err)
 	}
+}
+
+func TestSignupTelemetry(t *testing.T) {
+	col := telemetrytest.New(t)
+	tel, err := telemetry.New(telemetry.Config{PostHogKey: "phc_test", PostHogHost: col.PostHogHost, Salt: "salt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, p := newAccounts(t)
+	o.server.Telemetry = tel
+	_, user := signInAs(t, o, p, ada)
+	t.Log("Synthetic OAuth signup, no org")
+	signInAs(t, o, p, ada)
+	b := newBrowser(t, o.srv.URL)
+	b.signIn("google", "/")
+	if got := b.me().User; got == nil || got.ID != user.ID {
+		t.Fatal("provider did not link")
+	}
+	t.Log("Repeat login and second provider: same account")
+	for _, tc := range []struct {
+		header string
+		who    logintest.Person
+	}{{"DNT", bob}, {"Sec-GPC", mallory}} {
+		b := newBrowser(t, o.srv.URL)
+		b.c.CheckRedirect = func(r *http.Request, _ []*http.Request) error { r.Header.Set(tc.header, "1"); return nil }
+		p.Seat(tc.who)
+		b.signIn("github", "/")
+		if b.me().User == nil {
+			t.Fatal("opt-out prevented signup")
+		}
+		signInAs(t, o, p, tc.who) // a later login must not backfill
+	}
+	tel.Close(context.Background())
+	events := col.Events()
+	if len(events) != 1 || events[0]["event"] != "console_signed_up" || events[0]["distinct_id"] != tel.Pseudonym("person", user.ID) {
+		t.Fatalf("unexpected PostHog events: %v", events)
+	}
+	props := events[0]["properties"].(map[string]any)
+	if len(props) != 2 || props["$lib"] != "context-drop-server" || props["$geoip_disable"] != true || strings.Contains(col.Raw(), "@") || strings.Contains(col.Raw(), user.ID) {
+		t.Fatal("unexpected signup data")
+	}
+	t.Logf("Mock PostHog: %d event total / %s", len(events), events[0]["event"])
+	t.Log("Keyed person ID only. No email, org or custom properties.")
+	t.Log("DNT and Sec-GPC signups: no events, no login backfill")
+}
+
+func TestHostedSignupAlerts(t *testing.T) {
+	for _, tc := range []struct {
+		name, start, callback string
+		legacy                bool
+		want                  int
+	}{
+		{"new", "", "", false, 1}, {"old cookie", "", "", true, 1},
+		{"DNT start", "DNT", "", false, 0}, {"GPC start", "Sec-GPC", "", false, 0},
+		{"DNT callback", "", "DNT", true, 0}, {"GPC callback", "", "Sec-GPC", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			col := telemetrytest.New(t)
+			tel, err := telemetry.New(telemetry.Config{PostHogKey: "phc_test", PostHogHost: col.PostHogHost, Salt: "salt"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tel.Close(context.Background())
+			o, p := newAccounts(t)
+			o.server.Telemetry = tel
+			o.server.HostedSignupAlerts = true
+			b := newBrowser(t, o.srv.URL)
+			p.Seat(ada)
+			start := o.srv.URL + "/auth/github/start"
+			req, _ := http.NewRequest("GET", start, nil)
+			if tc.start != "" {
+				req.Header.Set(tc.start, "1")
+			}
+			b.c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+				if tc.legacy && len(via) == 1 {
+					setLegacySignupCookie(t, b.c.Jar, req.URL, r.URL)
+				}
+				if tc.callback != "" && r.URL.Path == "/auth/github/callback" {
+					r.Header.Set(tc.callback, "1")
+				}
+				return nil
+			}
+			resp, err := b.c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			user := b.me().User
+			if user == nil {
+				t.Fatal("no signed-in user")
+			}
+			signInAs(t, o, p, ada)
+			tel.Close(context.Background())
+			events := col.Events()
+			if len(events) != tc.want || strings.Contains(col.Raw(), "@") || strings.Contains(col.Raw(), "signup_email") || strings.Contains(col.Raw(), user.ID) {
+				t.Fatalf("unexpected signup data (%d events)", len(events))
+			}
+			if tc.want == 0 {
+				return
+			}
+			e := events[0]
+			props := e["properties"].(map[string]any)
+			id, _ := e["distinct_id"].(string)
+			if e["event"] != "console_signed_up" || id == "" || id == tel.Pseudonym("person", user.ID) ||
+				props["deployment"] != "hosted" || props["$process_person_profile"] != false ||
+				props["$lib"] != "context-drop-server" || props["$geoip_disable"] != true || len(props) != 4 {
+				t.Fatal("expected an isolated hosted signup")
+			}
+		})
+	}
+}
+
+func TestLegacySignupPostRejected(t *testing.T) {
+	o, _ := newAccounts(t)
+	o.server.HostedSignupAlerts = true
+	req, _ := http.NewRequest("POST", o.srv.URL+"/auth/google/start", nil)
+	req.Header.Set("Origin", o.srv.URL)
+	req.Header.Set(webHeader, "web")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 400 || len(resp.Cookies()) != 0 {
+		t.Fatal("accepted legacy signup POST")
+	}
+}
+
+func setLegacySignupCookie(t *testing.T, jar http.CookieJar, start, provider *url.URL) {
+	t.Helper()
+	// Recreate a pre-upgrade sign-in, including the matching PKCE challenge.
+	for _, c := range jar.Cookies(start) {
+		if c.Name != oauthCookie {
+			continue
+		}
+		parts := strings.Split(c.Value, ".")
+		parts[1] = "email~" + parts[1]
+		c.Value = strings.Join(parts, ".")
+		c.Path = "/auth/"
+		jar.SetCookies(start, []*http.Cookie{c})
+		sum := sha256.Sum256([]byte(parts[1]))
+		q := provider.Query()
+		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
+		provider.RawQuery = q.Encode()
+		return
+	}
+	t.Fatal("missing OAuth cookie")
 }

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Letting a persistent agent start agents here adds it to the daemon's list and keeps the machine's other
+// Letting a hire start agents here adds it to the daemon's list and keeps the machine's other
 // choices; a list that already lets it in, by name or as anyone in the org, is left alone, and taking it
 // back leaves whoever else was on it.
 func TestLettingAStarterInKeepsTheMachinesOtherChoices(t *testing.T) {

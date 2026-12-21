@@ -105,14 +105,14 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
 const chatHooks = { render() {}, page() {}, reset() {} };
 
-// The Persistent Agents page lives in persistent.js, which fills these in the same way.
-const persistentHooks = { render() {}, reset() {} };
+// The Hires page lives in hires.js, which fills these in the same way.
+const hireHooks = { render() {}, reset() {} };
 
 // The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
 // session ends.
@@ -187,6 +187,7 @@ const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
 // solo shows one of the one-off screens: sign in, create, join, approve, or a message.
 function solo(id) {
+  endLoading();
   show("app", false);
   show("solo", true);
   for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
@@ -201,17 +202,20 @@ function solo(id) {
 // page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
+  if (!Object.hasOwn(PAGES, p)) return "agents";
+  if (!state) return p;
   if ((p === "people" || p === "settings") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
-  if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
-  if (p === "billing" && (!state || !state.billing)) return "agents";
+  if (p === "org-settings" && state.role !== "owner") return "agents";
+  if (p === "billing" && !state.billing) return "agents";
   if (p === "mods" && !me.user) return "agents";
-  return PAGES[p] ? p : "agents";
+  if ((p === "hires" || p === "credentials") && !state.keeps_agents) return "agents";
+  return p;
 }
 
 function showPage() {
   const p = page();
-  trackView(p);
+  if (state) trackView(p);
   for (const id of Object.keys(PAGES)) show("v-" + id, id === p);
   for (const a of document.querySelectorAll(".nav-item[data-view]")) {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
@@ -295,11 +299,11 @@ const note = (text) => el("p", { class: "note" }, text);
 // ———— The org ————
 
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
-// A persistent agent runs on a machine of the server's own, agent-NAME. It has a page of its own under
-// Persistent Agents, so the Agents page, which is the machines people added, leaves it out. persistentOf
+// A hire runs on a machine of the server's own, agent-NAME. It has a page of its own under
+// Hires, so the Agents page, which is the machines people added, leaves it out. hireOf
 // is that agent's name, or "" for an agent on someone's machine.
-const persistentOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
-const machineAgents = () => state.agents.filter((a) => !persistentOf(a.id));
+const hireOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
+const machineAgents = () => state.agents.filter((a) => !hireOf(a.id));
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
 // An agent's person is whoever started it: the server knows who, for an agent started from another
@@ -1338,8 +1342,8 @@ function renderAgentsEmpty() {
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
-  // A persistent agent's transcript is on its own page.
-  if (persistentOf(id)) return void (location.hash = "#persistent/" + encodeURIComponent(persistentOf(id)));
+  // A hire's transcript is on its own page.
+  if (hireOf(id)) return void (location.hash = "#hires/" + encodeURIComponent(hireOf(id)));
   if (!agentMatches()(agent)) clearAgentFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
@@ -1783,12 +1787,15 @@ let activity = { events: [], next: "", older: false };
 
 async function loadActivity(before) {
   if (!before && activity.older) return;
+  if (!$("activity-rows").dataset.key) loadingTable("activity");
   let page;
   try {
     const after = before ? (me.user ? "&" : "?") + "before=" + encodeURIComponent(before) : "";
     page = await api("GET", inOrg("activity") + after);
   } catch (e) {
-    return fail("Couldn't load the activity: " + e.message);
+    if (!$("activity-rows").dataset.key) show("activity-panel", false);
+    if (!$("v-activity").hidden) fail("Couldn't load the activity: " + e.message);
+    return;
   }
   activity = before
     ? { events: activity.events.concat(page.events), next: page.next, older: true }
@@ -1820,7 +1827,12 @@ $("activity-more").addEventListener("click", (e) => working(e.currentTarget, () 
 let modList = null;
 let modPage = null; // the mod on screen, with every source it has run
 
-const openMod = () => decodeURIComponent(location.hash.slice(1).split("/")[1] || "");
+function routeParts() {
+  return location.hash.slice(1).split("/").slice(1).map(part => {
+    try { return decodeURIComponent(part); } catch { return part; }
+  });
+}
+const openMod = () => routeParts()[0] || "";
 
 let modLoads = 0; // only the latest load is drawn: an older answer must not put an old source back
 let modEditing = ""; // the mod whose editor is open; a refresh leaves its page alone
@@ -1834,7 +1846,8 @@ async function loadMods() {
     if (name) modPage = res;
     else modList = res;
   } catch (e) {
-    if (load !== modLoads) return;
+    if (load !== modLoads || page() !== "mods" || !state) return;
+    if (!name && !modList) show("mods-panel", false);
     if (name && e.status === 404) return void (location.hash = "#mods");
     if (name && openMod() === name && !$("mod-detail").dataset.key) {
       $("mod-detail").replaceChildren(el("a", { class: "back", href: "#mods" }, "Back to Mods"));
@@ -1997,10 +2010,11 @@ function renderMods() {
   show("mods-list", !name);
   show("mod-detail", !!name);
   if (name) return renderMod();
-  const list = modList ? modList.mods : [];
-  const off = !!modList && !modList.enabled;
+  if (!modList) return loadingTable("mods");
+  const list = modList.mods;
+  const off = !modList.enabled;
   show("mods-off", off);
-  show("mods-empty", !!modList && !off && list.length === 0);
+  show("mods-empty", !off && list.length === 0);
   show("mods-panel", list.length > 0);
   $("n-mods").textContent = list.length || "";
   for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
@@ -2033,7 +2047,7 @@ function renderMod() {
   if (modEditing) return;
   if (!modPage || modPage.mod.name !== openMod()) {
     delete $("mod-detail").dataset.key;
-    return $("mod-detail").replaceChildren(el("p", { class: "empty", role: "status" }, "Loading mod…"));
+    return loadingMod();
   }
   const m = modPage.mod, canEdit = modPage.can_edit;
   const key = JSON.stringify(modPage);
@@ -2100,8 +2114,9 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
-  "agents.remove": ["remove a persistent agent", " from "], "agents.start": ["start an agent on ", " in "],
+  "agents.rename": ["rename a hire", " for "],
+  "agents.create": ["make a hire", " for "], "agents.edit": ["change a hire", " for "],
+  "agents.remove": ["remove a hire", " from "], "agents.start": ["start an agent on ", " in "],
   "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],
 };
 
@@ -2122,7 +2137,8 @@ function change(action, subject, where) {
   return [words, subject ? what : null, where && to ? to + where : null];
 }
 
-const PERSISTENT = /^Persistent agent /;
+// What the log calls a hire, and what it called one made while they were persistent agents.
+const HIRE = /^(?:Hire|Persistent agent) /;
 
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
@@ -2157,12 +2173,12 @@ function describe(e) {
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
     case "console.changed": return [a, " changed the ", t];
-    // A persistent agent is logged as it was when Connections listed them.
+    // A hire is logged as it was when Connections listed them.
     case "connection.added":
-      if (PERSISTENT.test(e.target)) return [a, " made the persistent agent ", e.target.replace(PERSISTENT, ""), e.detail ? " (" + e.detail + ")" : ""];
+      if (HIRE.test(e.target)) return [a, " made the hire ", e.target.replace(HIRE, ""), e.detail ? " (" + e.detail + ")" : ""];
       return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed":
-      if (PERSISTENT.test(e.target)) return [a, " removed the persistent agent ", e.target.replace(PERSISTENT, "")];
+      if (HIRE.test(e.target)) return [a, " removed the hire ", e.target.replace(HIRE, "")];
       return [a, " disconnected ", t];
     case "message": {
       const [how, failed] = e.detail.split(": ");
@@ -2202,7 +2218,7 @@ function repositories(connection) {
       current.at = Date.now();
       if (current !== repoCatalog || !state) return;
       if (page() === "connections") renderIntegrations();
-      if (page() === "persistent") persistentHooks.redraw?.();
+      if (page() === "hires") hireHooks.redraw?.();
     });
   }
   return current;
@@ -2280,7 +2296,7 @@ function answersPicker(i) {
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;
     } catch {
-      block.remove(); // a server without persistent agents has none to pick
+      block.remove(); // a server without hires has none to pick
     }
   })();
   select.addEventListener("change", () => working(select, async () => {
@@ -2317,6 +2333,9 @@ function connection(i, owner, catalog) {
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
+  const help = i.link && i.apps_url ? el("details", { class: "conn-line" },
+    el("summary", {}, "Trouble opening the app?"),
+    el("div", { class: "conn-next" }, el("p", {}, i.link_note), out(i.apps_url, "Your Apps"))) : null;
   // Where setting it up takes more than a click, an owner fills the server's form in here.
   const form = canSetUp(i) ? setupForm(i) : null;
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
@@ -2324,11 +2343,11 @@ function connection(i, owner, catalog) {
   if (!i.connected) {
     // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
     const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
-    return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
+    return el("div", { class: "conn-open" }, top, iconError, help, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
   const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
-  return el("div", { class: "conn-open" }, top, iconError, next,
+  return el("div", { class: "conn-open" }, top, iconError, help, next,
     catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
       : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
       : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
@@ -2470,6 +2489,7 @@ function connectReturned() {
 }
 
 function render() {
+  endLoading();
   show("solo", false);
   show("app", true);
   $("org-name").textContent = state.org_name || state.org;
@@ -2484,7 +2504,7 @@ function render() {
   myPhoto();
   showWho();
   chatHooks.render();
-  persistentHooks.render();
+  hireHooks.render();
   renderProfileSettings();
   renderOrgSettings();
   showPage();
@@ -2531,7 +2551,7 @@ function signedOut(why) {
   state = null;
   open.clear();
   chatHooks.reset();
-  persistentHooks.reset();
+  hireHooks.reset();
   billingHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
@@ -2582,6 +2602,10 @@ async function refresh() {
   } catch (e) {
     if (e.status === 401) return signedOut();
     if (e.status === 403 && me.user) return location.replace("/");
+    if (!state) {
+      solo("message");
+      $("message-title").textContent = "Can't Reach the Server";
+    }
     fail("Couldn't reach the server: " + e.message);
   }
 }
@@ -2794,7 +2818,7 @@ async function approveView(code) {
     return fail(sentence(e.message) + ".");
   }
   const owner = req.can_decide;
-  // A persistent agent's start is its machine's owner's to decide, from what it would start.
+  // A hire's start is its machine's owner's to decide, from what it would start.
   const start = req.action === "agents.start" ? req.start || {} : null;
   $("approve-text").replaceChildren(req.machine, " wants to ", ...change(req.action, req.subject || "", req.org).filter(Boolean), ".");
   show("approve-note", !start);
@@ -2863,7 +2887,97 @@ function pickOrg() {
   history.replaceState(null, "", dashboard(org) + location.hash);
 }
 
+// Use the real shell and page controls while identity and capabilities are unknown.
+// Only fill empty data slots. Secondary reads keep their own placeholders until
+// their first answer; a poll never clears a page that already has data.
+function bone(width, height = 10) {
+  const bar = el("span", { class: "bone", "aria-hidden": "true" });
+  bar.style.width = typeof width === "number" ? width + "px" : width;
+  bar.style.height = height + "px";
+  return bar;
+}
+
+function pending(box, label, ...nodes) {
+  box.replaceChildren(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"), ...nodes.flat());
+}
+
+function tableBones(body) {
+  const cols = [...body.closest("table").tHead.rows[0].cells];
+  body.replaceChildren(...Array.from({ length: 6 }, (_, i) => el("tr", { "aria-hidden": "true" },
+    cols.map((th, j) => el("td", { class: th.className }, bone(["78%", "52%", "44%", "66%"][(i + j) % 4]))))));
+}
+
+function loadingTable(id) {
+  show(id + "-panel", true);
+  const body = $(id + "-rows");
+  if (body.querySelector(".bone")) return;
+  tableBones(body);
+  const label = id === "hire" ? "hires" : id;
+  body.firstChild.removeAttribute("aria-hidden");
+  body.firstChild.firstChild.append(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"));
+}
+
+function loadingBilling() {
+  pending($("billing-body"), "billing", el("section", { class: "settings-card plan-card" },
+    bone(112, 16), bone("68%"), bone("46%"), bone(104, 36)));
+}
+
+function loadingMod() {
+  pending($("mod-detail"), "mod", el("div", { class: "page-head" },
+    el("div", { class: "heading" }, icon("chevron-left"), bone(144, 20)), bone(96, 32)),
+    el("div", { class: "mod-lead" }, bone("65%")), el("div", { class: "mod-facts" }, bone(116), bone(72)),
+    el("div", { class: "section settings-card" }, [52, 72, 65, 38, 54, 30].map(w => bone(w + "%"))));
+}
+
+function loadingPage() {
+  const p = page();
+  show("app", true);
+  $("app").inert = true;
+  $("app").setAttribute("aria-busy", "true");
+  $("loading").textContent = "Loading " + PAGES[p] + "…";
+  for (const id of ["hires", "credentials", "mods", "billing", "org-settings"]) show("nav-" + id, true);
+  showPage();
+  const view = $("v-" + p);
+  if (p === "hires" || p === "credentials") hireHooks.pending();
+  if (p === "messages") chatHooks.pending();
+  if (p === "billing") loadingBilling();
+  if (p === "mods") renderMods();
+  if (p === "activity") loadingTable("activity");
+  if (p === "machines" || p === "people") tableBones($(p + "-rows"));
+  if (p === "agents") {
+    show("agents-filters", true);
+    for (const tile of view.querySelectorAll(".tile")) {
+      tile.querySelector("dd").replaceChildren(bone(32, 20));
+      tile.querySelector(".detail").replaceChildren(bone(80));
+    }
+    const table = $("agents-table-template").content.firstElementChild.cloneNode(true);
+    table.querySelector(".agent-group-name").append(bone(100));
+    $("agents-panel").replaceChildren(el("div", { class: "panel scroll" }, table));
+    tableBones(table.tBodies[0]);
+  }
+  if (p === "connections") $("integrations").replaceChildren(
+    el("div", { class: "conn-list" }, [88, 64, 80].map(w => el("div", { class: "conn-pick" }, bone(w)))),
+    el("div", { class: "conn-open" }, el("div", { class: "conn-top" }, bone(100, 16), bone(92, 32)),
+      el("div", { class: "conn-block" }, bone("64%"), bone("42%"))));
+  if (p === "settings") $("settings-profile-name").replaceChildren(bone(120));
+  if (p === "org-settings") {
+    $("org-name-text").replaceChildren(bone(120));
+    $("org-id-text").replaceChildren(bone(80));
+  }
+}
+
+function endLoading() {
+  if (!$("app").inert) return;
+  $("app").inert = false;
+  $("app").removeAttribute("aria-busy");
+  $("loading").textContent = "";
+  $("agents-panel").replaceChildren();
+}
+
 async function start() {
+  // The deferred page scripts install their hooks after app.js.
+  await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  if (location.pathname === "/" && !/^#(login|signin)=/.test(location.hash)) loadingPage();
   bindAgentFilters();
   let why = await machineSignIn();
   const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
@@ -2874,6 +2988,7 @@ async function start() {
   // A sign-in link opened in a tab already on this page changes only the address.
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#login=")) return location.reload();
+    if ($("app").inert) return loadingPage();
     if (state) {
       const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();

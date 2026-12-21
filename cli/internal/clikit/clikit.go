@@ -40,20 +40,20 @@ type CLI struct {
 	// whose list LetStart can change.
 	LetStart func(who string, on bool) (changed bool, err error)
 	Starters func() (who []string, installed bool)
-	// StartFolders are the folders who, a persistent agent, may start agents in on this machine as its
+	// StartFolders are the folders who, a hire, may start agents in on this machine as its
 	// owner named them, and the folders the machine shares, which it starts them in when none were named.
 	// SetStartFolders names them; none forgets them.
 	StartFolders    func(who string) (named, shared []string)
 	SetStartFolders func(who string, dirs []string) error
-	// StartArgs reports whether who, a persistent agent, may give the agents it starts on this machine
+	// StartArgs reports whether who, a hire, may give the agents it starts on this machine
 	// arguments of their own; SetStartArgs says so, or with on false takes it back.
 	StartArgs    func(who string) bool
 	SetStartArgs func(who string, on bool) error
 }
 
-// Wizard is the full-screen pages `cdrop setup` asks its questions with:
-// one question a page, each answer left in a checklist when it closes. A question the person leaves
-// (esc, or ctrl+c) returns ErrAborted, and the command changes nothing.
+// Wizard is the pages `cdrop setup` asks its questions with, in the terminal's own scrollback: one
+// question at a time, each left with its answer on the terminal when it closes. A question the person
+// leaves (esc, or ctrl+c) returns ErrAborted, and the command changes nothing.
 type Wizard interface {
 	// Choose asks for one of options, starting on def, and returns its index.
 	Choose(title, desc string, options []string, def int) (int, error)
@@ -66,14 +66,14 @@ type Wizard interface {
 	// Work runs work under a spinner. say puts lines under it, for work that waits on something the
 	// person should see, like a link; ctx ends when the person leaves.
 	Work(title string, work func(ctx context.Context, say func(lines ...string)) error) error
-	// Forget takes answers back out of the checklist, by their titles, for questions asked over.
+	// Forget takes answers back off the terminal, by their titles, for questions asked over.
 	Forget(titles ...string)
-	// Done puts a line in the checklist, a label and what was settled for it, in place of any under the
+	// Done leaves a line with the answers, a label and what was settled for it, in place of any under the
 	// same label: for saying in a few words what several pages came to.
 	Done(label, value string)
-	// Note leaves a line under the checklist once the wizard closes.
+	// Note leaves a line under the answers once the wizard closes.
 	Note(text string)
-	// Close gives the terminal back, leaving the checklist and the notes.
+	// Close gives the terminal back, leaving the answers and the notes.
 	Close()
 }
 

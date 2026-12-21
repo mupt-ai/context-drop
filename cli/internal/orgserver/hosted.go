@@ -3,7 +3,9 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +16,7 @@ import (
 )
 
 // A hosted machine is one the server runs itself, for an agent that lives on the server: an org's
-// persistent agent. It has no row among the org's machines, since nobody joined it and nobody removes it;
+// hire. It has no row among the org's machines, since nobody joined it and nobody removes it;
 // it is in presence like any other, so every server lists its agents and relays calls to the server
 // running it. Presence also decides which server that is: the last to take it, while it stays alive.
 
@@ -25,7 +27,7 @@ const hostedPrefix = "cdh_"
 type reservedName string
 
 func (n reservedName) Error() string {
-	return fmt.Sprintf("names that start with %s are kept for the org's persistent agents; choose another with --name", pool.AgentPrefix)
+	return fmt.Sprintf("names that start with %s are kept for the org's hires; choose another with --name", pool.AgentPrefix)
 }
 
 // Is makes a reserved name a bad name, for the status it is refused with.
@@ -235,9 +237,12 @@ func (h host) Person(org, machine string) (userID, name string) {
 	return userID, name
 }
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
-func (h host) Member(org, userID string) (name, since string, ok bool) {
-	err := h.s.store.db.QueryRow(`SELECT u.name, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND m.user_id = ?`, org, userID).Scan(&name, &since)
-	return name, since, err == nil
+func (h host) Member(org, userID string) (name, since string, ok bool, err error) {
+	err = h.s.store.db.QueryRow(`SELECT u.name, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND m.user_id = ?`, org, userID).Scan(&name, &since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return name, since, err == nil, err
 }
 
 // toolCaller is an extension's caller of the org's tools as the server knows callers.

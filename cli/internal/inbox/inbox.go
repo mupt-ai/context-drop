@@ -103,7 +103,7 @@ func (st state) of(user, since string) []key {
 
 // live is a person's keys that work now, while they are in the org, and the inbox those keys read.
 func (e *Ext) live(org, user string, st state) ([]key, string) {
-	_, since, ok := e.host.Member(org, user)
+	_, since, ok, _ := e.host.Member(org, user)
 	if !ok {
 		return nil, ""
 	}
@@ -204,7 +204,7 @@ func (e *Ext) Contacts(_ context.Context, org string, people []extensionapi.Pers
 // Send implements extensionapi.Extension: the message waits in the person's inbox, for their app.
 func (e *Ext) Send(_ context.Context, c extensionapi.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
 	user := strings.TrimPrefix(target, Name+":")
-	name, _, ok := e.host.Member(c.Org, user)
+	name, _, ok, _ := e.host.Member(c.Org, user)
 	if !ok {
 		return pool.SendResult{}, pool.Errorf("not_found", "nobody in %s has the ID %s", c.Org, user)
 	}
@@ -272,7 +272,7 @@ func (e *Ext) drop(org, inbox string) {
 }
 
 // person is who a machine's call to manage keys is for: the person who added it, and since when they are in
-// the org. A mod, and a machine nobody added (a persistent agent's among them), manage nobody's.
+// the org. A mod, and a machine nobody added (a hire's among them), manage nobody's.
 func (e *Ext) person(w http.ResponseWriter, c extensionapi.Caller) (user, since string, ok bool) {
 	if c.Mod != "" {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "mods cannot manage API keys")
@@ -283,7 +283,7 @@ func (e *Ext) person(w http.ResponseWriter, c extensionapi.Caller) (user, since 
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "nobody in "+c.Org+" added "+c.Machine+", so it has nobody's API keys")
 		return "", "", false
 	}
-	_, since, ok = e.host.Member(c.Org, user)
+	_, since, ok, _ = e.host.Member(c.Org, user)
 	if !ok {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "whoever added "+c.Machine+" is no longer in "+c.Org)
 		return "", "", false
@@ -442,7 +442,7 @@ func (e *Ext) caller(w http.ResponseWriter, r *http.Request) (key, bool) {
 		return deny()
 	}
 	// Only while its person is in the org, since the time they joined when it was made.
-	if _, since, ok := e.host.Member(org, st.Keys[i].User); !ok || since != st.Keys[i].Since {
+	if _, since, ok, _ := e.host.Member(org, st.Keys[i].User); !ok || since != st.Keys[i].Since {
 		return deny()
 	}
 	return st.Keys[i], true
@@ -541,7 +541,7 @@ func (e *Ext) handleReply(w http.ResponseWriter, r *http.Request) {
 		extensionapi.WriteError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("a key sends at most %d answers a minute", rateLimit))
 		return
 	}
-	name, _, _ := e.host.Member(org, k.User)
+	name, _, _, _ := e.host.Member(org, k.User)
 	text := fmt.Sprintf("%s answered your message over the API (%s):\n\n%s\n\nReply to them with: cdrop reply %s \"...\"", name, k.Label, in.Text, k.User)
 	ctx := extensionapi.WithRequester(r.Context(), k.User)
 	if perr := e.host.Deliver(ctx, org, m.Agent, text, name+" over the API"); perr != nil {

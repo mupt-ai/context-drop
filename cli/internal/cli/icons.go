@@ -102,15 +102,6 @@ func sendPictures(out io.Writer) error {
 	return err
 }
 
-// forgetPictures deletes the pictures from the terminal: nothing shows them once setup's screen is gone.
-func forgetPictures(out io.Writer) {
-	var b strings.Builder
-	for _, p := range agentPictures {
-		fmt.Fprintf(&b, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", p.id)
-	}
-	_, _ = io.WriteString(out, b.String())
-}
-
 // placementMarks are the combining marks that number a placeholder cell's row and column, in kitty's
 // order (its gen/rowcolumn-diacritics.txt): the nth is row or column n.
 var placementMarks = []rune{
@@ -147,15 +138,6 @@ func agentMark(kind string) string {
 		return m + " "
 	}
 	return ""
-}
-
-// markRows are Dari's mark as lines in silver, each padded to the mark's width.
-func markRows(mark []string) []string {
-	rows := make([]string, len(mark))
-	for i, row := range mark {
-		rows[i] = ansiSilver + padRight(row, markWidth(mark)) + ansiReset
-	}
-	return rows
 }
 
 // terminalAnswers takes the terminal's answers to graphicsQuery out of what was read from it, which is

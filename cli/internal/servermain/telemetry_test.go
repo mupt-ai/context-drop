@@ -52,3 +52,28 @@ func TestTheEnvironmentTurnsTelemetryOn(t *testing.T) {
 		t.Fatalf("a bad DSN: %v", err)
 	}
 }
+
+func TestSignupAlertsProductionOnly(t *testing.T) {
+	t.Setenv("K_SERVICE", "context-drop")
+	prod := config.ServerConfig{BaseURL: "https://contextdrop.dev", ConsoleURL: "https://console.contextdrop.dev"}
+	if !productionConsole(prod) {
+		t.Fatal("production console not recognized")
+	}
+	for _, change := range []func(*config.ServerConfig){
+		func(c *config.ServerConfig) { c.BaseURL = "https://example.org" },
+		func(c *config.ServerConfig) { c.ConsoleURL = "https://console.example.org" },
+		func(c *config.ServerConfig) { c.PostHogHost = "https://custom.example.org" },
+		func(c *config.ServerConfig) { c.SentryEnvironment = "staging" },
+	} {
+		cfg := prod
+		change(&cfg)
+		if productionConsole(cfg) {
+			t.Fatal("not production")
+		}
+	}
+	t.Setenv("K_SERVICE", "")
+	if productionConsole(prod) {
+		t.Fatal("local server treated as production")
+	}
+	t.Log("Production defaults recognized; local and custom deployments excluded")
+}

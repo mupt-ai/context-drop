@@ -1,0 +1,1961 @@
+"use strict";
+
+// Hires: the org's hires in a list, and a page for each. A page has tabs: its
+// conversation, which people message it in too, then its prompt, its model and computer, each place it
+// hears people (whatever messaging extensions the server loads), and what it may reach. An agent is made, changed, and removed here.
+// Whoever an agent belongs to changes it
+// (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
+// hireHooks.
+//
+// Credentials: personal subscriptions and organization API keys.
+(() => {
+  const DOCS_PAGE = DOCS + "hires";
+  // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
+  const TOOLS = [
+    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", peek_pane: "Read Terminal", send_keys: "Send Control Keys" }],
+    ["Machines", { list_machines: "List", list_sessions: "List Sessions" }],
+    ["People", { list_people: "List" }],
+    ["Apps", { message_app: "Reply to App" }],
+    ["Mods", { list_mods: "List", call_mod: "Run" }],
+    ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
+  ];
+  // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
+  const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model & Computer"]];
+  const LAST = [["permissions", "Permissions"]];
+  // Tabs that were once their own, for a link kept from then.
+  const MOVED = { overview: "activity", computer: "model", machines: "permissions", access: "permissions", tools: "permissions" };
+
+  let list = null; // what the server last said: the agents, and what any of them can be given
+  // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
+  let creds = null;
+  let loads = 0; // only the latest load is drawn
+  let tips = 0;
+  const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
+  // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
+  const places = new Map();
+  // agent → its API keys and where apps send to, asked when its API tab is open: when, and what came; and
+  // the key made last from here, shown until the page is left
+  const apiKeys = new Map();
+
+  const onPage = () => page() === "hires";
+  const onCreds = () => page() === "credentials";
+  const at = routeParts; // [agent, tab]
+  const href = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + encodeURIComponent(tab) : "");
+  const path = (a, rest) => inOrg("agents/" + encodeURIComponent(a.name) + (rest || ""));
+  // An install link is made anew for every load, so it is no change to what is shown.
+  const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
+  const named = (name) => list.agents.find((a) => a.name === name);
+  const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
+  // Every place people message an agent is a card on its one Messaging tab. The
+  // apps that message it over the API have a tab of their own, which only whoever changes it sees.
+  const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
+  const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
+  // Older personal keys are removable, never choices for a hire.
+  const savedFor = (personal) => !creds ? [] : personal ? (creds.mine || []).filter((i) => i.subscription) : creds.org.filter((i) => !i.subscription);
+  const savedKind = (personal, kind) => savedFor(personal).find((i) => i.kind === kind);
+  const savedModel = (personal) => savedFor(personal)
+    .filter((i) => !sandboxFor(i) && (!i.subscription || (!i.reconnect && (i.models || []).length)))
+    .sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+  const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
+  const subName = (i) => i.name || keyName(i.kind);
+  const savedName = (i) => (i.subscription ? "Your " + subName(i) + " Subscription" : "Saved " + keyName(i.kind) + " Key");
+  // subKinds are the kinds of subscription a person signs in to on this server, which then keeps the sign-in.
+  const subKinds = () => (creds && creds.subscriptions) || [];
+  // from is whose saved credentials an agent is on, as the server names them: the org's, or a person's.
+  const from = (id) => (id === "org" ? "The Org's" : id + "'s");
+
+  // resumed is the plan a person signed in to from an agent's Model card, which its card opens on when the page
+  // is drawn again with what the plan serves.
+  let resumed = null;
+  let loading = false;
+  // latest is the load under way, or the last one. One that a newer load overtook draws nothing itself.
+  let latest = Promise.resolve();
+  function load() {
+    latest = loadOnce();
+    return latest;
+  }
+  // loadDrawn loads, and waits for whichever load came to draw the page: its own, or one that overtook it.
+  async function loadDrawn() {
+    for (let mine = load(); ; mine = latest) {
+      await mine;
+      if (mine === latest) return;
+    }
+  }
+  async function loadOnce() {
+    loading = true;
+    const mine = ++loads;
+    try {
+      // A server from before credentials were saved has none.
+      const [res, saved] = await Promise.all([api("GET", inOrg("agents")), api("GET", credsPath()).catch(() => null)]);
+      if (mine !== loads) return;
+      list = res;
+      creds = saved;
+    } catch (e) {
+      if (mine !== loads) return;
+      // A server with no hires has no such page.
+      if (e.status === 404) {
+        list = null;
+        if (onPage() || onCreds()) location.hash = "#agents";
+        return;
+      }
+      if (!list) {
+        show("hire-panel", false);
+        tabSizes.disconnect();
+        $("hire-detail").replaceChildren();
+        $("hire-list").querySelector(".page-actions .bone")?.remove();
+        $("hire-saved").replaceChildren();
+      }
+      if (onPage() || onCreds()) fail("Couldn't load the hires: " + e.message);
+      return;
+    } finally {
+      if (mine === loads) loading = false;
+    }
+    draw();
+    hear();
+  }
+
+  // ———— Small pieces ————
+
+  // standing is how an agent is doing, as a status and the words for it.
+  const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
+  const person = (a) => a.owner || "Its Person";
+  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  // cents writes a price under a dollar to the cent: $0.1 as $0.10.
+  const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
+  const modelName = (a) => a.sender_plan ? "Sender’s choice" : (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
+  // modelLabel is a model by the name people know it by, where the catalog has it.
+  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  // answersAs is whom people see an agent as in one of the places it hears them.
+  const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
+  // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
+  const pictureOf = (a) => a.photo || (a.sources.flatMap((s) => s.apps).find((app) => app.icon) || {}).icon || "";
+  // agentAvatar is an agent's picture, or the initials of its name.
+  const agentAvatar = (a, cls) => fillAvatar(el("span", { class: "avatar agent-avatar" + (cls ? " " + cls : ""), "aria-hidden": "true" }),
+    pictureOf(a), initials(a.name.replace(/[-_.]+/g, " ")));
+  // photoPath is where an agent's picture is changed. It names the agent as this page has it, by when it was
+  // made: one removed and made again since is another agent, and the server refuses the change.
+  const photoPath = (a, rest) => {
+    const p = path(a, "/photo" + (rest || ""));
+    return p + (p.includes("?") ? "&" : "?") + "at=" + encodeURIComponent(a.at || "");
+  };
+  const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
+    autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
+  // picker is a <select> drawn as the page draws them.
+  function picker(select) {
+    const box = el("div", { class: "select" }, select, icon("down"));
+    pageSelect(select);
+    return box;
+  }
+  // help is what a heading or a label has to say for itself, kept behind a "?".
+  function help(about, words) {
+    const id = "hire-tip-" + ++tips;
+    return el("span", { class: "help" },
+      el("button", { type: "button", "aria-label": "About " + about, "aria-describedby": id }, icon("help")),
+      el("span", { class: "tip", role: "tooltip", id }, words));
+  }
+  // card is one square box of a page: its title, with something on the right of it, over its rows.
+  function card(title, { tip, side, form, logo } = {}, ...body) {
+    const head = title ? el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, logo ? icon(logo, "conn-logo") : null, el("h2", {}, title), tip ? help(title, tip) : null), side || null) : null;
+    const node = el(form ? "form" : "section", { class: "hire-card", ...(title ? { "aria-label": title } : {}) }, head, ...body);
+    if (form) node.addEventListener("submit", (e) => { e.preventDefault(); form(); });
+    return node;
+  }
+  // row is a label on the left and what it has on the right: a value, or the control that changes it.
+  const row = (label, value, tip) => el("div", { class: "hire-row" },
+    el("span", { class: "hire-label" }, label, tip ? help(label, tip) : null),
+    el("div", { class: "hire-value" + (value instanceof Node && value.matches(".input, .select") ? " wide" : "") }, value));
+  // pick is a row to tick: the whole row is the tick's label.
+  function pick(label, box, tip) {
+    return el("label", { class: "hire-row hire-pick" }, el("span", { class: "hire-label" }, label, tip ? help(label, tip) : null), box);
+  }
+  const tick = (label, on, hold) => {
+    const box = el("input", { type: "checkbox", class: "hire-box", "aria-label": label, ...(hold ? { "data-hold": hold } : {}) });
+    box.checked = on;
+    return box;
+  };
+  // choice is a few choices side by side, one of them pressed.
+  function choice(label, options, value) {
+    const listen = [];
+    const node = el("div", { class: "hire-seg", role: "group", "aria-label": label });
+    const set = (v) => {
+      value = v;
+      for (const b of node.children) b.setAttribute("aria-pressed", String(b.value === v));
+    };
+    node.append(...options.filter(Boolean).map(([v, words]) => el("button", { type: "button", value: v, onclick: () => {
+      if (v === value) return;
+      set(v);
+      for (const fn of listen) fn();
+    } }, words)));
+    set(value);
+    return { node, set, onchange: (fn) => listen.push(fn), get value() { return value; } };
+  }
+  // shownProviders are the providers a person brings a key from. A router is one only where a key is saved,
+  // or where it is the one an agent is on; the kinds of subscription are one choice before them all (SUB).
+  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub && (keysOnly || !p.router || p.id === on || savedKind(false, p.id)));
+  // SUB is the choice of a subscription among the providers: which plan is chosen beside it.
+  const SUB = "~subscription";
+  const plans = () => list.providers.filter((p) => p.sub);
+  const savedPlan = (id) => ((creds && creds.mine) || []).find((i) => i.subscription && i.kind === id);
+  // signedIn is whether the viewer is signed in to a plan that serves a model, which an agent can be put on.
+  const signedIn = (p) => p.models.length > 0 && !(savedPlan(p.id) || {}).reconnect;
+  // firstPlan is the plan a form opens on: one the viewer is signed in to, where there is one.
+  const firstPlan = () => (plans().find(signedIn) || plans()[0] || { id: "" }).id;
+  // usualModel is the model an agent on a plan starts with: the one its sign-in was saved with, where it serves it.
+  const usualModel = (p) => {
+    const usual = (savedPlan(p.id) || {}).model;
+    return p.models.some((m) => m.id === usual) ? usual : p.models.length ? p.models[0].id : "";
+  };
+  const said = (error, message) => {
+    error.textContent = sentence(message).replace(/\.?$/, ".");
+    error.hidden = false;
+  };
+  // saving is the foot of a card that is saved: it is there once something on the card was changed, with
+  // the way back beside it. What went wrong saving shows over it.
+  function saving(undo) {
+    const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+    const save = el("button", { type: "submit", class: "btn primary sm" }, "Save");
+    const foot = el("div", { class: "hire-foot", hidden: "" }, el("button", { type: "button", class: "btn outline sm", onclick: undo }, "Discard"), save);
+    return { error, save, nodes: [error, foot], show(changed, ready = true) {
+      foot.hidden = !changed;
+      save.disabled = !ready;
+      if (!changed) error.hidden = true;
+    } };
+  }
+
+  // change makes one change from a control, and loads the page again once it is made. What went wrong
+  // shows in error, beside what was typed. It reports whether the change was made.
+  function change(control, error, call) {
+    error.hidden = true;
+    const words = control.type === "submit" ? control.textContent : "";
+    if (words) control.textContent = "Saving…";
+    return working(control, async () => {
+      try {
+        await call();
+      } catch (e) {
+        said(error, e.message);
+        return false;
+      } finally {
+        if (words) control.textContent = words;
+      }
+      // The card that was saved is drawn again from what the server has now, whether or not it reads the
+      // same: a key that was typed is gone from its box. Other cards keep what is being typed in them.
+      if (words) for (const [where, drawn] of [...parts]) if (drawn.node.contains(control)) parts.delete(where);
+      // What the machines said may hang on what changed, such as the machines it reaches: they are asked again.
+      places.clear();
+      await load();
+      // A tick that saved itself was drawn again: the keys stay on it.
+      const hold = control.dataset.hold;
+      if (hold && !$("hire-detail").contains(document.activeElement)) $("hire-detail").querySelector('[data-hold="' + hold + '"]')?.focus();
+      return true;
+    });
+  }
+  const edit = (a, control, error, body) => change(control, error, () => api("PUT", path(a), body));
+
+  // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
+  // the model there already, which the fields open on. first, if given, is a choice before the providers
+  // that names none of them: what is saved, or the server's own model. wrap puts a label to each field.
+  function modelFields({ start, first, wrap, personal }) {
+    const none = el("option", { value: "" }, first || "");
+    const offered = personal && plans().length > 0;
+    const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
+      shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.name)));
+    const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
+    const which = el("select", { "aria-label": "Model" });
+    const other = text("Model ID", "As its provider names it");
+    const base = text("Endpoint", "https://…/v1");
+    const router = text("Router", "Your Default Router");
+    const key = text("API Key", "", true);
+    const whoField = wrap("Provider", picker(who)), planField = wrap("Plan", picker(plan)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
+      baseField = wrap("Endpoint", base), routerField = wrap("Router", router), keyField = wrap("API Key", key);
+    const listen = [];
+    const chosen = () => (who.value === SUB ? provider(plan.value) : who.value ? provider(who.value) : null);
+    // Signed in to from here, the plan serves its models at once.
+    const connect = planSignIn((id, loaded) => loaded && offer(""));
+    const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
+    const typed = () => {
+      const p = chosen();
+      // One plan needs no choosing, and one not signed in to is signed in to here.
+      planField.hidden = who.value !== SUB || plan.options.length < 2;
+      connect.show(p && p.sub && !signedIn(p) ? p : null);
+      // A router picks the model itself: what is chosen is which router.
+      whichField.hidden = !p || !p.models.length || p.router;
+      otherField.hidden = !p || p.router || p.sub || (p.models.length > 0 && which.value !== "");
+      // A subscription takes no key, nor does what is saved, or the server's own model.
+      keyField.hidden = p ? !!p.sub : none.parentNode;
+      baseField.hidden = !p || !p.custom;
+      routerField.hidden = !p || !p.router;
+      for (const fn of listen) fn();
+    };
+    // offer lists the models of the provider chosen, with the one asked for picked: one of the list, or
+    // one typed by its ID. With none asked for, it is the provider's usual one, its first.
+    const offer = (want) => {
+      const p = chosen() || { models: [] };
+      // A subscription serves the models it lists, and no other.
+      which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name)), p.sub ? null : el("option", { value: "" }, "Another Model…"));
+      const listed = p.models.some((m) => m.id === want);
+      which.value = want ? (listed ? want : "") : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
+      other.value = want && !listed ? want : "";
+      typed();
+    };
+    const reset = () => {
+      const was = start.provider, onPlan = offered && plans().some((p) => p.id === was);
+      who.value = onPlan ? SUB : was && shownProviders(false, was).some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
+      plan.value = onPlan ? was : firstPlan();
+      base.value = start.base || "";
+      router.value = start.base || "";
+      key.value = "";
+      offer(start.model || "");
+    };
+    who.addEventListener("change", () => {
+      const saved = savedKind(personal, who.value);
+      base.value = router.value = saved?.base_url || "";
+      key.value = "";
+      offer("");
+    });
+    plan.addEventListener("change", () => offer(""));
+    which.addEventListener("change", typed);
+    for (const input of [other, base, router, key]) input.addEventListener("input", typed);
+    reset();
+    const endpoint = () => (chosen() && chosen().custom ? base : router);
+    return {
+      nodes: [whoField, planField, connect.node, whichField, otherField, baseField, routerField, keyField],
+      key,
+      reset,
+      onchange: (fn) => listen.push(fn),
+      // differs is whether a model other than the one it opened on is chosen.
+      differs: () => (chosen() ? chosen().id : "") !== (start.provider || "") || model() !== (start.model || "") || (!!chosen() && (chosen().custom || chosen().router) && endpoint().value.trim() !== (start.base || "")),
+      // body is what was chosen, as the server takes it; an endpoint of one's own is named by its address alone.
+      body() {
+        const out = {};
+        const p = chosen();
+        if (p) out.provider = p.id;
+        if (p && (p.custom || p.router) && endpoint().value.trim()) out.base_url = endpoint().value.trim();
+        if (model()) out.model = model();
+        // What takes no key gets none: one typed before choosing it stays out.
+        if (key.value.trim() && !keyField.hidden) out.key = key.value.trim();
+        return out;
+      },
+      chosen: () => (chosen() ? chosen().id : ""),
+      // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
+      unsigned: () => (chosen() && chosen().sub && !signedIn(chosen()) ? chosen() : null),
+    };
+  }
+
+  // modelPicker chooses an agent's model: its provider above, then that provider's models in a list with
+  // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
+  // has, which it opens on.
+  function modelPicker(start) {
+    const eligible = start.personal ? plans() : [];
+    const onPlan = () => eligible.some((p) => p.id === start.provider);
+    const was = () => (onPlan() ? SUB : start.provider || "");
+    const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
+      eligible.length ? el("option", { value: SUB }, "Subscription") : null,
+      shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
+    const plan = el("select", { "aria-label": "Plan" }, eligible.map((p) => el("option", { value: p.id }, p.name)));
+    const planRow = row("Plan", picker(plan));
+    // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
+    const connect = planSignIn((id, loaded) => {
+      if (start.signed) start.signed(id, loaded);
+      // Still on the page once it is loaded, it was not drawn again: it shows the plan as it now is.
+      if (loaded && rows.isConnected) draw();
+    });
+    let picked = start.model || ""; // a model of the list; any other is typed in other
+    const other = text("Model ID", "As its provider names it");
+    const base = text("Endpoint", "https://…/v1");
+    const key = text("API Key", "", true);
+    const rows = el("div", { class: "hire-models" });
+    const keyRow = row("API Key", key);
+    const listen = [];
+    const changed = () => { for (const fn of listen) fn(); };
+    const chosen = () => provider(who.value === SUB ? plan.value : who.value);
+    const listed = () => chosen().models.some((m) => m.id === picked);
+    const model = () => (listed() ? picked : other.value.trim());
+    const mark = () => el("span", { class: "hire-mark" }, icon("check"));
+    function draw() {
+      const p = chosen(), out = [];
+      base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
+      base.setAttribute("aria-label", p.router ? "Router" : "Endpoint");
+      keyRow.hidden = !!p.sub;
+      if (!who.value) {
+        out.push(row("Model", "The Server's"));
+      } else if (p.sub) {
+        // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
+        // have signed in to one, and else only the one the agent is on, of someone else's.
+        if (plan.options.length > 1) out.push(planRow);
+        if (start.failed && start.provider === p.id) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
+        if (!p.models.length && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
+        if (!signedIn(p)) out.push(connect.node);
+        for (const m of p.models) {
+          out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
+            picked = m.id;
+            draw();
+            changed();
+          } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, m.id))));
+        }
+      } else if (p.router) {
+        // A router picks the model for each request: what is chosen is which router.
+        out.push(row("Router", base, "Its endpoint, from the Dari dashboard or `dari router get`. Empty is the account's default router."));
+      } else if (p.models.length) {
+        out.push(el("div", { class: "hire-model-head" }, el("span", {}, "Model"), el("span", {}, "In"), el("span", {}, "Out")));
+        for (const m of p.models) {
+          out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
+            picked = m.id;
+            draw();
+            changed();
+          } }, mark(), el("span", { class: "hire-model-name" }, el("span", {}, m.name), el("code", {}, m.id)), el("span", { class: "hire-price" }, cents(m.in)), el("span", { class: "hire-price" }, cents(m.out))));
+        }
+        const mine = !listed();
+        out.push(el("div", { class: "hire-model other", "aria-pressed": String(mine) },
+          el("button", { type: "button", class: "hire-model-pick", "aria-pressed": String(mine), onclick: () => {
+            picked = "";
+            draw();
+            other.focus();
+            changed();
+          } }, mark(), el("span", {}, "Another Model")), mine ? other : null));
+      } else {
+        out.push(row("Model ID", other));
+      }
+      if (p.custom) out.push(row("Endpoint", base));
+      connect.show(p.sub && !signedIn(p) ? p : null);
+      rows.replaceChildren(...out);
+    }
+    const switched = () => {
+      const p = chosen();
+      // Back on the plan it is on, it is on the model it has.
+      picked = p.id === start.provider ? start.model || "" : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
+      other.value = "";
+      base.value = p.id === start.provider ? start.base || "" : savedKind(start.personal, p.id)?.base_url || "";
+      key.value = "";
+      draw();
+      changed();
+    };
+    who.addEventListener("change", switched);
+    plan.addEventListener("change", switched);
+    for (const input of [other, base, key]) input.addEventListener("input", changed);
+    const reset = () => {
+      who.value = was();
+      plan.value = onPlan() ? start.provider : firstPlan();
+      picked = start.model || "";
+      other.value = listed() ? "" : start.model || "";
+      base.value = start.base || "";
+      key.value = "";
+      draw();
+      changed();
+    };
+    reset();
+    if (start.open && eligible.some((p) => p.id === start.open)) {
+      who.value = SUB;
+      plan.value = start.open;
+      switched();
+    }
+    return {
+      side: picker(who),
+      nodes: [rows, keyRow],
+      key,
+      reset,
+      onchange: (fn) => listen.push(fn),
+      differs: () => (who.value ? chosen().id : "") !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || "")),
+      // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
+      unsigned: () => (chosen().sub && !signedIn(chosen()) ? chosen() : null),
+      body() {
+        const out = {}, p = chosen();
+        if (who.value) out.provider = p.id;
+        if ((p.custom || p.router) && base.value.trim()) out.base_url = base.value.trim();
+        if (model()) out.model = model();
+        // A subscription takes no key: one typed before choosing it stays out.
+        if (key.value.trim() && !p.sub) out.key = key.value.trim();
+        return out;
+      },
+      chosen: () => chosen().id,
+    };
+  }
+
+  // part is one card of an agent's page, drawn again only when what it shows changed: a box someone is
+  // typing in stays as it is while the page reloads around it.
+  function part(a, id, data, build) {
+    const where = a.name + "/" + id, key = keyOf(data);
+    const had = parts.get(where);
+    if (had && had.key === key) return had.node;
+    const node = build();
+    parts.set(where, { key, node });
+    return node;
+  }
+
+  // ———— The list ————
+
+  // Before the first list arrives we know the address, not the permissions,
+  // messaging sources or provider. Keep the real tab rail and card grids.
+  function loadingKey() {
+    return el("div", { class: "hire-row hire-key-name" }, el("span", { class: "sr-only", role: "status" }, "Loading keys…"), bone(240, 32), bone(88, 28));
+  }
+
+  function loadingCards(tab) {
+    const control = width => bone(width, 36);
+    const field = label => row(label, el("span", { class: "select" }, bone("100%", 32)));
+    const line = width => el("div", { class: "hire-row" }, bone(width), bone(56));
+    switch (tab) {
+      case "prompt":
+        return [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" },
+          [88, 94, 60, 78, 40].map(w => bone(w + "%"))))];
+      case "model":
+        return [card("Model", { side: control(116) },
+          el("div", { class: "hire-model-head" }, ["Model", "In", "Out"].map(t => el("span", {}, t))),
+          [104, 88, 112].map(w => el("div", { class: "hire-model" }, bone(16, 16),
+            el("div", { class: "hire-model-name" }, bone(w), bone(w + 32, 8)),
+            el("span", { class: "hire-price" }, bone(36)), el("span", { class: "hire-price" }, bone(40)))),
+          el("div", { class: "hire-model other" }, el("span", { class: "hire-model-pick" }, bone(16, 16), bone(88))),
+          field("API Key")), card("Computer", { side: control(188) })];
+      case "messaging":
+        return [card("Messaging", { side: control(100) }, line(128), line(84))];
+      case "api":
+        return [card("Keys", { side: bone(64) }, loadingKey())];
+      case "permissions":
+        return [card("Machines", {}, field("Search"), line(84), line(108)),
+          card("Tools", { side: bone(56) }, line(72), line(84), line(64))];
+      default:
+        return [el("div", { class: "entries hire-log" }, loadingLog()),
+          el("div", { class: "hire-say hire-say-row" }, control("100%"), control(68))];
+    }
+  }
+
+  hireHooks.pending = () => {
+    if (onCreds()) {
+      const scope = (name, titles) => el("section", { class: "hire-scope" }, el("h2", {}, name),
+        el("div", { class: "hire-credentials" }, titles.map(title => card(title, { side: bone(92, 28) }))));
+      return pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+        scope("Personal", ["Subscriptions"]), scope("Organization", ["API Keys", "Sandboxes"]));
+    }
+    if (!onPage()) return;
+    const [name, tab] = at();
+    show("hire-list", !name);
+    show("hire-detail", !!name);
+    if (name) return drawAgent(null, MOVED[tab] || tab || "activity");
+    loadingTable("hire");
+    const actions = $("hire-list").querySelector(".page-actions");
+    if (!actions.querySelector(".bone")) actions.append(bone(98, 32));
+  };
+
+  function draw() {
+    if (!list) return hireHooks.pending();
+    $("n-hires").textContent = list.agents.length || "";
+    for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
+    for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
+    for (const id of toolEdits.keys()) if (!list.agents.some(x => x.agent === id)) toolEdits.delete(id);
+    // Credentials are there for whoever has some to change: a person their own, an owner the org's.
+    const saves = !!creds && (!!creds.mine || creds.can_org);
+    show("nav-credentials", saves);
+    if (onCreds()) return saves ? drawCreds() : void (location.hash = "#agents");
+    const [name, tab] = at();
+    const a = name ? named(name) : null;
+    // Old bookmarks still point at the same agent.
+    if (name && !a && onPage()) {
+      const current = list.agents.find((x) => x.names?.includes(name));
+      if (current) return location.replace(href(current.name, tab));
+    }
+    // An agent that is gone leaves its page for the list.
+    if (name && !a && onPage()) return void (location.hash = "#hires");
+    show("hire-list", !a);
+    show("hire-detail", !!a);
+    if (a) return drawAgent(a, MOVED[tab] || tab || "activity");
+    $("hire-list").querySelector(".page-actions .bone")?.remove();
+    show("hire-new", list.can_make);
+    const none = list.agents.length === 0;
+    show("hire-panel", !none);
+    show("hire-empty", none);
+    if (none) {
+      const empty = $("hire-empty"), key = keyOf([list.off, list.can_make]);
+      if (empty.dataset.key === key) return;
+      empty.dataset.key = key;
+      return empty.replaceChildren(...(list.off
+        ? [el("h3", {}, "This Server Runs No Hires"), el("p", {}, "Whoever runs it sets CONTEXT_DROP_AGENTS_WORKER to a worker's address.")]
+        : [el("h3", {}, "No Hires Yet"),
+          el("p", {}, "An agent the server keeps running, for the org or for one person."),
+          list.can_make ? el("button", { type: "button", class: "btn primary sm", onclick: newAgent }, icon("plus"), "New Hire") : null]));
+    }
+    const body = $("hire-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.personal, x.owner, x.provider, x.model, x.sources, x.photo]));
+    if (body.dataset.key === key) return;
+    body.dataset.key = key;
+    body.replaceChildren(...list.agents.map((x) => {
+      const [kind, words] = standing(x);
+      const reached = x.sources.map((s) => el("span", { class: "hire-source" }, icon(s.kind, "conn-logo"), answersAs(s),
+        s.apps.length && !s.apps[0].installed ? el("span", { class: "chip" }, "Not Installed") : null));
+      return el("tr", { class: "mod-row", onclick: () => { location.hash = href(x.name); } },
+        el("td", {}, el("a", { class: "hire-name", href: href(x.name), onclick: (e) => e.stopPropagation() }, agentAvatar(x), x.name)),
+        el("td", {}, status(kind, words)),
+        el("td", {}, x.personal ? x.owner || "One Person" : "The Org"),
+        el("td", { class: "muted" }, modelName(x)),
+        el("td", {}, el("div", { class: "hire-sources" }, reached)));
+    }));
+  }
+
+  // ———— An agent's page ————
+
+  // Reveal only the clipped edge. scrollIntoView would also move the page when a
+  // resize finds the reader halfway down a long settings tab.
+  function revealTab(nav) {
+    const link = nav.querySelector("[aria-current]");
+    if (!link) return;
+    const row = nav.getBoundingClientRect(), tab = link.getBoundingClientRect();
+    if (tab.left < row.left) nav.scrollLeft -= Math.ceil(row.left - tab.left);
+    else if (tab.right > row.right) nav.scrollLeft += Math.ceil(tab.right - row.right);
+  }
+
+  // Both the available width and the widths of earlier labels (web fonts) can change.
+  const tabSizes = new ResizeObserver(() => revealTab($("hire-detail").querySelector(".hire-tabs")));
+
+  function drawAgent(a, tab) {
+    const name = a ? a.name : at()[0];
+    const tabs = a ? tabsOf(a) : [...FIRST, ["messaging", "Messaging"], ["api", "API"], ...LAST];
+    if (a && a.sources.some((s) => s.kind === tab)) tab = "messaging"; // a link to the tab each place had
+    if (!tabs.some(([id]) => id === tab)) tab = "activity";
+    const box = $("hire-detail");
+    let head = box.querySelector(".page-head"), nav = box.querySelector(".hire-tabs"), body = box.querySelector(".hire-stack");
+    if (!body) {
+      head = el("div", { class: "page-head" });
+      nav = el("nav", { class: "hire-tabs", "aria-label": "Parts of This Agent" });
+      body = el("div", { class: "hire-stack" });
+      box.replaceChildren(head, el("div", { class: "notice hire-picture-note", role: "status", hidden: "" }), nav, body);
+    }
+    const navKey = keyOf([name, tabs]);
+    if (nav.dataset.key !== navKey) {
+      nav.dataset.key = navKey;
+      tabSizes.disconnect();
+      nav.replaceChildren(...tabs.map(([id, title]) => el("a", { href: href(name, id), "data-title": title }, title)));
+      tabSizes.observe(nav);
+      for (const link of nav.children) tabSizes.observe(link);
+    }
+    const current = nav.children[tabs.findIndex(([id]) => id === tab)];
+    if (!current.hasAttribute("aria-current")) {
+      nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      current.setAttribute("aria-current", "page");
+      revealTab(nav);
+    }
+    body.inert = !a;
+    if (!a) {
+      delete head.dataset.key;
+      head.replaceChildren(el("div", { class: "heading" },
+        el("a", { class: "back", href: "#hires", "aria-label": "Back to Hires" }, icon("chevron-left")),
+        el("span", { class: "avatar agent-avatar lg" }), bone(48, 18), bone(62),
+        el("span", { class: "hire-facts" }, bone(64, 20), bone(84, 20), bone(76, 20))),
+        el("div", { class: "page-actions" }, el("span", { class: "icon-btn" }, icon("more"))));
+      const title = current.textContent;
+      body.replaceChildren(...loadingCards(tab));
+      return head.append(el("span", { class: "sr-only", role: "status" }, "Loading " + title + "…"));
+    }
+    drawPictureNote(a.name);
+    const [kind, words] = standing(a);
+    const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
+    if (head.dataset.key !== headKey) {
+      head.dataset.key = headKey;
+      const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
+        ...(a.can_edit ? [{ icon: "pencil", label: "Rename…", run: () => renameAgent(a) }] : []),
+        { icon: "book", label: "Docs", run: () => window.open(DOCS_PAGE, "_blank", "noopener") },
+        ...(a.can_remove ? [null, { icon: "remove", label: "Remove " + a.name + "…", run: () => confirmRemove(named(a.name) || a) }] : [])];
+      const made = a.at ? "Made " + day(a.at) + (a.by ? " by " + a.by : "") : "";
+      head.replaceChildren(el("div", { class: "heading" },
+        el("a", { class: "back", href: "#hires", "aria-label": "Back to Hires" }, icon("chevron-left")),
+        a.can_edit ? pictureButton(a) : agentAvatar(a, "lg"),
+        el("h1", {}, a.name), status(kind, words),
+        el("span", { class: "hire-facts" }, el("span", { class: "chip" }, a.personal ? "For " + person(a) : "The Org's"),
+          a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
+          !a.sender_plan ? a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))) : el("span", { class: "chip" }, "Sender’s choice"),
+          a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
+      el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
+    }
+    // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
+    // still being made, or not yet drawn, waits for the tab.
+    if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
+    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
+    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
+    sync(body, [note, ...draws[tab](a)].filter(Boolean));
+    if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
+    body.dataset.tab = a.name + "/" + tab;
+  }
+
+  // ———— Its picture ————
+
+  // pictureNotes are what came of the latest change to each agent's picture, by agent, shown under its
+  // page's head: a picture given to its bot, or why it wasn't, with the way to try again.
+  const pictureNotes = new Map();
+
+  function drawPictureNote(name) {
+    const box = $("hire-detail").querySelector(".hire-picture-note"), n = pictureNotes.get(name);
+    if (!box || at()[0] !== name) return;
+    box.hidden = !n;
+    if (!n) return box.replaceChildren();
+    box.classList.toggle("error", !!n.error);
+    box.classList.toggle("quiet", !n.error);
+    box.setAttribute("role", n.error ? "alert" : "status");
+    box.replaceChildren(el("span", {}, n.text), ...(n.acts || []).filter(Boolean));
+  }
+
+  function notePicture(name, n) {
+    if (n) pictureNotes.set(name, n);
+    else pictureNotes.delete(name);
+    drawPictureNote(name);
+  }
+
+  // pictureButton is an agent's picture as whoever changes it sees it: a button to put a new one up, or take
+  // it down.
+  function pictureButton(a) {
+    const button = el("button", { type: "button", class: "avatar-btn hire-picture", "aria-label": "Picture of " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: () => itemMenu(button, "", [{ icon: "image", label: a.photo ? "Replace Picture" : "Upload Picture", run: () => putPicture(a, button) },
+        ...(a.photo ? [{ icon: "x", label: "Remove Picture", run: () => removePicture(a, button) }] : [])], "Picture of " + a.name) },
+      agentAvatar(a, "lg"));
+    return button;
+  }
+
+  // putPicture puts up a picture for an agent, cropped square, and for an owner of the org gives it to the
+  // agent's bots: its face is the same wherever people see it.
+  function putPicture(a, button) {
+    pickPhoto(button, (picture) => working(button, async () => {
+      notePicture(a.name, null);
+      try {
+        await sendPhoto(photoPath(a), await picture());
+      } catch (e) {
+        return notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, ".") });
+      }
+      await load();
+      if (!ownsOrg()) return;
+      for (const s of a.sources) {
+        for (const app of s.apps) if (app.installed && app.id && !(await giveBot(a, s, app))) return;
+      }
+    }), false, ICON_SIDES);
+  }
+
+  async function removePicture(a, button) {
+    await working(button, async () => {
+      notePicture(a.name, null);
+      try {
+        await api("DELETE", photoPath(a));
+      } catch (e) {
+        return notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, ".") });
+      }
+      await load();
+    });
+  }
+
+  // giveBot gives an agent's picture to its bot in a place, for an owner of the org, and says what came of
+  // it. a is the agent as the page had it, so a bot that is another agent's by now is refused.
+  async function giveBot(a, s, app) {
+    notePicture(a.name, { text: "Updating " + app.name + " in " + s.title + "…" });
+    try {
+      await api("POST", photoPath(a, "/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.id)));
+    } catch (e) {
+      const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => working(retry, () => giveBot(a, s, app)) }, "Retry");
+      const byHand = e.code === "refused" && app.settings_url
+        ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + s.title, icon("out")) : null;
+      notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, "."), acts: [e.code === "changed" ? null : retry, byHand] });
+      return false;
+    }
+    const done = { text: app.name + "'s picture in " + s.title + " is updated." };
+    notePicture(a.name, done);
+    setTimeout(() => { if (pictureNotes.get(a.name) === done) notePicture(a.name, null); }, 5000);
+    await load();
+    return true;
+  }
+
+  // readOnly says who changes an agent, to someone who doesn't.
+  function readOnly(a) {
+    if (a.can_edit) return null;
+    return el("div", { class: "notice quiet" },
+      !me.user ? "Sign in as a person to change this agent."
+        : a.personal ? "Only " + person(a) + " changes this agent."
+          : "Only an owner of " + (state.org_name || state.org) + " changes this agent.");
+  }
+
+  // activity is an agent's conversation, as the Agents page shows any agent's, with a box to message it
+  // in for whoever it hears from.
+  function activity(a) {
+    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
+    const log = part(a, "heard", [a.agent], () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
+      loadingLog()));
+    return [failed, log, a.can_message ? part(a, "say", [a.name, a.agent, a.sender_plan, a.sender_plan ? plans().filter(signedIn) : null], () => composer(a)) : null];
+  }
+
+  // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
+  // tool calls, on the log's own rail, which the conversation then takes the place of.
+  function loadingLog() {
+    const bar = (size) => el("span", { class: "hire-sk-bar hire-sk-" + size });
+    const row = (kind, meta, ...body) => el("div", { class: "entry hire-sk" + kind, "aria-hidden": "true" },
+      el("div", { class: "entry-meta" }, bar(meta)), el("div", { class: "entry-body" }, body));
+    const call = (size, came) => el("div", { class: "tool-line" }, el("span", { class: "tool-time" }, bar("time")),
+      el("span", { class: "tool-text" }, bar(size)), el("span", { class: "tool-text" }, bar(came)));
+    return [el("span", { class: "sr-only", role: "status" }, "Loading…"),
+      row(" user", "meta", bar("ask")),
+      row("", "meta", bar("full"), bar("most"), bar("half")),
+      row(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
+      row("", "meta", bar("full"), bar("most"))];
+  }
+
+  // composer is the box a person messages an agent in. Enter sends it; Shift+Enter starts a new line.
+  function composer(a) {
+    const box = el("textarea", { class: "input hire-say-input", rows: "1", maxlength: "20000", placeholder: "Message " + a.name, "aria-label": "Message " + a.name });
+    const go = el("button", { type: "submit", class: "btn primary", disabled: "" }, "Send");
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const choices = a.sender_plan ? plans().filter(signedIn).flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m.id, label: p.name + " · " + m.name }))) : [];
+    if (a.sender_plan && !choices.length) return el("div", { class: "notice" },
+      el("a", { href: "#credentials" }, "Connect a personal subscription"), " to message this shared agent.");
+    const select = el("select", { "aria-label": "Your subscription and model" }, choices.map((c) => el("option", {}, c.label)));
+    const consent = tick("Use my subscription for this message and its retries", false);
+    let sending = false;
+    const notice = a.sender_plan ? el("div", { class: "hire-payment" },
+      choices.length > 1 ? picker(select) : el("strong", {}, choices[0].label),
+      el("label", { class: "hire-check" }, consent, "Use my subscription for this message and its retries"),
+      el("span", { class: "muted" }, "The conversation and computer are shared.")) : null;
+    consent.addEventListener("change", () => fit());
+    select.addEventListener("change", () => { consent.checked = false; fit(); });
+    const fit = () => {
+      box.style.height = "auto";
+      box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
+      go.disabled = sending || !box.value.trim() || (a.sender_plan && !consent.checked);
+    };
+    box.addEventListener("input", fit);
+    const send = () => {
+      if (!box.value.trim() || go.disabled) return;
+      error.hidden = true;
+      const body = { text: box.value };
+      if (a.sender_plan) {
+        const { provider, model } = choices[select.selectedIndex];
+        Object.assign(body, { use_plan: a.agent, provider, model });
+        consent.checked = false;
+      }
+      sending = consent.disabled = select.disabled = box.readOnly = true;
+      working(go, async () => {
+        try {
+          await api("POST", path(a, "/messages"), body);
+        } catch (e) {
+          return said(error, e.message);
+        }
+        box.value = "";
+        fit();
+        follow = true;
+        await hear(true);
+        // Its answer comes in a few seconds; the page reads it again before the next poll.
+        setTimeout(hear, 2500);
+      }).finally(() => { sending = consent.disabled = select.disabled = box.readOnly = false; fit(); });
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    });
+    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, notice, error, el("div", { class: "hire-say-row" }, box, go));
+  }
+
+  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
+  // read for the same log is on its way waits for that one (opening the page draws it and loads it at once),
+  // unless fresh: a message was just sent, which a read that started before it would not have.
+  let follow = false; // a message was just sent: the log goes to its end whatever was scrolled
+  let reads = 0; // only the latest read is shown: one that started before it and ends after it is older
+  let hearing = null; // the read on its way, and the log it is for
+  function hear(fresh) {
+    const [name, tab] = at();
+    const a = list && onPage() && name && (!tab || MOVED[tab] === "activity" || tab === "activity") ? named(name) : null;
+    const shown = a && parts.get(a.name + "/heard");
+    if (!shown) return Promise.resolve();
+    if (!fresh && hearing && hearing.node === shown.node) return hearing.done;
+    const read = { node: shown.node };
+    read.done = heard(a, shown).finally(() => { if (hearing === read) hearing = null; });
+    hearing = read;
+    return read.done;
+  }
+
+  async function heard(a, shown) {
+    const mine = ++reads;
+    let entries = [], note = "";
+    try {
+      entries = (await api("POST", inOrg("read"), { id: a.agent, last: 50 })).entries || [];
+      if (!entries.length) note = "Nothing yet.";
+    } catch (e) {
+      note = "Can't read it right now: " + e.message;
+    }
+    if (mine !== reads) return;
+    const box = shown.node, seen = JSON.stringify([entries, note]);
+    if (box.dataset.seen === seen) return;
+    // Stay on the newest message unless the reader scrolled up.
+    const end = follow || box.dataset.seen === undefined || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    follow = false;
+    box.dataset.seen = seen;
+    box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
+    if (end) box.scrollTop = box.scrollHeight;
+  }
+
+  function renameAgent(a) {
+    const name = el("input", { class: "input", value: a.name, maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" });
+    slug(name);
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary", disabled: "" }, "Rename");
+    const address = el("code", {}, "agent-" + a.name);
+    name.addEventListener("input", () => {
+      address.textContent = "agent-" + name.value;
+      go.disabled = !name.value || name.value === a.name;
+      error.hidden = true;
+    });
+    const form = el("form", { class: "form", onsubmit: (e) => {
+      e.preventDefault();
+      working(go, async () => {
+        let out;
+        try {
+          out = await api("POST", path(a, "/rename"), { agent: a.agent, new_name: name.value });
+        } catch (err) {
+          return said(error, err.message);
+        }
+        if (form.isConnected) $("dialog").close();
+        await load();
+        if (out && out.apps) fail(a.name + " is now " + out.name + ", but " + out.apps + ".");
+      });
+    } },
+      el("label", { class: "field left" }, el("span", {}, "New name"), name),
+      el("p", { class: "dialog-text" }, "Message it at ", address, ". Its old address stays reserved and still works."),
+      error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog("Rename " + a.name, "Its history, active tasks, API keys and permissions stay the same.", form);
+    name.select();
+  }
+
+  function confirmRemove(a) {
+    let left = "";
+    confirmDo("Remove " + a.name + "?", "It stops, its bot is deleted, and its computer and conversation are thrown away.",
+      "Remove", "destructive", async () => {
+        const out = await api("DELETE", path(a));
+        left = (out && out.apps) || "";
+      }, async () => {
+        location.hash = "#hires";
+        await load();
+        if (left) fail(a.name + " is removed, but its bot is still there: " + left);
+      });
+  }
+
+  function prompt(a) {
+    return [part(a, "prompt", [a.prompt || "", a.can_edit, list.max_prompt], () => {
+      const was = a.prompt || "";
+      const tip = "Added to its system prompt. It follows a change from its next message.";
+      if (!a.can_edit) return card("Prompt", { tip }, was ? el("pre", { class: "hire-prompt" }, was) : el("p", { class: "hire-none" }, "None of its own."));
+      const box = el("textarea", { class: "hire-prompt-input", rows: "16", maxlength: String(list.max_prompt), spellcheck: "true", "aria-label": "Prompt for " + a.name,
+        placeholder: "What it does and how: what it owns, who it answers to, what to leave alone." });
+      box.value = was;
+      const count = el("span", { class: "hire-count" });
+      const foot = saving(() => { box.value = was; typed(); });
+      const typed = () => {
+        foot.show(box.value.trim() !== was);
+        count.textContent = [...box.value].length.toLocaleString() + " / " + list.max_prompt.toLocaleString();
+      };
+      box.addEventListener("input", typed);
+      typed();
+      return card("Prompt", { tip, side: count, form: () => edit(a, foot.save, foot.error, { prompt: box.value }) }, box, ...foot.nodes);
+    })];
+  }
+
+  function model(a) {
+    // What is saved for it: its model may be put on it, and its computer.
+    const onSaved = a.can_edit ? savedKind(a.personal, a.provider) : null;
+    const savedE2B = a.can_edit && savedKind(a.personal, "e2b") ? "The Org's" : "";
+    const kinds = a.can_edit ? savedFor(a.personal).map((i) => i.kind) : [];
+    // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
+    // serves what it did, and is drawn as signed in.
+    const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
+      if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
+      const onSub = !!provider(a.provider).sub;
+      const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
+      if (!a.can_edit) {
+        const m = provider(a.provider).models.find((x) => x.id === a.model);
+        return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
+          m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
+          provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
+            : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
+          onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
+      }
+      const foot = saving(() => fields.reset());
+      const open = resumed && resumed.agent === a.name ? resumed.plan : "";
+      resumed = null;
+      const fields = modelPicker({ personal: a.personal, provider: a.provider, model: a.model, base: a.base_url, failed: a.failed, open,
+        // The card drawn again takes it; one that was not drawn again has nothing to open on.
+        signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
+      // The key it has is its provider's: another provider's model takes that provider's key, saved or
+      // typed, and so does any model of its own while it runs on the server's.
+      const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
+      const typed = () => {
+        const out = fields.body();
+        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
+        foot.show(fields.differs() || !!out.key, !!out.model && !fields.unsigned() && (!needsKey() || !!out.key));
+      };
+      fields.onchange(typed);
+      typed();
+      // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
+      // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
+      // and a key rotation never changes its model.
+      // So is one whose saved key is gone, as when the person it was left the org.
+      if (onSaved && (!a.key_from || !a.own_key)) {
+        const body = { key_saved: true, provider: onSaved.kind };
+        body.model = a.model;
+        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
+        fields.key.after(use);
+      }
+      return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
+        side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
+    }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
+      const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
+      if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
+      // Whose E2B account its computer is in is one choice, as its model's provider is: where it is now, the
+      // saved key where there is one to move it to, and a key of its own, which is typed below.
+      const on = !a.sandbox ? "" : a.e2b_from ? "saved" : a.own_e2b ? "own" : "server";
+      const which = el("select", { "aria-label": "E2B Account" },
+        on === "" ? el("option", { value: "" }, "No Computer Yet") : null,
+        on === "server" ? el("option", { value: "server" }, "The Server's E2B Account") : null,
+        on === "saved" ? el("option", { value: "saved" }, from(a.e2b_from) + " Saved E2B Key")
+          : savedE2B ? el("option", { value: "saved" }, savedE2B + " Saved E2B Key") : null,
+        el("option", { value: "own" }, on === "own" ? "Its Own E2B Key" : "An E2B Key of Its Own"));
+      const key = text("E2B API Key", on === "own" ? "Another Key, to Replace Its Own" : "From e2b.dev", true);
+      const keyRow = row("E2B API Key", key);
+      const foot = saving(() => {
+        which.value = on;
+        key.value = "";
+        typed();
+      });
+      const typed = () => {
+        keyRow.hidden = which.value !== "own";
+        const typedKey = which.value === "own" && !!key.value.trim();
+        foot.show(which.value !== on || typedKey, which.value === "saved" || typedKey);
+      };
+      which.addEventListener("change", typed);
+      key.addEventListener("input", typed);
+      which.value = on;
+      typed();
+      return card("Computer", { tip: "Where it runs commands and keeps files. Moving it to another E2B account throws away the computer it has, with what is on it.",
+        side: picker(which), form: () => edit(a, foot.save, foot.error, which.value === "saved" ? { e2b_saved: true } : { e2b_key: key.value.trim() }) }, keyRow, ...foot.nodes);
+    })];
+  }
+
+  // reachedOn is one place an agent is messaged: a card of its own on the Messaging tab.
+  function reachedOn(a, s) {
+    return [part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg(), a.photo, a.at], () => bots(a, s))];
+  }
+
+  // ownsOrg is whether the person looking is a signed-in owner of the org.
+  const ownsOrg = () => !!(me && me.user && state && state.role === "owner");
+
+  // setUp is the way to the org's connection page for a place, where it is connected and set up.
+  const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
+
+  // bots is the card for one place: whether the agent's bot is in, in its title bar, and the bot, with its
+  // picture as people see it, its name, and what can be done with it; or the way to give it one, or to
+  // connect the org first. An agent is given a channel by inviting its bot there, so there are no channels
+  // to set here. A bot made before bots could open files (outdated) is approved again in the place, so its
+  // agent sees the images people send it.
+  function bots(a, s) {
+    const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+    // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
+    const iconError = el("div", { class: "notice error hire-note icon-error", role: "alert", hidden: "" });
+    const stateOf = (app) => (!app.installed ? status("offline", "Not Installed") : app.outdated ? status("offline", "Can't Open Images") : status("online", "Installed"));
+    // An install link is good for half an hour, so a press opens the one from the latest load.
+    const fresh = (app) => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
+    const glyph = () => el("span", { class: "hire-bot-icon" }, icon("bot"));
+    const lines = s.apps.map((app) => {
+      let picture = app.icon ? el("img", { class: "hire-bot-icon", src: app.icon, alt: "" }) : glyph();
+      const actions = [];
+      if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
+        // The picture just sent shows at once (as data: the page loads no other kind), until the provider's comes.
+        const read = new FileReader();
+        read.onload = () => {
+          const shown = el("img", { class: "hire-bot-icon", src: read.result, alt: "" });
+          picture.replaceWith(shown);
+          picture = shown;
+        };
+        read.readAsDataURL(sent);
+      }) });
+      if (ownsOrg() && app.id && app.installed && a.photo) actions.push({ icon: "image", label: "Use " + a.name + "'s Picture", run: () => giveBot(a, s, app) });
+      if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
+      if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
+        "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
+        () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
+      const install = (!app.installed || app.outdated) && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
+        const url = fresh(app);
+        if (url) window.open(url, "_blank", "noopener");
+      } }, (app.installed ? "Approve in " : "Install in ") + s.title, icon("out")) : null;
+      const more = actions.length ? el("button", { type: "button", class: "icon-btn", "aria-label": "More for the bot " + app.name, "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for the bot " + app.name) }, icon("more")) : null;
+      return el("div", { class: "hire-row hire-bot-row" }, el("span", { class: "hire-bot" }, picture, app.name, s.apps.length > 1 ? stateOf(app) : null),
+        el("span", { class: "hire-bot-acts" }, install, more));
+    });
+    let side = s.apps.length === 1 ? stateOf(s.apps[0]) : null;
+    if (!s.apps.length) {
+      // With no bot of its own, the next step is the one the org can take now: a bot, which needs only the
+      // org's own app to make bots with, or setting that up, or connecting the org first.
+      let next = null;
+      if (a.can_edit && s.ready) {
+        next = el("button", { type: "button", class: "btn primary sm", onclick: () => change(next, error, () => api("POST", path(a, "/apps/" + encodeURIComponent(s.kind)))) }, icon("plus"), "Add a Bot");
+      } else if (s.connected && a.can_edit) {
+        next = setUp(s, "Set Up Bots", "primary");
+      } else if (!s.connected && ownsOrg()) {
+        next = setUp(s, "Connect " + s.title, "primary");
+      }
+      side = s.connected || s.ready ? status("offline", "No Bot") : status("offline", "Not Connected");
+      lines.push(el("div", { class: "hire-row hire-bot-row" }, el("span", { class: "hire-bot" }, glyph()), next));
+    }
+    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name.", side }, ...lines, iconError, error);
+  }
+
+  // api is how apps message an agent: its keys, and the two calls an app makes with one.
+  function apiTab(a) {
+    const got = apiKeys.get(a.name);
+    // Asked when the tab opens, after a change, and again every few seconds while asking failed.
+    if (!got || (!got.asking && (!got.at || (got.error && Date.now() - got.at > 5000)))) askKeys(a);
+    return [part(a, "api-keys", [got && got.list, got && got.error, got && got.made && got.made.id], () => keysCard(a, got)),
+      got && got.endpoint ? part(a, "api-calls", [got.endpoint], () => callsCard(got.endpoint)) : null];
+  }
+
+  async function askKeys(a) {
+    const got = apiKeys.get(a.name) || { at: 0 };
+    apiKeys.set(a.name, got);
+    got.asking = true;
+    try {
+      const out = await api("GET", path(a, "/keys"));
+      got.list = out.keys;
+      got.endpoint = out.endpoint;
+      got.error = "";
+    } catch (e) {
+      got.error = e.message;
+    }
+    got.at = Date.now();
+    got.asking = false;
+    if (onPage()) draw();
+  }
+
+  function keysCard(a, got) {
+    const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+    const docs = el("a", { class: "link", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
+    const tip = "A key lets one app message " + a.name + " as you do on Slack: " + a.name + " works on it with the tools you gave it, and answers that app. " +
+      "Whoever holds a key can have " + a.name + " do anything you gave it, and it is one memory, shared with everyone who messages it: " +
+      "give a key only to an app of your own. A Reply Only key, made before keys had its tools, only gets answers: replace it to give it the tools.";
+    if (!got || !got.list) {
+      return card("Keys", { tip, side: docs }, got && got.error ? el("div", { class: "notice error hire-note", role: "alert" }, "Can't read its keys: " + got.error)
+        : loadingKey());
+    }
+    const box = text("Label", "billing-app");
+    box.maxLength = 40;
+    const make = el("button", { type: "submit", class: "btn primary sm" }, "Make Key");
+    const adding = el("form", { class: "hire-row hire-key", onsubmit: (e) => {
+      e.preventDefault();
+      const label = box.value.trim();
+      if (!label) return box.focus();
+      change(make, error, async () => {
+        const k = await api("POST", path(a, "/keys"), { label });
+        // The secret is in this answer alone: it is kept, and the key listed, whatever the next list says.
+        got.made = { id: k.id, label: k.label, key: k.key };
+        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at, tools: k.tools }];
+        got.at = 0;
+      });
+    } }, el("span", { class: "hire-key-name" }, icon("key"), box), el("span", { class: "hire-acts" }, make));
+    const made = got.made ? el("div", { class: "hire-made" }, copyRow(got.made.key, got.made.label + " · Shown Once")) : null;
+    if (got.made) got.made.shown = true;
+    const rows = got.list.map((k) => el("div", { class: "hire-row hire-key" },
+      el("span", { class: "hire-key-name" }, icon("key"), el("span", { class: "hire-key-label" }, k.label),
+        k.tools ? null : el("span", { class: "chip" }, "Reply Only"),
+        el("span", { class: "hire-faint" }, day(k.at) + (k.by ? " · " + k.by : ""))),
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Revoke " + k.label + "?",
+        "Apps using it stop reaching " + a.name + ", and what " + a.name + " told them is deleted.", "Revoke", "destructive",
+        () => api("DELETE", path(a, "/keys/" + encodeURIComponent(k.id))), () => { got.at = 0; if (got.made && got.made.id === k.id) got.made = null; load(); }) }, "Revoke")));
+    return card("Keys", { tip, side: el("span", { class: "hire-acts" }, el("span", { class: "hire-count" }, got.list.length + " of 20"), docs) },
+      made, ...rows, got.list.length < 20 ? adding : null, error);
+  }
+
+  // callsCard is what an app sends, and how it reads the answer, with the agent's own address.
+  function callsCard(endpoint) {
+    const conv = "customer-4821";
+    return card("Calls", {},
+      copyRow("curl -X POST " + endpoint + "/messages -H \"Authorization: Bearer $CDROP_KEY\" -d '{\"conversation\": \"" + conv + "\", \"request_id\": \"ticket-993-1\", \"text\": \"Is the invoice export fixed?\"}'", "Send"),
+      copyRow("curl \"" + endpoint + "/conversations/" + conv + "/events?after=0\" -H \"Authorization: Bearer $CDROP_KEY\"", "Read the Answer"));
+  }
+
+  async function askPlaces(a) {
+    const got = places.get(a.name) || { at: 0 };
+    places.set(a.name, got);
+    got.asking = true;
+    try {
+      got.list = await api("GET", path(a, "/machines"));
+      got.error = "";
+    } catch (e) {
+      got.error = e.message;
+    }
+    got.at = Date.now();
+    got.asking = false;
+    if (onPage()) draw();
+  }
+
+  // Cache the editor by saved policy, not by the live machine report. Polling or
+  // saving another card must not replace a draft, its search or its current page.
+  function machinesCard(a) {
+    const got = places.get(a.name);
+    if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
+    const node = part(a, "machines", [a.agent, a.machines, a.personal, a.owner, a.can_edit], () => machineEditor(a));
+    node.updateMachines(got, a.tools.includes("start_agent"));
+    return node;
+  }
+
+  function machineEditor(a) {
+    // Keep automatic grants intact until the user saves a per-machine change.
+    const all = a.machines.includes("*"), mine = a.machines.includes("mine");
+    const automatic = all || mine;
+    const saved = new Set(automatic ? [] : a.machines);
+    const edits = new Map();
+    const original = m => all || (mine ? m.given : saved.has(m.name));
+    const granted = m => edits.get(m.name) ?? original(m);
+    const warning = el("p", { class: "hire-note note", hidden: "" });
+    const search = text("Search by machine or owner", "Search by machine or owner");
+    search.type = "search";
+    const filter = choice("Show machines", [["all", "All"], ["granted", "Granted"]], "all");
+    const count = el("span", { class: "hire-count", role: "status" });
+    const rows = el("div", {});
+    const note = el("div", { class: "hire-note hire-faint" });
+    const range = el("span", { class: "hire-count", role: "status" });
+    const size = 6;
+    let page = 0, machines = [], starts, report, failed;
+    const arrow = (label, symbol, step) => el("button", { type: "button", class: "icon-btn sm", title: label, "aria-label": label,
+      onclick: () => { page += step; render(); } }, icon(symbol));
+    const prev = arrow("Previous page", "chevron-left", -1), next = arrow("Next page", "chevron", 1);
+    const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, prev, next));
+    const foot = saving(() => { edits.clear(); render(); });
+    const reset = () => { page = 0; render(); };
+    search.addEventListener("input", reset);
+    search.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+    filter.onchange(reset);
+
+    function render() {
+      if (!machines) {
+        foot.show(false, false);
+        warning.hidden = true;
+        count.textContent = "";
+        rows.replaceChildren();
+        pager.hidden = true;
+        return;
+      }
+      const query = search.value.trim().toLowerCase();
+      const matches = machines.filter(m => (filter.value === "all" || granted(m)) &&
+        (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
+      const total = machines.filter(granted).length;
+      const changed = edits.size > 0;
+      // An empty list would restore default access, not revoke all access.
+      foot.show(changed, total > 0 && !(automatic && failed));
+      warning.hidden = !changed || (!automatic && total > 0);
+      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Select at least one machine.";
+      count.textContent = total + " of " + machines.length + (changed ? " selected" : " granted");
+      page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
+      const start = page * size;
+      pager.hidden = matches.length <= size;
+      prev.disabled = !page;
+      next.disabled = start + size >= matches.length;
+      range.textContent = (start + 1) + "–" + Math.min(start + size, matches.length) + " of " + matches.length;
+      // Live reports can replace a focused control, including the dialog's return target.
+      const inDialog = $("dialog").open;
+      const target = inDialog ? opener : document.activeElement;
+      const restore = rows.contains(target);
+      rows.replaceChildren(...matches.slice(start, start + size).map(m => {
+        const on = granted(m);
+        let access = on ? "Yes" : "No";
+        if (a.can_edit) {
+          access = tick("Grant access to " + m.name, on);
+          access.value = m.name;
+          access.addEventListener("change", () => {
+            if (access.checked === original(m)) edits.delete(m.name);
+            else edits.set(m.name, access.checked);
+            render();
+          });
+        }
+        return el("div", { class: "hire-place" },
+          el("span", { class: "hire-place-name" }, status(m.online ? "online" : "offline", m.name)),
+          el("span", { class: "hire-faint" }, m.added_by || "—"),
+          el("span", { class: "hire-access" }, access),
+          startPlace(a, m, starts, on));
+      }));
+      if (restore) {
+        const replacement = [...rows.querySelectorAll("input, button")].find(c => c.type === target.type && c.value === target.value) || search;
+        if (inDialog) opener = replacement;
+        else replacement.focus({ preventScroll: true });
+      }
+      if (!matches.length) rows.append(el("p", { class: "hire-none" }, machines.length ? "No matching machines." : "No machines in the org yet."));
+    }
+
+    const tip = "Access lets this hire read and message agents. To allow starts, the machine owner runs `cdrop hire start-here " + a.name + "` there.";
+    const form = a.can_edit ? async () => {
+      if (!edits.size || foot.save.disabled || node.inert) return;
+      node.inert = true;
+      try {
+        await change(foot.save, foot.error, async () => {
+          let source = machines;
+          if (automatic) {
+            // Resolve automatic grants at save time, not from the cached page.
+            // Include new machines, but never convert a missing or incomplete report.
+            const fresh = await api("GET", path(a, "/machines"));
+            const names = new Set(fresh?.map(m => m.name));
+            if (!names.size || source.some(m => !names.has(m.name)) || !node.isConnected)
+              throw new Error("Machine list changed. Reload and review access before saving.");
+            source = fresh;
+          }
+          const selected = source.filter(granted).map(m => m.name).sort();
+          if (!selected.length) throw new Error("Select at least one machine.");
+          const url = path(a);
+          const guard = a.agent ? (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent) : "";
+          await api("PUT", url + guard, { machines: selected });
+        });
+      } finally {
+        node.inert = false;
+      }
+    } : null;
+    const node = card("Machines", { tip, side: count, form },
+      el("div", { class: "hire-row hire-machine-search" }, search, filter.node), note,
+      el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Access"), el("span", {}, "Starts Agents In")),
+      rows, pager, warning, ...(a.can_edit ? foot.nodes : []));
+    node.updateMachines = (got, enabled) => {
+      const inventory = automatic ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, online }) => ({ name, added_by, online }));
+      const key = keyOf([got?.list, got?.error, enabled, inventory]);
+      if (key === report) return;
+      report = key;
+      starts = enabled;
+      failed = !!got?.error;
+      note.textContent = got?.error ? "Can't ask the machines: " + got.error : !got?.list ? "Asking the machines…" : starts ? "" : "Start is off in Tools.";
+      note.hidden = !note.textContent;
+      const byName = new Map(inventory.map(m => [m.name, m]));
+      for (const m of got?.list || []) byName.set(m.name, { ...byName.get(m.name), ...m });
+      // Keep saved names even when their machines are absent from the latest report.
+      for (const name of [...saved, ...edits.keys()]) if (!byName.has(name)) byName.set(name, { name });
+      machines = automatic && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
+      render();
+    };
+    return node;
+  }
+
+  function startPlace(a, m, starts, on) {
+    if (!on) return el("span", { class: "hire-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
+    if (m.lets === undefined) return el("span", { class: "hire-faint" }, "Unknown");
+    if (!m.lets) return startSetup(a, m);
+    if (!starts) return el("span", { class: "hire-faint" }, "Start Is Off");
+    if (m.folders === null) return el("span", { class: "hire-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
+    if (!m.folders.length) return startSetup(a, m);
+    return el("span", { class: "hire-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
+      m.named ? null : el("span", { class: "hire-faint" }, "Shared"));
+  }
+
+  function startSetup(a, m) {
+    const setup = () => openDialog("Set Up Agent Starts", "",
+      copyRow("cdrop hire start-here " + a.name, "Run on " + m.name + " as the machine owner"));
+    return el("div", { class: "hire-place-off" },
+      el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
+      el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
+        "aria-label": "Set up agent starts on " + m.name, onclick: setup }, icon("terminal"), "Set Up"));
+  }
+
+  hireHooks.redraw = () => { if (list && onPage()) draw(); };
+
+  function repoCard(a, connection, catalog) {
+    const title = connection.title || connection.name;
+    const heading = title + " Repositories";
+    if (!catalog.connected && !catalog.key) return card(heading, {},
+      row("Repositories", el("span", { class: "hire-linked" }, el("span", {}, title + " isn't connected"),
+        el("a", { class: "btn outline sm", href: "#connections/" + encodeURIComponent(connection.name) }, "Connect " + title))));
+    if (catalog.error) return card(heading, {}, el("div", { class: "notice error hire-note", role: "alert" }, catalog.error));
+    if (!catalog.repos) return card(heading, {}, el("p", { class: "hire-none", role: "status" }, "Loading repositories…"));
+    const saved = a.repos || [];
+    const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
+    const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
+    const copy = selected => !selected.length ? "None" : !a.sandbox || !a.tools.some(t => list.sandbox_tools.includes(t)) ? "Computer tools unavailable"
+      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the " + title + " App";
+    if (!a.can_edit) return card(heading, {},
+      row("Repositories", was === "pick" ? saved.join(", ") : options.find(([v]) => v === was)[1]),
+      row("Copy on Its Computer", copy(was === "*" ? catalog.repos : saved)));
+    const which = choice("Repositories it reads", options, was);
+    const ticks = [...new Set([...catalog.repos, ...saved.filter(r => r !== "*")])].sort().map(repo => {
+      const box = tick(repo, saved.includes(repo));
+      box.value = repo;
+      return box;
+    });
+    const picks = ticks.map(box => pick(box.value, box));
+    const paths = el("span", {});
+    const chosen = () => ticks.filter(box => box.checked).map(box => box.value);
+    const grant = () => which.value === "pick" ? chosen() : [which.value];
+    const foot = saving(() => {
+      which.set(was);
+      for (const box of ticks) box.checked = saved.includes(box.value);
+      update();
+    });
+    function update() {
+      for (const node of picks) node.hidden = which.value !== "pick";
+      paths.textContent = copy(which.value === "*" ? catalog.repos : which.value === "pick" ? chosen() : []);
+      foot.show(was !== which.value || (was === "pick" && keyOf(chosen()) !== keyOf([...saved].sort())),
+        which.value !== "pick" || chosen().length > 0);
+    }
+    which.onchange(update);
+    for (const box of ticks) box.onchange = update;
+    update();
+    return card(heading, { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
+      row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
+  }
+
+  // Only this card sees pending choices. Machines, repository grants and the
+  // other tabs always read the server's confirmed tools. One PUT per hire at
+  // a time; clicks during it become one delta with the last choice per tool.
+  const toolEdits = new Map();
+  addEventListener("beforeunload", event => {
+    if ([...toolEdits.values()].some(edit => edit.saving)) event.preventDefault();
+  });
+
+  async function saveTools(id, edit) {
+    while (edit.next.size && toolEdits.get(id) === edit) {
+      const a = list?.agents.find(x => x.agent === id);
+      if (!a?.can_edit) {
+        edit.next.clear();
+        edit.error = "No longer allowed to change these tools";
+        draw();
+        return;
+      }
+      edit.saving = edit.next;
+      edit.next = new Map();
+      const body = { allow: [], deny: [] };
+      for (const [tool, on] of edit.saving) (on ? body.allow : body.deny).push(tool);
+      const url = path(a), before = list;
+      try {
+        const saved = await api("PUT", url + (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(id), body);
+        if (toolEdits.get(id) !== edit) return;
+        if (saved?.agent !== id || !Array.isArray(saved.denied) || !Array.isArray(saved.tools)) throw new Error("Reload to check permissions");
+        const current = list?.agents.find(x => x.agent === id);
+        if (current) {
+          current.denied = saved.denied;
+          current.tools = saved.tools;
+          places.delete(current.name);
+        }
+        // A list fetch that started before commit could overwrite the reply.
+        if (loading || before !== list) load();
+      } catch (e) {
+        if (toolEdits.get(id) !== edit) return;
+        const labels = [...edit.saving.keys()].map(t => edit.labels.get(t) || t);
+        edit.error = "Couldn't confirm changes to " + labels.join(", ") + ": " + e.message;
+        // A lost response need not mean the change failed. Read back, never retry a grant.
+        load();
+      }
+      edit.saving = null;
+      draw();
+    }
+  }
+
+  function permissions(a) {
+    // Messaging policy stays CLI-only (--people), independent of machine and tool grants.
+    const connection = (state.integrations || []).find(i => i.repos_endpoint);
+    const catalog = connection ? repositories(connection) : null;
+    const tools = list.tools;
+    const extTools = list.extension_tools || [];
+    const extByName = new Map(extTools.map(et => [et.name, et]));
+    const reposReady = Boolean(connection?.connected && a.repos?.length);
+    const available = t => {
+      const et = extByName.get(t);
+      if (et && et.requires_repos && !reposReady) return false;
+      return a.sandbox || !list.sandbox_tools.includes(t);
+    };
+    const cards = [machinesCard(a)];
+    if (connection && catalog) {
+      cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
+    }
+    if (!toolEdits.has(a.agent)) toolEdits.set(a.agent, { next: new Map(), labels: new Map() });
+    const changes = toolEdits.get(a.agent);
+    const toolCard = part(a, "tools", [a.agent, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
+      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+      // An extension's tools go under its connection's title, in the order the Connections page lists them.
+      const titles = new Map(connections().map((i) => [i.name, i.title]));
+      const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
+      const toolLabel = name => name.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
+      const extGroups = new Map();
+      for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
+        const g = titles.get(et.extension) || et.extension || "Extensions";
+        if (!extGroups.has(g)) extGroups.set(g, {});
+        extGroups.get(g)[et.name] = et.label || toolLabel(et.name);
+      }
+      const allGroups = [...TOOLS, ...extGroups.entries()];
+      const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
+      // Keep newer server tools editable even when this console doesn't know them yet.
+      const groups = [...allGroups, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
+      const count = el("span", { class: "hire-count", role: "status" });
+      const buttons = new Map();
+      const disclosures = [];
+      const grid = card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: count },
+        ...groups.flatMap(([title, words]) => {
+          const has = Object.entries(words).filter(([t]) => tools.includes(t));
+          if (!has.length) return [];
+          const chips = el("div", { class: "hire-tools" });
+          const advanced = [];
+          for (const [t, label] of has) {
+            const press = el("button", { type: "button", class: "hire-tool", title: title + ": " + label + " (" + t + ")",
+              "aria-label": title + ": " + label }, el("span", { class: "hire-mark" }, icon("check")), label);
+            press.disabled = !a.can_edit || !available(t);
+            press.addEventListener("click", () => {
+              if (!changes.saving) changes.error = "";
+              changes.next.set(t, press.getAttribute("aria-pressed") !== "true");
+              if (!changes.saving) saveTools(a.agent, changes);
+              draw();
+            });
+            changes.labels.set(t, title + ": " + label);
+            buttons.set(t, press);
+            chips.append(press);
+            const et = extByName.get(t);
+            if (et?.requires_repos && et.default_denied) advanced.push(t);
+          }
+          if (advanced.length) {
+            const toggle = el("button", { type: "button", class: "hire-advanced", "aria-label": title + ": Advanced",
+              "aria-expanded": "false" }, "Advanced", icon("down"));
+            toggle.addEventListener("click", () => {
+              toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
+              draw();
+            });
+            disclosures.push({ toggle, advanced });
+            buttons.get(advanced[0]).before(toggle);
+          }
+          return [row(title, chips)];
+        }), error);
+      grid.update = denied => {
+        const pending = new Map([...(changes.saving || []), ...changes.next]);
+        let on = 0;
+        for (const [t, press] of buttons) {
+          const pressed = available(t) && (pending.get(t) ?? !denied.includes(t));
+          press.setAttribute("aria-pressed", String(pressed));
+          press.setAttribute("aria-busy", String(pending.has(t)));
+          if (pressed) on++;
+        }
+        for (const { toggle, advanced } of disclosures) {
+          for (const t of advanced) {
+            const press = buttons.get(t);
+            const hide = toggle.getAttribute("aria-expanded") === "false" && denied.includes(t) && !pending.has(t);
+            if (hide && press === document.activeElement) toggle.focus();
+            press.hidden = hide;
+          }
+        }
+        const text = (pending.size ? "Saving… · " : "") + on + " of " + tools.length;
+        if (count.textContent !== text) count.textContent = text;
+        if (changes.error) said(error, changes.error);
+        else error.hidden = true;
+      };
+      return grid;
+    });
+    toolCard.update(a.denied);
+    cards.push(toolCard);
+    return cards;
+  }
+
+  // ———— A new agent ————
+
+  // newAgent asks what `cdrop hire create` asks: a name, whom it is for, its model where nothing is saved
+  // and the server has none, or another is wanted, a key for its computer where neither has one, and its prompt.
+  // Keys typed here stay with this hire unless an owner opts into sharing them.
+  function newAgent() {
+    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
+    const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
+    slug(name);
+    const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
+    const personal = () => forWhom.value === "me";
+    // What is saved comes before the server's model, as it does on the server.
+    // A subscription signed in to is under Subscription, which the form then opens on.
+    const makeFields = () => {
+      const saved = savedModel(personal());
+      const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
+      return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field, personal: personal() });
+    };
+    const sender = tick("Each sender uses their own subscription", false);
+    const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
+    let fields = makeFields();
+    const e2b = text("E2B API key", "From e2b.dev", true);
+    const e2bField = field("E2B API Key", e2b);
+    const keep = tick("Save keys for the organization", false);
+    const keepWords = el("span", {}, "Save Keys for the Organization");
+    const keepField = el("label", { class: "hire-check", hidden: "" }, keep, keepWords);
+    const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
+    const asOrg = () => !personal() && !!creds && creds.can_org;
+    const typed = () => {
+      senderField.hidden = personal() || !list.sender_plans || !plans().length;
+      fields.key.placeholder = savedKind(personal(), fields.chosen()) ? "Saved" : "Your key for this model";
+      e2bField.hidden = list.server_sandbox || !!savedKind(personal(), "e2b");
+      const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
+      keepField.hidden = !keys || !asOrg();
+    };
+    const watch = () => fields.onchange(() => { typed(); error.hidden = true; });
+    watch();
+    const rebuild = () => {
+      for (const node of fields.nodes) node.remove();
+      fields = makeFields();
+      if (!sender.checked) e2bField.before(...fields.nodes);
+      e2b.value = "";
+      keep.checked = false;
+      error.hidden = true;
+      watch();
+      typed();
+    };
+    forWhom.onchange(() => { sender.checked = false; rebuild(); });
+    sender.addEventListener("change", rebuild);
+    e2b.addEventListener("input", typed);
+    typed();
+    const form = el("form", { class: "form", onsubmit: (e) => {
+      e.preventDefault();
+      const body = { name: name.value.trim(), personal: personal(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
+      const chosen = !sender.checked && fields.chosen();
+      if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
+      if (!sender.checked && !chosen && !savedModel(personal()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
+      if (chosen && !body.key && !savedKind(personal(), chosen)) return said(error, "Choosing its model takes a key of your own for that model");
+      if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
+      if (told.value.trim()) body.prompt = told.value;
+      // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
+      let save = null;
+      if (asOrg() && !keepField.hidden && keep.checked) {
+        save = { org: true, ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
+        if (body.key) {
+          body.provider = body.provider || "custom";
+          Object.assign(save, { key: body.key, provider: body.provider, base_url: body.base_url });
+        }
+      }
+      const make = async () => {
+        if (save) {
+          await api("PUT", credsPath(), save);
+          delete body.key;
+          delete body.e2b_key;
+          save = null;
+        }
+        await api("POST", inOrg("agents"), body);
+      };
+      error.hidden = true;
+      working(go, async () => {
+        try {
+          await make();
+        } catch (err) {
+          return said(error, err.message);
+        }
+        $("dialog").close();
+        // Its page opens once the list has it.
+        await load();
+        location.hash = href(body.name);
+      });
+    } },
+      el("div", { class: "hire-two" }, field("Name", name), field("Works For", forWhom.node)),
+      senderField,
+      ...fields.nodes,
+      e2bField,
+      keepField,
+      field("Prompt", told),
+      error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog("New Hire", "The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
+    name.focus();
+  }
+
+  // ———— Credentials ————
+
+  const orgKeyNotice = () => el("p", { class: "page-sub" }, "This key is saved for the organization’s shared agents.");
+  const sandboxes = [{ kind: "e2b", name: "E2B", hint: "From e2b.dev", field: "e2b_key" }];
+  const sandboxFor = (item) => sandboxes.find((p) => p.kind === item.kind);
+
+  function saveSandbox(options, was) {
+    let provider = options[0];
+    const field = el("div", { class: "field left" }, el("span", {}, "Provider"));
+    const key = text("", "", true);
+    const label = el("span");
+    const update = () => {
+      label.textContent = provider.name + " API Key";
+      key.setAttribute("aria-label", label.textContent);
+      key.placeholder = provider.hint;
+      key.value = "";
+    };
+    if (options.length === 1) {
+      field.append(el("input", { class: "input", "aria-label": "Provider", readonly: "", value: provider.name }));
+    } else {
+      const select = el("select", { "aria-label": "Provider" }, ...options.map((p) => el("option", { value: p.kind }, p.name)));
+      select.addEventListener("change", () => {
+        provider = options[select.selectedIndex];
+        update();
+      });
+      field.append(picker(select));
+    }
+    update();
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary" }, was ? "Replace Key" : "Save Key");
+    const form = el("form", { class: "form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (!key.value.trim()) return said(error, "Enter an API key");
+      const body = { [provider.field]: key.value.trim(), org: true };
+      const put = () => api("PUT", credsPath(), body);
+      if (!was || !namesOf(was)) {
+        if (await change(go, error, put) && form.isConnected) $("dialog").close();
+        return;
+      }
+      const many = was.used_by.length > 1;
+      const name = provider.name;
+      confirmDo("Replace the " + name + " Key?", namesOf(was) + (many ? " are" : " is") + " on it. With a key to another " + name + " account " + (many ? "they get new computers" : "it gets a new computer")
+        + " there, and what " + (many ? "they have" : "it has") + " now is thrown away. Another key to the same account changes nothing.", "Replace Key", "destructive", put, load);
+    } }, orgKeyNotice(), field, el("label", { class: "field left" }, label, key), error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog(was ? "Replace the " + provider.name + " Key" : "Add Sandbox", "", form);
+    key.focus();
+  }
+
+  // onIt says which agents are on a saved credential, for whoever is about to take it away.
+  const namesOf = (i) => {
+    const names = i.used_by || [];
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
+  };
+  function onIt(i) {
+    const many = (i.used_by || []).length > 1;
+    // Taking a subscription away deletes what the server keeps, and leaves the sign-in at its provider as it is.
+    const kept = i.subscription ? " It is deleted from this server. You stay signed in at " + subName(i) + ", where you can end the sign-in too." : "";
+    if (!namesOf(i)) return "No agent is on it." + kept;
+    // An E2B key is the only way to its account: the computers in it go while there is a key to reach them.
+    const computers = sandboxFor(i) ? (many ? " Their computers are" : " Its computer is") + " thrown away, with what is on " + (many ? "them." : "it.") : "";
+    return namesOf(i) + (many ? " are on it, and stop" : " is on it, and stops") + " until given another." + computers + kept;
+  }
+
+  // saveKey asks for a model key to save, or one to take the place of was.
+  function saveKey(was) {
+    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
+    const available = was ? [provider(was.kind)] : shownProviders(true).filter((p) => !savedKind(false, p.id));
+    const who = el("select", { "aria-label": "Provider" }, available.map((p) => el("option", { value: p.id }, keyName(p.id))));
+    const endpoint = text("Endpoint", "https://…/v1");
+    endpoint.value = was?.base_url || "";
+    endpoint.readOnly = !!was;
+    const base = field("Endpoint", endpoint);
+    const key = text("API Key", "Enter an API key", true);
+    const showEndpoint = () => {
+      const p = provider(who.value);
+      base.hidden = !(p.custom || p.router) || (!!was && !was.base_url);
+      endpoint.placeholder = p.router ? "Default router" : "https://…/v1";
+    };
+    showEndpoint();
+    who.addEventListener("change", () => { endpoint.value = key.value = ""; showEndpoint(); });
+    const identity = available.length <= 1 ? el("input", { class: "input", "aria-label": "Provider", value: keyName(was?.kind || available[0].id), readonly: "" }) : picker(who);
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const go = el("button", { type: "submit", class: "btn primary" }, "Save Key");
+    const form = el("form", { class: "form", onsubmit: (e) => {
+      e.preventDefault();
+      const body = { provider: who.value, key: key.value.trim() };
+      if (!base.hidden) body.base_url = endpoint.value.trim();
+      if (provider(who.value).custom && !body.base_url) return said(error, "Enter the endpoint URL");
+      if (!body.key) return said(error, "Enter an API key");
+      error.hidden = true;
+      go.textContent = "Trying It…";
+      working(go, async () => {
+        try {
+          await api("PUT", credsPath(), { ...body, org: true });
+        } catch (err) {
+          return said(error, err.message);
+        } finally {
+          go.textContent = "Save Key";
+        }
+        $("dialog").close();
+        await load();
+      });
+    } }, orgKeyNotice(), field("Provider", identity), base, field("API Key", key), error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    openDialog(was ? "Replace the " + keyName(was.kind) + " Key" : "Save a Model Key", was ? "Agents keep their models and use the new key on their next message." : "Choose a model separately for each agent.", form);
+    key.focus();
+  }
+
+  // signIn signs the viewer in to a kind of subscription. The server asks its provider for a code, which is
+  // shown with where to type it, and is asked whether they have until they have, it runs out, or the dialog
+  // is closed.
+  // signInParts are what a sign-in under way shows: its code, the way to its provider, what it waits for, and
+  // what went wrong with it. restart starts it over once it has ended.
+  function signInParts(start, restart) {
+    return {
+      code: copyRow(start.code, "Your Code"),
+      state: el("span", { class: "status hire-sub-state" }, el("span", { class: "dot" }), "Waiting for You to Approve"),
+      wrong: el("div", { class: "notice error", role: "alert", hidden: "" }),
+      again: el("button", { type: "button", class: "btn outline", hidden: "", onclick: restart }, "Start Again"),
+      open: (kind) => el("a", { class: "btn " + kind, href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
+    };
+  }
+  async function signIn(kind, error) {
+    if (error) error.hidden = true;
+    let start;
+    try {
+      start = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(kind.id)));
+    } catch (e) {
+      return error ? said(error, e.message) : fail("Couldn't start the sign-in: " + e.message);
+    }
+    const parts = signInParts(start, () => signIn(kind));
+    openDialog("Sign In to " + start.name, "The sign-in is sealed on the server, and every hire you put on it thinks with your plan. Removing it here deletes it from the server, and does not sign you out at " + start.name + ".",
+      el("div", { class: "form hire-signin" },
+        parts.code,
+        parts.wrong,
+        el("div", { class: "actions" }, parts.state, parts.again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), parts.open("primary"))));
+    // The button that started it is not held while it waits.
+    asking(kind, start.interval, parts, () => {
+      $("dialog").close();
+      return load();
+    });
+  }
+  // asking asks whether a sign-in is done until it is, and then runs done. It is that sign-in's only while its
+  // state is on the page, in a dialog that is open if it is in one: closed, or replaced, nothing more is asked.
+  async function asking(kind, wait, { state, wrong, again }, done) {
+    const shown = () => state.isConnected && !state.closest("dialog:not([open])");
+    while (true) {
+      await new Promise((ready) => setTimeout(ready, Math.max(wait, 1) * 1000));
+      if (!shown()) return;
+      try {
+        const res = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(kind.id) + "/finish"));
+        if (!shown()) return;
+        wrong.hidden = true;
+        if (res.status === "connected") return done();
+        wait = res.retry_after || wait;
+      } catch (e) {
+        if (!shown()) return;
+        said(wrong, e.message);
+        // Its provider not answering says nothing of the sign-in, which is asked about again. Anything else ends it.
+        if (e.status !== 502) {
+          state.hidden = true;
+          again.hidden = false;
+          return;
+        }
+      }
+    }
+  }
+  // planSignIn is the sign-in to a plan inside a form that chooses a model, in place of that plan's models: a
+  // button that starts it, and then its code and the way to its provider, as the dialog on Credentials shows
+  // them. show names the plan it is for, or none. signed runs once it is signed in to, before the page is loaded
+  // with what the plan serves and again after.
+  function planSignIn(signed) {
+    const node = el("div", { class: "hire-signin hire-plan-signin", hidden: "" });
+    let on = "";
+    const idle = (p) => {
+      const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+      const go = el("button", { type: "button", class: "btn outline", onclick: () => working(go, () => begin(p, error)) },
+        (savedPlan(p.id) || {}).reconnect ? "Sign In to " + p.name + " Again" : "Connect " + p.name);
+      node.replaceChildren(go, error);
+    };
+    async function begin(p, error) {
+      let start;
+      try {
+        start = await api("POST", credsPath("/subscriptions/" + encodeURIComponent(p.id)));
+      } catch (e) {
+        return said(error, e.message);
+      }
+      if (on !== p.id) return;
+      const parts = signInParts(start, () => idle(p));
+      node.replaceChildren(parts.code, parts.wrong, el("div", { class: "actions" }, parts.state, parts.again, parts.open("outline")));
+      asking(p, start.interval, parts, async () => {
+        signed(p.id, false);
+        await loadDrawn();
+        // A plan that still serves nothing is asked for again, from its button.
+        on = "";
+        signed(p.id, true);
+      });
+    }
+    return {
+      node,
+      show(p) {
+        node.hidden = !p;
+        if ((p ? p.id : "") === on) return;
+        on = p ? p.id : "";
+        if (p) idle(p);
+        else node.replaceChildren();
+      },
+    };
+  }
+
+  // Show the two scopes together, with actions only where the viewer can make changes.
+  function drawCreds() {
+    const box = $("hire-saved"), key = keyOf(creds);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const remove = (i, title, label) => {
+      const scope = creds.org.includes(i) ? "org" : "mine";
+      return confirmDo(title, onIt(i), label, "destructive",
+        () => api("DELETE", credsPath("/" + scope + "/" + encodeURIComponent(i.kind))), load);
+    };
+    const more = (label, actions) => el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
+    const personal = [], cards = [];
+    const mine = (creds.mine || []).filter((i) => i.subscription);
+    if (mine.length || subKinds().length) {
+      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+      const kindOf = (i) => subKinds().find((k) => k.id === i.kind) || { id: i.kind, name: subName(i) };
+      const rows = mine.map((i) => {
+        const again = i.reconnect ? el("button", { type: "button", class: "btn outline sm", onclick: () => working(again, () => signIn(kindOf(i), error)) }, "Sign In Again") : null;
+        return el("div", { class: "hire-row hire-saved-key" },
+          el("div", { class: "hire-identity" },
+            el("div", { class: "hire-bot" }, subName(i),
+              el("span", { class: "status hire-sub-state" + (i.reconnect ? " ended" : "") }, el("span", { class: "dot" }), i.reconnect ? "Sign-In Ended" : "Connected")),
+            i.account ? el("span", { class: "id" }, i.account) : null, again),
+          more("More for your " + subName(i) + " subscription", [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), error) }, null,
+            { icon: "remove", label: "Disconnect…", run: () => remove(i, "Disconnect Your " + subName(i) + " Subscription?", "Disconnect") }]));
+      });
+      const left = subKinds().filter((k) => !mine.some((i) => i.kind === k.id));
+      const go = left.length ? el("button", { type: "button", class: "btn outline sm",
+        "aria-label": left.length === 1 ? "Connect " + left[0].name : "Connect Subscription",
+        ...(left.length > 1 ? { "aria-haspopup": "menu", "aria-expanded": "false" } : {}),
+        onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
+          : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
+        icon("plus"), "Connect") : null;
+      personal.push(card("Subscriptions", { tip: "Connect a plan for your personal agents. Shared agents cannot use your sign-in.", side: go },
+        ...rows, error));
+    }
+
+    const legacy = (creds.mine || []).filter((i) => !i.subscription);
+    if (legacy.length) personal.push(card("Legacy Keys", {}, ...legacy.map((i) => {
+      const name = sandboxFor(i)?.name || keyName(i.kind);
+      return el("div", { class: "hire-row hire-saved-key" }, name,
+        more("More for your legacy " + name + " key", [{ icon: "remove", label: "Remove…", run: () => remove(i, "Remove Your Legacy " + name + " Key?", "Remove Key") }]));
+    })));
+
+    const items = savedFor(false);
+    const keys = items.filter((i) => !sandboxFor(i));
+    cards.push(card("Model Keys", { side: creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
+      ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
+        el("span", { class: "hire-identity" }, keyName(i.kind), i.base_url ? el("code", { class: "id" }, i.base_url) : null),
+        creds.can_org ? more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }]) : null))));
+
+    const saved = items.filter(sandboxFor);
+    const available = sandboxes.filter((p) => !saved.some((i) => i.kind === p.kind));
+    const add = creds.can_org && available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
+    cards.push(card("Sandboxes", { side: add }, ...saved.map((i) => {
+      const p = sandboxFor(i);
+      return el("div", { class: "hire-row hire-saved-key" }, el("span", { class: "hire-identity" }, p.name),
+        creds.can_org ? more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,
+          { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]) : null);
+    })));
+
+    const group = (title, sections) => el("section", { class: "hire-scope", "aria-label": title },
+      el("h2", {}, title), el("div", { class: "hire-credentials" }, ...sections));
+    box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+      ...(personal.length ? [group("Personal", personal)] : []), group("Organization", cards));
+  }
+
+  $("hire-new").addEventListener("click", newAgent);
+
+  // The sidebar shows the page on a server that has hires, which the org's state says, so it is
+  // there as soon as the rest of the sidebar is. The page loads once for the count beside it, and then with
+  // the rest of the org while it is the page on screen.
+  let asked = false;
+  hireHooks.render = () => {
+    show("nav-hires", !!state.keeps_agents);
+    // Credentials is in the sidebar from the first load for a person, who always has their own to save.
+    show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
+    if (!state.keeps_agents) return;
+    if (asked && !onPage() && !onCreds()) return;
+    asked = true;
+    draw();
+    if (!loading || list) load();
+  };
+  hireHooks.reset = () => {
+    list = null;
+    creds = null;
+    places.clear();
+    asked = false;
+    loads++;
+    parts.clear();
+    toolEdits.clear();
+    loading = false;
+  };
+  addEventListener("hashchange", () => {
+    if (!state || !(onPage() || onCreds())) return;
+    draw();
+    if (!loading || list) load();
+  });
+})();

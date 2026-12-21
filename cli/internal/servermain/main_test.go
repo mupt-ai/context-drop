@@ -244,7 +244,7 @@ func TestASelfHostedServerKeepsItsTokenKeyWithNoFirstPartyExtensions(t *testing.
 		for _, e := range s.Extensions {
 			names = append(names, e.Name())
 		}
-		// Only the core's own: people's API inboxes and persistent agents.
+		// Only the core's own: people's API inboxes and hires.
 		if !slices.Equal(names, []string{"api", "agents"}) {
 			t.Fatalf("pure server extensions = %v, want [api agents] only", names)
 		}

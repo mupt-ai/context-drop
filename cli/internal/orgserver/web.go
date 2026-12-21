@@ -115,8 +115,8 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /select.css", s.webFile("web/select.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /avatar.js", s.webFile("web/avatar.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /avatar.css", s.webFile("web/avatar.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /persistent.js", s.webFile("web/persistent.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /persistent.css", s.webFile("web/persistent.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /hires.js", s.webFile("web/hires.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /hires.css", s.webFile("web/hires.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /billing.js", s.webFile("web/billing.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /billing.css", s.webFile("web/billing.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
@@ -941,7 +941,7 @@ type webState struct {
 	Reach map[string][]pool.Reach `json:"reach,omitempty"`
 	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
 	Billing bool `json:"billing,omitempty"`
-	// KeepsAgents is whether the server keeps agents of its own, persistent agents, which have a page in
+	// KeepsAgents is whether the server keeps agents of its own, hires, which have a page in
 	// the console: the page's place in the sidebar is drawn from this, with everything else there.
 	KeepsAgents bool `json:"keeps_agents,omitempty"`
 }

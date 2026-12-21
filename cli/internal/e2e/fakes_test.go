@@ -449,7 +449,7 @@ func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) (
 	return raw, hdr
 }
 
-// ── Fake Persistent Agents Worker ───────────────────────────────────────────
+// ── Fake Hires Worker ───────────────────────────────────────────
 
 type workerTurnRecord struct {
 	Org   string
@@ -495,7 +495,7 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.turns = append(f.turns, workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text})
 		f.mu.Unlock()
-		// Commit user + assistant entries into the persistent agent's server-side log.
+		// Commit user + assistant entries into the hire's server-side log.
 		if in.API != "" && in.Token != "" {
 			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Text)
 		}

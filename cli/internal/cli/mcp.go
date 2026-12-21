@@ -25,13 +25,13 @@ import (
 func newMCPCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "mcp",
-		// Harnesses run this; people add it to them with `setup agents`.
+		// Harnesses run this; people add it to them with `setup agents --mcp`.
 		Hidden: true,
 		Short:  "Serve the org's commands and mods to agents as MCP tools",
 		Long: "Run an MCP server on standard input and output. Agents get list, read, ask, send, start, stop, machines,\n" +
 			"mods, and upload, plus every mod the org has deployed, as tools. When a mod is deployed or removed the\n" +
 			"agent's list of tools changes, and the next tool it calls here says which mods came and went.\n\n" +
-			"Agent harnesses run it. `cdrop setup agents` adds it to the ones installed here.",
+			"Agent harnesses run it. `cdrop setup agents --mcp` adds it to the ones installed here.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()
@@ -110,7 +110,7 @@ var builtinTools = []map[string]any{
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
 			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"}}}},
 	{"name": "people", "description": "List the people in the org: each one's ID (which send takes), name, email, role, how a message reaches them through the org's extensions (such as a Slack DM), and the agents they own. " +
-		"A person owns the agents on the machines they added, the ones started for them from another machine, and the persistent agents they made. " +
+		"A person owns the agents on the machines they added, the ones started for them from another machine, and the hires they made (a hire is an agent the org's server keeps running, agent-NAME). " +
 		"Use it to find whose an agent is, which agents someone has, and how to reach the person behind them.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"person": map[string]any{"type": "string", "description": "only this person, by ID, name or email; me for whoever added this machine"}}}},

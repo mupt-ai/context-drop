@@ -2,11 +2,14 @@
 // keeps nothing they need (see session.ts), so any number of instances can run, and it can stop at any time.
 //
 //   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?, steer_until?} → {failed, steered, computer_seconds?}
+//   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
+//   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
 //   POST /v1/check  {model, key}                                                             → {failed?}
 //   POST /v1/forget {org, agent}
 //   POST /v1/computer/check {key}                                                           → {failed?}
-//   POST /v1/computer/kill {org, agent, key}
+//   POST /v1/computer/kill {org, agent, key, unless?}
+//   POST /v1/subscriptions/…  a person's own subscription: sign-in and renewal (subscriptions.ts)
 //   GET  /health
 //
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
@@ -17,10 +20,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, turn } from "./session.ts";
-import { Written } from "./store.ts";
+import { check, forget, read, retireTurn, turn, turnStatus } from "./session.ts";
+import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
-import { messageOf } from "./util.ts";
+import { subscriptionRoutes } from "./subscriptions.ts";
+import { HttpError, messageOf } from "./util.ts";
 
 const secret = process.env.AGENTS_WORKER_TOKEN ?? "";
 if (!secret) {
@@ -28,16 +32,8 @@ if (!secret) {
 	process.exit(1);
 }
 
-// maxBody fits a message's images: up to 10 MB of them, as base64 (see the server's persistent/attachments.go).
+// maxBody fits a message's images: up to 10 MB of them, as base64 (see the server's hires/attachments.go).
 const maxBody = 16 << 20;
-
-class HttpError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
 
 function allowed(header: string | string[] | undefined) {
 	const given = Buffer.from(String(header ?? ""));
@@ -74,6 +70,8 @@ function need<T>(req: Record<string, unknown>, ...fields: (keyof T & string)[]):
 
 const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal) => Promise<object>> = {
 	"/v1/turn": (req, signal) => turn(need<TurnRequest>(req, "org", "agent", "id", "text", "api", "token", "key", "model"), signal),
+	"/v1/turn/retire": (req) => retireTurn(need<ReadRequest & { id: string; next: string }>(req, "org", "agent", "id", "next", "api", "token", "model")),
+	"/v1/turn/status": (req) => turnStatus(need<ReadRequest & { id: string }>(req, "org", "agent", "id", "api", "token", "model")),
 	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),
 	"/v1/check": async (req) => ({ failed: await check(need<CheckRequest>(req, "key", "model")) }),
 	"/v1/forget": async (req) => {
@@ -83,9 +81,11 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 	},
 	"/v1/computer/check": async (req) => ({ failed: await checkComputer(need<{ key: string }>(req, "key").key) }),
 	"/v1/computer/kill": async (req) => {
-		await kill(need<Agent & { key: string }>(req, "org", "agent", "key"));
+		const who = need<Agent & { key: string; unless?: unknown }>(req, "org", "agent", "key");
+		await kill(who, typeof who.unless === "string" && who.unless ? who.unless : undefined);
 		return {};
 	},
+	...subscriptionRoutes,
 };
 
 export const server = createServer(async (req, res) => {
@@ -100,8 +100,9 @@ export const server = createServer(async (req, res) => {
 		reply(res, 200, await route(await body(req), stopped.signal));
 	} catch (error) {
 		if (stopped.signal.aborted) return;
-		const written = error instanceof Written;
-		reply(res, error instanceof HttpError ? error.status : written ? 409 : 500, { error: messageOf(error), written });
+		const written = writtenIn(error);
+		const refused = error instanceof HttpError ? error : undefined;
+		reply(res, refused ? refused.status : written ? 409 : 500, { error: messageOf(error), written, ...(refused?.code ? { code: refused.code } : {}) });
 	}
 });
 

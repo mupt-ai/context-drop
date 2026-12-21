@@ -40,7 +40,7 @@ The message arrives as the agent's next prompt, and it opens with who sent it an
 
 ## Message people
 
-People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the persistent agents they made), and `cdrop list` says whose each agent is. A person is their ID from `cdrop people` (like `u_3f9a1c0b…`), never their name: sending to their ID reaches them the way they chose, such as a Slack DM or an app of their own over the API, and their answer comes back to you:
+People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the hires they made), and `cdrop list` says whose each agent is. A person is their ID from `cdrop people` (like `u_3f9a1c0b…`), never their name: sending to their ID reaches them the way they chose, such as a Slack DM or an app of their own over the API, and their answer comes back to you:
 
 ```bash
 cdrop people                                               # who is in the org, with IDs, how to reach them, their agents
@@ -82,7 +82,7 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for.
+One command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line
@@ -112,4 +112,4 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
 - Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
-- An agent on a machine named `agent-…` in `list` is a persistent agent: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Persistent agent guide](https://docs.contextdrop.dev/persistent-agents).
+- An agent on a machine named `agent-…` in `list` is a hire: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.contextdrop.dev/hires).

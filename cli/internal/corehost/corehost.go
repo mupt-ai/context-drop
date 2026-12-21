@@ -1,5 +1,5 @@
 // Package corehost defines internal server hosting hooks used by core components
-// such as persistent agents.
+// such as hires.
 package corehost
 
 import (
@@ -10,7 +10,11 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// AgentMachine is one of the org's machines as a persistent agent has it.
+// ConsoleMembership keys the membership epoch the console verified for a hire
+// message. Deliver passes it to the hosting server alongside the requester.
+type ConsoleMembership struct{}
+
+// AgentMachine is one of the org's machines as a hire has it.
 type AgentMachine struct {
 	Name    string `json:"name"`
 	AddedBy string `json:"added_by,omitempty"`
@@ -50,17 +54,21 @@ type Movable interface {
 }
 
 // CoreHost extends extensionapi.Host with internal-only server hosting hooks used by built-in core
-// components such as persistent agents.
+// components such as hires.
 type CoreHost interface {
 	extensionapi.Host
-	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
+	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine
 	// HostMachine makes this server the one running a machine of the org's that lives on the server
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
+	// EntriesPage is Entries a page at a time: a log's entries from from on, as many as fit in maxBytes of
+	// data (the first always does) and no more than maxEntries, and whether the log has more after them.
+	EntriesPage(name, org string, from int64, maxBytes, maxEntries int) (entries []extensionapi.Entry, more bool, err error)
 	// Member reports whether a person, by user ID, is in the org now, with what they are called and since
-	// when, which a person who left and joined again has a new one of.
-	Member(org, userID string) (name, since string, ok bool)
+	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
+	// is taken to have left the org because the store could not be asked.
+	Member(org, userID string) (name, since string, ok bool, err error)
 }

@@ -212,6 +212,9 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, verifier := secret(), secret()+secret()
+	if optedOut(r) {
+		verifier = "private~" + verifier
+	}
 	next := base64.RawURLEncoding.EncodeToString([]byte(localPath(r.URL.Query().Get("next"))))
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{"response_type": {"code"}, "client_id": {l.ClientID}, "scope": {l.Scope}, "state": {state},
@@ -260,19 +263,26 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u User
-	var session string
+	var created bool
+	session := "cdu_" + secret()
 	if err == nil {
-		u, err = s.store.SignIn(l.Name, who.subject, who.email, who.name)
-	}
-	if err == nil {
-		session, err = s.store.userSessionFor(u.ID)
+		u, created, err = s.store.signIn(l.Name, who.subject, who.email, who.name, session)
 	}
 	if err != nil {
-		s.log.Warn("sign-in failed", "provider", l.Name, "err", err)
+		s.log.Warn("sign-in failed", "provider", l.Name)
 		refuse("failed")
 		return
 	}
 	s.setSession(w, r, session, userSessionTTL)
+	// Count only new accounts, respecting privacy signals at either end of OAuth.
+	if created && s.Telemetry != nil && s.Telemetry.Analytics() && !optedOut(r) && !strings.HasPrefix(parts[1], "private~") {
+		if s.HostedSignupAlerts {
+			// Keep the alert separate from the person's other activity.
+			s.Telemetry.Capture("console_signed_up", secret(), "", map[string]string{"deployment": "hosted"})
+		} else {
+			s.Telemetry.Capture("console_signed_up", s.Telemetry.Pseudonym("person", u.ID), "", nil)
+		}
+	}
 	s.log.Info("dashboard sign-in", "user", u.ID, "provider", l.Name)
 	// A person signs in to every org they are in at once, so each org's log has it.
 	if orgs, err := s.store.OrgsOf(u.ID); err == nil {

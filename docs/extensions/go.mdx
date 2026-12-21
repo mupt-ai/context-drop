@@ -86,16 +86,16 @@ Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a
 | Feature | Go interface | Purpose |
 | --- | --- | --- |
 | `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
-| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and persistent agents |
+| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and hires |
 | `capabilities` | `Capable`, `MethodHandler` | Mod capabilities and `POST /v1/{org}/ext/{name}/{method}` |
 | `connect` | `Connecter` | One-click OAuth connection from the console |
-| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. persistent agent model) |
+| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. hire model) |
 | `form` | `Former` | Setup form submitted from the console |
 | `summary` | `Summarizer` | Connection status shown on the console Connections page |
 | `disconnect` | `Disconnecter` | Disconnect an org from the console or on org deletion |
 | `webhooks` | `Publisher` / `Manifest.Webhooks` | Inbound webhooks (`public: true` allowed on Funnel) |
 | `background` | `Background` | Long-running background loop |
-| `source` | `Source` | Persistent-agent bots/apps and named places |
+| `source` | `Source` | Hire bots/apps and named places |
 | `front` | `Fronter` | Front-agent routing for org app messages |
 | `address` | `Addresser` | Resolve extension-owned agent addresses |
 | `overhear` | `Overhearer` | Channel listeners for unaddressed messages |
@@ -103,7 +103,7 @@ Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a
 | `attachments` | `Attacher` | Fetch message attachments for agents |
 | `watch` | `Watcher` | Receive delivery/read receipts for watched messages |
 | `icons` | `Iconer` | Update org app icons from the console |
-| `agent_icons` | `AgentIconer` | Update a single persistent agent's app icon |
+| `agent_icons` | `AgentIconer` | Update a single hire's app icon |
 | `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
 
 The [manifest](/extensions/manifest) page describes every field a `Manifest()` returns.

@@ -41,6 +41,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	}
 	r := &removals{}
 	for _, h := range harnesses {
+		r.skill(h.kind, home)
 		h.removals(r, home)
 	}
 	return r.todo, r.notes, nil

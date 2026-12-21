@@ -1,16 +1,16 @@
 // Messages that join a running turn. While a turn runs, the org server may have messages for the agent that it lets
-// join it rather than wait for the turn to end (the server's persistent/steer.go says which). Only the instance
+// join it rather than wait for the turn to end (the server's hires/steer.go says which). Only the instance
 // running the turn holds the conversation open, so it asks the server for them as the turn goes, and steers each
 // into the run: pi-durable places it after the current tool round. The turn's answer to the server names those the
 // conversation took; any other the server handed out waits for a turn of its own.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
+import type { JournalStorage } from "./journal.ts";
 import { serverUrl } from "./store.ts";
 import type { Image, TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
 type Root = Awaited<ReturnType<durable.Harness["root"]>>;
-type Input = Extract<durable.SubmissionDraft, { type: "input" }>;
 
 /** How often a running turn asks the server for messages that may join it. */
 const every = () => Number(process.env.AGENTS_WORKER_STEER_MS ?? 2000);
@@ -25,16 +25,26 @@ export interface Steer {
 // A request ID names one submission for good, and a submission withdrawn before the model saw it keeps its ID. So
 // one message is submitted under its ID, or, once that was withdrawn, under the next after it: a message taken in
 // before a restart is found again rather than given to the model twice, and one taken back is given again.
-const MAX_IDS = 50;
-
-/** submitOnce submits a message under the first of its request IDs that was not withdrawn unseen. */
-export async function submitOnce(root: Root, draft: Omit<Input, "requestId">, id: string): Promise<durable.Submission> {
-	for (let k = 0; k < MAX_IDS; k++) {
-		const submission = await root.submit({ ...draft, requestId: k === 0 ? id : `${id}~${k}` } as Input, ctx);
-		const record = await submission.status(ctx);
-		if (record.status !== "unanswered" || record.entry !== undefined) return submission;
+// Withdrawals form a contiguous prefix. Exponential search followed by bisection
+// finds its end in logarithmic reads, without a retry ceiling or a linear scan.
+export async function admission(storage: Pick<JournalStorage, "submissionByRequest">, root: Pick<Root, "id">, id: string) {
+	const key = (n: number) => (n === 0 ? id : `${id}~${n}`);
+	let low = 0;
+	let high: number | undefined;
+	let probe = 0;
+	for (;;) {
+		const i: number = high === undefined ? probe : low + Math.floor((high - low) / 2);
+		const record = await storage.submissionByRequest(root.id, key(i), ctx);
+		if (record?.status === "unanswered" && record.entry === undefined) {
+			low = i + 1;
+			probe = Math.min(Number.MAX_SAFE_INTEGER, low * 2 - 1);
+			if (!Number.isSafeInteger(low)) throw new Error("request ID space exhausted");
+		} else if (low === i) {
+			return { requestId: key(i), record };
+		} else {
+			high = i;
+		}
 	}
-	throw new Error(`message ${id} was taken back ${MAX_IDS} times`);
 }
 
 /** withdrawStale takes back input left queued in an idle conversation, which a turn whose worker stopped left there:
@@ -67,7 +77,7 @@ async function steers(req: TurnRequest, have: string[], stopped: AbortSignal): P
 /** Steering takes messages into one running turn, from its start until finish. */
 export class Steering {
 	/** The messages the conversation took, by ID. */
-	readonly taken = new Map<string, durable.Submission>();
+	readonly taken: Map<string, durable.Submission>;
 	#closed = false;
 	#lock: Promise<unknown> = Promise.resolve();
 	#wake = () => {};
@@ -75,12 +85,15 @@ export class Steering {
 	#loop: Promise<void>;
 	#harness: durable.Harness;
 	#root: Root;
+	#storage: JournalStorage;
 	#req: TurnRequest;
 	#input: (s: Steer) => Promise<durable.UserInput>;
 
-	constructor(harness: durable.Harness, root: Root, req: TurnRequest, input: (s: Steer) => Promise<durable.UserInput>) {
+	constructor(harness: durable.Harness, root: Root, storage: JournalStorage, req: TurnRequest, recovered: Map<string, durable.Submission>, input: (s: Steer) => Promise<durable.UserInput>) {
 		this.#harness = harness;
 		this.#root = root;
+		this.#storage = storage;
+		this.taken = recovered;
 		this.#req = req;
 		this.#input = input;
 		this.#loop = this.#poll().catch((error) => {
@@ -117,10 +130,12 @@ export class Steering {
 			for (const s of given) {
 				if (this.taken.has(s.id)) continue;
 				const joined = await this.#locked(async () => {
-					if (this.#closed) return false;
+					if (this.#closed || Date.now() >= until) return false;
 					try {
 						const content = await this.#input(s);
-						this.taken.set(s.id, await submitOnce(this.#root, { type: "input", content, whenBusy: "steer", whenIdle: "reject" }, s.id));
+						const { requestId } = await admission(this.#storage, this.#root, s.id);
+						if (this.#closed || Date.now() >= until) return false;
+						this.taken.set(s.id, await this.#root.submit({ type: "input", content, requestId, whenBusy: "steer", whenIdle: "reject" }, ctx));
 						return true;
 					} catch (error) {
 						// The run ended first: this message, and those behind it, wait for turns of their own.

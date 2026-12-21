@@ -24,7 +24,7 @@ func newPeopleCommand() *cobra.Command {
 			"message goes over the first way the org's extensions reach them (a Slack DM, say), and what they answer comes\n" +
 			"back to the agent that sent it. A name is never taken for a person, since names change and are shared. A\n" +
 			"person owns the agents on the machines they added, the ones started for them from another machine, and the\n" +
-			"persistent agents they made. `cdrop people prefer` chooses the way that goes first.",
+			"hires they made. `cdrop people prefer` chooses the way that goes first.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()

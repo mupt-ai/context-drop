@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { type ConversationId, type SubmissionId, MemoryStorage } from "@earendil-works/pi-durable";
+import { admission } from "../src/steer.ts";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { orgServer, scriptedModel } from "./fakes.ts";
@@ -11,8 +10,6 @@ import { orgServer, scriptedModel } from "./fakes.ts";
 type Body = Record<string, any>;
 type Url = { url: string };
 
-const dir = mkdtempSync(join(tmpdir(), "agents-worker-steer-"));
-process.env.AGENTS_WORKER_DIR = dir;
 process.env.AGENTS_WORKER_TOKEN = "shared";
 process.env.AGENTS_WORKER_STEER_MS = "10";
 const { server: worker } = await import("../src/server.ts");
@@ -23,10 +20,7 @@ before(async () => {
 	await new Promise((resolve) => worker.listen(0, "127.0.0.1", () => resolve(undefined)));
 	url = `http://127.0.0.1:${(worker.address() as AddressInfo).port}`;
 });
-after(() => {
-	worker.close();
-	rmSync(dir, { recursive: true, force: true });
-});
+after(() => worker.close());
 
 const post = async (body: Body) => {
 	const res = await fetch(`${url}/v1/turn`, { method: "POST", headers: { "X-Agents-Token": "shared", "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -154,4 +148,85 @@ test("a turn not opened to other messages asks for none", async (t) => {
 	assert.equal(org.steerCalls.length, 0);
 	assert.ok(!org.holds("not for this turn"));
 	forget("steer-closed", "ops");
+});
+
+// Copy only the commits a replacement worker would see, first with B queued,
+// then after A's answer committed and B's model call started. No warm copy.
+for (const phase of ["queued", "active"] as const) {
+	test(`cold restart with B ${phase} waits for B before the first poll and never places it twice`, async (t) => {
+		const org = await orgServer();
+		const cold = await orgServer();
+		org.steers.push({ id: "job-2", text: "check the build" });
+		const first = await scriptedModel([
+			async () => {
+				await until(() => org.holds("check the build"));
+				if (phase === "queued") cold.log.push(...org.log);
+				return { say: "first" };
+			},
+			() => {
+				if (phase === "active") cold.log.push(...org.log);
+				return { say: "second" };
+			},
+		]);
+		const model = await scriptedModel([async (body) => {
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			return { say: userTexts(body).some((s) => s.includes("check the build")) ? "build green" : "first" };
+		}]);
+		const name = `restart-${phase}`;
+		t.after(() => {
+			for (const fake of [org, cold, first, model]) fake.server.close();
+			forget(name, "ops");
+		});
+		const expected = { failed: "", steered: ["job-2"] };
+		assert.deepEqual((await post(request(name, org, first))).body, expected);
+		forget(name, "ops");
+		const previous = process.env.AGENTS_WORKER_STEER_MS;
+		process.env.AGENTS_WORKER_STEER_MS = "60000";
+		t.after(() => { process.env.AGENTS_WORKER_STEER_MS = previous; });
+		assert.equal((await post(request(name, cold, model))).status, 500, "resumed without authorization");
+		assert.equal(model.seen.length, 0);
+		const retry = request(name, cold, model, { steer_replay: ["job-2"] });
+		assert.deepEqual((await post(retry)).body, expected);
+		assert.ok(cold.holds("build green"), "turn returned before B's answer committed");
+		forget(name, "ops");
+		assert.deepEqual((await post(retry)).body, expected);
+		assert.equal(cold.steerCalls.length, 0);
+		assert.equal(model.seen.flatMap(userTexts).filter((s) => s.includes("check the build")).length, 1);
+	});
+}
+
+test("sender-paid turns ignore steering even when a deadline is supplied", async (t) => {
+	const org = await orgServer();
+	org.steers.push({ id: "job-2", text: "not on this plan" });
+	const model = await scriptedModel([async () => {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		return { say: "done" };
+	}]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const res = await post(request("sender", org, model, { sender_plan: true, steer_replay: ["job-2"] }));
+	assert.deepEqual(res.body, { failed: "", steered: [] });
+	assert.equal(org.steerCalls.length, 0);
+	forget("sender", "ops");
+});
+
+test("a long chain of withdrawals finds the next ID in bounded reads and reuses it on replay", async () => {
+	const storage = new MemoryStorage();
+	const root = { id: await storage.mintId<ConversationId>() };
+	const id = await storage.mintId<SubmissionId>();
+	for (const count of [1, 49, 50, 51, 100_000]) {
+		for (const replay of [false, true]) {
+			let reads = 0;
+			const next = await admission({
+				async submissionByRequest(conversationId, requestId) {
+					assert.ok(++reads < 40);
+					const i = Number(requestId.split("~")[1] ?? 0);
+					const base = { id, conversationId, requestId, type: "input" as const };
+					if (i < count) return { ...base, status: "unanswered", reason: "aborted" };
+					if (i === count && replay) return { ...base, status: "queued" };
+				},
+			}, root, "job");
+			assert.equal(next.requestId, `job~${count}`);
+			assert.equal(!!next.record, replay);
+		}
+	}
 });
