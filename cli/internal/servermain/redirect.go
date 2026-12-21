@@ -8,24 +8,34 @@ import (
 	"contextdrop.dev/context-drop/internal/drop"
 )
 
-// retireLegacyHosts runs before the mux can normalize paths or route credentials.
-// A retired machine endpoint must never tell an HTTP client to replay a request.
-func retireLegacyHosts(next http.Handler) http.Handler {
+// Only the two original service hosts can reach the application during drain.
+// In particular, wildcard DNS must not expose the API on arbitrary origins.
+func redirectLegacyHosts(next http.Handler, retired bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.ToLower((&url.URL{Host: r.Host}).Hostname())
+		host := strings.TrimSuffix(strings.ToLower((&url.URL{Host: r.Host}).Hostname()), ".")
 		var origin string
-		switch strings.TrimSuffix(host, ".") {
-		case "contextdrop.dev", "www.contextdrop.dev", "www.cdrop.dev":
-			origin = "https://cdrop.dev"
-		case "console.contextdrop.dev", "console.cdrop.dev":
+		switch {
+		case host == "console.contextdrop.dev", host == "app.contextdrop.dev", host == "console.cdrop.dev":
 			origin = "https://app.cdrop.dev"
+		case host == "docs.contextdrop.dev":
+			origin = "https://docs.cdrop.dev"
+		case host == "contextdrop.dev", host == "www.cdrop.dev", strings.HasSuffix(host, ".contextdrop.dev"):
+			origin = "https://cdrop.dev"
 		default:
 			next.ServeHTTP(w, r)
 			return
 		}
+		move := publicLink(r, origin)
+		if !retired && (host == "contextdrop.dev" || host == "console.contextdrop.dev") {
+			// Old download clients and installers may not follow redirects.
+			if !move || r.URL.Path == "/install.sh" || strings.HasPrefix(r.URL.Path, "/d/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if !publicLink(r, origin == "https://app.cdrop.dev") {
+		if !move {
 			w.WriteHeader(http.StatusGone)
 			return
 		}
@@ -35,7 +45,7 @@ func retireLegacyHosts(next http.Handler) http.Handler {
 	})
 }
 
-func publicLink(r *http.Request, console bool) bool {
+func publicLink(r *http.Request, origin string) bool {
 	if (r.Method != "GET" && r.Method != "HEAD") || r.ContentLength != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("Upgrade") != "" || r.Header.Get("X-API-Key") != "" || r.URL.Opaque != "" {
 		return false
 	}
@@ -51,7 +61,26 @@ func publicLink(r *http.Request, console bool) bool {
 		}
 	}
 	path := r.URL.Path
-	if console {
+	if origin == "https://docs.cdrop.dev" {
+		// Mintlify pages use nested slugs. Never redirect an encoded separator or
+		// traversal segment into another origin.
+		if path != r.URL.EscapedPath() || strings.Contains(path, "//") {
+			return false
+		}
+		section, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+		switch section {
+		case "", "index", "quickstart", "cli", "extensions", "slack", "linear", "github", "mods", "hires", "agent-api", "server":
+		default:
+			return false
+		}
+		for _, part := range strings.Split(path, "/") {
+			if part == "." || part == ".." {
+				return false
+			}
+		}
+		return true
+	}
+	if origin == "https://app.cdrop.dev" {
 		return path == "/" || path == "/new" || path == "/device" || path == "/approve"
 	}
 	return path == "/" || path == "/install.sh" || (strings.HasPrefix(path, "/d/") && drop.ValidID(path[3:]))
