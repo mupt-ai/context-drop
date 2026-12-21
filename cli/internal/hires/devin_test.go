@@ -158,8 +158,12 @@ func TestDevinCloudWithoutAnyMachine(t *testing.T) {
 		t.Helper()
 		st, _ := e.all("lab")
 		g := st.Agents[h.Name].Cloud
-		for range 2 {
-			r.cloudReply(context.Background(), st.Devin, g.Grant, "devin-1", g.Sessions["devin-1"])
+		seen := map[string][32]byte{}
+		for i := range 4 {
+			r.cloudReply(context.Background(), st.Devin, g.Grant, "devin-1", g.Sessions["devin-1"], seen)
+			if got, _ := r.get(); i == 0 && len(got.Pending) != want-1 {
+				t.Fatal("delivered on first idle poll")
+			}
 		}
 		got, _ := r.get()
 		if len(got.Pending) != want || !strings.Contains(got.Pending[want-1].Text, text) {
@@ -177,6 +181,48 @@ func TestDevinCloudWithoutAnyMachine(t *testing.T) {
 		t.Fatal(status)
 	}
 }
+
+func TestDevinCloudReadRevocationReleasesPending(t *testing.T) {
+	e, _, in := newCloudTest(t)
+	cloudRequest(t, e, "PUT", in, 204)
+	h, _ := e.get("lab", "ops")
+	if _, err := cloudCall(e, h, "start_agent", cloudStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.update("lab", "ops", func(c *hire) error { applyToolChanges(c, Settings{Deny: []string{"read_agent"}}, nil); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h, _ = e.get("lab", "ops")
+	if _, err := cloudCall(e, h, "message_agent", `{"id":"@devin/devin-1","text":"test it"}`); err != nil {
+		t.Fatal(err)
+	}
+	h, _ = e.get("lab", "ops")
+	if h.Cloud.Sessions["devin-1"].Pending != "" {
+		t.Fatal("unexpected pending reply")
+	}
+}
+
+func TestDevinCloudIgnoresOldTranscript(t *testing.T) {
+	e, _, in := newCloudTest(t)
+	cloudRequest(t, e, "PUT", in, 204)
+	h, _ := e.get("lab", "ops")
+	if _, err := cloudCall(e, h, "start_agent", cloudStart); err != nil {
+		t.Fatal(err)
+	}
+	r := runner{e: e, org: "lab", name: h.Name, session: h.Session}
+	st, _ := e.all("lab")
+	g := st.Agents[h.Name].Cloud
+	s := g.Sessions["devin-1"]
+	s.After = 2
+	seen := map[string][32]byte{}
+	for range 3 {
+		r.cloudReply(context.Background(), st.Devin, g.Grant, "devin-1", s, seen)
+	}
+	if got, _ := r.get(); len(got.Pending) != 0 {
+		t.Fatal("stale reply delivered")
+	}
+}
+
 func TestDevinCloudConcurrentQuota(t *testing.T) {
 	e, _, in := newCloudTest(t)
 	in.Limit = 1

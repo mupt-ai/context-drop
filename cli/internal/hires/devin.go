@@ -27,11 +27,13 @@ type cloudSession struct {
 	Name string `json:"name"`
 	// Only an outstanding prompt needs polling. Its digest distinguishes a
 	// stale transcript from this request without saving another copy of it.
+	After   int       `json:"after,omitempty"` // length of the transcript before the follow-up
 	Pending string    `json:"pending,omitempty"`
 	Digest  [32]byte  `json:"digest,omitzero"`
 	Since   time.Time `json:"since,omitzero"`
 }
 
+var errAwaitingCloud = errors.New("still waiting for the previous answer; read the session before sending another prompt")
 var errCloudDenied = errors.New("Devin Cloud is not enabled for this hire or session")
 var errCloudAPI = errors.New("Devin did not confirm the request; check the session on Devin before retrying")
 
@@ -153,6 +155,18 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 	// Charge before a request leaves the server. Network failures are ambiguous:
 	// refunding one would let a retry exceed the monthly cap.
 	next := cloudSession{Name: a.Name}
+	// Identical prompts are common. Never match an old reply just because its
+	// user message has the same text, even if idle status lasts several polls.
+	if !start && current.has("read_agent") {
+		if sessions[id].Pending != "" {
+			return "", true, errAwaitingCloud
+		}
+		msgs, err := client.Messages(ctx, id)
+		if err != nil {
+			return "", true, errCloudAPI
+		}
+		next.After = len(msgs)
+	}
 	err = e.change(org, func(s *orgState) error {
 		c := s.Agents[h.Name]
 		d := &s.Devin
@@ -161,11 +175,11 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 		}
 		if !start {
 			old, ok := c.Cloud.Sessions[id]
-			if !ok {
+			if !ok || old != sessions[id] || current.has("read_agent") != c.has("read_agent") {
 				return errCloudDenied
 			}
 			if old.Pending != "" {
-				return errors.New("still waiting for the previous answer; read the session before sending another prompt")
+				return errAwaitingCloud
 			}
 			next.Name = old.Name
 		}
@@ -221,6 +235,9 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 		if c.Cloud.Sessions == nil {
 			c.Cloud.Sessions = map[string]cloudSession{}
 		}
+		if !c.has("read_agent") {
+			next = cloudSession{Name: next.Name}
+		}
 		c.Cloud.Sessions[id] = next
 		return nil
 	})
@@ -240,6 +257,7 @@ func cloudIdle(s devin.Session) bool {
 }
 
 func (r *runner) watchCloud(ctx context.Context) {
+	seen := map[string][32]byte{}
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {
@@ -256,18 +274,26 @@ func (r *runner) watchCloud(ctx context.Context) {
 				return
 			}
 			if h.Cloud == nil || !h.has("read_agent") {
+				clear(seen)
 				continue
+			}
+			for id := range seen {
+				if h.Cloud.Sessions[id].Pending == "" {
+					delete(seen, id)
+				}
 			}
 			for id, s := range h.Cloud.Sessions {
 				if s.Pending != "" && ctx.Err() == nil {
-					r.cloudReply(ctx, st.Devin, h.Cloud.Grant, id, s)
+					r.cloudReply(ctx, st.Devin, h.Cloud.Grant, id, s, seen)
 				}
 			}
 		}
 	}
 }
 
-func (r *runner) cloudReply(ctx context.Context, d cloudConfig, grant, id string, s cloudSession) {
+func (r *runner) cloudReply(ctx context.Context, d cloudConfig, grant, id string, s cloudSession, seen map[string][32]byte) {
+	previous, ok := seen[id]
+	delete(seen, id)
 	client, err := r.e.openCloud(d)
 	if err != nil {
 		return
@@ -291,10 +317,18 @@ func (r *runner) cloudReply(ctx context.Context, d cloudConfig, grant, id string
 		for i >= 0 && msgs[i].Source != "user" {
 			i--
 		}
-		if i < 0 {
+		if i < s.After {
 			return
 		}
 		if sha256.Sum256([]byte(strings.TrimSpace(msgs[i].Text))) != s.Digest {
+			return
+		}
+		// Two consecutive completed reads must agree on the entire reply,
+		// including messages beyond the preview and those without event IDs.
+		payload, _ := json.Marshal(msgs[i:])
+		mark := sha256.Sum256(append([]byte(s.Pending), payload...))
+		if !ok || previous != mark {
+			seen[id] = mark
 			return
 		}
 		var buf strings.Builder
