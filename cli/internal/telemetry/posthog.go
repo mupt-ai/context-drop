@@ -6,10 +6,9 @@ import (
 	"time"
 )
 
-// Capture sends a product event to PostHog. distinctID is the Pseudonym of whoever did it; with none,
+// Capture sends a product event to PostHog. distinctID is a pseudonym or a one-time signup ID; with none,
 // the event is the org's, and makes no person in PostHog. org is the org's Pseudonym, or empty. props
-// are enumerated except for a consenting signup's verified address. That
-// event uses a one-time ID and never writes a PostHog person profile.
+// are the event's few enumerated values: callers allowlist both the event and every value.
 func (c *Client) Capture(event, distinctID, org string, props map[string]string) {
 	if !c.Analytics() || event == "" {
 		return
@@ -21,7 +20,7 @@ func (c *Client) Capture(event, distinctID, org string, props map[string]string)
 	for k, v := range props {
 		p[k] = v
 	}
-	if event == "console_signed_up" && props["signup_email"] != "" {
+	if event == "console_signed_up" && props["deployment"] == "hosted" {
 		p["$process_person_profile"] = false
 	}
 	if org != "" {

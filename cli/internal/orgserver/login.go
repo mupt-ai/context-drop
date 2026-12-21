@@ -175,7 +175,6 @@ const (
 
 func (s *Server) registerLogin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/{provider}/start", s.console(s.handleAuthStart))
-	mux.HandleFunc("POST /auth/{provider}/start", s.console(s.handleAuthStart))
 	mux.HandleFunc("GET /auth/{provider}/callback", s.console(s.handleAuthCallback))
 }
 
@@ -212,19 +211,9 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Only the console's explicit consent action may request an email alert.
-	// A link or cross-site form cannot set the custom header. Bind the choice
-	// to this attempt through PKCE, not a reusable preference or callback URL.
-	consent := r.Method == http.MethodPost
-	if consent && (r.Header.Get(webHeader) != "web" || r.Header.Get("Origin") != s.consoleOrigin(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
 	state, verifier := secret(), secret()+secret()
 	if optedOut(r) {
 		verifier = "private~" + verifier
-	} else if consent && s.SignupEmail {
-		verifier = "email~" + verifier
 	}
 	next := base64.RawURLEncoding.EncodeToString([]byte(localPath(r.URL.Query().Get("next"))))
 	challenge := sha256.Sum256([]byte(verifier))
@@ -233,12 +222,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
 	webHeaders(w)
 	http.SetCookie(w, s.oauthCookie(r, state+"."+verifier+"."+next, int(oauthTTL.Seconds())))
-	target := l.AuthURL + "?" + q.Encode()
-	if consent {
-		writeJSON(w, http.StatusOK, map[string]string{"url": target})
-		return
-	}
-	http.Redirect(w, r, target, http.StatusFound)
+	http.Redirect(w, r, l.AuthURL+"?"+q.Encode(), http.StatusFound)
 }
 
 // handleAuthCallback finishes a sign-in: it checks the state, asks the provider who signed in, and
@@ -290,11 +274,11 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSession(w, r, session, userSessionTTL)
-	// A signup belongs to the person, even before they join an org.
+	// Count only new accounts, respecting privacy signals at either end of OAuth.
 	if created && s.Telemetry != nil && s.Telemetry.Analytics() && !optedOut(r) && !strings.HasPrefix(parts[1], "private~") {
-		if s.SignupEmail && strings.HasPrefix(parts[1], "email~") && u.Email != "" {
-			// Never attach an address to the stable ID used for other activity.
-			s.Telemetry.Capture("console_signed_up", secret(), "", map[string]string{"signup_email": u.Email})
+		if s.HostedSignupAlerts {
+			// Keep the alert separate from the person's other activity.
+			s.Telemetry.Capture("console_signed_up", secret(), "", map[string]string{"deployment": "hosted"})
 		} else {
 			s.Telemetry.Capture("console_signed_up", s.Telemetry.Pseudonym("person", u.ID), "", nil)
 		}

@@ -122,7 +122,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
   CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, signups, a few
                                      activity-log events and message counts (needs CONTEXT_DROP_TOKEN_KEY).
-                                     Only hosted production offers signup email sharing with consent.
+                                     Hosted signup alerts contain no email or person identifier.
                                      Unset: nothing is sent.
   CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
   CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
@@ -185,7 +185,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	httpServer := newHTTPServer(cfg, store, orgs)
 	if tel != nil {
 		orgs.Telemetry = tel
-		orgs.SignupEmail = tel.Analytics() && productionConsole(cfg)
+		orgs.HostedSignupAlerts = tel.Analytics() && productionConsole(cfg)
 		httpServer.Handler = tel.Recover(httpServer.Handler)
 	}
 	var onTailnet []listening
