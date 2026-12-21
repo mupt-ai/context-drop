@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -110,29 +111,33 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 	if err == nil && !ch.hosts(auth) {
 		err = errNoAgent
 	}
-	// All eligible messages share the turn's requester and membership epoch. Verify
-	// that epoch even for messages previously handed to a worker that restarted.
-	t := ch.turnJob()
-	if err == nil && t != nil && t.MemberSince != "" {
-		var ok bool
-		ok, err = e.currentMember(c.Org, *t)
-		if err == nil && !ok {
-			err = errNoAgent
-		}
-	}
 	var given []job
 	if err == nil {
 		var changed bool
 		if given, changed = ch.steer(in.Turn, in.Have); changed {
-			err = e.update(c.Org, name, func(p *hire) error {
-				if !p.hosts(auth) || p.Turn != ch.Turn {
+			var st orgState
+			err = e.host.UpdateWithMembership(r.Context(), Name, c.Org, &st, func(check corehost.CheckMembership) error {
+				p := st.Agents[name]
+				if p == nil || !p.hosts(auth) || p.Turn != in.Turn {
 					return errNoAgent
+				}
+				// All eligible jobs share the turn's requester and epoch. Lock that
+				// membership through commit, not just before waiting for the hire row.
+				if t := p.turnJob(); t != nil && t.MemberSince != "" {
+					if ok, err := check(t.Requester, t.MemberSince); err != nil {
+						return err
+					} else if !ok {
+						return errNoAgent
+					}
 				}
 				if given, changed = p.steer(in.Turn, in.Have); !changed {
 					return errNoChange
 				}
 				return nil
 			})
+			if errors.Is(err, errNoChange) {
+				err = nil
+			}
 		}
 	}
 	switch {
@@ -144,10 +149,31 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 		extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
 		return
 	}
+	// Replays may not have written anything. Check them too, and recheck
+	// after potentially slow attachment fetches before disclosing the input.
+	current := func() bool {
+		if len(given) == 0 {
+			return true
+		}
+		ok, err := e.currentMember(c.Org, given[0])
+		if err != nil {
+			extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+			return false
+		}
+		if !ok {
+			extensionapi.WriteError(w, http.StatusNotFound, "not_found", errNoAgent.Error())
+		}
+		return ok
+	}
+	if !current() {
+		return
+	}
+	fetched := false
 	out := make([]steerSpec, 0, len(given))
 	for _, j := range given {
 		s := steerSpec{ID: j.ID, Text: j.Text}
 		if len(j.Files) > 0 {
+			fetched = true
 			var notes []string
 			s.Images, notes = e.attached(r.Context(), c.Org, ch.id(c.Org), j)
 			if len(notes) > 0 {
@@ -155,6 +181,9 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 			}
 		}
 		out = append(out, s)
+	}
+	if fetched && !current() {
+		return
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
 }

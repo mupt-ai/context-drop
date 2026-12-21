@@ -253,7 +253,12 @@ func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *test
 	waitFor(t, "the next message to be answered", func() bool { return handledOnce(c, agent, "after the move") && waiting(c) == 0 })
 }
 
-func TestSteeringRechecksMembershipOnReplay(t *testing.T) {
+func TestSteeringRechecksMembership(t *testing.T) {
+	t.Run("first handoff", func(t *testing.T) { steerAfterRejoin(t, false) })
+	t.Run("replay", func(t *testing.T) { steerAfterRejoin(t, true) })
+}
+
+func steerAfterRejoin(t *testing.T, replay bool) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
 	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
@@ -276,8 +281,10 @@ func TestSteeringRechecksMembershipOnReplay(t *testing.T) {
 		code, _ := log.call("steer", map[string]any{"turn": turn.ID}, &out)
 		return code, len(out.Messages)
 	}
-	if code, n := poll(); code != 200 || n != 1 {
-		t.Fatalf("first offer: %d, %d messages", code, n)
+	if replay {
+		if code, n := poll(); code != 200 || n != 1 {
+			t.Fatalf("first offer: %d, %d messages", code, n)
+		}
 	}
 	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
 		t.Fatal(err)

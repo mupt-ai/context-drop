@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { type ConversationId, type SubmissionId, MemoryStorage } from "@earendil-works/pi-durable";
-import { admission } from "../src/steer.ts";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import { Harness, createRegistry } from "@earendil-works/pi-durable";
+import { JournalStorage, openCopy } from "../src/journal.ts";
+import { LogFake } from "./testlog.ts";
+import { admission, Steering } from "../src/steer.ts";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { orgServer, scriptedModel } from "./fakes.ts";
@@ -228,5 +233,31 @@ test("a long chain of withdrawals finds the next ID in bounded reads and reuses 
 			assert.equal(next.requestId, `job~${count}`);
 			assert.equal(!!next.record, replay);
 		}
+	}
+});
+
+test("input conversion cannot admit a message past the deadline", async (t) => {
+	const org = await orgServer();
+	t.after(() => { org.server.close(); });
+	org.steers.push({ id: "job-2", text: "too late" });
+	const log = new LogFake();
+	const storage = new JournalStorage(await openCopy(log), log);
+	const harness = await Harness.open(storage, { models: createModels(), registry: createRegistry() }, ctx);
+	t.after(() => harness.close(ctx));
+	const root = await harness.root(ctx);
+	const submit = t.mock.method(root, "submit");
+	const req = request("cutoff", org, org);
+	let converted = false;
+	const steering = new Steering(harness, root, storage, req, new Map(), async (s) => {
+		t.mock.method(Date, "now", () => req.steer_until);
+		converted = true;
+		return s.text;
+	});
+	try {
+		await until(() => converted);
+		await steering.finish();
+		assert.equal(submit.mock.callCount(), 0);
+	} finally {
+		await steering.stop();
 	}
 });
