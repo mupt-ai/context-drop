@@ -93,16 +93,15 @@ func optedOut(r *http.Request) bool {
 
 // webTelemetry tells the console what it may send to /api/telemetry.
 type webTelemetry struct {
-	SignupEmail bool `json:"signupEmail,omitempty"`
-	Views       bool `json:"views"`
-	Errors      bool `json:"errors"`
+	Views  bool `json:"views"`
+	Errors bool `json:"errors"`
 }
 
-func (s *Server) webTelemetry(r *http.Request) *webTelemetry {
+func (s *Server) webTelemetry() *webTelemetry {
 	if s.Telemetry == nil || (!s.Telemetry.Analytics() && !s.Telemetry.Errors()) {
 		return nil
 	}
-	return &webTelemetry{SignupEmail: s.SignupEmail && !optedOut(r), Views: s.Telemetry.Analytics(), Errors: s.Telemetry.Errors()}
+	return &webTelemetry{Views: s.Telemetry.Analytics(), Errors: s.Telemetry.Errors()}
 }
 
 // handleWebTelemetry takes the console's screen changes and its scripts' errors, from someone signed

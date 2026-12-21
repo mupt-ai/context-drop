@@ -51,7 +51,7 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-mods-db` | mods: Postgres DSN for the mods database and role (`postgres://mods:PASSWORD@/mods?host=/cloudsql/PROJECT:REGION:context-drop`); with this, `context-drop-mods-secret`, and `mods_image`, the mods service is deployed |
 | `context-drop-agents-key` | a model for hires of orgs that bring none |
 | `context-drop-e2b-key` | hires' computers, for orgs that bring no E2B key |
-| `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens, a few activity-log events and a count of messages sent to, by hashed IDs except for consenting production signups (see [the server guide](../../docs/server.mdx#telemetry)) |
+| `context-drop-posthog-key` | product analytics: the PostHog project key the server sends the console's screens, signups, selected activity-log events and message counts to, without names or emails (see [the server guide](../../docs/server.mdx#telemetry)) |
 | `context-drop-billing-token`, `-billing-db`, `-billing-stripe-key`, `-billing-stripe-webhook-secret` | [billing](#billing): the secret the server and the billing service share, billing's Postgres DSN, its Stripe secret key, and its webhook's signing secret. With these, `billing_image` and `billing_stripe_prices`, the billing service is deployed and the server runs computers on its E2B account only for orgs on a plan |
 | `context-drop-sentry-dsn` | error reports: the Sentry DSN the server sends its panics, its logged errors, and the console's script errors to, scrubbed of data |
 
@@ -171,27 +171,26 @@ Terraform enforces `peak_database_connections <= database_max_connections` via a
 
 ## Hosted signup alerts via PostHog
 
-The production Cloud Run service (`context-drop`, `https://contextdrop.dev` and
-`https://console.contextdrop.dev`, default PostHog US endpoint) offers the optional
-[signup email](../../docs/server.mdx#dashboard-signups) with the existing analytics key.
-A merge alone does not deploy it. A tagged release or the Release workflow deploys the server;
-there is no additional secret or direct Slack sender. Review access, retention and deletion in
-both systems before release. Exclude `signup_email` from other exports and person enrichment.
+Use the built-in **Slack** destination in the production PostHog project with the approved
+internal workspace and restricted channel. No webhook or new server secret is needed.
 
-In the hosted PostHog project, add the built-in **Slack** destination for the approved internal
-workspace and restricted channel. Give the PostHog app access. Use **all** of these filters:
+**Migrating an existing destination:** pause it, remove the `signup_email` regex filter and
+replace both email templates below. The new events never contain that property, so the old
+filter would silently drop every alert. A server release does not update PostHog settings.
 
-- Event exactly `console_signed_up` (not `console_signed_in` or `person_joined`).
-- Event property `$lib` exactly `context-drop-server`.
-- Event property `signup_email` matches regex `^[^@[:space:]<>&]+@[^@[:space:]<>&]+$`.
-  Skip missing or unsafe values, even if this excludes some valid addresses.
+Require **all** of these exact matches:
 
-Set **Plain text message** to `BANG! {event.properties.signup_email} signed up on Context Drop`.
-Replace the default **Blocks** (including the person link) with:
+- Event `console_signed_up` (not `console_signed_in` or `person_joined`).
+- Event property `$lib` = `context-drop-server`.
+- Event property `deployment` = `hosted` (absent on self-hosted and older events).
+
+Set **Plain text message** to `BANG! someone signed up on Context Drop`.
+Replace **Blocks**, including any default person link, with:
 
 ```json
-[{"type":"section","text":{"type":"plain_text","emoji":false,"text":"BANG! {event.properties.signup_email} signed up on Context Drop"}}]
+[{"type":"section","text":{"type":"plain_text","emoji":false,"text":"BANG! someone signed up on Context Drop"}}]
 ```
 
-Leave attachments and thread/update timestamps empty. Do not fall back to person properties,
-replay events or backfill. Check the template with synthetic input before enabling the destination.
+Leave attachments and thread/update timestamps empty. Do not include person properties or
+links. Check the filters and message with synthetic data before enabling the destination.
+Do not replay or backfill events. Delivery is best effort.

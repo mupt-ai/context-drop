@@ -53,7 +53,7 @@ func TestTheEnvironmentTurnsTelemetryOn(t *testing.T) {
 	}
 }
 
-func TestSignupEmailProductionOnly(t *testing.T) {
+func TestSignupAlertsProductionOnly(t *testing.T) {
 	t.Setenv("K_SERVICE", "context-drop")
 	prod := config.ServerConfig{BaseURL: "https://contextdrop.dev", ConsoleURL: "https://console.contextdrop.dev"}
 	if !productionConsole(prod) {

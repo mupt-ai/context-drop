@@ -4,8 +4,8 @@
 //
 // Nothing here takes a payload as given: callers hand over an allowlisted event name with a few
 // enumerated properties, or an error that is reduced to its type, a scrubbed message, and code
-// locations. People and orgs use keyed hashes except for the hosted console’s optional signup
-// email, sent with a one-time ID. No request address goes out, so
+// locations. People and orgs use keyed hashes. Hosted signup alerts use a one-time ID
+// instead. No request address goes out, so
 // PostHog's geolocation is turned off too. Everything is sent from the server, so the console loads
 // no third-party script and its content policy stays as strict as it is.
 package telemetry

@@ -110,12 +110,12 @@ type Server struct {
 	ChatKept time.Duration
 	// Telemetry takes product events and the console's errors; nil sends none.
 	Telemetry Telemetry
-	// SignupEmail offers the hosted console’s optional one-time signup notice.
-	SignupEmail bool
-	signups     limiter
-	devices     limiter
-	clients     limiter
-	telemetry   limiter
+	// HostedSignupAlerts marks production signups for an anonymous PostHog alert.
+	HostedSignupAlerts bool
+	signups            limiter
+	devices            limiter
+	clients            limiter
+	telemetry          limiter
 
 	mu         sync.Mutex
 	machines   map[key]*machine // the connections this server holds, and the machines it hosts
