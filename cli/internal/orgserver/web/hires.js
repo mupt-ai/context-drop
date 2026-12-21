@@ -49,12 +49,12 @@
   const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
   // Older personal keys are removable, never choices for a hire.
-  const savedFor = (allowPlans, allowKeys = true) => !creds ? [] : [
+  const savedFor = (allowPlans, allowKeys = false) => !creds ? [] : [
     ...(allowPlans ? (creds.mine || []).filter(i => i.subscription) : []),
     ...(allowKeys ? (creds.org || []).filter(i => !i.subscription) : []),
   ];
   const savedKind = (allowPlans, kind, allowKeys) => savedFor(allowPlans, allowKeys).find(i => i.kind === kind);
-  const savedModel = () => savedFor(false)
+  const savedModel = () => savedFor(false, creds?.can_org)
     .filter((i) => !sandboxFor(i) && (!i.subscription || (!i.reconnect && (i.models || []).length)))
     .sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const keyName = (kind) => (kind === "custom" ? "Endpoint" : provider(kind).name);
@@ -192,7 +192,7 @@
   }
   // shownProviders are the providers a person brings a key from. A router is one only where a key is saved,
   // or where it is the one an agent is on; the kinds of subscription are one choice before them all (SUB).
-  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub && (keysOnly || !p.router || p.id === on || savedKind(false, p.id)));
+  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub && (keysOnly || !p.router || p.id === on || savedKind(false, p.id, creds?.can_org)));
   // SUB is the choice of a subscription among the providers: which plan is chosen beside it.
   const SUB = "~subscription";
   const plans = () => list.providers.filter((p) => p.sub);
@@ -308,7 +308,7 @@
       offer(start.model || "");
     };
     who.addEventListener("change", () => {
-      const saved = savedKind(false, who.value);
+      const saved = savedKind(false, who.value, creds?.can_org);
       base.value = router.value = saved?.base_url || "";
       key.value = "";
       offer("");
@@ -1717,7 +1717,7 @@
   // saveKey asks for a model key to save, or one to take the place of was.
   function saveKey(was) {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
-    const available = was ? [provider(was.kind)] : shownProviders(true).filter((p) => !savedKind(false, p.id));
+    const available = was ? [provider(was.kind)] : shownProviders(true).filter((p) => !savedKind(false, p.id, creds?.can_org));
     const who = el("select", { "aria-label": "Provider" }, available.map((p) => el("option", { value: p.id }, keyName(p.id))));
     const endpoint = text("Endpoint", "https://…/v1");
     endpoint.value = was?.base_url || "";
@@ -1906,9 +1906,9 @@
         more("More for your legacy " + name + " key", [{ icon: "remove", label: "Remove…", run: () => remove(i, "Remove Your Legacy " + name + " Key?", "Remove Key") }]));
     })));
 
-    const items = savedFor(false);
+    const items = savedFor(false, true);
     const keys = items.filter((i) => !sandboxFor(i));
-    cards.push(card("Model Keys", { side: creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
+    cards.push(card("Model Keys", { side: creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id, creds?.can_org)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
       ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-identity" }, keyName(i.kind), i.base_url ? el("code", { class: "id" }, i.base_url) : null),
         creds.can_org ? more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
