@@ -13,11 +13,11 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
-import { Steering, admission, withdrawStale, type Steer } from "./steer.ts";
+import { authorize, poll } from "./steer.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { type Copy, FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
+import { FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
 import { logClient, serverUrl } from "./store.ts";
 
 // What a Harness is opened with, beyond its storage and models. Retries, restarts and turns are bounded so a model that
@@ -26,7 +26,7 @@ import { logClient, serverUrl } from "./store.ts";
 const MAX_TURNS = 50;
 const options = {
 	identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
-	settings: { retry: { maxRetries: 3 }, restartLimit: 5 },
+	settings: { retry: { maxRetries: 3 }, restartLimit: 5, afterFailedRun: "withdraw" as const },
 	// One line of JSON a log reader takes as an error: pi-durable reports what it could not recover from here.
 	onReport: (report: durable.Report) => {
 		const { error, ...info } = report;
@@ -34,8 +34,8 @@ const options = {
 	},
 };
 
-type Root = Awaited<ReturnType<durable.Harness["root"]>>;
-type Settled = Awaited<ReturnType<Awaited<ReturnType<Root["submit"]>>["wait"]>>;
+type Root = durable.Conversation;
+type Settled = durable.SettledSubmissionRecord;
 
 // failure says why a run ended without an answer.
 async function failure(harness: durable.Harness, root: Root, settled: Exclude<Settled, { status: "done" }>): Promise<string> {
@@ -143,58 +143,45 @@ function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<
 
 // converse runs one message on the agent's storage to its end.
 async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal | undefined, storage: JournalStorage): Promise<Ran> {
-	let steering: Steering | undefined;
-	let harness: durable.Harness | undefined;
+	const models = openModels(req.model, req.key);
+	const harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) }, ctx);
 	try {
-		const models = openModels(req.model, req.key);
-		harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) }, ctx);
-		if (req.sender_plan) {
-			const live = await harness.inspect(ctx);
-			if (live.submissions.some((item) => item.requestId !== req.id)) throw new Error("unresolved subscription input");
+		const agent = { model: selection(req.model), maxTurns: MAX_TURNS };
+		const turn = await authorize(req, harness, storage);
+		const root = await harness.root(ctx, { agent });
+		await root.configure(agent, ctx);
+		const input = (s: Pick<TurnRequest, "text" | "images">) => inputOf(s, req.model, models);
+		const content = await input(req);
+		signal?.throwIfAborted();
+		const controller = new AbortController();
+		signal?.addEventListener("abort", () => root.abort(ctx).catch(() => {}), { once: true, signal: controller.signal });
+		// submit resumes scheduling. A replayed primary may already be done
+		// while a follow-up is still active, so wait for the whole conversation.
+		let primary: durable.Submission;
+		let polling: Promise<void> | undefined;
+		try {
+			primary = await root.submit({ type: "input", content, requestId: turn.requestId, onAbort: "keep" }, ctx);
+			polling = poll(req, root, storage, turn, input, controller.signal);
+			await root.waitForIdle(ctx);
+		} finally {
+			controller.abort();
+			await polling;
 		}
-		const model = selection(req.model);
-		const root = await harness.root(ctx, { agent: { model, maxTurns: MAX_TURNS } });
-		// The org may have changed its model since the conversation began.
-		await root.configure({ model, maxTurns: MAX_TURNS }, ctx);
-		// A may already be settled while a steer B owns the running task. Restore
-		// those submissions before resume: waiting for the next poll can lose B.
-		const enabled = !req.sender_plan && !!req.steer_until;
-		if (!req.sender_plan) await withdrawStale(harness, root);
-		const primary = req.sender_plan ? { requestId: req.id } : await admission(storage, root, req.id);
-		if (!req.sender_plan) {
-			const recovered = new Map<string, durable.Submission>();
-			const allowed = new Set([primary.requestId]);
-			for (const id of enabled ? req.steer_replay ?? [] : []) {
-				const { record, requestId } = await admission(storage, root, id);
-				if (!record) continue;
-				const submission = await harness.submission(record.id, ctx);
-				if (!submission) throw new Error("missing durable input");
-				recovered.set(id, submission);
-				allowed.add(requestId);
-			}
-			const live = await harness.inspect(ctx);
-			if (live.submissions.some((item) => !item.requestId || !allowed.has(item.requestId))) throw new Error("unexpected pending input");
-			if (enabled) steering = new Steering(harness, root, storage, req, recovered, (s: Steer) => inputOf(s, req.model, models));
+		signal?.throwIfAborted();
+		const steered: string[] = [];
+		const settled = await primary.wait(ctx);
+		let last = settled;
+		for (const [id, job] of turn.joined) {
+			const record = await storage.submission(id, ctx);
+			if (!record || record.status === "queued" || record.status === "placed") throw new Error("unsettled submission");
+			if (record.entry === undefined) continue;
+			steered.push(job);
+			last = record;
 		}
-		harness.resume();
-		const stop = () => root.abort(ctx).catch(() => {});
-		signal?.addEventListener("abort", stop, { once: true });
-		// A message from an agent or a person cannot be taken back, so a stopped run keeps it queued.
-		const content = await inputOf(req, req.model, models);
-		const submission = await root.submit({ type: "input", content, requestId: primary.requestId, onAbort: "keep" }, ctx);
-		const settled = await submission.wait(ctx);
-		if (signal?.aborted) throw new Error("stopped");
-		const joined = (await steering?.finish()) ?? [];
-		if (signal?.aborted) throw new Error("stopped");
-		const steered = joined.map((j) => j.id);
-		if (settled.status !== "done") return { failed: await failure(harness, root, settled), steered };
-		const last = joined.at(-1)?.record;
-		return { failed: last && last.status !== "done" ? await failure(harness, root, last) : "", steered };
+		const result = settled.status === "done" ? last : settled;
+		return { failed: result.status === "done" ? "" : await failure(harness, root, result), steered };
 	} finally {
-		await steering?.stop();
-		// Closing commits what pi-durable had yet to. It is not a crash: what was running is carried on with
-		// by whoever takes the agent next.
-		if (harness) await harness.close(ctx).catch(() => {});
+		await harness.close(ctx);
 	}
 }
 
@@ -253,8 +240,10 @@ interface Message {
 	isError?: boolean;
 }
 
-async function transcript(root: Root, limit?: number): Promise<Line[]> {
-	const page = await root.entries({}, Math.min(limit ?? 400, 2000), undefined, ctx);
+async function transcript(storage: durable.Storage, limit?: number): Promise<Line[]> {
+	const conversationId = durable.ROOT_CONVERSATION_ID;
+	if (!(await storage.conversation(conversationId, ctx))) return [];
+	const page = await storage.scanEntries({ conversationId }, Math.min(limit ?? 400, 2000), undefined, ctx);
 	const out: Line[] = [];
 	const calls = new Map<string | undefined, Line>();
 	for (const e of [...page.items].reverse()) {
@@ -288,7 +277,7 @@ export function read(req: ReadRequest): Promise<Line[]> {
 	const key = `read\0${keyOf(req.org, req.agent)}`;
 	return exclusive(key, async () => {
 		const copy = await openCopy(logClient(req), take(key));
-		const lines = await readOn(req, copy);
+		const lines = await transcript(copy.memory, req.limit);
 		keep(key, copy);
 		return lines;
 	});
@@ -326,35 +315,9 @@ export async function retireTurn(req: ReadRequest & { id: string; next: string }
 
 // Recover a lost acknowledgement without resuming work or opening a payer's account.
 export async function turnStatus(req: ReadRequest & { id: string }) {
-	const storage = new JournalStorage(await openCopy(logClient(req)));
-	const models = openModels(req.model, "unused");
-	const harness = await durable.Harness.open(storage, { models, registry: durable.createRegistry(), readOnly: true }, ctx);
-	try {
-		const root = await harness.root(ctx, { agent: { model: selection(req.model) } });
-		const item = await storage.submissionByRequest(root.id, req.id, ctx);
-		return { status: item?.type === "input" ? item.status : "unknown" };
-	} catch (error) {
-		if (error instanceof durable.ReadOnlySession) return { status: "unknown" };
-		throw error;
-	} finally {
-		await harness.close(ctx);
-	}
-}
-
-// readOn reads an agent's transcript from its copy, read-only.
-async function readOn(req: ReadRequest, copy: Copy): Promise<Line[]> {
-	let harness: durable.Harness | undefined;
-	try {
-		const models = openModels(req.model, "unused");
-		harness = await durable.Harness.open(new JournalStorage(copy), { models, registry: durable.createRegistry(), readOnly: true }, ctx);
-		return await transcript(await harness.root(ctx, { agent: { model: selection(req.model) } }), req.limit);
-	} catch (error) {
-		// An agent that has never been messaged has no conversation to show, and a read-only harness cannot start one.
-		if (error instanceof durable.ReadOnlySession) return [];
-		throw error;
-	} finally {
-		if (harness) await harness.close(ctx).catch(() => {});
-	}
+	const { memory } = await openCopy(logClient(req));
+	const item = await memory.submissionByRequest(durable.ROOT_CONVERSATION_ID, req.id, ctx);
+	return { status: item?.type === "input" ? item.status : "unknown" };
 }
 
 // check tries a model with one prompt, before an agent is made with it.

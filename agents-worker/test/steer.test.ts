@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { type ConversationId, type SubmissionId, MemoryStorage } from "@earendil-works/pi-durable";
+import { type SubmissionId, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { JournalStorage, openCopy } from "../src/journal.ts";
 import { LogFake } from "./testlog.ts";
-import { admission, Steering } from "../src/steer.ts";
+import { admission, poll } from "../src/steer.ts";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { orgServer, scriptedModel } from "./fakes.ts";
@@ -189,6 +189,8 @@ for (const phase of ["queued", "active"] as const) {
 		process.env.AGENTS_WORKER_STEER_MS = "60000";
 		t.after(() => { process.env.AGENTS_WORKER_STEER_MS = previous; });
 		assert.equal((await post(request(name, cold, model))).status, 500, "resumed without authorization");
+		const paid = request(name, cold, model, { sender_plan: true, steer_replay: ["job-2"] });
+		assert.equal((await post(paid)).status, 500, "resumed another input on the sender’s plan");
 		assert.equal(model.seen.length, 0);
 		const retry = request(name, cold, model, { steer_replay: ["job-2"] });
 		assert.deepEqual((await post(retry)).body, expected);
@@ -216,7 +218,6 @@ test("sender-paid turns ignore steering even when a deadline is supplied", async
 
 test("a long chain of withdrawals finds the next ID in bounded reads and reuses it on replay", async () => {
 	const storage = new MemoryStorage();
-	const root = { id: await storage.mintId<ConversationId>() };
 	const id = await storage.mintId<SubmissionId>();
 	for (const count of [1, 49, 50, 51, 100_000]) {
 		for (const replay of [false, true]) {
@@ -229,7 +230,7 @@ test("a long chain of withdrawals finds the next ID in bounded reads and reuses 
 					if (i < count) return { ...base, status: "unanswered", reason: "aborted" };
 					if (i === count && replay) return { ...base, status: "queued" };
 				},
-			}, root, "job");
+			}, "job");
 			assert.equal(next.requestId, `job~${count}`);
 			assert.equal(!!next.record, replay);
 		}
@@ -248,16 +249,37 @@ test("input conversion cannot admit a message past the deadline", async (t) => {
 	const submit = t.mock.method(root, "submit");
 	const req = request("cutoff", org, org);
 	let converted = false;
-	const steering = new Steering(harness, root, storage, req, new Map(), async (s) => {
+	const controller = new AbortController();
+	const polling = poll(req, root, storage, { requestId: req.id, joined: new Map(), until: req.steer_until }, async (s) => {
 		t.mock.method(Date, "now", () => req.steer_until);
 		converted = true;
 		return s.text;
-	});
+	}, controller.signal);
 	try {
 		await until(() => converted);
-		await steering.finish();
+		await polling;
 		assert.equal(submit.mock.callCount(), 0);
 	} finally {
-		await steering.stop();
+		controller.abort();
 	}
+});
+
+test("two follow-ups keep their order and receipts across a cold retry", async (t) => {
+	const org = await orgServer({
+		list_agents: async () => {
+			org.steers.push({ id: "job-2", text: "second" }, { id: "job-3", text: "third" });
+			await until(() => org.holds("third"));
+			return "working";
+		},
+	});
+	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "answered second" }, { say: "answered third" }]);
+	const req = request("ordered", org, model);
+	t.after(() => (org.server.close(), model.server.close(), forget(req.org, req.agent)));
+	const expected = { failed: "", steered: ["job-2", "job-3"] };
+	assert.deepEqual((await post(req)).body, expected);
+	assert.deepEqual(userTexts(model.seen.at(-1)!), [req.text, "second", "third"]);
+	const calls = model.seen.length;
+	forget(req.org, req.agent);
+	assert.deepEqual((await post({ ...req, steer_replay: expected.steered })).body, expected);
+	assert.equal(model.seen.length, calls);
 });
