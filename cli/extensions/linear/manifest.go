@@ -150,7 +150,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		},
 		{
 			Name:        "linear_issues",
-			Label:       "Search issues",
+			Label:       "Search Issues",
 			Description: "List or search issues in the org's Linear workspace, latest change first. Every filter is optional and takes names, not IDs.",
 			InputSchema: mustSchema(map[string]any{
 				"type": "object",
@@ -171,7 +171,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		{
 			HireDefault: true,
 			Name:        "linear_issue",
-			Label:       "Get issue",
+			Label:       "Get Issue",
 			Description: "Get one Linear issue with its description, state, assignee, labels and parent. For comments use read_linear or linear_read.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
@@ -186,7 +186,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		},
 		{
 			Name:        "linear_create_issue",
-			Label:       "Create issue",
+			Label:       "Create Issue",
 			Description: "Create a Linear issue. Return the issue URL to the requester. Use linear_teams for the team keys and state names.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
@@ -209,7 +209,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		},
 		{
 			Name:        "linear_update_issue",
-			Label:       "Update issue",
+			Label:       "Update Issue",
 			Description: "Change a Linear issue: send only what changes. Return the issue URL to the requester. To comment use message_linear or send to linear:ENG-123.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
@@ -232,7 +232,7 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 		},
 		{
 			Name:        "linear_teams",
-			Label:       "List teams",
+			Label:       "List Teams",
 			Description: "List the Linear workspace's teams with their keys and workflow state names.",
 			InputSchema: mustSchema(map[string]any{
 				"type":       "object",
