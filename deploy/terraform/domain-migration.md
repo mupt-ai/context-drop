@@ -19,11 +19,32 @@ not a second API. **Do not enable retirement to start the move.** It stops old d
 2. Add `docs.cdrop.dev` to the existing Mintlify project. Publish the validation and routing
    records it supplies. Check TLS, nested pages, assets, search and canonical tags. Keep
    `docs.contextdrop.dev` working until then; configure path/query-preserving HTTPS redirects
-   there separately, including tests of hash links. It does not reach Cloud Run.
+   there separately, including tests of hash links. The existing CNAME bypasses Cloud Run.
+   Once the new public links row is live, route the old docs host to the redirect handler
+   using the HTTPS frontend below. Keep the old Mintlify binding for rollback.
 3. Inventory provider registrations, remote extension URLs, callback overrides, billing return
    URLs, Stripe webhooks, monitors and automation. Keep the billing service on its current
    origin unless separately mapped and verified. Record prior nonsecret settings and revision.
    Never copy keys, cookies or bearer tokens to test a second hostname.
+
+## Wildcard HTTPS
+
+Cloud Run domain mappings cover individual names only. Before publishing `*`, obtain cost
+approval for a global external HTTPS load balancer or use an existing approved frontend.
+Reserve a static IP, create Certificate Manager DNS authorization for `contextdrop.dev`, publish
+its validation CNAME and attach an ACTIVE `*.contextdrop.dev` certificate via a certificate map.
+Use a serverless NEG for `context-drop` in `us-central1`, forwarding the original Host and path
+without URL rewrites. Do not use a blanket URL redirect. Keep the apex and console mappings.
+The wildcard covers one label only. Inventory explicit DNS records (including billing, mail,
+validation and delegated names); they override wildcard DNS and need individual review.
+
+After the new public links row, probe `curl -sSI --resolve probe.contextdrop.dev:443:IP
+https://probe.contextdrop.dev/` with the reserved IP, then repeat for `docs.contextdrop.dev/mods/writing`.
+Expect one 302 to B or the new docs respectively, and 410 without Location for `/v1/test/connect`
+on the probe. Only then publish a wildcard A record and separately switch the old docs CNAME
+and www records to verified HTTPS targets. Check public DNS and repeat without `--resolve`.
+To roll back, restore the saved explicit records and remove the new wildcard first; keep the
+frontend and redirect-capable revision serving through DNS cache expiry before reverting origins.
 
 ## Order of operations
 
@@ -46,6 +67,10 @@ Use Terraform 1.14.2, locked Google 6.x and existing GCS backend. Run `terraform
 intended Cloud Run changes; stop on replacement, storage, IAM or database changes. DNS and provider
 registrations are outside this plan. Avyay must approve each release/deploy separately.
 
+- The new public links row also starts temporary 302s for public browser routes. Before switching,
+  drain old fragment-based login URLs (fragments never reach the server), finish pending Connect
+  flows and expect a fresh sign-in on CB. Verify CA and A roots, docs and a wildcard probe;
+  only CA and A retain nonredirected service routes. Keep installers and drops direct on A.
 - Before new links: add CB `/auth/google/callback` alongside CA, check consent domains and
   allowed origins. Coordinate the GitHub **login** OAuth App callback change to CB
   `/auth/github/callback` with the console switch. Drain in-flight logins; if only one URL is
@@ -88,7 +113,7 @@ After retirement, test old apex and both www roots with `/?from=a%2Fb#intro`: on
 upgrades, POSTs, auth callbacks, unknown queries and credential-bearing links. No wildcard proxy.
 
 On unexpected 410s, auth failures, event loss or loops, stop and restore the previous approved
-row/revision first. Restore provider URLs in coordination with sign-in; swap CA/CB back while
+row/revision after the wildcard DNS rollback above. Restore provider URLs in coordination with sign-in; swap CA/CB back while
 retaining both hosts, and keep B reachable for updated clients. Revert Mintlify independently.
 Do not destroy mappings, rotate secrets, roll back data or reverse a cached redirect. Recheck
 both generations of clients and replay missed events through provider controls only after recovery.

@@ -107,9 +107,9 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 
 ## More
 
-- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.contextdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
+- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.cdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
 - The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
-- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
-- Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
-- An agent on a machine named `agent-…` in `list` is a hire: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.contextdrop.dev/hires).
+- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).
+- Slack setup and routing: [Slack guide](https://docs.cdrop.dev/slack).
+- An agent on a machine named `agent-…` in `list` is a hire: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).

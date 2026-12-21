@@ -7,7 +7,7 @@ import (
 )
 
 func TestRetireLegacyHosts(t *testing.T) {
-	handler := retireLegacyHosts(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	handler := redirectLegacyHosts(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }), true)
 	for _, tc := range []struct {
 		method, host, path, header string
 		status                     int
@@ -44,6 +44,43 @@ func TestRetireLegacyHosts(t *testing.T) {
 		t.Logf("%s %s%s  %d %s", tc.method, tc.host, tc.path, w.Code, w.Header().Get("Location"))
 		if w.Code != tc.status || w.Header().Get("Location") != tc.location {
 			t.Errorf("want %d %s", tc.status, tc.location)
+		}
+	}
+}
+
+func TestRedirectDuringDrain(t *testing.T) {
+	handler := redirectLegacyHosts(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }), false)
+	for _, tc := range []struct {
+		host, path string
+		status     int
+		location   string
+	}{
+		{"contextdrop.dev", "/?ref=a%2Fb", 302, "https://cdrop.dev/?ref=a%2Fb"},
+		{"console.contextdrop.dev", "/new?org=a", 302, "https://app.cdrop.dev/new?org=a"},
+		{"APP.contextdrop.dev.:443", "/", 302, "https://app.cdrop.dev/"},
+		{"other.contextdrop.dev", "/", 302, "https://cdrop.dev/"},
+		{"notcontextdrop.dev", "/", 204, ""},
+		{"docs.contextdrop.dev", "/mods/example?ref=abc", 302, "https://docs.cdrop.dev/mods/example?ref=abc"},
+		{"docs.contextdrop.dev", "/mods/%2e%2e/b", 410, ""},
+		{"docs.contextdrop.dev", "//example.org", 410, ""},
+		{"docs.contextdrop.dev", "/?token=x", 410, ""},
+		{"docs.cdrop.dev", "/", 204, ""},
+		{"docs.contextdrop.dev", "/join/secret", 410, ""},
+		{"docs.contextdrop.dev", "/mods/../server", 410, ""},
+		{"contextdrop.dev", "/health", 204, ""},
+		{"contextdrop.dev", "/install.sh", 204, ""},
+		{"contextdrop.dev", "/d/abcdefghijklmnop", 204, ""},
+		{"contextdrop.dev", "/v1/org/connect", 204, ""},
+		{"other.contextdrop.dev", "/v1/org/connect", 410, ""},
+		{"console.contextdrop.dev", "/auth/google/callback?code=x", 204, ""},
+		{"console.contextdrop.dev", "/join/secret", 204, ""},
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Host = tc.host
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.status || w.Header().Get("Location") != tc.location {
+			t.Errorf("%s%s: got %d %q", tc.host, tc.path, w.Code, w.Header().Get("Location"))
 		}
 	}
 }

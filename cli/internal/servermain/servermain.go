@@ -640,8 +640,8 @@ func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver
 	})
 
 	handler := apiServer.Handler()
-	if cfg.RetireLegacyHosts {
-		handler = retireLegacyHosts(handler)
+	if cfg.BaseURL == "https://cdrop.dev" && cfg.ConsoleURL == "https://app.cdrop.dev" {
+		handler = redirectLegacyHosts(handler, cfg.RetireLegacyHosts)
 	}
 	return &http.Server{
 		Addr:              cfg.Addr,
@@ -740,7 +740,7 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 			case err != nil:
 				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired drops", "bucket", cfg.GCSBucket, "err", err)
 			case !ok:
-				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.contextdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
+				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
 			}
 		}()
 	}
