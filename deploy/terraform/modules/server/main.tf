@@ -1,4 +1,4 @@
-# One Context Drop server on Cloud Run. The public service and the one that runs persistent agents are
+# One Context Drop server on Cloud Run. The public service and the one that runs hires are
 # the same image and the same database; they differ in their environment and in who may call them.
 
 resource "google_cloud_run_v2_service" "this" {

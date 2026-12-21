@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -49,22 +49,22 @@ const (
 	evChanged      = orgserver.EventChanged
 )
 
-func newOrg(t *testing.T, exts ...extension.Extension) *org {
+func newOrg(t *testing.T, exts ...extensionapi.Extension) *org {
 	return &org{Org: orgtest.NewOrg(t, exts...)}
 }
-func newAccounts(t *testing.T, exts ...extension.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extensionapi.Extension) (*org, *logintest.Provider) {
 	o, p := orgtest.NewAccounts(t, exts...)
 	return &org{Org: o}, p
 }
-func newLab(t *testing.T, exts ...extension.Extension) lab { return orgtest.NewLab(t, exts...) }
+func newLab(t *testing.T, exts ...extensionapi.Extension) lab { return orgtest.NewLab(t, exts...) }
 func newFakeWorker(t *testing.T) *fakeWorker {
 	return orgtest.NewFakeWorker(t, "message_slack", "read_slack")
 }
-func newAgents(t *testing.T, _ string) *persistent.Ext {
+func newAgents(t *testing.T, _ string) *hires.Ext {
 	return orgtest.NewAgents(t, "message_slack", "read_slack")
 }
-func fakeWorkerOf(t *testing.T, ext *persistent.Ext) *fakeWorker { return orgtest.FakeWorkerOf(t, ext) }
-func waitFor(t *testing.T, what string, cond func() bool)        { orgtest.WaitFor(t, what, cond) }
+func fakeWorkerOf(t *testing.T, ext *hires.Ext) *fakeWorker { return orgtest.FakeWorkerOf(t, ext) }
+func waitFor(t *testing.T, what string, cond func() bool)   { orgtest.WaitFor(t, what, cond) }
 func agent(machine, session, cwd, role, root, active string) pool.Agent {
 	return orgtest.Agent(machine, session, cwd, role, root, active)
 }
@@ -81,7 +81,7 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 func logged(t *testing.T, b *browser, orgName, event string) []string {
 	return orgtest.Logged(t, b, orgName, event)
 }
-func integration(t *testing.T, b *browser, orgName, name string) extension.Summary {
+func integration(t *testing.T, b *browser, orgName, name string) extensionapi.Summary {
 	return orgtest.Integration(t, b, orgName, name)
 }
 func clickConnect(t *testing.T, b *browser, orgName, name string) (int, *url.URL) {
@@ -119,12 +119,12 @@ type staffed struct {
 	c      pool.Client
 }
 
-func staffedOrg(t *testing.T, exts ...*persistent.Ext) *staffed {
+func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 	t.Helper()
 	return newStaffed(t, true, exts...)
 }
 
-func newStaffed(t *testing.T, installed bool, exts ...*persistent.Ext) *staffed {
+func newStaffed(t *testing.T, installed bool, exts ...*hires.Ext) *staffed {
 	t.Helper()
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
@@ -146,25 +146,30 @@ func newStaffed(t *testing.T, installed bool, exts ...*persistent.Ext) *staffed 
 	return &staffed{org: o, slack: fs, ext: ext, laptop: laptop, c: c}
 }
 
-func (o *staffed) create(t *testing.T, c pool.Client, in persistent.Settings) string {
+func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string {
 	t.Helper()
+	if in.Name == "ops" {
+		in.Front = new(true)
+		in.People = hires.PeopleOrg
+		in.Machines = []string{hires.All}
+	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
-	var st persistent.Status
+	var st hires.Status
 	if err := c.Post(context.Background(), "agents/create", in, &st); err != nil {
 		t.Fatal(err)
 	}
-	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != persistent.Machine(in.Name) {
+	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hires.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
-	waitFor(t, "the persistent agent among the org's agents", func() bool {
+	waitFor(t, "the hire among the org's agents", func() bool {
 		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
 	})
 	return st.Agent
 }
 
-func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, persistent.Settings{Name: "ops"}) }
+func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hires.Settings{Name: "ops"}) }
 func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMessage") }
 func (o *staffed) dm(t *testing.T, id, text, ts string) {
 	t.Helper()
@@ -182,7 +187,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
 	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, pool.AcceptOrg)
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Front: new(true), People: hires.PeopleOrg, Key: "sk-ant-right"}, nil)
 	})
 	if code := decide(l.Ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("Ada approving ops: %d", code)
@@ -190,7 +195,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", persistent.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return l, ext, fs, laptop, desk

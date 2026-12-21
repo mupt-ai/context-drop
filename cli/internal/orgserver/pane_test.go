@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -107,7 +107,7 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 
 func TestKeysOnlyGrantCannotListSessions(t *testing.T) {
 	o := staffedOrg(t)
-	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
 	const id = "box/cc-00000001"
 	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Role: pool.RoleMain, Status: "idle"}}}}
 	o.joinAs("box", pool.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})

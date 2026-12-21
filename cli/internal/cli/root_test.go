@@ -40,7 +40,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"_through", "agent", "agy", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "devin", "extension", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "muse", "opencode", "peek", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
+	want := []string{"_through", "agy", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "devin", "extension", "hire", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "muse", "opencode", "peek", "people", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -58,7 +58,7 @@ func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
 	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `cdrop
 	// MOD` runs call, init is `setup --new-org`, and the six that start a harness here are named in one
 	// line of the root's help.
-	want := []string{"agent", "ask", "deploy", "devin", "extension", "invite", "join", "keys", "leave", "list", "machines", "mods", "peek", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
+	want := []string{"ask", "deploy", "devin", "extension", "hire", "invite", "join", "keys", "leave", "list", "machines", "mods", "peek", "people", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed commands = %v, want %v", names, want)
 	}
@@ -146,5 +146,33 @@ func TestUploadRequiresEndpoint(t *testing.T) {
 	_, _, err := executeRoot(t, "upload", file)
 	if err == nil || !strings.Contains(err.Error(), "endpoint is required") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestUploadDoesNotMoveSecrets(t *testing.T) {
+	useTempCLIConfig(t)
+	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: "https://original.test", UploadToken: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "hello.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("upload body replayed") }))
+	defer target.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("token reached a different endpoint")
+		}
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"upload", file, "--endpoint", server.URL}, {"upload", file}} {
+		if len(args) == 2 {
+			t.Setenv("CONTEXT_DROP_ENDPOINT", server.URL)
+		}
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "307") {
+			t.Fatalf("redirect: %v", err)
+		}
 	}
 }

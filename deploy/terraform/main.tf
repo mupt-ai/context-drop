@@ -4,13 +4,24 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the persistent agents' model and E2B keys, Dari Link, the persistent agents' worker, and the mods
-# service are on only when their secrets exist.
+# Google, the hires' model and E2B keys, the hires' worker, the mods
+# service, the billing service, and PostHog and Sentry are on only when their secrets exist.
 
 locals {
+  token_key_secret    = "context-drop-slack-key"
   worker_token_secret = "context-drop-agents-worker-token"
   mods_secret         = "context-drop-mods-secret"
   mods_db_secret      = "context-drop-mods-db"
+
+  # The billing service's secrets: the variable each fills to the secret's ID. The first is the one it
+  # shares with the org server, which has it as CONTEXT_DROP_BILLING_TOKEN.
+  billing_token_secret = "context-drop-billing-token"
+  billing_secrets = {
+    BILLING_SERVICE_TOKEN         = local.billing_token_secret
+    BILLING_DATABASE_URL          = "context-drop-billing-db"
+    BILLING_STRIPE_SECRET_KEY     = "context-drop-billing-stripe-key"
+    BILLING_STRIPE_WEBHOOK_SECRET = "context-drop-billing-stripe-webhook-secret"
+  }
 
   # The secrets that are always given: the database and the admin token. Each is a variable's name to a
   # secret's ID.
@@ -23,11 +34,11 @@ locals {
   # refuses to start with half of an integration's settings. A secret that does not exist leaves its
   # feature off.
   secret_groups = {
-    token_key = { CONTEXT_DROP_TOKEN_KEY = "context-drop-slack-key" }
+    token_key = { CONTEXT_DROP_TOKEN_KEY = local.token_key_secret }
     openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
     agents    = { CONTEXT_DROP_AGENTS_KEY = "context-drop-agents-key" }
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
-    # The secret the server calls the persistent agents' worker with, and the worker takes calls with.
+    # The secret the server calls the hires' worker with, and the worker takes calls with.
     worker = { CONTEXT_DROP_AGENTS_WORKER_TOKEN = local.worker_token_secret }
     # The secret the server calls the mods service with, and the mods service takes calls with.
     mods = { CONTEXT_DROP_MODS_SECRET = local.mods_secret }
@@ -45,15 +56,22 @@ locals {
       CONTEXT_DROP_GITHUB_CLIENT_ID     = "context-drop-github-client-id"
       CONTEXT_DROP_GITHUB_CLIENT_SECRET = "context-drop-github-client-secret"
     }
+    # Repository installations are independent of dashboard sign-in above.
+    github_app = {
+      CONTEXT_DROP_TOKEN_KEY                = local.token_key_secret
+      CONTEXT_DROP_GITHUB_APP_SLUG          = "context-drop-github-app-slug"
+      CONTEXT_DROP_GITHUB_APP_CLIENT_ID     = "context-drop-github-app-client-id"
+      CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET = "context-drop-github-app-client-secret"
+      CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY   = "context-drop-github-app-private-key"
+    }
     google = {
       CONTEXT_DROP_GOOGLE_CLIENT_ID     = "context-drop-google-client-id"
       CONTEXT_DROP_GOOGLE_CLIENT_SECRET = "context-drop-google-client-secret"
     }
-    # The server's app at Dari Link, for persistent agents that think with a person's own plans.
-    dari_link = {
-      CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
-      CONTEXT_DROP_DARI_LINK_CLIENT_SECRET = "context-drop-dari-link-client-secret"
-    }
+    # Product analytics for the console and the activity log, and error reports from the server and the
+    # console. Unset, the server sends neither.
+    posthog = { CONTEXT_DROP_POSTHOG_KEY = "context-drop-posthog-key" }
+    sentry  = { CONTEXT_DROP_SENTRY_DSN = "context-drop-sentry-dsn" }
   }
 
   existing_secrets = toset([for s in data.google_secret_manager_secrets.all.secrets : s.secret_id])
@@ -72,7 +90,12 @@ locals {
     CONTEXT_DROP_MAX_BYTES   = "26214400"
     CONTEXT_DROP_PROXY_HOPS  = "1" # Google's front end appends one hop
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
-  }, var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {})
+    },
+    var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {},
+    var.old_console_url != "" ? { CONTEXT_DROP_OLD_CONSOLE_URL = var.old_console_url } : {},
+    var.retire_legacy_hosts ? { CONTEXT_DROP_RETIRE_LEGACY_HOSTS = "true" } : {},
+    var.callback_url != "" ? { CONTEXT_DROP_CALLBACK_URL = var.callback_url } : {},
+  )
 }
 
 # Read at plan time, since what exists decides what is made (the worker, and each server's settings). It
@@ -192,10 +215,15 @@ resource "google_artifact_registry_repository" "images" {
 # google_sql_database_instance.main; upgrade database_tier and raise database_max_connections together.
 
 locals {
-  # The persistent agents' worker is deployed once its image is given and the secret it takes calls with exists.
+  # The hires' worker is deployed once its image is given and the secret it takes calls with exists.
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
   # The mods service is deployed once its image is given and both its shared secret and its DB DSN secret exist.
   mods = var.mods_image != "" && contains(local.existing_secrets, local.mods_secret) && contains(local.existing_secrets, local.mods_db_secret)
+  # The billing service is deployed once its image and the prices it sells are given and all its secrets
+  # exist. With it, the server runs hires' computers on its own E2B account only for orgs on a
+  # plan; without it, for every org (or for none, without context-drop-e2b-key).
+  billing     = var.billing_image != "" && var.billing_stripe_prices != "" && alltrue([for id in values(local.billing_secrets) : contains(local.existing_secrets, id)])
+  billing_url = var.billing_url != "" ? var.billing_url : (local.billing ? module.billing[0].url : "")
 
   peak_database_connections = (
     2 * var.max_instances * (var.database_conns + 1)
@@ -213,19 +241,20 @@ module "public" {
   cloudsql_instance = google_sql_database_instance.main.connection_name
   public            = true
   max_instances     = var.max_instances
-  secrets           = local.secrets
+  secrets           = merge(local.secrets, local.billing ? { CONTEXT_DROP_BILLING_TOKEN = local.billing_token_secret } : {})
   env = merge(
     local.env,
     { CONTEXT_DROP_DATABASE_CONNS = tostring(var.database_conns) },
     local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {},
     local.mods ? { CONTEXT_DROP_MODS_URL = module.mods[0].url } : {},
+    local.billing ? { CONTEXT_DROP_BILLING_URL = local.billing_url } : {},
   )
 
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
 }
 
-# Persistent agents think here: pi-durable, which the server calls for each message and which calls the
-# server back for the persistent agent's log and tools. Only the server may call it.
+# Hires think here: pi-durable, which the server calls for each message and which calls the
+# server back for the hire's log and tools. Only the server may call it.
 module "worker" {
   count  = local.worker ? 1 : 0
   source = "./modules/worker"
@@ -264,6 +293,34 @@ module "mods" {
   max_instances             = var.mods_max_instances
   concurrency               = var.mods_concurrency
   memory                    = var.mods_memory
+
+  depends_on = [google_project_service.apis]
+}
+
+# Billing for hires' computers on the server's E2B account, through Stripe. Its own service,
+# identity and database: it reads none of the org server's secrets or data, and asks the org server, with
+# the secret the two share, whether an org is still there.
+module "billing" {
+  count  = local.billing ? 1 : 0
+  source = "./modules/billing"
+
+  project                   = var.project
+  name                      = var.billing_service_name
+  location                  = var.region
+  image                     = var.billing_image
+  secrets                   = local.billing_secrets
+  max_instances             = var.billing_max_instances
+  database_tier             = var.billing_database_tier
+  database_version          = var.database_version
+  database_password         = var.billing_database_password
+  database_password_version = var.billing_database_password_version
+  env = merge({
+    BILLING_CONSOLE_URL        = var.console_url != "" ? var.console_url : var.base_url
+    BILLING_CONTEXT_DROP_URL   = var.base_url
+    BILLING_STRIPE_PRICES      = var.billing_stripe_prices
+    BILLING_STRIPE_METER_EVENT = var.billing_stripe_meter_event
+    BILLING_DATABASE_CONNS     = "4"
+  }, var.billing_automatic_tax ? { BILLING_STRIPE_AUTOMATIC_TAX = "true" } : {})
 
   depends_on = [google_project_service.apis]
 }

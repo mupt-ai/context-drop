@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/mods"
 )
 
@@ -21,24 +21,24 @@ func TestModRequiresAndExtensionImportMapTypes(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/manifest":
-			extension.WriteJSON(w, http.StatusOK, extension.Manifest{
+			extensionapi.WriteJSON(w, http.StatusOK, extensionapi.Manifest{
 				Name:       "pagerduty",
-				APIVersion: extension.ManifestAPIVersion,
+				APIVersion: extensionapi.ManifestAPIVersion,
 				Version:    version,
 				Title:      "PagerDuty",
-				Features:   []extension.Feature{extension.FeatureCapabilities, extension.FeatureSummary},
-				Capabilities: []extension.CapabilitySpec{
+				Features:   []extensionapi.Feature{extensionapi.FeatureCapabilities, extensionapi.FeatureSummary},
+				Capabilities: []extensionapi.CapabilitySpec{
 					{Name: "pagerduty", Methods: []string{"status"}},
 				},
 				ModTypes: `export type PDStatus = { ok: boolean; service: string }
 export function formatPD(s: PDStatus): string { return s.service + ":" + (s.ok ? "up" : "down") }`,
 			})
 		case "/summary":
-			extension.WriteJSON(w, http.StatusOK, extension.Summary{Title: "PagerDuty", Connected: connected})
+			extensionapi.WriteJSON(w, http.StatusOK, extensionapi.Summary{Title: "PagerDuty", Connected: connected})
 		case "/call/status":
-			extension.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "payments"})
+			extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "payments"})
 		default:
-			extension.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
+			extensionapi.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
 		}
 	}))
 	defer remote.Close()

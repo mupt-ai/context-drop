@@ -3,18 +3,20 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // A hosted machine is one the server runs itself, for an agent that lives on the server: an org's
-// persistent agent. It has no row among the org's machines, since nobody joined it and nobody removes it;
+// hire. It has no row among the org's machines, since nobody joined it and nobody removes it;
 // it is in presence like any other, so every server lists its agents and relays calls to the server
 // running it. Presence also decides which server that is: the last to take it, while it stays alive.
 
@@ -25,7 +27,7 @@ const hostedPrefix = "cdh_"
 type reservedName string
 
 func (n reservedName) Error() string {
-	return fmt.Sprintf("names that start with %s are kept for the org's persistent agents; choose another with --name", pool.AgentPrefix)
+	return fmt.Sprintf("names that start with %s are kept for the org's hires; choose another with --name", pool.AgentPrefix)
 }
 
 // Is makes a reserved name a bad name, for the status it is refused with.
@@ -165,10 +167,10 @@ func (s *Server) hostedCaller(tok string) (key, bool) {
 }
 
 // address returns the full ID of the agent an address names, which an extension that keeps agents of its own
-// finds (an extension.Addresser); any other address is returned as it is.
+// finds (an extensionapi.Addresser); any other address is returned as it is.
 func (s *Server) address(org, address string) (string, *pool.Error) {
 	for _, e := range s.Extensions {
-		if a, ok := e.(extension.Addresser); ok {
+		if a, ok := e.(extensionapi.Addresser); ok {
 			if id, mine, perr := a.Address(org, address); mine {
 				return id, perr
 			}
@@ -181,9 +183,9 @@ func (h host) Address(org, address string) (string, *pool.Error) { return h.s.ad
 
 // front returns the front agent for what a person said to the org's app, from the extension that
 // gives the org one.
-func (s *Server) front(org string, from extension.Sender) (string, bool) {
+func (s *Server) front(org string, from extensionapi.Sender) (string, bool) {
 	for _, e := range s.Extensions {
-		if f, ok := e.(extension.Fronter); ok {
+		if f, ok := e.(extensionapi.Fronter); ok {
 			if agent, ok := f.Front(org, from); ok {
 				return agent, true
 			}
@@ -192,10 +194,10 @@ func (s *Server) front(org string, from extension.Sender) (string, bool) {
 	return "", false
 }
 
-func (h host) Front(org string, from extension.Sender) (string, bool) { return h.s.front(org, from) }
+func (h host) Front(org string, from extensionapi.Sender) (string, bool) { return h.s.front(org, from) }
 func (h host) AsApp(org, agent string) bool {
 	for _, e := range h.s.Extensions {
-		if f, ok := e.(extension.Fronter); ok && f.AsApp(org, agent) {
+		if f, ok := e.(extensionapi.Fronter); ok && f.AsApp(org, agent) {
 			return true
 		}
 	}
@@ -203,23 +205,23 @@ func (h host) AsApp(org, agent string) bool {
 }
 func (h host) Reached(org, agent, channel string) {
 	for _, e := range h.s.Extensions {
-		if f, ok := e.(extension.Fronter); ok {
+		if f, ok := e.(extensionapi.Fronter); ok {
 			f.Reached(org, agent, channel)
 		}
 	}
 }
-func (h host) Listeners(org string, from extension.Sender) []extension.Listener {
-	var out []extension.Listener
+func (h host) Listeners(org string, from extensionapi.Sender) []extensionapi.Listener {
+	var out []extensionapi.Listener
 	for _, e := range h.s.Extensions {
-		if o, ok := e.(extension.Overhearer); ok {
+		if o, ok := e.(extensionapi.Overhearer); ok {
 			out = append(out, o.Listeners(org, from)...)
 		}
 	}
 	return out
 }
-func (h host) MayReach(org, machine string, r extension.Reach) error {
+func (h host) MayReach(org, machine string, r extensionapi.Reach) error {
 	for _, e := range h.s.Extensions {
-		if l, ok := e.(extension.Limiter); ok {
+		if l, ok := e.(extensionapi.Limiter); ok {
 			if err := l.MayReach(org, machine, r); err != nil {
 				return err
 			}
@@ -235,17 +237,24 @@ func (h host) Person(org, machine string) (userID, name string) {
 	return userID, name
 }
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
+func (h host) Member(org, userID string) (name, since string, ok bool, err error) {
+	err = h.s.store.db.QueryRow(`SELECT u.name, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND m.user_id = ?`, org, userID).Scan(&name, &since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return name, since, err == nil, err
+}
 
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
-func toolCaller(org string, c extension.ToolCaller) Caller {
+func toolCaller(org string, c extensionapi.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
 		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName, Requester: c.Requester}
 }
-func (h host) CallTool(ctx context.Context, org string, c extension.ToolCaller, name string, args json.RawMessage) (string, error) {
+func (h host) CallTool(ctx context.Context, org string, c extensionapi.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)
 	return text, err
 }
-func (h host) AgentMachines(ctx context.Context, org string, c extension.ToolCaller) []corehost.AgentMachine {
+func (h host) AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []corehost.AgentMachine {
 	return h.s.AgentMachines(ctx, toolCaller(org, c))
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (corehost.Hosting, error) {

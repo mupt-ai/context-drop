@@ -11,7 +11,7 @@
   "logo": {
     "light": "/logo/light.svg",
     "dark": "/logo/dark.svg",
-    "href": "https://contextdrop.dev"
+    "href": "https://cdrop.dev"
   },
   "appearance": { "default": "dark" },
   "fonts": { "family": "Geist" },
@@ -31,7 +31,7 @@
         ]
       },
       { "group": "Mods", "pages": ["mods", "mods/writing", "mods/extensions", "mods/runtime"] },
-      { "group": "Persistent agents", "pages": ["persistent-agents", "agent-api"] },
+      { "group": "Hires", "pages": ["hires", "agent-api"] },
       { "group": "Self-Hosting", "pages": ["server"] }
     ]
   },

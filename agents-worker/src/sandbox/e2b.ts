@@ -15,8 +15,8 @@ const tagsOf = ({ org, agent }: Who) => ({ "context-drop-org": org, "context-dro
 // it is made.
 const known = new Map<string, string>();
 
-async function find(who: Who): Promise<string[]> {
-	const pages = Box.list({ apiKey: who.key, query: { metadata: tagsOf(who), state: ["running", "paused"] } });
+async function find(who: Who, state: ("running" | "paused")[] = ["running", "paused"]): Promise<string[]> {
+	const pages = Box.list({ apiKey: who.key, query: { metadata: tagsOf(who), state } });
 	const found: SandboxInfo[] = [];
 	while (pages.hasNext) found.push(...(await pages.nextItems()));
 	// The oldest is the one its files are on, should two ever have been made.
@@ -101,10 +101,38 @@ export const e2b: Provider = {
 		if (who.github) await prepareRepos(sandbox, box.sandboxId, who.github);
 		return sandbox;
 	},
+	// Every one of the agent's that is running: those E2B lists as running, and the one this instance last used,
+	// which E2B may not list yet. One that is gone, or paused already, is left as it is. Each is tried whatever
+	// became of the others, and the one this instance used even when E2B cannot be listed.
+	pause: async (who) => {
+		const failed: string[] = [];
+		const listed = await find(who, ["running"]).catch((error) => {
+			failed.push(`not listed: ${messageOf(error)}`);
+			return [];
+		});
+		const ids = new Set([known.get(keyOf(who)), ...listed].filter((id): id is string => Boolean(id)));
+		for (const id of ids) {
+			await Box.pause(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || failed.push(`${id}: ${messageOf(error)}`));
+		}
+		if (failed.length) throw new Error(`not paused: ${failed.join("; ")}`);
+	},
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
-	kill: async (who) => {
+	kill: async (who, unless) => {
 		const key = keyOf(who);
 		const ids = new Set([known.get(key), ...(await find(who))].filter((id): id is string => Boolean(id)));
+		// A key that E2B answers for one of them with is another key to the same account. Each is asked for by its
+		// ID, which finds one E2B does not list yet. When E2B can't say, nothing is thrown away: a sandbox left behind
+		// can be killed later, and one killed wrongly can't be had back.
+		for (const id of unless ? ids : []) {
+			const reached = await Box.getInfo(id, { apiKey: unless }).then(
+				() => true,
+				(error) => {
+					if (error instanceof NotFoundError) return false;
+					throw new Error(`not thrown away: ${id}: ${messageOf(error)}`);
+				},
+			);
+			if (reached) return;
+		}
 		const failed: string[] = [];
 		for (const id of ids) {
 			// One that is already gone is thrown away: E2B goes on listing a killed sandbox for a few seconds.

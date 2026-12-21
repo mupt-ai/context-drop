@@ -4,7 +4,7 @@ description: "Run your own server: one binary, no database to run."
 icon: "server"
 ---
 
-The Context Drop server coordinates orgs of coding agents across machines (listing, reading, messaging, starting/stopping, mods, extensions, persistent agents, and the web console) and serves expiring TTL file drops.
+The Context Drop server coordinates orgs of coding agents across machines (listing, reading, messaging, starting/stopping, mods, extensions, hires, and the web console) and serves expiring TTL file drops.
 
 Two server binaries share the public `contextdrop.dev/context-drop/server` entrypoint (`server.Main()`):
 - **`context-drop-server`** (`cli/cmd/context-drop-server`): the pure core server with no first-party extensions compiled in. Add remote extensions at runtime with `cdrop extension add`, or blank-import Go extension packages into your own build (see [Remote extensions](/extensions/remote) and [Compiled-in extensions](/extensions/go)).
@@ -156,10 +156,10 @@ For single-binary self-hosting outside Docker, `context-drop-server` still works
 | `CONTEXT_DROP_MODS_API` | no | `CONTEXT_DROP_BASE_URL` | Org-server callback URL passed to a remote `context-drop-mods` service so running mods can call back into the org server. |
 | `CONTEXT_DROP_MODS_IAM_AUTH` | no | auto (`*.run.app`) | `true` or `false` to force or disable Cloud Run IAM identity tokens (`Authorization: Bearer`) on calls to `CONTEXT_DROP_MODS_URL`. Unset enables it automatically for `*.run.app` hosts. |
 | `CONTEXT_DROP_MODS_DIR` | no | `<data dir>/mods` | Legacy on-disk mods directory imported once on startup. |
-| `CONTEXT_DROP_AGENTS_KEY`, `_PROVIDER`, `_MODEL`, `_BASE_URL` | no | unset | A model for the persistent agents of orgs that bring no key. See [the persistent agent guide](/persistent-agents#the-servers-side). |
-| `CONTEXT_DROP_AGENTS_WORKER`, `_WORKER_TOKEN`, `_API` | for persistent agents | unset | The persistent agents' worker, which runs [persistent agents](/persistent-agents#the-worker) on pi-durable, the secret this server calls it with, and the address it reaches this server at. Without a worker, this server runs no persistent agents. |
-| `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | no | unset, `base` | An [E2B](https://e2b.dev) account for persistent agents' computers, for orgs that bring no E2B key, and the template they are made from. |
-| `CONTEXT_DROP_DARI_LINK_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | The server's app at [Dari Link](/persistent-agents#dari-link), a confidential client registered with the redirect URI `<base URL>/v1/agents/dari-link`. Without it, persistent agents can't use Dari Link. |
+| `CONTEXT_DROP_AGENTS_KEY`, `_PROVIDER`, `_MODEL`, `_BASE_URL` | no | unset | A model for the hires of orgs that bring no key. See [the hire guide](/hires#the-servers-side). |
+| `CONTEXT_DROP_AGENTS_WORKER`, `_WORKER_TOKEN`, `_API` | for hires | unset | The hires' worker, which runs [hires](/hires#the-worker) on pi-durable, the secret this server calls it with, and the address it reaches this server at. Without a worker, this server runs no hires. |
+| `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | no | unset, `base` | An [E2B](https://e2b.dev) account for hires' computers, for orgs that bring no E2B key, and the template they are made from. |
+| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | no | unset | The billing service (`billing/` in the repo) and the secret this server shares with it. With them, a computer on the server's E2B account runs only for an org on the Team plan, and the org is billed for its time past the included hours by the second. An org's owners subscribe, set the monthly spending limit, and open Stripe's portal on the console's Billing page, which calls the billing service at this URL from the browser, so it must be the service's public URL. |
 | `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](/extensions) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns extensions that store sealed secrets off. |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](/linear) OAuth app; without it, orgs connect Linear with an API key. |
 | `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app-being-retired), for orgs that installed it before each had its own. No org installs it new: each makes its own with `slack setup`. |
@@ -170,6 +170,8 @@ For single-binary self-hosting outside Docker, `context-drop-server` still works
 | `CONTEXT_DROP_GITHUB_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A GitHub OAuth app people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A Google OAuth client people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |
+| `CONTEXT_DROP_POSTHOG_KEY`, `CONTEXT_DROP_POSTHOG_HOST` | no | unset, `https://us.i.posthog.com` | A PostHog project key, and the PostHog it is at: the server sends the console's screens, new accounts and a few activity-log events as [product analytics](#telemetry). It needs `CONTEXT_DROP_TOKEN_KEY` set, the secret the IDs it sends are hashed with. Unset, none are sent. |
+| `CONTEXT_DROP_SENTRY_DSN`, `CONTEXT_DROP_SENTRY_ENVIRONMENT` | no | unset, `production` | A Sentry DSN, and the environment to report under: the server [reports](#telemetry) its panics, the errors it logs, and the console's script errors. Unset, none are sent. |
 | `CONTEXT_DROP_TAILSCALE` | no | unset | `true` runs the server [inside your Tailscale network](#on-a-tailnet). It changes two defaults: `CONTEXT_DROP_ADDR` becomes `127.0.0.1:8080`, and `CONTEXT_DROP_BASE_URL` the server's address in the tailnet. |
 | `TS_AUTHKEY` | no | unset | The auth key the server joins the tailnet with, the first time. Unset, it logs a link to open instead. |
 | `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `context-drop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
@@ -247,7 +249,7 @@ With sign-in on:
 
 `CONTEXT_DROP_CONSOLE_URL` (an origin such as `https://console.example.com`, on another host than the base URL) gives the dashboard a host of its own. That host serves the dashboard at its root, and its sign-in callbacks; the base URL's host serves a short home page that links to it, and the API machines use, which stays at the base URL. Every link the server hands out (approving a machine, inviting people, `cdrop web`) opens the console, and sessions live only on its host. Point both hosts at the same server. Unset, the dashboard is at the root of the base URL and there is no home page.
 
-Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own. A deploy there keeps the last revision's servers alive until those connections end. [Persistent agents](/persistent-agents) do not wait that long for the new code: the new revision's server (which Cloud Run names in `K_REVISION`) takes each one over from the old one as soon as the agent is between messages.
+Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own. A deploy there keeps the last revision's servers alive until those connections end. [Hires](/hires) do not wait that long for the new code: the new revision's server (which Cloud Run names in `K_REVISION`) takes each one over from the old one as soon as the agent is between messages.
 
 ## On a tailnet
 
@@ -319,11 +321,77 @@ Slack and Linear deliver webhooks from the internet, which cannot reach a tailne
 
 Moving a server that already has orgs into a tailnet changes its address, so its machines join again (`cdrop leave`, then `setup`). Until they do, their old credentials work from any device on the tailnet and from nowhere else.
 
+## Telemetry
+
+A server sends nothing anywhere unless it is told to. The hosted service at contextdrop.dev sets `CONTEXT_DROP_POSTHOG_KEY` and `CONTEXT_DROP_SENTRY_DSN`; a server you run yourself sends nothing until you set them, to projects of your own. The `cdrop` CLI and the daemon never send telemetry, and do not contain the code that would.
+
+Everything is sent from the server. The console loads no analytics or error-reporting script, so it records no clicks, keystrokes, or sessions, and its content policy still lets it reach only its own server. What goes out is rebuilt from an allowlist:
+
+- **PostHog** gets which console screen someone opened (Agents, Machines, and so on), and these activity-log events: an org made, a machine joining, leaving or removed, an invite made, a person joining, leaving or removed, a role changed, a console sign-in, a built-in extension connected or disconnected, and a mod deployed or removed. Each carries at most one fixed value, such as how a machine joined or which sign-in was used. People, machines, and orgs are named by hashes keyed with `CONTEXT_DROP_TOKEN_KEY`, which can't be turned back into names. No names, emails, messages, transcripts, prompts, mod code, workspaces, addresses, or IP addresses are sent, and PostHog's geolocation is off. Nobody signed out is counted, and nor is a browser that sends Global Privacy Control or Do Not Track. It also gets one `message_sent` for each message that crosses an org, with who sent it and to whom as kinds only ([below](#messages-sent)).
+- **Sentry** gets the server's panics and the errors it logs, and errors in the console's scripts. Each is its error type, its message with anything that could be data taken out (quoted text, addresses, emails, paths, IPs, tokens, and long numbers), and where in the code it happened. Logged values, request addresses and bodies, and the console's own error messages, which repeat what the server said, are never sent. Only someone signed in can send a console error. Reports are capped at 30 a minute from the server and 10 from consoles, so neither crowds out the other.
+
+### Dashboard signups
+
+`console_signed_up` counts a new dashboard account after its first verified OAuth sign-in and session commit. Returning logins, linking another provider and joining an org do not count. Do Not Track or Global Privacy Control at either the start or return from sign-in suppresses this event. Delivery is best effort, with no backfill. `console_signed_in` is different: it counts sign-ins per org, which can be zero or several for one login.
+
+On the production console, this event can trigger an automatic internal Slack alert through PostHog saying only that someone signed up. The event carries `deployment=hosted` and a random single-use ID instead of your analytics ID. Person processing is off. Neither the event nor the alert contains your email, name or org.
+
+Self-hosted servers send nothing by default. If you enable PostHog, signup events use the same keyed person hash as `console_viewed`, without an org, email or hosted marker.
+
+### Messages sent
+
+`message_sent` is one event for each message that reached at least one recipient. It says nothing of what the message said or who was at either end:
+
+| Property | Values |
+| --- | --- |
+| `direction` | `sender`, `_to_`, `recipient`: `human_to_agent`, `agent_to_agent`, `agent_to_human`, and the rest, such as `unknown_to_agent` |
+| `sender` | `human`, `agent`, `mod`, or `unknown` |
+| `recipient` | `agent` or `human` |
+| `via` | `cdrop` (a send through the server), `local` (two agents on one machine), `tools` (a hire's), a built-in extension's name (`slack`, `linear`, `api`, `agents` for the console), or `extension` for one an org added |
+| `recipients` | `1`, `2-5`, or `6+`: how many agents one send reached |
+| `org` | the org's hash, also its `organization` group |
+
+A sender is `human` only when the server knows who they are in the org: they signed in to the console, used their own API key, or wrote from a Slack account linked to a machine a person owns. That event's `distinct_id` is the person's hash, the same one their console screens carry. Every other event's `distinct_id` is the org's hash and makes no person, so nothing but a known person is ever counted as one. A machine's `cdrop send` that names no agent, a Slack user nobody linked, a Linear comment, and an extension's own notice are all `unknown`.
+
+Daily people who sent an agent a message:
+
+```sql
+SELECT toDate(timestamp) AS day, count(DISTINCT distinct_id) AS human_senders
+FROM events
+WHERE event = 'message_sent' AND properties.sender = 'human'
+GROUP BY day ORDER BY day
+```
+
+Daily messages for each org that sent any, in all and by direction:
+
+```sql
+SELECT toDate(timestamp) AS day,
+       count() AS messages,
+       count(DISTINCT properties.org) AS active_orgs,
+       round(count() / count(DISTINCT properties.org), 1) AS messages_per_active_org,
+       countIf(properties.direction = 'human_to_agent') AS human_to_agent,
+       countIf(properties.direction = 'agent_to_agent') AS agent_to_agent,
+       countIf(properties.direction = 'agent_to_human') AS agent_to_human
+FROM events
+WHERE event = 'message_sent'
+GROUP BY day ORDER BY day
+```
+
+What is counted, and what is not:
+
+- A send to several agents is one message. So is a Slack message or Linear comment handed to several agents, or heard by several of an org's Slack apps. A copy of an agent's post handed to the other agents in its thread is not a second message.
+- A message that reached nobody, a question (`ask`, which a copy of the agent answers), and keys sent to a pane are not messages sent.
+- A request that sends Global Privacy Control or Do Not Track sends its message and is not counted.
+- Two agents on one machine are counted only when the machine shares both with the org, since it reports nothing of the others.
+- An app's message to a hire over the [agent API](/agent-api), and the agent's answer to it or to someone in the console, are not counted. Nor is a Slack message that a copy of an agent answers in auto mode, or that answer: the agent was asked, not messaged.
+- An extension an org added counts for what it hands agents, as `unknown`, and for what agents `send` through it. Its own tools that post are not counted, and it cannot say a message is a person's.
+- An event is dropped, not retried, when PostHog can't be reached or 256 are already waiting.
+
 ## Deploying on Google Cloud
 
 The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the org server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with optional internal Cloud Run services for:
 
-- the [persistent agents worker](/persistent-agents#the-worker) (`context-drop-agents-worker`)
+- the [hires worker](/hires#the-worker) (`context-drop-agents-worker`)
 - the [mods service](/mods/runtime) (`context-drop-mods`), which runs Deno in its own container with a separate database and role on the Cloud SQL instance, its own service account with no access to the core database or the server's secrets, and Cloud Run invoker IAM restricted to the org server's service account
 
-Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B, mods) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.
+Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, hires, E2B, mods, PostHog, Sentry) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.

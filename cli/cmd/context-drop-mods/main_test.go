@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -29,17 +29,17 @@ type sigtermGateExt struct {
 func (g *sigtermGateExt) Name() string           { return "gate" }
 func (g *sigtermGateExt) Capabilities() []string { return []string{"gate"} }
 func (g *sigtermGateExt) Owns(string) bool       { return false }
-func (g *sigtermGateExt) Register(*http.ServeMux, extension.Host) error {
+func (g *sigtermGateExt) Register(*http.ServeMux, extensionapi.Host) error {
 	return nil
 }
-func (g *sigtermGateExt) Send(context.Context, extension.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (g *sigtermGateExt) Send(context.Context, extensionapi.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
 }
-func (g *sigtermGateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, method string) bool {
+func (g *sigtermGateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
 	if method != "wait" {
 		return false
 	}
-	if !extension.Allowed(w, c, "gate") {
+	if !extensionapi.Allowed(w, c, "gate") {
 		return true
 	}
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -51,7 +51,7 @@ func (g *sigtermGateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c 
 	case <-g.release:
 	case <-r.Context().Done():
 	}
-	extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	return true
 }
 
@@ -91,7 +91,7 @@ func TestSIGTERMRevokesInFlightModToken(t *testing.T) {
 	gate := &sigtermGateExt{arrived: make(chan string, 1), release: make(chan struct{})}
 	srv := orgserver.New(store, "admin", nil)
 	srv.ModsSecret = secret
-	srv.Extensions = []extension.Extension{gate}
+	srv.Extensions = []extensionapi.Extension{gate}
 
 	port := freePort(t)
 	modsURL := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -249,7 +249,7 @@ func TestTwoLiveInstancesAndKillNineExpiresOnlyDeadInstance(t *testing.T) {
 	srv := orgserver.New(store, "admin", nil)
 	srv.ModsSecret = secret
 	srv.ModInstanceTTL = 250 * time.Millisecond
-	srv.Extensions = []extension.Extension{gate}
+	srv.Extensions = []extensionapi.Extension{gate}
 
 	mux := http.NewServeMux()
 	srv.Register(mux)

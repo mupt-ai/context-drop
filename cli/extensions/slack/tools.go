@@ -8,19 +8,19 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 var (
-	_ extension.Manifested  = (*Ext)(nil)
-	_ extension.ToolHandler = (*Ext)(nil)
+	_ extensionapi.Manifested  = (*Ext)(nil)
+	_ extensionapi.ToolHandler = (*Ext)(nil)
 )
 
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
-// readForCaller executes a Slack read on behalf of c, including persistent-agent bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+// readForCaller executes a Slack read on behalf of c, including hire bot fallback.
+func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *Client
 	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
@@ -39,9 +39,9 @@ func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in ReadRequ
 	return out, nil
 }
 
-// CallTool implements extension.ToolHandler for both agent MCP tools (slack_read) and
-// persistent-agent tools (message_slack, read_slack).
-func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+// CallTool implements extensionapi.ToolHandler for both agent MCP tools (slack_read) and
+// hire tools (message_slack, read_slack).
+func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
@@ -76,7 +76,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", pool.Errorf("bad_request", "invalid arguments for message_slack: %v", err)
 		}
-		target, err := parsePersistentSlackTarget(in.To, in.Thread)
+		target, err := parseHireSlackTarget(in.To, in.Thread)
 		if err != nil {
 			return "", pool.Errorf("bad_request", "%v", err)
 		}
@@ -110,7 +110,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if perr != nil {
 			return "", perr
 		}
-		return formatPersistentSent(res), nil
+		return formatHireSent(res), nil
 
 	case "read_slack":
 		var in struct {
@@ -121,7 +121,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", pool.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
 		}
-		target, err := parsePersistentSlackTarget(in.Channel, in.Thread)
+		target, err := parseHireSlackTarget(in.Channel, in.Thread)
 		if err != nil {
 			return "", pool.Errorf("bad_request", "%v", err)
 		}
@@ -133,30 +133,30 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if perr != nil {
 			return "", perr
 		}
-		return formatPersistentSlackLines(res), nil
+		return formatHireSlackLines(res), nil
 
 	default:
 		return "", pool.Errorf("not_found", "slack has no tool %q", tool)
 	}
 }
 
-// handlePersistentToolMethod handles message_slack and read_slack when called via HandleMethod /
+// handleHireToolMethod handles message_slack and read_slack when called via HandleMethod /
 // RemoteBinding.CallTool (POST /call/{method}).
-func (e *Ext) handlePersistentToolMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, tool string) {
+func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, tool string) {
 	var raw json.RawMessage
-	if !extension.Decode(w, r, &raw) {
+	if !extensionapi.Decode(w, r, &raw) {
 		return
 	}
 	text, err := e.CallTool(r.Context(), c, tool, raw)
 	if err != nil {
-		extension.Fail(w, asPoolError(err))
+		extensionapi.Fail(w, asPoolError(err))
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, text)
+	extensionapi.WriteJSON(w, http.StatusOK, text)
 }
 
-// parsePersistentSlackTarget mirrors persistent.slackTarget for message_slack and read_slack.
-func parsePersistentSlackTarget(to, thread string) (string, error) {
+// parseHireSlackTarget mirrors hires.slackTarget for message_slack and read_slack.
+func parseHireSlackTarget(to, thread string) (string, error) {
 	to, thread = strings.TrimSpace(to), strings.TrimSpace(thread)
 	switch {
 	case strings.HasPrefix(to, "slack:"):
@@ -175,8 +175,8 @@ func parsePersistentSlackTarget(to, thread string) (string, error) {
 	return "", fmt.Errorf("%s is not a Slack channel ID, user ID, #channel, or @person", to)
 }
 
-// formatPersistentSent mirrors persistent.sent for message_slack results.
-func formatPersistentSent(r pool.SendResult) string {
+// formatHireSent mirrors hires.sent for message_slack results.
+func formatHireSent(r pool.SendResult) string {
 	if m := slackRefPattern.FindStringSubmatch(r.ID); m != nil {
 		if strings.HasPrefix(m[1], "D") && m[2] != "" && m[2] == r.TS {
 			return "sent to channel " + m[1] + ", at the top of the DM"
@@ -189,10 +189,10 @@ func formatPersistentSent(r pool.SendResult) string {
 	return "sent to " + r.ID
 }
 
-const persistentToolBudget = 24_000
+const hireToolBudget = 24_000
 
-// formatPersistentSlackLines mirrors persistent.slackLines for read_slack results.
-func formatPersistentSlackLines(res ReadResult) string {
+// formatHireSlackLines mirrors hires.slackLines for read_slack results.
+func formatHireSlackLines(res ReadResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "channel %s\n", res.Channel)
 	if len(res.Messages) == 0 {
@@ -212,8 +212,8 @@ func formatPersistentSlackLines(res ReadResult) string {
 		fmt.Fprintf(&b, "\nts %s · %s%s\n%s\n", m.TS, who, replies, m.Text)
 	}
 	s := b.String()
-	if len(s) > persistentToolBudget {
-		return "… (earlier part cut)\n" + s[len(s)-persistentToolBudget:]
+	if len(s) > hireToolBudget {
+		return "… (earlier part cut)\n" + s[len(s)-hireToolBudget:]
 	}
 	return s
 }

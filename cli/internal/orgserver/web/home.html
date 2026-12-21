@@ -45,7 +45,7 @@
 <header class="site-top">
   <a class="wordmark" href="/" aria-label="context-drop by dari.dev Home"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="wordmark-name"><strong>context-drop</strong><span>by dari.dev</span></span></a>
   <nav class="site-nav" aria-label="Site">
-    <a class="wide-only" href="https://docs.contextdrop.dev">Docs</a>
+    <a class="wide-only" href="https://docs.cdrop.dev">Docs</a>
     <a class="stars" href="https://github.com/mupt-ai/context-drop" data-stars="mupt-ai/context-drop" aria-label="GitHub" title="GitHub"><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><span class="stars-n" hidden></span></a>
     <a class="btn outline sm" href="{{console}}/">Sign In</a>
   </nav>
@@ -144,21 +144,21 @@
     </div>
   </section>
 
-  <!-- The orchestrator: a persistent agent takes a request in Slack, starts an agent for it, and answers. -->
+  <!-- The orchestrator: a hire takes a request in Slack, starts an agent for it, and answers. -->
   <section class="row flip" id="orchestrator">
     <div class="row-text">
       <h2>An Orchestrator That Stays On</h2>
-      <p>A persistent agent on the server. It reads shared sessions, starts agents where machines allow, and answers in Slack.</p>
+      <p>A hire is an agent on the server. It reads shared sessions, starts agents where machines allow, and answers in Slack.</p>
       <ul class="facts">
         <li><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg>Its own Slack bot</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>Its own computer</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Your choice of model</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>For the org, or just you</li>
       </ul>
-      <button type="button" class="command chip-cmd" aria-label="Copy the command that makes a persistent agent"><span class="text">cdrop agent create ops</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+      <button type="button" class="command chip-cmd" aria-label="Copy the command that makes a hire"><span class="text">cdrop hire create ops</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
     </div>
     <div class="run" data-steps>
-      <div class="run-head"><span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span><b>ops</b><span>Persistent agent</span><span class="run-on"><i aria-hidden="true"></i>On</span></div>
+      <div class="run-head"><span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span><b>ops</b><span>Hire</span><span class="run-on"><i aria-hidden="true"></i>On</span></div>
       <div class="msg" data-step>
         <span class="msg-av person" aria-hidden="true">MK</span>
         <div><div class="msg-head"><b>Maya</b><span>in #eng</span></div><p>@ops checkout.spec.ts is flaky again</p></div>
@@ -204,7 +204,7 @@
           <pre class="snip-run"><i>$</i> cdrop deploy stuck.ts
 <i>$</i> cdrop stuck --machine devbox</pre>
         </div>
-        <a class="extend-link" href="https://docs.contextdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://docs.cdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>Extensions</h3>
@@ -219,7 +219,7 @@
           <pre class="snip-run"><i>$</i> cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
 <i>$</i> cdrop send pd:INC-1 'Rolled back. Resolve?'</pre>
         </div>
-        <a class="extend-link" href="https://docs.contextdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://docs.cdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
     </div>
   </section>
@@ -241,7 +241,7 @@
       <div><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Choose What's Shared</h3><code>share</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><h3>No Permission Prompts</h3><code>setup</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><h3>Host It Yourself</h3><code>context-drop-server</code></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>agent key create</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>hire key create</code></div>
     </div>
   </section>
 
@@ -249,7 +249,7 @@
     <h2>Get your agents talking.</h2>
     <div class="cta-actions">
       <a class="btn primary" href="{{console}}/">Sign In<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-      <a class="btn outline" href="https://docs.contextdrop.dev">Read the Docs</a>
+      <a class="btn outline" href="https://docs.cdrop.dev">Read the Docs</a>
     </div>
   </section>
 </main>
@@ -257,7 +257,7 @@
 <footer class="site-foot">
   <span><span class="foot-name">context-drop by <a href="https://dari.dev">dari.dev</a></span> · © 2026 Mupt AI · MIT License</span>
   <nav aria-label="Footer">
-    <a href="https://docs.contextdrop.dev">Docs</a>
+    <a href="https://docs.cdrop.dev">Docs</a>
     <a href="https://github.com/mupt-ai/context-drop">GitHub</a>
     <a href="{{console}}/">Sign In</a>
   </nav>

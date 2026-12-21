@@ -76,12 +76,21 @@ type User struct {
 // person. A person's email follows the account they sign in with, so an address they gave up, which
 // someone else may hold by now, stops leading to them.
 func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
+	u, _, err := s.signIn(provider, subject, email, name, "")
+	return u, err
+}
+
+// signIn commits the dashboard session (if requested) with the identity. Only
+// the transaction that inserted the user can report a completed signup.
+func (s *Store) signIn(provider, subject, email, name, session string) (User, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if name = strings.TrimSpace(name); name == "" {
 		name, _, _ = strings.Cut(email, "@")
 	}
 	var u User
+	var created bool
 	find := func(tx *db.Tx) error {
+		created = false // a duplicate-key retry starts from scratch
 		err := tx.QueryRow(`SELECT u.id, u.email, u.name FROM identities i JOIN users u ON u.id = i.user_id
 			WHERE i.provider = ? AND i.subject = ?`, provider, subject).Scan(&u.ID, &u.Email, &u.Name)
 		if err == nil && u.Email != email {
@@ -100,6 +109,7 @@ func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 		}
 		err = tx.QueryRow(`SELECT id, email, name FROM users WHERE email = ?`, email).Scan(&u.ID, &u.Email, &u.Name)
 		if db.NoRows(err) {
+			created = true
 			u = User{ID: "u_" + newID(), Email: email, Name: name}
 			_, err = tx.Exec(`INSERT INTO users VALUES (?, ?, ?, ?)`, u.ID, u.Email, u.Name, now())
 		}
@@ -109,22 +119,22 @@ func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 		_, err = tx.Exec(`INSERT INTO identities VALUES (?, ?, ?)`, provider, subject, u.ID)
 		return err
 	}
-	err := s.db.InTx(context.Background(), find)
+	commit := func(tx *db.Tx) error {
+		if err := find(tx); err != nil || session == "" {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(session), u.ID, time.Now().Add(userSessionTTL).UnixMilli())
+		return err
+	}
+	err := s.db.InTx(context.Background(), commit)
 	if db.Duplicate(err) { // another server signed the same person in at the same moment
-		err = s.db.InTx(context.Background(), find)
+		err = s.db.InTx(context.Background(), commit)
 	}
 	if err != nil {
-		return User{}, err
+		return User{}, false, err
 	}
 	s.changed.Store(true)
-	return u, nil
-}
-
-// userSessionFor starts a dashboard session for a person.
-func (s *Store) userSessionFor(userID string) (string, error) {
-	tok := "cdu_" + secret()
-	_, err := s.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
-	return tok, err
+	return u, created, nil
 }
 
 // userSession returns the person a session speaks for.
@@ -352,6 +362,36 @@ func (s *Store) SetRole(org, userID, role string) (changed bool, err error) {
 		return err
 	})
 	return changed && err == nil, err
+}
+
+// Preferences maps each person in an org who chose an extension to be reached through first to its name.
+func (s *Store) Preferences(org string) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT user_id, prefer FROM org_members WHERE org = ? AND prefer <> ''`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var user, via string
+		if err := rows.Scan(&user, &via); err != nil {
+			return nil, err
+		}
+		out[user] = via
+	}
+	return out, rows.Err()
+}
+
+// SetPreference records the extension a person in an org is reached through first; empty forgets it.
+func (s *Store) SetPreference(org, userID, via string) error {
+	res, err := s.db.Exec(`UPDATE org_members SET prefer = ? WHERE org = ? AND user_id = ?`, via, org, userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("person %w in org %s", ErrNotFound, org)
+	}
+	return nil
 }
 
 // LeaveOrg takes a person out of an org on their own say, as RemovePerson does on an owner's. The

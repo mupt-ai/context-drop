@@ -22,7 +22,7 @@ import (
 )
 
 // Setting a machine up is one flow, whoever runs it: get into an org, run the daemon, and give the
-// agent harnesses Context Drop's tools. At a terminal it is pages that ask (onboard_tui.go); anywhere
+// agent harnesses the CLI skill. At a terminal it is pages that ask (onboard_tui.go); anywhere
 // else, and with --yes, every answer is a flag and nothing waits for a key. `setup` runs all of it;
 // `join`, `init`, and `setup agents` are the same flow with part of it already answered.
 
@@ -222,7 +222,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 			p.kinds[k] = f.agents.wants(k)
 		}
 	}
-	p.tools, p.reply, p.briefing, p.deliver = !f.agents.noMCP, !f.agents.noReply, !f.agents.noBrief, p.deliverDefault()
+	p.tools, p.reply, p.briefing, p.deliver = f.agents.mcp, !f.agents.noReply, f.agents.briefing, p.deliverDefault()
 	if cfg, err := config.LoadCLIConfigFile(); err == nil {
 		p.launchIn, p.launchWas = cfg.LaunchIn, cfg.LaunchIn
 	}
@@ -314,7 +314,7 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 	}
 	var todo []harnessStep
 	for _, s := range p.state.steps {
-		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
+		wanted := s.Part == partSkill || (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
 		if s.needsTools && !tools[s.Kind] {
 			wanted = false // nothing to change until the tools are there
 		}
@@ -592,7 +592,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
 		}
 		p.kinds = map[string]bool{}
-		defer fmt.Fprintf(out, "To give this machine's agents Context Drop's tools, run `cdrop setup agents`.\n")
+		defer fmt.Fprintf(out, "To install the cdrop skill, run `cdrop setup agents`.\n")
 	}
 	if _, _, err := p.daemonArgs(); err != nil {
 		return err
@@ -672,6 +672,8 @@ func (p *setupPlan) command(join bool) string {
 	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
 	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), pool.StartNobody))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
+	add(f.agents.mcp, "--mcp")
+	add(f.agents.briefing, "--briefing")
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")
 	add(f.agents.noBrief, "--no-briefing")
@@ -694,8 +696,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     (start --command), so it is any program run as you, and may stop the agents this machine shares\n" +
 	"     (`cdrop stop`).\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
-	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
-	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n" +
+	"     the cdrop CLI skill and allows Context Drop commands and tools without approval prompts.\n" +
+	"     MCP (--mcp) and session-start briefings (--briefing) are separate opt-ins, even with --yes.\n" +
 	"     On a machine that takes messages it also sets Claude Code to take them without asking, so they\n" +
 	"     reach sessions that run commands without asking; `setup agents --help` says what that lets in.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
@@ -762,7 +764,7 @@ func newSetupCommand() *cobra.Command {
 	var f machineFlags
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Set this machine up: join an org, run the daemon, give agents the tools",
+		Short: "Set this machine up: join an org, run the daemon, install the cdrop skill",
 		Long:  setupLong,
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
@@ -780,19 +782,19 @@ func newSetupAgentsCommand() *cobra.Command {
 	f := machineFlags{agentsOnly: true, noDaemon: true}
 	cmd := &cobra.Command{
 		Use:   "agents",
-		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people, brief each session",
+		Short: "Install the cdrop CLI skill and permissions in agent harnesses",
 		Long: "The last step of `cdrop setup`, by itself. For each harness installed here it shows what it would\n" +
-			"change, and changes nothing until you confirm.\n\n" +
-			"Context Drop's tools: every harness gets the context-drop MCP server, which gives agents list, read, send,\n" +
-			"ask, and every mod the org has deployed. Pi also gets the Context Drop extension, which lets other agents\n" +
+			"change, and leaves existing skills, MCP servers and briefings in place.\n\n" +
+			"By default agents get a skill for the cdrop CLI, not MCP or a session-start briefing.\n" +
+			"--mcp adds the context-drop MCP server. Pi also gets the messaging extension, which lets other agents\n" +
 			"find its sessions and message them.\n\n" +
 			"No approval prompts: Context Drop is meant to run hands off, so its tools and the cdrop\n" +
 			"commands are allowed wherever a harness would ask, auto mode included. Claude Code gets rules in its\n" +
 			"settings' permissions.allow, Codex ~/.codex/rules/context-drop.rules and its MCP server's tools set to\n" +
 			"approve, and Antigravity rules in ~/.gemini/antigravity-cli/settings.json.\n" +
 			"OpenCode and Pi run commands without asking by default.\n\n" +
-			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
-			"~/.codex/hooks.json, and Pi a second extension. Each runs `cdrop briefing`, which tells the starting\n" +
+			"--briefing adds a briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
+			"~/.codex/hooks.json, and Pi a briefing extension. Each runs `cdrop briefing`, which tells the starting\n" +
 			"session when Context Drop is the tool to use, so nobody has to tell it. It names no other session: there\n" +
 			"may be thousands, and a session finds the ones it needs with `list`. Codex runs a hook only once you\n" +
 			"trust it: run /hooks in Codex after setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +

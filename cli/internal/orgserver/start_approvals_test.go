@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -20,7 +20,7 @@ import (
 var approvalCodeRE = regexp.MustCompile(`/approve\?code=([A-Z0-9]{4}-[A-Z0-9]{4})`)
 
 // ownedMini is a staffed org with people in it (Ada, whose machine is the laptop, and Bob, whose
-// is the desk), its persistent agent ops, and a machine mini, Ada's, that lets ops start agents on it.
+// is the desk), its hire ops, and a machine mini, Ada's, that lets ops start agents on it.
 func ownedMini(t *testing.T) (o *staffed, ops string, mini *startingMachine) {
 	t.Helper()
 	o = staffedOrg(t)
@@ -44,19 +44,19 @@ func (o *staffed) personDM(t *testing.T, userID, text string) {
 	t.Helper()
 	var ops string
 	for _, a := range o.server.agents("acme") {
-		if machine, _, ok := pool.SplitID(a.ID); ok && machine == persistent.Machine("ops") {
+		if machine, _, ok := pool.SplitID(a.ID); ok && machine == hires.Machine("ops") {
 			ops = a.ID
 		}
 	}
 	if ops == "" {
 		t.Fatal("the org has no ops to message")
 	}
-	if perr := (host{s: o.server, ext: "chat"}).Deliver(extension.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
+	if perr := (host{s: o.server, ext: "chat"}).Deliver(extensionapi.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
 		t.Fatal(perr)
 	}
 }
 
-// toolSaid waits for the persistent agent's nth answer from a tool, counting from 1, and returns it.
+// toolSaid waits for the hire's nth answer from a tool, counting from 1, and returns it.
 func toolSaid(t *testing.T, o *staffed, agent, tool string, n int) string {
 	t.Helper()
 	var got []string
@@ -76,10 +76,10 @@ func toolSaid(t *testing.T, o *staffed, agent, tool string, n int) string {
 	return got[n-1]
 }
 
-// The person who owns a machine has a persistent agent start agents there at once. Anyone else's start
+// The person who owns a machine has a hire start agents there at once. Anyone else's start
 // waits for the owner: approved, it starts, once, as theirs; turned down, it does not. Who asked is what
 // the server bound to the turn from how they reached it, here the account each linked at an extension.
-func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T) {
+func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T) {
 	o, ops, mini := ownedMini(t)
 	store := o.server.store
 
@@ -149,10 +149,10 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 	}
 }
 
-// Who a persistent agent works for is who the server knows sent the message: a person's coding agent works
+// Who a hire works for is who the server knows sent the message: a person's coding agent works
 // for whoever started it, and a machine nobody owns speaks for nobody, whose starts the owner approves.
 // Approval needs the owner: an approval from anyone else is no approval.
-func TestWhoAPersistentAgentWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
+func TestWhoAHireWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
 	o, ops, mini := ownedMini(t)
 	ctx := context.Background()
 	send := func(c pool.Client, text string) {
@@ -218,9 +218,9 @@ func TestListMachinesSaysWhoseEachMachineIs(t *testing.T) {
 	}
 }
 
-// A persistent agent's start is decided in the console by the machine's owner, not the org's: an owner of
+// A hire's start is decided in the console by the machine's owner, not the org's: an owner of
 // the org who does not own the machine sees what would start, and who can decide, and cannot decide it.
-func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
+func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	l := newLab(t)
 	l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
 	var bobID string
@@ -236,7 +236,7 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	ask := func(binding string) (change, string) {
 		t.Helper()
 		c := change{action: actAgentStart, subject: "bobbox", binding: binding}
-		code, err := store.openStart("lab", persistent.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"})
+		code, err := store.openStart("lab", hires.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +257,7 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": false}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob turning it down: %d", status)
 	}
-	if d, _, by, err := store.startRequest("lab", persistent.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
+	if d, _, by, err := store.startRequest("lab", hires.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
 		t.Fatalf("after Bob turned it down, the request is %v by %q (%v)", d, by, err)
 	}
 	if status := l.bob.call("GET", "approval?code="+code, true, nil, nil); status != http.StatusGone {
@@ -267,14 +267,14 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob approving it: %d", status)
 	}
-	d, row, _, err := store.startRequest("lab", persistent.Machine("ops"), second)
+	d, row, _, err := store.startRequest("lab", hires.Machine("ops"), second)
 	if err != nil || d != startApproved {
 		t.Fatalf("after Bob approved it, the request is %v (%v)", d, err)
 	}
-	if err := store.takeStart("lab", persistent.Machine("ops"), second, row); err != nil {
+	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.takeStart("lab", persistent.Machine("ops"), second, row); err == nil {
+	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err == nil {
 		t.Fatal("an approved start was used twice")
 	}
 
@@ -283,13 +283,13 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	third, older := ask("three")
 	time.Sleep(2 * time.Millisecond)
 	ask("three")
-	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startWaiting {
+	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startWaiting {
 		t.Fatalf("with both waiting, the start is %v (%v)", d, err)
 	}
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob approving the older request: %d", status)
 	}
-	d, row, _, err = store.startRequest("lab", persistent.Machine("ops"), third)
+	d, row, _, err = store.startRequest("lab", hires.Machine("ops"), third)
 	if err != nil || d != startApproved {
 		t.Fatalf("with the older request approved, the start is %v (%v)", d, err)
 	}
@@ -298,10 +298,10 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if n, _ := newer.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("approving the newer request: %d, %v", n, err)
 	}
-	if err := store.takeStart("lab", persistent.Machine("ops"), third, row); err != nil {
+	if err := store.takeStart("lab", hires.Machine("ops"), third, row); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startUnasked {
+	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startUnasked {
 		t.Fatalf("after one approval was spent, the start is %v (%v)", d, err)
 	}
 }
@@ -359,14 +359,11 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	}
 }
 
-// A personal persistent agent works for its own person when no other requester is bound to the turn (such as
-// a scheduled mod, an unlinked Slack message, or a coding agent reporting back): it starts agents on its
-// person's machine without asking them to approve their own agent, while still needing approval on someone
-// else's machine or when another person explicitly asks it to start on its person's machine.
-func TestAPersonalPersistentAgentStartsOnItsOwnPersonsMachineWithoutApproval(t *testing.T) {
+// Creating a hire never supplies a requester identity.
+func TestHireStartsWithBoundRequester(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
-	adaCos := o.create(t, o.c, persistent.Settings{Name: "ada-cos", Personal: true, People: persistent.PeopleOrg, Machines: []string{persistent.All}})
+	adaCos := o.create(t, o.c, hires.Settings{Name: "ada-cos", People: hires.PeopleOrg, Machines: []string{hires.All}})
 
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
 	o.joinAs("mini", pool.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
@@ -395,40 +392,44 @@ func TestAPersonalPersistentAgentStartsOnItsOwnPersonsMachineWithoutApproval(t *
 		t.Helper()
 		ctx := context.Background()
 		if requester != "" {
-			ctx = extension.WithRequester(ctx, requester)
+			ctx = extensionapi.WithRequester(ctx, requester)
 		}
 		if perr := (host{s: o.server, ext: "chat"}).Deliver(ctx, "acme", adaCos, text, "a message"); perr != nil {
 			t.Fatal(perr)
 		}
 	}
 
-	// Turn with no bound requester: ada-cos defaults to Ada, so mini (Ada's) starts immediately as Ada's.
-	deliver("", "start claude on mini as Fix Build: fix the build")
+	// Ada is the authenticated requester on her own machine.
+	deliver("u_ada", "start claude on mini as Fix Build: fix the build")
 	if got := toolSaid(t, o, adaCos, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
-		t.Fatalf("Ada's personal agent on her machine with no bound requester said %q, and mini started %d", got, mini.starts())
+		t.Fatalf("the hire on her machine with Ada bound said %q, and mini started %d", got, mini.starts())
 	}
 	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_ada" {
-		t.Fatalf("the agent started by Ada's personal agent is %q's, want u_ada", who)
+		t.Fatalf("the agent started by the hire is %q's, want u_ada", who)
 	}
 
-	// list_machines on a no-requester turn recognizes Ada as who the personal agent works for.
-	deliver("", "call list_machines {}")
+	// list_machines recognizes the bound requester.
+	deliver("u_ada", "call list_machines {}")
 	if got := toolSaid(t, o, adaCos, "list_machines", 1); !strings.Contains(got, "mini: owned by Ada, who you are working for now, online,") {
-		t.Fatalf("list_machines for Ada's personal agent said %q", got)
+		t.Fatalf("list_machines for the hire said %q", got)
 	}
 
 	// Starting on Bob's machine still asks Bob, attributing the request to Ada (not nobody).
-	deliver("", "start claude on bobbox as Check Logs: check the logs")
+	deliver("u_ada", "start claude on bobbox as Check Logs: check the logs")
 	got := toolSaid(t, o, adaCos, "start_agent", 2)
 	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "bobbox is Bob's machine and Ada asked for it, so Bob approves this start first") || bobbox.starts() != 0 {
-		t.Fatalf("Ada's personal agent on Bob's machine said %q, and bobbox started %d", got, bobbox.starts())
+		t.Fatalf("the hire on Bob's machine said %q, and bobbox started %d", got, bobbox.starts())
 	}
 
-	// When Bob explicitly messages Ada's personal agent, starting on Ada's machine still requires Ada's approval.
+	// When Bob explicitly messages the hire, starting on Ada's machine still requires Ada's approval.
 	deliver("u_bob", "start claude on mini as Bobs Task: run bob's task")
 	got = toolSaid(t, o, adaCos, "start_agent", 3)
 	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "mini is Ada's machine and Bob asked for it, so Ada approves this start first") || mini.starts() != 1 {
-		t.Fatalf("Bob asking Ada's personal agent to start on mini said %q, and mini started %d", got, mini.starts())
+		t.Fatalf("Bob asking the hire to start on mini said %q, and mini started %d", got, mini.starts())
+	}
+	deliver("", "start claude on mini as Unknown Task: test")
+	if got := toolSaid(t, o, adaCos, "start_agent", 4); !approvalCodeRE.MatchString(got) || mini.starts() != 1 {
+		t.Fatalf("unbound request inherited creator access: %s", got)
 	}
 }
 
@@ -439,7 +440,8 @@ func browserAs(t *testing.T, o *staffed, userID string) *browser {
 		userID, roleMember, now()); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := o.server.store.userSessionFor(userID)
+	tok := "cdu_" + secret()
+	_, err := o.server.store.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,8 +454,8 @@ func browserAs(t *testing.T, o *staffed, userID string) *browser {
 	return b
 }
 
-// Approving a persistent agent's start on /approve executes the start automatically and messages the
-// requesting persistent agent with the outcome, without the agent having to call start_agent again.
+// Approving a hire's start on /approve executes the start automatically and messages the
+// requesting hire with the outcome, without the agent having to call start_agent again.
 // Turning it down notifies the agent too.
 func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	o, ops, mini := ownedMini(t)
@@ -537,5 +539,30 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	})
 	if mini.starts() != 1 {
 		t.Fatalf("denied start ran on mini: starts=%d", mini.starts())
+	}
+}
+
+func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
+	for name, in := range map[string]hires.Settings{"machines": {Machines: []string{}}, "tool": {Deny: []string{"start_agent"}}} {
+		t.Run(name, func(t *testing.T) {
+			o, ops, mini := ownedMini(t)
+			ada := browserAs(t, o, "u_ada")
+			o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
+			m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
+			if m == nil {
+				t.Fatal("missing approval")
+			}
+			in.Name = "ops"
+			if err := o.c.Post(t.Context(), "agents/edit", in, nil); err != nil {
+				t.Fatal(err)
+			}
+			if status := ada.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
+				t.Fatal(status)
+			}
+			said(t, o.c, ops, "was not given machine mini")
+			if mini.starts() != 0 {
+				t.Fatal("revoked grant used")
+			}
+		})
 	}
 }

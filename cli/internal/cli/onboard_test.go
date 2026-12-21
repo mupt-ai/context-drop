@@ -46,7 +46,7 @@ func foldersIn(t *testing.T, f *fakeMachine) []string {
 func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
 	server, token := orgToJoin(t)
-	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes")
+	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--mcp", "--yes")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
 	}
@@ -95,7 +95,7 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 		ran, wrote []string
 	}{
 		"every agent, from my machines only, into Claude Code alone, with nothing but the tools": {
-			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing", "--no-deliver"},
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--mcp", "--no-reply", "--no-briefing", "--no-deliver"},
 			daemon: "--share-all --accept mine",
 			ran:    []string{"claude mcp add", "!codex mcp add"},
 			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
@@ -236,7 +236,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
 		t.Errorf("daemon = %s", lines[1])
 	}
-	if len(done.Agents) != 4 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+	if len(done.Agents) != 3 || !strings.Contains(done.Agents[0].Change, "cdrop skill") || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.

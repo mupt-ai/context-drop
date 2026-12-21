@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -61,9 +61,9 @@ func (s *Server) registerConnect(mux *http.ServeMux) {
 }
 
 // itemConnecter is the extension named name, if one of the things it keeps can be connected from the dashboard.
-func (s *Server) itemConnecter(name string) (extension.Extension, extension.ItemConnecter) {
+func (s *Server) itemConnecter(name string) (extensionapi.Extension, extensionapi.ItemConnecter) {
 	for _, e := range s.Extensions {
-		if x, ok := e.(extension.ItemConnecter); ok && e.Name() == name {
+		if x, ok := e.(extensionapi.ItemConnecter); ok && e.Name() == name {
 			return e, x
 		}
 	}
@@ -71,9 +71,9 @@ func (s *Server) itemConnecter(name string) (extension.Extension, extension.Item
 }
 
 // connecter is the extension named name, if an owner can connect it from the dashboard.
-func (s *Server) connecter(name string) (extension.Extension, extension.Connecter) {
+func (s *Server) connecter(name string) (extensionapi.Extension, extensionapi.Connecter) {
 	for _, e := range s.Extensions {
-		if x, ok := e.(extension.Connecter); ok && e.Name() == name {
+		if x, ok := e.(extensionapi.Connecter); ok && e.Name() == name {
 			return e, x
 		}
 	}
@@ -90,7 +90,7 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
 	b, found := s.registry().Get(org, name)
-	if !found || !b.Manifest().HasFeature(extension.FeatureForm) {
+	if !found || !b.Manifest().HasFeature(extensionapi.FeatureForm) {
 		writeError(w, http.StatusNotFound, "not_found", "this server cannot set "+name+" up from the console")
 		return
 	}
@@ -104,7 +104,7 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 	if err := b.SetupForm(r.Context(), org, s.store.nameOf(c.user.ID), in.Values); err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			writeError(w, extension.StatusFor(perr), perr.Code, perr.Message)
+			writeError(w, extensionapi.StatusFor(perr), perr.Code, perr.Message)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -127,7 +127,7 @@ func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webC
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
 	b, found := s.registry().Get(org, name)
-	if !found || !b.Manifest().HasFeature(extension.FeatureIcons) {
+	if !found || !b.Manifest().HasFeature(extensionapi.FeatureIcons) {
 		writeError(w, http.StatusNotFound, "not_found", "this server cannot change an app's icon on "+name)
 		return
 	}
@@ -144,7 +144,7 @@ func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webC
 	if err := b.SetIcon(r.Context(), org, r.PathValue("app"), raw); err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			writeError(w, extension.StatusFor(perr), perr.Code, perr.Message)
+			writeError(w, extensionapi.StatusFor(perr), perr.Code, perr.Message)
 			return
 		}
 		writeError(w, http.StatusBadGateway, "failed", err.Error())
@@ -161,10 +161,17 @@ type connectGrant struct {
 	// browser is a hash of the cookie's nonce, or on a tailnet the device's node ID.
 	browser string
 	expires time.Time
+	// old says the owner clicked Connect on the host the dashboard used to be at (OldConsoleURL), where
+	// the cookie is and where the provider's answer is handed on to.
+	old bool
 }
 
 func (s *Server) sealConnect(g connectGrant) (string, error) {
-	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}, "\n"))
+	fields := []string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}
+	if g.old {
+		fields = append(fields, "old")
+	}
+	sealed, err := s.store.Seal(strings.Join(fields, "\n"))
 	if err != nil {
 		return "", err
 	}
@@ -186,14 +193,14 @@ func (s *Server) openConnect(state string) (connectGrant, bool) {
 		return connectGrant{}, false
 	}
 	p := strings.Split(raw, "\n")
-	if len(p) != 7 || p[0] != connectKind {
+	if (len(p) != 7 && (len(p) != 8 || p[7] != "old")) || p[0] != connectKind {
 		return connectGrant{}, false
 	}
 	exp, err := strconv.ParseInt(p[5], 10, 64)
 	if err != nil {
 		return connectGrant{}, false
 	}
-	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6]}, true
+	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6], old: len(p) == 8}, true
 }
 
 func (s *Server) connectCookie(r *http.Request, value string, age int) *http.Cookie {
@@ -210,7 +217,7 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
 	b, found := s.registry().Get(org, name)
-	if !found || !b.Manifest().HasFeature(extension.FeatureConnect) {
+	if !found || !b.Manifest().HasFeature(extensionapi.FeatureConnect) {
 		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect "+name+" from the console")
 		return
 	}
@@ -227,8 +234,8 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 	s.sendToProvider(w, r, nonce, link)
 }
 
-// handleWebConnectItem answers a click on Connect for one thing an extension keeps, such as a persistent
-// agent, with where to approve it at the provider. The extension says who may.
+// handleWebConnectItem answers a click on Connect for one thing an extension keeps, such as a hire,
+// with where to approve it at the provider. The extension says who may.
 func (s *Server) handleWebConnectItem(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, role, ok := s.webOrg(w, r, c)
 	if !ok {
@@ -245,11 +252,11 @@ func (s *Server) handleWebConnectItem(w http.ResponseWriter, r *http.Request, c 
 	if !ok {
 		return
 	}
-	link, err := x.ConnectItem(r.Context(), extension.WebCaller{Org: org, UserID: c.user.ID, Name: c.user.Name, Owner: role == roleOwner}, item, state)
+	link, err := x.ConnectItem(r.Context(), extensionapi.WebCaller{Org: org, UserID: c.user.ID, Name: c.user.Name, Owner: role == roleOwner}, item, state)
 	if err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			writeError(w, extension.StatusFor(perr), perr.Code, perr.Message)
+			writeError(w, extensionapi.StatusFor(perr), perr.Code, perr.Message)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -272,6 +279,7 @@ func (s *Server) startConnect(w http.ResponseWriter, r *http.Request, c webCalle
 		nonce = secret()
 		g.browser = hash(nonce)
 	}
+	g.old = s.onOldConsole(r)
 	state, err := s.sealConnect(*g)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -290,13 +298,19 @@ func (s *Server) sendToProvider(w http.ResponseWriter, r *http.Request, nonce, l
 }
 
 // handOff sends a provider's callback for a connection started in the dashboard on to the dashboard's
-// host, with its query (the code, the state, or the provider's error) as it came.
+// host, with its query (the code, the state, or the provider's error) as it came. A dashboard that
+// moved has two hosts, and the answer goes to the one the owner clicked Connect on.
 func (s *Server) handOff(w http.ResponseWriter, r *http.Request) bool {
-	if !strings.HasPrefix(r.URL.Query().Get("state"), connectState) {
+	state := r.URL.Query().Get("state")
+	if !strings.HasPrefix(state, connectState) {
 		return false
 	}
+	to := s.consoleOrigin(r)
+	if g, ok := s.openConnect(state); ok && g.old && s.OldConsoleURL != "" {
+		to = s.OldConsoleURL
+	}
 	webHeaders(w)
-	http.Redirect(w, r, s.consoleOrigin(r)+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
+	http.Redirect(w, r, to+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
 	return true
 }
 
@@ -332,12 +346,12 @@ func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 	}
 	s.syncOrgExtensions(g.org)
 	b, found := s.registry().Get(g.org, g.ext)
-	if !found || !b.Manifest().HasFeature(extension.FeatureConnect) {
+	if !found || !b.Manifest().HasFeature(extensionapi.FeatureConnect) {
 		back(connectFailed)
 		return
 	}
 	if err := b.FinishConnect(r, g.org, s.store.nameOf(g.user), q.Get("code"), q.Get("state")); err != nil {
-		if errors.Is(err, extension.ErrTaken) {
+		if errors.Is(err, extensionapi.ErrTaken) {
 			back(connectTaken)
 			return
 		}
@@ -368,11 +382,11 @@ func (s *Server) finishItem(w http.ResponseWriter, r *http.Request, g connectGra
 	case time.Now().After(g.expires) || !s.sameBrowser(r, g):
 		back(connectExpired)
 	case role == "":
-		back(extension.ItemForbidden)
+		back(extensionapi.ItemForbidden)
 	case q.Get("error") != "" || q.Get("code") == "":
 		back(connectCancelled)
 	default:
-		c := extension.WebCaller{Org: g.org, UserID: g.user, Name: s.store.nameOf(g.user), Owner: role == roleOwner}
+		c := extensionapi.WebCaller{Org: g.org, UserID: g.user, Name: s.store.nameOf(g.user), Owner: role == roleOwner}
 		refused := x.FinishItem(r, c, g.item, q.Get("state"), q.Get("code"))
 		if refused == "" {
 			s.log.Info("connected from the console", "org", g.org, "extension", e.Name(), "item", g.item, "user", g.user)

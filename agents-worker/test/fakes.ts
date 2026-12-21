@@ -25,12 +25,23 @@ export function listen(handler: Handler): Promise<Listening> {
 	});
 }
 
-// orgServer keeps one log and answers tool calls with `tools[name](args)`.
-export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}) {
+/** A message the fake server hands a running turn to join it. */
+export interface SteerMessage {
+	id: string;
+	text: string;
+}
+
+// orgServer keeps one log and answers tool calls with `tools[name](args)`. A worker that asks for the log a page at
+// a time is given pageSize entries a page, so a short conversation takes several pages; opens are the asks.
+export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}, pageSize = 2) {
 	const log: { seq: number; id: string; data: string }[] = [];
 	const calls: Body[] = [];
+	const opens: Body[] = [];
 	let failCommits = 0;
 	let hidden = false;
+	const steers: SteerMessage[] = [];
+	const steerCalls: Body[] = [];
+	let steering = true;
 	const { server, url } = await listen(async (req, res) => {
 		const send = (status: number, value: object) => {
 			res.writeHead(status, { "Content-Type": "application/json" });
@@ -40,20 +51,28 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		const body = await json(req);
 		if ((req.url ?? "").endsWith("/agents/log/open")) {
 			// A log another instance wrote to after this one read it: it is shown as empty.
+			opens.push(body);
 			if (hidden) return send(200, { entries: [] });
-			if (body.seq === 0) return send(200, { entries: log });
-			const at = log.findIndex((e) => e.seq === body.seq);
-			if (at < 0 || log[at].id !== body.id) return send(200, { reset: true, entries: log });
-			return send(200, { entries: log.slice(at + 1) });
+			const at = body.seq === 0 ? -1 : log.findIndex((e) => e.seq === body.seq);
+			if (body.seq !== 0 && (at < 0 || log[at].id !== body.id)) return send(200, { reset: true, entries: body.page ? [] : log });
+			const rest = log.slice(at + 1);
+			if (!body.page) return send(200, { entries: rest });
+			return send(200, { entries: rest.slice(0, pageSize), ...(rest.length > pageSize && { more: true }) });
 		}
 		if ((req.url ?? "").endsWith("/agents/log/commit")) {
 			if (failCommits > 0) {
 				failCommits--;
 				return send(500, { error: { message: "database down" } });
 			}
-			if (body.seq !== log.length + 1) return send(409, { error: { message: "written" } });
+			if (body.seq !== (log.at(-1)?.seq ?? 0) + 1) return send(409, { error: { message: "written" } });
 			log.push({ seq: body.seq, id: body.id, data: body.data });
 			return send(200, {});
+		}
+		if ((req.url ?? "").endsWith("/agents/steer")) {
+			steerCalls.push(body);
+			// A server from before steering has no such call.
+			if (!steering) return send(404, { error: { message: "not found" } });
+			return send(200, { messages: steers.filter((s) => !(body.have ?? []).includes(s.id)) });
 		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
 			calls.push(body);
@@ -63,14 +82,27 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		}
 		send(404, {});
 	});
-	return { server, url, log, calls, failNextCommits: (n: number) => (failCommits = n), hideFromOpen: () => (hidden = true) };
+	return {
+		server,
+		url,
+		log,
+		calls,
+		opens,
+		steers,
+		steerCalls,
+		failNextCommits: (n: number) => (failCommits = n),
+		hideFromOpen: () => (hidden = true),
+		noSteering: () => (steering = false),
+		/** Whether the log holds text: what a submission admitted the conversation wrote there. */
+		holds: (text: string) => log.some((e) => e.data.includes(text)),
+	};
 }
 
 // scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or
 // {refuse: [status, body]} for an error, with prompt the prompt tokens it says it was sent (1 if not given). A step
 // may be a function of the messages the model was sent.
 type Reply = { call?: [string, object]; say?: string; refuse?: [number, object]; prompt?: number };
-type Step = Reply | ((body: Body) => Reply);
+type Step = Reply | ((body: Body) => Reply | Promise<Reply>);
 
 export async function scriptedModel(steps: Step[]) {
 	const seen: Body[] = [];
@@ -81,7 +113,7 @@ export async function scriptedModel(steps: Step[]) {
 		seen.push(body);
 		headers.push(req.headers);
 		let step = steps[Math.min(next++, steps.length - 1)];
-		if (typeof step === "function") step = step(body);
+		if (typeof step === "function") step = await step(body);
 		if (step.refuse) {
 			res.writeHead(step.refuse[0], { "Content-Type": "application/json" });
 			res.end(JSON.stringify(step.refuse[1]));

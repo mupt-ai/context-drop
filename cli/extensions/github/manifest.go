@@ -12,16 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 func init() {
-	extension.Register(Name, Build)
+	extensionapi.Register(Name, Build)
 }
 
 // Build constructs the in-process GitHub extension from environment configuration.
-func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, error) {
+func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Extension, error) {
 	app := App{
 		Slug:         strings.TrimSpace(cfg.Env("CONTEXT_DROP_GITHUB_APP_SLUG")),
 		ClientID:     strings.TrimSpace(cfg.Env("CONTEXT_DROP_GITHUB_APP_CLIENT_ID")),
@@ -82,38 +82,38 @@ func schemaNum(desc string) map[string]any {
 	return map[string]any{"type": "number", "description": desc}
 }
 
-// Manifest implements extension.Manifested.
-func (e *Ext) Manifest() extension.Manifest {
-	return extension.Manifest{
+// Manifest implements extensionapi.Manifested.
+func (e *Ext) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
 		Name:        Name,
-		APIVersion:  extension.ManifestAPIVersion,
+		APIVersion:  extensionapi.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",
-		Description: "Repository-scoped GitHub read and bounded write access for persistent agents and mods.",
-		Features: []extension.Feature{
-			extension.FeatureTools,
-			extension.FeatureBackground,
-			extension.FeatureCapabilities,
-			extension.FeatureConnect,
-			extension.FeatureForm,
-			extension.FeatureSummary,
-			extension.FeatureDisconnect,
-			extension.FeatureWebhooks,
-			extension.FeatureCommands,
+		Description: "Repository-scoped GitHub read and bounded write access for hires and mods.",
+		Features: []extensionapi.Feature{
+			extensionapi.FeatureTools,
+			extensionapi.FeatureBackground,
+			extensionapi.FeatureCapabilities,
+			extensionapi.FeatureConnect,
+			extensionapi.FeatureForm,
+			extensionapi.FeatureSummary,
+			extensionapi.FeatureDisconnect,
+			extensionapi.FeatureWebhooks,
+			extensionapi.FeatureCommands,
 		},
-		Capabilities: []extension.CapabilitySpec{
+		Capabilities: []extensionapi.CapabilitySpec{
 			{Name: "github:read", Description: "Read attached GitHub repositories", Methods: Reads},
 			{Name: "github:write", Description: "Bounded write operations on attached GitHub repositories", Methods: Writes, RequiresOwner: true},
 		},
-		Webhooks: []extension.WebhookSpec{
+		Webhooks: []extensionapi.WebhookSpec{
 			{Path: "/v1/github/oauth", Methods: []string{"GET"}, Public: true, Description: "GitHub App installation OAuth callback"},
 		},
-		Commands: []extension.CommandSpec{
+		Commands: []extensionapi.CommandSpec{
 			{
 				Name:  "install",
 				Use:   "install",
 				Short: "Install the GitHub App or connect with a fine-grained token",
-				Flags: []extension.FlagSpec{
+				Flags: []extensionapi.FlagSpec{
 					{Name: "token", Type: "bool", Description: "use a fine-grained personal access token instead of the GitHub App"},
 				},
 			},
@@ -121,7 +121,7 @@ func (e *Ext) Manifest() extension.Manifest {
 				Name:  "status",
 				Use:   "status",
 				Short: "Show the org's GitHub connection",
-				Flags: []extension.FlagSpec{
+				Flags: []extensionapi.FlagSpec{
 					{Name: "json", Type: "bool", Description: "print JSON"},
 				},
 			},
@@ -131,9 +131,10 @@ func (e *Ext) Manifest() extension.Manifest {
 				Short: "Disconnect the org from GitHub",
 			},
 		},
-		Tools: []extension.ToolSpec{
+		Tools: []extensionapi.ToolSpec{
 			{
-				Name: "github_list", Label: "List", Description: "List PRs, issues, commits or branches in an attached repository.",
+				HireDefault: true,
+				Name:        "github_list", Label: "List", Description: "List PRs, issues, commits or branches in an attached repository.",
 				InputSchema: schemaObj([]string{"repo", "kind"}, map[string]any{
 					"repo":   schemaStr("owner/repo"),
 					"kind":   map[string]any{"type": "string", "enum": []string{"prs", "issues", "commits", "branches"}},
@@ -145,30 +146,33 @@ func (e *Ext) Manifest() extension.Manifest {
 					"prefix": schemaStr("Branch prefix"),
 					"limit":  schemaNum("1 to 100"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: "github_read_pr", Label: "Read PRs", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
+				HireDefault: true,
+				Name:        "github_read_pr", Label: "Read PRs", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{
 					"repo":   schemaStr("owner/repo"),
 					"pr":     schemaNum("PR number"),
 					"view":   schemaStr("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
 					"cursor": schemaStr("Cursor from the previous page of this view"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: watchTool, Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a CI failure, conflict or behind-base status. Best effort, ends on server restart or grant loss. Does not verify readiness.",
+				HireDefault: true,
+				Name:        watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
-				Audience:    []extension.ToolAudience{extension.AudiencePersistent}, RequiresRepos: true,
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires}, RequiresRepos: true,
 			},
 			{
-				Name: "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
+				HireDefault: true,
+				Name:        "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
 				InputSchema: schemaObj([]string{"repo", "issue"}, map[string]any{
 					"repo":  schemaStr("owner/repo"),
 					"issue": schemaNum("Issue number"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_file", Label: "Read Files", Description: "Read a file or list a directory.",
@@ -177,17 +181,18 @@ func (e *Ext) Manifest() extension.Manifest {
 					"path": schemaStr("Repository-relative path, empty for root"),
 					"ref":  schemaStr("Branch, tag or commit"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: "github_list_runs", Label: "List Runs", Description: "List Actions runs and optionally their jobs.",
+				HireDefault: true,
+				Name:        "github_list_runs", Label: "List Runs", Description: "List Actions runs and optionally their jobs.",
 				InputSchema: schemaObj([]string{"repo"}, map[string]any{
 					"repo":         schemaStr("owner/repo"),
 					"ref":          schemaStr("Branch or commit SHA"),
 					"run_id":       schemaNum("One run ID"),
 					"include_jobs": map[string]any{"type": "boolean"},
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_job_log", Label: "Read Job Logs", Description: "Read the end of an Actions job log.",
@@ -196,7 +201,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"job_id": schemaNum("Actions job ID"),
 					"tail":   schemaNum("Last 1 to 2000 lines (default 100)"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_issue", Label: "Manage Issues", Description: "Create, update or close an issue.",
@@ -207,7 +212,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"title":  schemaStr("Issue title"),
 					"body":   schemaStr("Issue body"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_comment", Label: "Comment", Description: "Comment on an issue or PR.",
@@ -216,7 +221,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"number": schemaNum("Issue or PR number"),
 					"body":   schemaStr("Comment text"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_close_pr", Label: "Close PRs", Description: "Close an open PR.",
@@ -224,7 +229,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"repo": schemaStr("owner/repo"),
 					"pr":   schemaNum("PR number"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_delete_branch", Label: "Delete Branches", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
@@ -232,7 +237,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"branch": schemaStr("Branch name"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rebase_pr", Label: "Rebase PRs", Description: "Request a rebase of the PR head onto its base.",
@@ -241,7 +246,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"pr":       schemaNum("PR number"),
 					"head_sha": schemaStr("Expected full PR head SHA"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rerun_failed_ci", Label: "Rerun Failed CI", Description: "Rerun failed jobs of one Actions run.",
@@ -249,7 +254,7 @@ func (e *Ext) Manifest() extension.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"run_id": schemaNum("Workflow run ID"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_squash_merge_pr", Label: "Squash-Merge PRs", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
@@ -260,19 +265,19 @@ func (e *Ext) Manifest() extension.Manifest {
 					"subject":  schemaStr("Squash commit title"),
 					"body":     schemaStr("Squash commit message"),
 				}),
-				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 		},
-		Summary:  &extension.SummaryDescriptor{Title: "GitHub", Icon: "github", Setup: "cdrop github install"},
-		Connect:  &extension.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
+		Summary:  &extensionapi.SummaryDescriptor{Title: "GitHub", Icon: "github", Setup: "cdrop github install"},
+		Connect:  &extensionapi.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
 		ModTypes: ModTypes,
 	}
 }
 
 const toolBudget = 24_000
 
-// CallTool implements extension.ToolHandler.
-func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+// CallTool implements extensionapi.ToolHandler.
+func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
 	if tool == watchTool {
 		return e.subscribe(ctx, c, args)
 	}
@@ -311,8 +316,8 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 	return out, nil
 }
 
-// HandleCommand implements extension.CommandHandler for `cdrop github install|status|uninstall`.
-func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+// HandleCommand implements extensionapi.CommandHandler for `cdrop github install|status|uninstall`.
+func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
 	org := req.Org
 	if org == "" {
 		org = req.Caller.Org
@@ -326,61 +331,67 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 		sum := e.Summary(ctx, org)
 		if b, _ := req.Flags["json"].(bool); b {
 			raw, _ := json.Marshal(struct {
-				extension.Summary
+				extensionapi.Summary
 				AppAvailable bool `json:"app_available"`
 			}{sum, e.App.Slug != ""})
-			return extension.CommandResponse{
+			return extensionapi.CommandResponse{
 				Done:  true,
-				Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
+				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepJSON, JSON: raw}},
 			}, nil
 		}
 		if !sum.Connected {
-			return extension.CommandResponse{
+			if !sum.Connect {
+				return extensionapi.CommandResponse{Done: true, Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: sum.Detail}}}, nil
+			}
+			return extensionapi.CommandResponse{
 				Done:  true,
-				Steps: []extension.CommandStep{{Kind: extension.StepText, Text: fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", org)}},
+				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", org)}},
 			}, nil
 		}
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done:  true,
-			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: fmt.Sprintf("Org %s is connected to GitHub (%s).", org, sum.Detail)}},
+			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is connected to GitHub (%s).", org, sum.Detail)}},
 		}, nil
 
 	case "uninstall":
 		if perr := e.checkApproval(ctx, req.Caller, "github.disconnect", ""); perr != nil {
-			return extension.CommandResponse{}, perr
+			return extensionapi.CommandResponse{}, perr
 		}
 		if _, err := e.Disconnect(ctx, org); err != nil {
-			return extension.CommandResponse{}, err
+			return extensionapi.CommandResponse{}, err
 		}
 		e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", false)
-		return extension.CommandResponse{
+		return extensionapi.CommandResponse{
 			Done:  true,
-			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: fmt.Sprintf("Org %s is disconnected from GitHub.", org)}},
+			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is disconnected from GitHub.", org)}},
 		}, nil
 
 	case "install":
 		usePAT, _ := req.Flags["token"].(bool)
 		pat := strings.TrimSpace(req.FormValues["token"])
+		if pat != "" && !usePAT {
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "token setup requires --token")
+		}
 		if pat != "" {
 			if perr := e.checkApproval(ctx, req.Caller, "github.connect", pat); perr != nil {
-				return extension.CommandResponse{}, perr
+				return extensionapi.CommandResponse{}, perr
 			}
 			if err := e.SetupForm(ctx, org, req.Caller.Machine, map[string]string{"token": pat}); err != nil {
-				return extension.CommandResponse{}, err
+				return extensionapi.CommandResponse{}, err
 			}
 			e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", true)
-			return extension.CommandResponse{
+			return extensionapi.CommandResponse{
 				Done:  true,
-				Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "GitHub connected."}},
+				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "GitHub connected."}},
 			}, nil
 		}
-		if usePAT || e.App.Slug == "" {
-			return extension.CommandResponse{
-				Steps: []extension.CommandStep{{
-					Kind:  extension.StepForm,
+		if usePAT {
+			return extensionapi.CommandResponse{
+				Steps: []extensionapi.CommandStep{{
+					Kind:  extensionapi.StepForm,
 					Title: "Connect GitHub",
 					Note:  "Give a fine-grained GitHub personal access token with read access to the repositories agents may use.",
-					Fields: []extension.Field{{
+					Fields: []extensionapi.Field{{
 						Name:   "token",
 						Label:  "Fine-Grained Token",
 						Hint:   "github_pat_...",
@@ -389,6 +400,9 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 				}},
 			}, nil
 		}
+		if e.App.Slug == "" {
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
+		}
 		if req.Poll && req.Continuation != "" {
 			var prev time.Time
 			if raw, err := e.host.Unseal(req.Continuation); err == nil {
@@ -396,14 +410,14 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 			}
 			sum := e.Summary(ctx, org)
 			if sum.Connected && !sum.Since.Equal(prev) {
-				return extension.CommandResponse{
+				return extensionapi.CommandResponse{
 					Done:  true,
-					Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "GitHub connected."}},
+					Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "GitHub connected."}},
 				}, nil
 			}
-			return extension.CommandResponse{
-				Steps: []extension.CommandStep{{
-					Kind:         extension.StepOpenAndWait,
+			return extensionapi.CommandResponse{
+				Steps: []extensionapi.CommandStep{{
+					Kind:         extensionapi.StepOpenAndWait,
 					Continuation: req.Continuation,
 					PollSeconds:  2,
 					TimeoutSec:   600,
@@ -411,25 +425,25 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 			}, nil
 		}
 		if perr := e.checkApproval(ctx, req.Caller, "github.connect", ""); perr != nil {
-			return extension.CommandResponse{}, perr
+			return extensionapi.CommandResponse{}, perr
 		}
 		before := e.Summary(ctx, org)
 		sinceRaw, _ := before.Since.MarshalText()
 		cont, err := e.host.Seal(string(sinceRaw))
 		if err != nil {
-			return extension.CommandResponse{}, err
+			return extensionapi.CommandResponse{}, err
 		}
-		state, err := extension.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", org, req.Caller.Machine)
+		state, err := extensionapi.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", org, req.Caller.Machine)
 		if err != nil {
-			return extension.CommandResponse{}, err
+			return extensionapi.CommandResponse{}, err
 		}
 		link, ok := e.ConnectURL(org, state)
 		if !ok {
-			return extension.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; use --token")
+			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; use --token")
 		}
-		return extension.CommandResponse{
-			Steps: []extension.CommandStep{{
-				Kind:         extension.StepOpenAndWait,
+		return extensionapi.CommandResponse{
+			Steps: []extensionapi.CommandStep{{
+				Kind:         extensionapi.StepOpenAndWait,
 				Label:        "Complete the GitHub App installation in your browser.",
 				URL:          link,
 				Open:         true,
@@ -439,11 +453,11 @@ func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (
 			}},
 		}, nil
 	}
-	return extension.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
+	return extensionapi.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
 }
 
-func (e *Ext) checkApproval(ctx context.Context, c extension.Caller, action, what string) *pool.Error {
-	approvalHdr := extension.ApprovalHeader(ctx)
+func (e *Ext) checkApproval(ctx context.Context, c extensionapi.Caller, action, what string) *pool.Error {
+	approvalHdr := extensionapi.ApprovalHeader(ctx)
 	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/github", nil).WithContext(ctx)
 	if approvalHdr != "" {
 		req.Header.Set(pool.ApprovalHeader, approvalHdr)

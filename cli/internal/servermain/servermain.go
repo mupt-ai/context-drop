@@ -16,17 +16,20 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/api"
+	"contextdrop.dev/context-drop/internal/billing"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/inbox"
 	"contextdrop.dev/context-drop/internal/llm"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
+	"contextdrop.dev/context-drop/internal/telemetry"
 )
 
 var exit = os.Exit
@@ -102,18 +105,29 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves extension webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
-  CONTEXT_DROP_AGENTS_WORKER          the address of the persistent agents' worker (agents-worker), which runs them
-                                     on pi-durable; unset, this server runs no persistent agents
+  CONTEXT_DROP_AGENTS_WORKER          the address of the hires' worker (agents-worker), which runs them
+                                     on pi-durable; unset, this server runs no hires
   CONTEXT_DROP_AGENTS_WORKER_TOKEN    the secret the worker takes calls with (its AGENTS_WORKER_TOKEN)
   CONTEXT_DROP_AGENTS_API             the address the worker reaches this server at (default: the base URL)
-  CONTEXT_DROP_AGENTS_KEY             a model API key for persistent agents of orgs that bring none (unset: every
+  CONTEXT_DROP_AGENTS_KEY             a model API key for hires of orgs that bring none (unset: every
                                      org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
   CONTEXT_DROP_AGENTS_PROVIDER        whose key that is, when the key does not show it
   CONTEXT_DROP_AGENTS_MODEL           the model for it (default: the provider's usual one)
   CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
-  CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
+  CONTEXT_DROP_E2B_KEY               an E2B API key for hires' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
+  CONTEXT_DROP_BILLING_URL           the billing service (billing/); set, those computers run only for orgs that
+                                     pay for them, and are billed by the second
+  CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
+  CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, signups, a few
+                                     activity-log events and message counts (needs CONTEXT_DROP_TOKEN_KEY).
+                                     Hosted signup alerts contain no email or person identifier.
+                                     Unset: nothing is sent.
+  CONTEXT_DROP_POSTHOG_HOST          the PostHog to send them to (default https://us.i.posthog.com)
+  CONTEXT_DROP_SENTRY_DSN            a Sentry DSN: reports the server's panics and logged errors, and the
+                                     console's script errors, scrubbed of data (unset: none are sent)
+  CONTEXT_DROP_SENTRY_ENVIRONMENT    the Sentry environment they are reported under (default production)
 `
 
 func wantsHelp(args []string) bool {
@@ -144,6 +158,15 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 			return fmt.Errorf("the tailnet gives its devices no HTTPS names: turn on MagicDNS and HTTPS certificates in its DNS settings (https://tailscale.com/s/https)")
 		}
 	}
+	tel, err := newTelemetry(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		tel.Close(sctx)
+		cancel()
+	}()
 	store, err := newStore(ctx, cfg)
 	if err != nil {
 		return err
@@ -160,6 +183,11 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		}
 	}()
 	httpServer := newHTTPServer(cfg, store, orgs)
+	if tel != nil {
+		orgs.Telemetry = tel
+		orgs.HostedSignupAlerts = tel.Analytics() && productionConsole(cfg)
+		httpServer.Handler = tel.Recover(httpServer.Handler)
+	}
 	var onTailnet []listening
 	if node != nil {
 		if onTailnet, err = listenOnTailnet(node, cfg, httpServer.Handler, orgs); err != nil {
@@ -177,7 +205,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	}()
 
 	err = serve(ctx, httpServer, cfg, onTailnet...)
-	// The org server puts away what it was in the middle of, such as a persistent agent's conversation,
+	// The org server puts away what it was in the middle of, such as a hire's conversation,
 	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
 	stop()
 	select {
@@ -186,6 +214,36 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		slog.Warn("stopped before the org server had put everything away")
 	}
 	return err
+}
+
+// productionConsole uses deployment settings, never a request's Host header.
+func productionConsole(cfg config.ServerConfig) bool {
+	return os.Getenv("K_SERVICE") == "context-drop" && (cfg.BaseURL == "https://contextdrop.dev" || cfg.BaseURL == "https://cdrop.dev") &&
+		(cfg.ConsoleURL == "https://console.contextdrop.dev" || cfg.ConsoleURL == "https://app.cdrop.dev") &&
+		(cfg.PostHogHost == "" || cfg.PostHogHost == telemetry.DefaultPostHogHost) &&
+		(cfg.SentryEnvironment == "" || cfg.SentryEnvironment == "production")
+}
+
+// newTelemetry is where the server sends product events and errors, when its environment names
+// PostHog or Sentry; nil otherwise, which sends nothing. With Sentry, every error the server logs is
+// reported too.
+func newTelemetry(cfg config.ServerConfig) (*telemetry.Client, error) {
+	tel, err := telemetry.New(telemetry.Config{
+		PostHogKey:  cfg.PostHogKey,
+		PostHogHost: cfg.PostHogHost,
+		SentryDSN:   cfg.SentryDSN,
+		Environment: cfg.SentryEnvironment,
+		Release:     os.Getenv("K_REVISION"),
+		Salt:        cfg.TokenKey,
+	})
+	if err != nil || tel == nil {
+		return nil, err
+	}
+	if tel.Errors() {
+		slog.SetDefault(slog.New(tel.Handler(slog.NewTextHandler(os.Stderr, nil))))
+	}
+	slog.Info("telemetry is on", "analytics", tel.Analytics(), "errors", tel.Errors())
+	return tel, nil
 }
 
 // listening is a listener the server serves beside its main one, and what it serves there.
@@ -269,6 +327,8 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
 	s.PublicURL = cfg.BaseURL
 	s.ConsoleURL = cfg.ConsoleURL
+	s.OldConsoleURL = cfg.OldConsoleURL
+	s.CallbackURL = cfg.CallbackURL
 	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, nil, err
@@ -378,11 +438,11 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if key != "" {
 		st.SetSealKey(key)
 	}
-	var model extension.Model
+	var model extensionapi.Model
 	if s.Model != nil {
 		model = s.Model
 	}
-	built, err := extension.BuildAll(ctx, extension.BuildContext{
+	built, err := extensionapi.BuildAll(ctx, extensionapi.BuildContext{
 		Getenv:      os.Getenv,
 		Log:         slog.Default(),
 		Model:       model,
@@ -393,24 +453,54 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
-		s.ExtensionsOff = len(extension.Registered()) > 0
+		s.ExtensionsOff = len(extensionapi.Registered()) > 0
+		s.Extensions = append(s.Extensions, &inbox.Ext{})
 		return s, stopMods, nil
 	}
 	s.Extensions = append(s.Extensions, built...)
+	// People are reached over the API too, after the ways the org connected.
+	s.Extensions = append(s.Extensions, &inbox.Ext{})
 	s.Loopback = loopback(cfg.Addr)
-	s.Extensions = append(s.Extensions, newAgents(cfg))
+	agents := newAgents(cfg)
+	if err := bill(ctx, cfg, st, s, agents); err != nil {
+		return nil, stopMods, err
+	}
+	s.Extensions = append(s.Extensions, agents)
 	return s, stopMods, nil
 }
 
-// newAgents is the extension that runs orgs' persistent agents, which an org has none of until it makes one.
-func newAgents(cfg config.ServerConfig) *persistent.Ext {
+// newAgents is the extension that runs orgs' hires, which an org has none of until it makes one.
+func newAgents(cfg config.ServerConfig) *hires.Ext {
 	agentsAPI := cfg.AgentsAPI
 	if agentsAPI == "" {
 		agentsAPI = cfg.BaseURL
 	}
-	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
-		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
-		Link:    persistent.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
+	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Default: hires.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
+}
+
+// bill has the server bill orgs for hires' computers on its E2B account, when it has a billing
+// service: each message holds its computer time against what the org paid for, and the time is sent on.
+func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *hires.Ext) error {
+	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
+		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
+	}
+	if cfg.BillingURL == "" {
+		return nil
+	}
+	computers, err := billing.New(st.DB(), &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, st.OrgCreated, slog.Default())
+	if err != nil {
+		return fmt.Errorf("billing: %w", err)
+	}
+	agents.Computers = computers
+	s.BillingToken, s.BillingURL = cfg.BillingToken, cfg.BillingURL
+	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
+	s.OrgDeleting = computers.OrgDeleting
+	s.OrgDeleted = func(string) { computers.Kick() }
+	// The sender runs with the org server, so it stops, and is waited for, when the server is told to.
+	s.Tasks = append(s.Tasks, computers.Run)
+	slog.Info("hires' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
+	return nil
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.
@@ -549,9 +639,13 @@ func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver
 		Orgs:               orgs,
 	})
 
+	handler := apiServer.Handler()
+	if cfg.BaseURL == "https://cdrop.dev" && cfg.ConsoleURL == "https://app.cdrop.dev" {
+		handler = redirectLegacyHosts(handler, cfg.RetireLegacyHosts)
+	}
 	return &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           apiServer.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       70 * time.Second,
 		WriteTimeout:      70 * time.Second,
@@ -646,7 +740,7 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 			case err != nil:
 				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired drops", "bucket", cfg.GCSBucket, "err", err)
 			case !ok:
-				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.contextdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
+				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
 			}
 		}()
 	}

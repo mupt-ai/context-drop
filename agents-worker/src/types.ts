@@ -1,4 +1,4 @@
-// What the org server sends the worker (internal/persistent/worker.go has the other side).
+// What the org server sends the worker (internal/hires/worker.go has the other side).
 import type { Schema } from "@earendil-works/pi-schema";
 
 /** The model an agent thinks with. */
@@ -6,8 +6,6 @@ export interface Model {
 	provider: string;
 	model: string;
 	base_url?: string;
-	/** The largest prompt the model's endpoint takes, where the server knows it (Dari Link says). */
-	context_window?: number;
 }
 
 /** A tool as the server describes it: JSON Schema parameters, and whether a cut-off call may run again. */
@@ -24,6 +22,9 @@ export interface Computer {
 	key?: string;
 	template?: string;
 	error?: string;
+	/** Set when the server pays for the computer and bills the org for its time: it is paused at the end of each
+	 * message, and the seconds it ran are sent back. */
+	metered?: boolean;
 }
 
 /** Which agent a call is about. */
@@ -47,6 +48,7 @@ export interface Image {
 }
 
 export interface TurnRequest extends Agent, Server {
+	sender_plan?: boolean;
 	id: string;
 	text: string;
 	images?: Image[];
@@ -55,6 +57,10 @@ export interface TurnRequest extends Agent, Server {
 	system?: string;
 	tools?: ToolSpec[];
 	computer?: Computer;
+	/** Set when other messages may join the turn while it runs, until then (Unix milliseconds): see steer.ts. */
+	steer_until?: number;
+	/** Previously offered IDs still authorized to resume with this turn. */
+	steer_replay?: string[];
 }
 
 export interface ReadRequest extends Agent, Server {

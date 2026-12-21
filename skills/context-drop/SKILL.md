@@ -38,9 +38,17 @@ cdrop send TARGET "here's the spec" --file /abs/path
 
 The message arrives as the agent's next prompt, and it opens with who sent it and where to reply. Brief it fully; it can't see this conversation. Read the reply, since sending is not proof of finished work. Don't message a `working` agent about unrelated work without asking.
 
-## Message people on Slack
+## Message people
 
-If the org has Slack connected, `reply` reaches people (it is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking):
+People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the hires they made), and `cdrop list` says whose each agent is. A person is their ID from `cdrop people` (like `u_3f9a1c0b…`), never their name: sending to their ID reaches them the way they chose, such as a Slack DM or an app of their own over the API, and their answer comes back to you:
+
+```bash
+cdrop people                                               # who is in the org, with IDs, how to reach them, their agents
+cdrop people alex                                          # one person, their ID, and each agent of theirs
+cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e 'The migration needs your approval: run it now or after the release?'
+```
+
+`reply` is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking. To ask a person something, send it: `ask` is for agents. If the org has Slack connected, `reply` also reaches places there:
 
 ```bash
 cdrop reply '#deploys' 'v2 is ready. Ship to prod?' --wait  # a channel
@@ -74,7 +82,7 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for.
+One command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line
@@ -99,9 +107,9 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 
 ## More
 
-- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.contextdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
+- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.cdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
 - The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
-- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
-- Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
-- An agent on a machine named `agent-…` in `list` is a persistent agent: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Persistent agent guide](https://docs.contextdrop.dev/persistent-agents).
+- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).
+- Slack setup and routing: [Slack guide](https://docs.cdrop.dev/slack).
+- An agent on a machine named `agent-…` in `list` is a hire: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).

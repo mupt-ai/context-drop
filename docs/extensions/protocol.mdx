@@ -5,7 +5,7 @@ description: "The signed calls an org server makes to a remote extension, and th
 icon: "arrow-right-arrow-left"
 ---
 
-A [remote extension](/extensions/remote) is an HTTP service the org server calls, and which calls the org server back. The Go and TypeScript SDKs implement both directions; this page is for writing one without them.
+A [remote extension](/extensions/remote) is an HTTP service the org server calls, and which calls the org server back. The Go SDK handles both directions. You can also implement the protocol directly in any language.
 
 ## Core to extension (signed calls)
 
@@ -41,6 +41,7 @@ Remote extensions call back into the org server under `/v1/ext-host/*` using `Au
 
 | Endpoint | Required `need` | Description |
 | --- | --- | --- |
+| `POST /v1/ext-host/follow-up` | `follow_up` | Check a scoped reference or notify its originating agent |
 | `POST /v1/ext-host/deliver` | `deliver` | Push a message (or watched message) into an agent session |
 | `POST /v1/ext-host/ask` | `ask` | Ask a copy of an agent a question without interrupting it |
 | `POST /v1/ext-host/address` | `address` | Resolve an agent address (such as `agent-ops`) to its full ID |

@@ -37,7 +37,7 @@ func (m Meter) most() int64 {
 
 // Policy is what the server's operator lets one org spend each calendar month (UTC).
 type Policy struct {
-	// Enabled lets the org's persistent agents use what the server pays for. Off, every hold is refused.
+	// Enabled lets the org's hires use what the server pays for. Off, every hold is refused.
 	Enabled bool `json:"enabled"`
 	// ModelMicros is the most its model calls may cost in a month, in millionths of a dollar.
 	ModelMicros int64 `json:"model_micros"`
