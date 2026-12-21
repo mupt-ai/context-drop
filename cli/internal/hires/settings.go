@@ -329,6 +329,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		return Model{}, "", "", false
 	}
 	named := model != Model{}
+	// A partial model edit must neither spend the current payer's subscription
+	// by inference nor fall through to the most recent organization key.
+	if isSub(was.Provider) && named && model.Provider == "" && key == "" {
+		bad(w, "name the provider when changing a subscription model")
+		return Model{}, "", "", false
+	}
 	// wasKeyed is whether it was on a provider a key is for, and wasTaken on one this server takes at all. What
 	// was kept for one it does not take is never used as a key for another.
 	_, wasKeyed := defaultModels[was.Provider]

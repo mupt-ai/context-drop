@@ -581,6 +581,7 @@ func TestLegacyHirePlanSwitch(t *testing.T) {
 			invalid.PlanAt = plan.PlanAt.Add(time.Second)
 			edit(l.ada, invalid, 400)
 			edit(l.ada, plan, 200)
+			edit(l.ada, hires.Settings{Model: hires.Model{Model: subAstra}}, 400)
 			check := func() consoleAgent {
 				a := consoleAgents(t, l.ada)["ops"]
 				if a.Agent != before.Agent || a.Permissions != before.Permissions || !slices.Equal(a.Machines, before.Machines) || a.People != before.People {

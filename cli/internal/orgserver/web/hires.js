@@ -969,7 +969,7 @@
           m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
           provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
             : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
-          onSub ? row("Subscription", a.own_key ? whose : "Gone") : row("API Key", whose));
+          onSub ? row("Subscription", a.own_key ? whose : "Not authorized") : row("API Key", whose));
       }
       const foot = saving(() => fields.reset());
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
