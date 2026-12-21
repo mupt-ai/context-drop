@@ -334,7 +334,7 @@ func TestAServerThatMovedNamesWhereItWas(t *testing.T) {
 func TestRetirementRequiresCompletedMigration(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_RETIRE_LEGACY_HOSTS", "true")
 	t.Setenv("CONTEXT_DROP_BASE_URL", "https://cdrop.dev")
-	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://console.cdrop.dev")
+	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://app.cdrop.dev")
 	t.Setenv("CONTEXT_DROP_OLD_CONSOLE_URL", "")
 	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "https://contextdrop.dev")
 	if _, err := LoadServerConfig(); err == nil {

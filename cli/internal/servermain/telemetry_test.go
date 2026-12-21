@@ -60,7 +60,7 @@ func TestSignupAlertsProductionOnly(t *testing.T) {
 		t.Fatal("production console not recognized")
 	}
 	prod.BaseURL = "https://cdrop.dev"
-	prod.ConsoleURL = "https://console.cdrop.dev"
+	prod.ConsoleURL = "https://app.cdrop.dev"
 	if !productionConsole(prod) {
 		t.Fatal("new production origins not recognized")
 	}

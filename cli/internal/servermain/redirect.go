@@ -17,15 +17,15 @@ func retireLegacyHosts(next http.Handler) http.Handler {
 		switch strings.TrimSuffix(host, ".") {
 		case "contextdrop.dev", "www.contextdrop.dev", "www.cdrop.dev":
 			origin = "https://cdrop.dev"
-		case "console.contextdrop.dev":
-			origin = "https://console.cdrop.dev"
+		case "console.contextdrop.dev", "console.cdrop.dev":
+			origin = "https://app.cdrop.dev"
 		default:
 			next.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if !publicLink(r, origin == "https://console.cdrop.dev") {
+		if !publicLink(r, origin == "https://app.cdrop.dev") {
 			w.WriteHeader(http.StatusGone)
 			return
 		}

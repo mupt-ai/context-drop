@@ -1,6 +1,6 @@
 # Retire contextdrop.dev
 
-The destination is `https://cdrop.dev`, with `console.cdrop.dev` for the dashboard and
+The destination is `https://cdrop.dev`, with `app.cdrop.dev` for the dashboard and
 `docs.cdrop.dev` for Mintlify. Keep ownership, DNS and certificates for the old names indefinitely,
 not a second API. **Do not enable retirement to start the move.** It stops old daemons, not just browsers.
 
@@ -8,10 +8,12 @@ not a second API. **Do not enable retirement to start the move.** It stops old d
 
 1. In the production project run `gcloud beta run domain-mappings list --region us-central1`.
    Both apex names and `console.contextdrop.dev` must stay Ready on `context-drop`. Map
-   `console.cdrop.dev` to that service, replacing registrar forwarding with the DNS records
-   Cloud Run returns. The previous 301 to the old console can persist in browsers: test a
-   previously used profile as well as a clean one. Do not reverse the 301. Hold retirement
-   if any client loops. Reserve mappings to that service for `www.contextdrop.dev` and
+   `app.cdrop.dev` directly to that service and publish the DNS records Cloud Run returns.
+   Wait for Ready and valid TLS before enabling the second dashboard host. Do not point
+   `app` at a forwarding service. Leave `console.cdrop.dev` forwarding to the old dashboard
+   until retirement; then replace registrar forwarding with its own mapping to the service.
+   Both legacy console names must lead to `app.cdrop.dev`, never back to each other.
+   Test a profile with the previous 301 cached as well as a clean one. Reserve mappings to that service for `www.contextdrop.dev` and
    `www.cdrop.dev` at retirement; publish their returned records and require valid TLS on
    both before advertising redirects. DNS pointing at an apex alone is insufficient.
 2. Add `docs.cdrop.dev` to the existing Mintlify project. Publish the validation and routing
@@ -28,7 +30,7 @@ not a second API. **Do not enable retirement to start the move.** It stops old d
 Each row is a separate approved change. These are repository variables in `.github/workflows/deploy.yml`,
 passed as lowercase Terraform inputs and then `CONTEXT_DROP_` settings. Dashes mean unset.
 Use full HTTPS origins; **A** = `https://contextdrop.dev`, **B** = `https://cdrop.dev`,
-**CA** and **CB** = `https://console.contextdrop.dev` and `https://console.cdrop.dev`.
+**CA** and **CB** = `https://console.contextdrop.dev` and `https://app.cdrop.dev`.
 
 | Stage | BASE_URL | CONSOLE_URL | OLD_CONSOLE_URL | CALLBACK_URL | RETIRE_LEGACY_HOSTS |
 |---|---|---|---|---|---|
@@ -69,7 +71,7 @@ registrations are outside this plan. Avyay must approve each release/deploy sepa
 ## Go/no-go and rollback
 
 At every step check DNS and TLS with `dig +short HOST` and `curl -sS -D - -o /dev/null https://HOST/`
-(no `-k` or `-L`). Before retirement both apexes must serve `/healthz`, `/install.sh` and
+(no `-k` or `-L`). Before retirement both apexes must serve `/health`, `/install.sh` and
 unexpired `/d/{id}` directly. Verify old and fresh clients can list, upload/download identical
 bytes, reconnect `/v1/{org}/connect` after revision turnover, and complete browser/device login.
 Check each host's cookie jar, approval and invite links and a cancelled OAuth flow.

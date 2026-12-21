@@ -219,7 +219,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 // productionConsole uses deployment settings, never a request's Host header.
 func productionConsole(cfg config.ServerConfig) bool {
 	return os.Getenv("K_SERVICE") == "context-drop" && (cfg.BaseURL == "https://contextdrop.dev" || cfg.BaseURL == "https://cdrop.dev") &&
-		(cfg.ConsoleURL == "https://console.contextdrop.dev" || cfg.ConsoleURL == "https://console.cdrop.dev") &&
+		(cfg.ConsoleURL == "https://console.contextdrop.dev" || cfg.ConsoleURL == "https://app.cdrop.dev") &&
 		(cfg.PostHogHost == "" || cfg.PostHogHost == telemetry.DefaultPostHogHost) &&
 		(cfg.SentryEnvironment == "" || cfg.SentryEnvironment == "production")
 }

@@ -515,7 +515,7 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, err
 		}
 	}
-	if cfg.RetireLegacyHosts && (cfg.BaseURL != "https://cdrop.dev" || cfg.ConsoleURL != "https://console.cdrop.dev" || cfg.CallbackURL != "" || cfg.OldConsoleURL != "") {
+	if cfg.RetireLegacyHosts && (cfg.BaseURL != "https://cdrop.dev" || cfg.ConsoleURL != "https://app.cdrop.dev" || cfg.CallbackURL != "" || cfg.OldConsoleURL != "") {
 		return cfg, fmt.Errorf("CONTEXT_DROP_RETIRE_LEGACY_HOSTS requires the new hosted origins and no compatibility settings")
 	}
 	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)
