@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -17,6 +18,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -354,6 +356,19 @@ func (h host) Get(name, org string, v any) (bool, error) { return h.s.store.GetE
 func (h host) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	return h.s.store.UpdateExtension(ctx, name, org, v, fn)
 }
+func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		return fn(func(userID, since string) (bool, error) {
+			// A separate Member call here would deadlock on SQLite's single connection.
+			var epoch string
+			err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+			if db.NoRows(err) {
+				return false, nil
+			}
+			return err == nil && epoch == since, err
+		})
+	})
+}
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {
 		return extensionapi.ErrTaken
@@ -381,7 +396,7 @@ func (h host) Owner(name, key string) (string, bool, error) { return h.s.store.K
 func (h host) Once(name, id string) bool                    { return h.s.store.Once(name, id) }
 func (h host) Seal(plain string) (string, error)            { return h.s.store.Seal(plain) }
 func (h host) Unseal(sealed string) (string, error)         { return h.s.store.Unseal(sealed) }
-func (h host) PublicURL() string                            { return h.s.PublicURL }
+func (h host) PublicURL() string                            { return cmp.Or(h.s.CallbackURL, h.s.PublicURL) }
 func (h host) Log() *slog.Logger                            { return h.s.log }
 
 func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.handOff(w, r) }

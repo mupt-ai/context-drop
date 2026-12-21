@@ -34,6 +34,11 @@ type imageSpec struct {
 // fetch, for the message, so that no file is left out without a word. Neither has an address the file was
 // fetched from: the extension keeps that.
 func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes []string) {
+	return r.e.attached(ctx, r.org, r.id(), j)
+}
+
+// attached fetches the files a message to a hire came with (see runner.attached).
+func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []imageSpec, notes []string) {
 	ctx, cancel := context.WithTimeout(ctx, attachmentWait)
 	defer cancel()
 	total := 0
@@ -45,7 +50,7 @@ func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes
 		failed := func(why string) {
 			notes = append(notes, fmt.Sprintf("[A file it came with could not be opened: %s (%s). Ask them for what you need from it as text.]", name, why))
 		}
-		f, err := r.e.host.Attachment(ctx, r.org, r.id(), a)
+		f, err := e.host.Attachment(ctx, org, agent, a)
 		switch {
 		case err != nil:
 			failed(err.Error())

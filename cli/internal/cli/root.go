@@ -143,12 +143,12 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 		return err
 	}
 	if opts.endpoint != "" {
-		cfg.Endpoint = opts.endpoint
+		cfg.SetUploadEndpoint(opts.endpoint)
 	}
 	if cfg.Endpoint == "" {
 		// A machine in an org uploads to the org's server.
 		if m, isJoined, err := joined(); err == nil && isJoined {
-			cfg.Endpoint = m.Server
+			cfg.SetUploadEndpoint(m.Server)
 		}
 	}
 	if opts.ttl > 0 {

@@ -194,3 +194,5 @@ Replace **Blocks**, including any default person link, with:
 Leave attachments and thread/update timestamps empty. Do not include person properties or
 links. Check the filters and message with synthetic data before enabling the destination.
 Do not replay or backfill events. Delivery is best effort.
+
+For the staged hosted domain change, see [Retire contextdrop.dev](domain-migration.md).

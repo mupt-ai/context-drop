@@ -363,6 +363,10 @@ func (s *Store) GetExtension(name, org string, v any) (bool, error) {
 // UpdateExtension reads an org's state into v, runs fn, and writes v back, holding the row so no
 // other server changes it in between. fn must not use the store. An error from fn writes nothing.
 func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn func() error) error {
+	return s.updateExtension(ctx, name, org, v, func(*db.Tx) error { return fn() })
+}
+
+func (s *Store) updateExtension(ctx context.Context, name, org string, v any, fn func(*db.Tx) error) error {
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO extension_state VALUES (?, ?, '{}') ON CONFLICT (name, org) DO NOTHING`, name, org); err != nil {
 			return err
@@ -374,7 +378,7 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		if err := fn(); err != nil {
+		if err := fn(tx); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(v)

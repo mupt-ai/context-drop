@@ -3,7 +3,7 @@
 Runs [hires](../docs/hires.mdx) on pi-durable. The Context Drop server calls it for each message a hire gets, and it calls the server back for the hire's conversation log and for its tools (the server checks and runs those). On a hire's own computer, a sandbox (E2B for now), it runs pi-durable's own `bash`, `read`, `write` and `edit`, the ones the server lets the agent use, with the E2B key the server sends for the message. It keeps nothing a hire needs: what it holds is a copy of the log the server keeps in its database (pi-durable's own writes, in memory), so any number of instances can run and any can take any hire's next message.
 
 ```
-POST /v1/turn    run one message to its end
+POST /v1/turn    run one message and any compatible follow-ups to completion
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed hire

@@ -13,27 +13,7 @@
 // stopped in the middle) is read past.
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import type {
-	CommitResult,
-	ConversationId,
-	ConversationQuery,
-	Cursor,
-	DocumentAddress,
-	DocumentId,
-	DocumentPoint,
-	DocumentQuery,
-	EntryId,
-	EntryQuery,
-	Id,
-	Seq,
-	Storage,
-	StorageWrite,
-	SubmissionId,
-	SubmissionQuery,
-	TaskId,
-	TaskQuery,
-} from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryStorage, type CommitResult, type Seq, type Storage, type StorageWrite } from "@earendil-works/pi-durable";
 import { type At, type Entry, type Log, Written, writtenIn } from "./store.ts";
 import { messageOf } from "./util.ts";
 
@@ -196,12 +176,6 @@ export class JournalStorage implements Storage {
 		if (this.#closed) throw new Error("the agent's storage is closed");
 	}
 
-	async #read<T>(read: (memory: MemoryStorage) => Promise<T>): Promise<T> {
-		await this.#writing;
-		this.#usable();
-		return read(this.#copy.memory);
-	}
-
 	async commit(batches: readonly (readonly StorageWrite[])[], receive: (index: number, seq: Seq) => void, _context: Context): Promise<CommitResult> {
 		this.#usable();
 		if (!this.#log) throw new Error("a reader does not write to the agent's conversation");
@@ -240,52 +214,31 @@ export class JournalStorage implements Storage {
 		return refused ? { kind: "refused", stored: done.length, refused: refused.error } : { kind: "stored", stored: done.length };
 	}
 
-	async mintId<I extends Id<string>>(): Promise<I> {
-		this.#usable();
-		return this.#copy.memory.mintId<I>();
+	// All reads pass the same durability barrier. Keep the SDK's signatures
+	// (including entry's overloads) instead of duplicating its query API.
+	#read<K extends keyof Omit<Storage, "commit" | "close" | "publishing">>(method: K): Storage[K] {
+		return (async (...args: unknown[]) => {
+			while (this.#writing) await this.#writing;
+			this.#usable();
+			const { memory } = this.#copy;
+			return Reflect.apply(memory[method], memory, args);
+		}) as Storage[K];
 	}
 
-	conversation(id: ConversationId, context: Context) {
-		return this.#read((m) => m.conversation(id, context));
-	}
-	scanConversations(query: ConversationQuery, limit: number, cursor: Cursor | undefined, context: Context) {
-		return this.#read((m) => m.scanConversations(query, limit, cursor, context));
-	}
-	entry(id: EntryId, context: Context): ReturnType<MemoryStorage["entry"]>;
-	entry(conversationId: ConversationId, id: EntryId, context: Context): ReturnType<MemoryStorage["entry"]>;
-	entry(a: ConversationId | EntryId, b: EntryId | Context, c?: Context) {
-		return this.#read((m) => (c === undefined ? m.entry(a as EntryId, b as Context) : m.entry(a as ConversationId, b as EntryId, c)));
-	}
-	findLatestHeadMarker(conversationId: ConversationId, atOrBeforeEntryId: EntryId | undefined, context: Context) {
-		return this.#read((m) => m.findLatestHeadMarker(conversationId, atOrBeforeEntryId, context));
-	}
-	scanEntries(query: EntryQuery, limit: number, cursor: Cursor | undefined, context: Context) {
-		return this.#read((m) => m.scanEntries(query, limit, cursor, context));
-	}
-	task(id: TaskId, context: Context) {
-		return this.#read((m) => m.task(id, context));
-	}
-	scanTasks(query: TaskQuery, limit: number, cursor: Cursor | undefined, context: Context) {
-		return this.#read((m) => m.scanTasks(query, limit, cursor, context));
-	}
-	submission(id: SubmissionId, context: Context) {
-		return this.#read((m) => m.submission(id, context));
-	}
-	scanSubmissions(query: SubmissionQuery, limit: number, cursor: Cursor | undefined, context: Context) {
-		return this.#read((m) => m.scanSubmissions(query, limit, cursor, context));
-	}
-	submissionByRequest(conversationId: ConversationId, requestId: string, context: Context) {
-		return this.#read((m) => m.submissionByRequest(conversationId, requestId, context));
-	}
-	findDocument(address: DocumentAddress, at: DocumentPoint, context: Context) {
-		return this.#read((m) => m.findDocument(address, at, context));
-	}
-	document(id: DocumentId, at: DocumentPoint, context: Context) {
-		return this.#read((m) => m.document(id, at, context));
-	}
-	scanDocuments(query: DocumentQuery, limit: number, cursor: Cursor | undefined, context: Context) {
-		return this.#read((m) => m.scanDocuments(query, limit, cursor, context));
-	}
+	mintId = this.#read("mintId");
+	conversation = this.#read("conversation");
+	scanConversations = this.#read("scanConversations");
+	entry = this.#read("entry");
+	findLatestHeadMarker = this.#read("findLatestHeadMarker");
+	scanEntries = this.#read("scanEntries");
+	task = this.#read("task");
+	scanTasks = this.#read("scanTasks");
+	submission = this.#read("submission");
+	scanSubmissions = this.#read("scanSubmissions");
+	submissionByRequest = this.#read("submissionByRequest");
+	findDocument = this.#read("findDocument");
+	document = this.#read("document");
+	scanDocuments = this.#read("scanDocuments");
 
 	async close(_context: Context) {
 		await this.#writing;

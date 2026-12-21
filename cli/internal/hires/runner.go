@@ -241,6 +241,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
+	j = *state.turnJob()
 	if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
 		return
 	}
@@ -255,7 +256,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	if j.API != nil {
 		go r.watchKey(tctx, *j.API, withdraw)
 	}
-	failed, with, confirmedSender, err := r.turn(tctx, j, token, tries)
+	failed, with, confirmedSender, steered, err := r.turn(tctx, j, token, tries)
 	cancel()
 	withdraw(nil)
 	switch {
@@ -286,7 +287,7 @@ func (r *runner) work(ctx context.Context, j job) {
 		if failed != "" {
 			log.Warn("hire: a message got no answer", "why", oneLine(failed, 300))
 		}
-		r.finish(ctx, j, failed, &with, false)
+		r.finish(ctx, j, failed, &with, false, steered...)
 	}
 }
 
@@ -323,6 +324,7 @@ func (r *runner) started(j job) (int, hire, error) {
 	err := r.update(func(c *hire) error {
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
+				c.Pending[i].Steer = ""
 				c.Pending[i].Tries++
 				tries = c.Pending[i].Tries
 				c.Turn = j.ID
@@ -340,9 +342,9 @@ func (r *runner) started(j job) (int, hire, error) {
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
 
-func (r *runner) unqueue(j job) {
+func (r *runner) unqueue(j job, joined ...string) {
 	r.mu.Lock()
-	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID })
+	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID || slices.Contains(joined, p.ID) })
 	r.mu.Unlock()
 }
 
@@ -351,7 +353,7 @@ func (r *runner) unqueue(j job) {
 // one it had. A message that cannot be taken
 // off the hire's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
-func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking, confirmedSender bool) {
+func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking, confirmedSender bool, steered ...string) {
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
@@ -371,6 +373,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
+			c.settle(j.ID, steered)
 			if confirmedSender && c.Unsettled == j.ID {
 				c.Unsettled = ""
 			}
@@ -403,7 +406,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 		pause(ctx, 5*time.Second)
 		return
 	}
-	r.unqueue(j)
+	r.unqueue(j, steered...)
 }
 
 // pause waits for d, and reports whether ctx is still live after it.
@@ -564,7 +567,7 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 		k := slices.IndexFunc(c.Pending, func(j job) bool {
 			return strings.HasSuffix(j.Text, "\n\n"+m.Text) && j.At.UnixMilli() >= m.At-1000
 		})
-		if k < 0 || c.Pending[k].Tries > 0 {
+		if k < 0 || c.taken(c.Pending[k]) {
 			out.At[i] = now
 		}
 	}

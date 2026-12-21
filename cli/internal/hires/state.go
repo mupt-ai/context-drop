@@ -133,6 +133,8 @@ type job struct {
 	ID    string       `json:"id"`
 	Text  string       `json:"text"`
 	At    time.Time    `json:"at"`
+	// Steer names the turn this message was offered to, until it settles.
+	Steer string `json:"steer,omitempty"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.
