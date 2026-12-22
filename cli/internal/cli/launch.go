@@ -107,10 +107,11 @@ func newStartCommand() *cobra.Command {
 				if !ext.Connected {
 					return fmt.Errorf("connect %s in Connections first", ext.Title)
 				}
-				if share {
-					return fmt.Errorf("cloud sessions cannot be shared")
+				if share || trust || worktree != nil || dir != "" || in != "" || command != "" || at != (agents.Placement{}) || len(agentArgs) > 0 || cmd.Flags().Changed("timeout") {
+					return fmt.Errorf("cloud starts take a name and prompt, not machine options")
 				}
-				machine = pool.CloudPrefix + kind
+				// Cloud starts use the member identity, not a locally discovered agent.
+				return startRemote(cmd, m, pool.StartRequest{Machine: pool.CloudPrefix + kind, Kind: kind, Name: name, Prompt: prompt}, wait, waitTimeout, asJSON)
 			}
 			if machine != "" {
 				m, err := orgMembership()

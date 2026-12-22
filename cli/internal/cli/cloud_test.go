@@ -23,6 +23,8 @@ func TestCloudAgentCommand(t *testing.T) {
 				t.Error(req)
 			}
 			w.Write([]byte(`{"id":"cloud.demo/job","sent":true,"status":"registered"}`))
+		case "/v1/lab/read":
+			w.Write([]byte(`{"agent":{"status":"idle"},"entries":[{"type":"user","text":"fix"},{"type":"assistant","text":"success"}]}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -32,8 +34,8 @@ func TestCloudAgentCommand(t *testing.T) {
 	if err := pool.SaveMembership(home, m); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := executeRoot(t, "start", "demo", "--name", "Fix Tests", "--prompt", "fix")
-	if err != nil || strings.TrimSpace(out) != "cloud.demo/job" {
+	out, said, err := executeRoot(t, "start", "demo", "--name", "Fix Tests", "--prompt", "fix", "--wait", "--wait-timeout", "1s")
+	if err != nil || !strings.Contains(said, "success") || strings.TrimSpace(out) != "cloud.demo/job" {
 		t.Fatal(out, err)
 	}
 	if _, ok := onThisMachine(m, "cloud.demo/job"); ok {

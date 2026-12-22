@@ -83,7 +83,7 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	if !slices.Contains(avail, "git_list") || !slices.Contains(avail, "git_read_pr") || slices.Contains(avail, "git_comment") {
 		t.Fatalf("unexpected tools when connected: %v", avail)
 	}
-	specs := e.toolsFor(context.Background(), "org", avail)
+	specs := e.toolsFor(context.Background(), "org", c, avail)
 	for _, s := range specs {
 		if s.Name == "git_list" && (!s.Safe || s.Schema == nil) {
 			t.Fatalf("git_list spec = %+v", s)

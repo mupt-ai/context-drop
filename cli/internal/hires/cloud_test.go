@@ -11,7 +11,7 @@ import (
 	"contextdrop.dev/context-drop/internal/corehost"
 )
 
-// Round-trip through JSON like the store, including the lock on a quota update.
+// Round-trip through JSON like the store, including the lock on updates.
 type cloudTestHost struct {
 	corehost.CoreHost
 	mu       sync.Mutex
@@ -26,7 +26,6 @@ func (h *cloudTestHost) Get(_, _ string, v any) (bool, error) {
 }
 
 func (h *cloudTestHost) Update(_ context.Context, _, _ string, v any, fn func() error) error {
-
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := json.Unmarshal(h.data, v); err != nil {
