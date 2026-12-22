@@ -11,7 +11,7 @@ import (
 )
 
 // A hire's conversation is the log pi-durable's storage writes: one entry for each transaction that
-// changes it, which the worker sends here before it is committed anywhere else (see agents-worker). It is
+// changes it, which the worker sends here before it is committed anywhere else (see hires-worker). It is
 // kept in the server's database, so a worker instance that dies loses nothing, and any instance can open
 // the log and carry on. The worker reaches it as the hire, with the credential of its hosted machine.
 

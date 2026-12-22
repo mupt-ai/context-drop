@@ -1,4 +1,4 @@
-# The hires' worker on Cloud Run: pi-durable behind a small HTTP API (agents-worker). It keeps nothing a
+# The hires' worker on Cloud Run: pi-durable behind a small HTTP API (hires-worker). It keeps nothing a
 # hire needs, so it scales on its own and may stop at any time. Only the server calls it, as its service
 # account.
 

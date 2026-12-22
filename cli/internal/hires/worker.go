@@ -22,7 +22,7 @@ import (
 )
 
 // A hire thinks on pi-durable, Pi's durable agent harness, which runs in the hires' worker (the
-// agents-worker directory): a small Node service that is deployed on its own and serves every org's
+// hires-worker directory): a small Node service that is deployed on its own and serves every org's
 // hires. The server asks it to run one message to its end, or to read a hire's transcript, and the
 // worker reaches back to the server for everything else, as the hire: its conversation, which the server
 // keeps as a log in its database (log.go), and every tool, which the server checks and runs (tools.go).
@@ -111,7 +111,7 @@ func (e *Ext) httpClient() *http.Client {
 // worker calls one of the worker's endpoints.
 func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if e.off() {
-		return errors.New("this server has no worker for hires: set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+		return errors.New("this server has no worker for hires: set CONTEXT_DROP_AGENTS_WORKER to the address of one (see hires-worker)")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

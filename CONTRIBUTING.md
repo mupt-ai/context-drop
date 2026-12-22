@@ -5,7 +5,7 @@ Thanks for contributing to Context Drop!
 ## Repository Layout
 
 - `cli/` — Go CLI (`cdrop`) and org/drop server (`context-drop-server`), plus embedded web UI (`cli/internal/orgserver/web/`)
-- `agents-worker/` — Node/TypeScript worker service for hires
+- `hires-worker/` — Node/TypeScript worker service for hires
 - `docs/` — Mintlify documentation site
 - `mods/` — Reference TypeScript org mods
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
@@ -44,7 +44,7 @@ Each multiplexer gets a server of its own, started by the test with none of your
 ### Hires Worker
 
 ```sh
-cd agents-worker
+cd hires-worker
 npm ci --ignore-scripts
 npm run check
 npm test

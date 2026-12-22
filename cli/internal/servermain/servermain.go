@@ -105,7 +105,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves extension webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
-  CONTEXT_DROP_AGENTS_WORKER          the address of the hires' worker (agents-worker), which runs them
+  CONTEXT_DROP_AGENTS_WORKER          the address of the hires' worker (hires-worker), which runs them
                                      on pi-durable; unset, this server runs no hires
   CONTEXT_DROP_AGENTS_WORKER_TOKEN    the secret the worker takes calls with (its AGENTS_WORKER_TOKEN)
   CONTEXT_DROP_AGENTS_API             the address the worker reaches this server at (default: the base URL)

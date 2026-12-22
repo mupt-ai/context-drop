@@ -61,13 +61,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: agents-worker/package-lock.json
+          cache-dependency-path: hires-worker/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: agents-worker
+        working-directory: hires-worker
 
       - run: npm run check
-        working-directory: agents-worker
+        working-directory: hires-worker
 
       - run: npm test
-        working-directory: agents-worker
+        working-directory: hires-worker
