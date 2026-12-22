@@ -295,6 +295,7 @@ func (s *Server) dropStale() {
 // Register adds the org routes, and every extension's, to mux. An extension whose saved state cannot
 // be read is left off, and logged.
 func (s *Server) Register(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/org/drop-policy", s.webAPI(person, s.setDropPolicy))
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
 	mux.HandleFunc("GET /v1/billing/orgs/{org}", s.handleBillingOrg)
 	mux.HandleFunc("POST /api/billing/assertion", s.webAPI(person, s.handleWebBillingAssertion))

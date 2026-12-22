@@ -28,6 +28,7 @@ type BuildInfo struct {
 type options struct {
 	endpoint    string
 	ttl         time.Duration
+	visibility  string
 	filename    string
 	contentType string
 	clipboard   bool
@@ -127,6 +128,7 @@ func newUploadCommand() *cobra.Command {
 func addUploadFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().StringVar(&opts.endpoint, "endpoint", "", "service endpoint")
 	cmd.Flags().DurationVar(&opts.ttl, "ttl", 0, "link TTL, e.g. 1h, 24h")
+	cmd.Flags().StringVar(&opts.visibility, "visibility", "", "private or public (default: org policy)")
 	cmd.Flags().StringVar(&opts.filename, "filename", "", "override uploaded filename")
 	cmd.Flags().StringVar(&opts.contentType, "content-type", "", "override content type")
 	cmd.Flags().BoolVar(&opts.clipboard, "clipboard", false, "enable clipboard integration (copy output URL; with no path, upload current clipboard image)")
@@ -145,11 +147,24 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	if opts.endpoint != "" {
 		cfg.SetUploadEndpoint(opts.endpoint)
 	}
-	if cfg.Endpoint == "" {
-		// A machine in an org uploads to the org's server.
-		if m, isJoined, err := joined(); err == nil && isJoined {
-			cfg.SetUploadEndpoint(m.Server)
+	m, hasOrg, err := joined()
+	if err != nil {
+		return err
+	}
+	if hasOrg {
+		if cfg.Endpoint != "" && strings.TrimRight(cfg.Endpoint, "/") != strings.TrimRight(m.Server, "/") {
+			return fmt.Errorf("upload endpoint must match the joined org server")
 		}
+		cfg.SetUploadEndpoint(m.Server)
+	}
+	if !hasOrg && cfg.Endpoint == "" {
+		return fmt.Errorf("endpoint is required; run cdrop setup to join an org")
+	}
+	if opts.visibility != "" && opts.visibility != "public" && opts.visibility != "private" {
+		return fmt.Errorf("visibility must be private or public")
+	}
+	if opts.visibility == "private" && !hasOrg {
+		return fmt.Errorf("private uploads require an org; run cdrop setup")
 	}
 	if opts.ttl > 0 {
 		cfg.DefaultTTL = opts.ttl
@@ -169,6 +184,7 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 		contentType = opts.contentType
 	}
 	resp, err := Upload(ctx, UploadRequest{
+		Org: m.Org, Credential: m.Credential, Visibility: opts.visibility,
 		Endpoint: cfg.Endpoint, UploadToken: cfg.UploadToken, Filename: drop.SafeFilename(filename),
 		ContentType: contentType, TTL: cfg.DefaultTTL, Data: data,
 	})

@@ -38,6 +38,9 @@ type Server struct {
 // connection) to the server's routes.
 type OrgRoutes interface {
 	Register(mux *http.ServeMux)
+	DropUpload(http.HandlerFunc) http.HandlerFunc
+	DropPolicy(string) (string, string, error)
+	AllowDownload(http.ResponseWriter, *http.Request, drop.Metadata) bool
 }
 
 type Options struct {
@@ -84,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("POST /v1/drops", s.handleCreateDrop)
+	if s.orgs != nil {
+		mux.HandleFunc("POST /v1/{org}/drops", s.orgs.DropUpload(s.handleCreateDrop))
+	}
 	mux.HandleFunc("GET /d/{id}", s.handleGetDrop)
 	if s.orgs != nil {
 		s.orgs.Register(mux)
@@ -96,7 +102,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
-	if !s.authorizeUpload(r) {
+	org := r.PathValue("org")
+	if org == "" && (s.baseURL == "https://cdrop.dev" || s.baseURL == "https://contextdrop.dev") {
+		writeError(w, 401, "Uploads require org membership. Run cdrop update and cdrop setup to join an org, then retry.")
+		return
+	}
+	if org != "" && s.uploadToken != "" && subtle.ConstantTimeCompare([]byte(s.uploadToken), []byte(r.Header.Get("X-Upload-Token"))) != 1 {
+		writeError(w, http.StatusUnauthorized, "server upload token required")
+		return
+	}
+	if org == "" && !s.authorizeUpload(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="context-drop-upload"`)
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -147,6 +162,29 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	choice := r.Header.Get("X-Visibility")
+	if len(r.Header.Values("X-Visibility")) > 1 || (choice != "" && choice != "private" && choice != "public") {
+		writeError(w, 400, "visibility must be private or public")
+		return
+	}
+	policy, created := "public", ""
+	if org != "" {
+		policy, created, err = s.orgs.DropPolicy(org)
+		if err != nil {
+			writeError(w, 503, "cannot verify upload policy")
+			return
+		}
+	}
+	if policy == "decide" {
+		if choice == "" {
+			choice = "private"
+		}
+	} else if choice != "" && choice != policy {
+		writeError(w, 403, "requested visibility conflicts with upload policy: "+policy)
+		return
+	} else {
+		choice = policy
+	}
 	id, err := drop.NewID()
 	if err != nil {
 		s.log.Error("generate drop id", "err", err)
@@ -167,7 +205,16 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	digest := sha256.Sum256(data)
+	privateOrg := ""
+	if choice == "private" {
+		id = "p." + id
+		privateOrg = org
+	} else {
+		created = ""
+	}
 	meta := drop.Metadata{
+		PrivateOrg:  privateOrg,
+		OrgCreated:  created,
 		ID:          id,
 		ObjectKey:   "drops/" + id + "/" + drop.BlobName,
 		Filename:    filename,
@@ -185,6 +232,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := createDropResponse{
+		Visibility:  choice,
 		ID:          id,
 		URL:         s.dropURL(id),
 		ExpiresAt:   meta.ExpiresAt,
@@ -209,6 +257,8 @@ func (s *Server) authorizeUpload(r *http.Request) bool {
 }
 
 func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	id := r.PathValue("id")
 	if !drop.ValidID(id) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -228,6 +278,17 @@ func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "drop expired")
 		return
 	}
+	if strings.HasPrefix(id, "p.") || meta.PrivateOrg != "" {
+		if s.orgs == nil || meta.PrivateOrg == "" || meta.OrgCreated == "" || meta.ID != id {
+			http.NotFound(w, r)
+			return
+		}
+		if !s.orgs.AllowDownload(w, r, meta) {
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	s.serveBlob(w, r, meta)
 }
 
@@ -245,10 +306,19 @@ func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, meta drop.Met
 	defer blob.Close()
 
 	w.Header().Set("Content-Type", meta.ContentType)
-	w.Header().Set("Cache-Control", "private, max-age=60")
+	if meta.PrivateOrg == "" {
+		w.Header().Set("Cache-Control", "private, max-age=60")
+	}
 	w.Header().Set("Content-Disposition", contentDisposition(meta.ContentType, meta.Filename))
 	if meta.Size > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	}
+	if meta.PrivateOrg != "" {
+		if !isSafeInline(meta.ContentType) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		}
+		servePrivate(w, r, blob, meta.Size)
+		return
 	}
 	_, _ = io.Copy(w, blob)
 }
@@ -304,6 +374,7 @@ func SecureHeaders(next http.Handler) http.Handler {
 }
 
 type createDropResponse struct {
+	Visibility  string    `json:"visibility"`
 	ID          string    `json:"id"`
 	URL         string    `json:"url"`
 	ExpiresAt   time.Time `json:"expires_at"`

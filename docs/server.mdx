@@ -29,16 +29,17 @@ To keep the server off the internet altogether, run it [inside your Tailscale ne
 
 - `GET /health` and `GET /healthz` return `ok`.
 - `GET /install.sh` returns the CLI installer, so people install from your server as they do from contextdrop.dev: `curl -fsSL https://your-server/install.sh | bash`. Your home page and dashboard show that command.
-- `POST /v1/drops` uploads a non-empty body. It accepts anonymous uploads when `CONTEXT_DROP_UPLOAD_TOKEN` is unset; otherwise it requires `Authorization: Bearer <CONTEXT_DROP_UPLOAD_TOKEN>` and accepts `X-Filename`, `Content-Type`, and `X-TTL` headers.
-- `GET /d/<opaque-id>` downloads a file until its TTL expires. Anyone with the unguessable URL can open it; expired links return `410 Gone`.
+- `POST /v1/{org}/drops` requires the machine bearer credential, with optional `X-Visibility: private` or `public` subject to [org policy](/cli#cdrop-upload-path). If a self-hosted server also requires an upload token, send it in `X-Upload-Token`. The other headers below work here too.
+- Self-hosted only: `POST /v1/drops` uploads a non-empty body. It accepts anonymous uploads when `CONTEXT_DROP_UPLOAD_TOKEN` is unset; otherwise it requires `Authorization: Bearer <CONTEXT_DROP_UPLOAD_TOKEN>` and accepts `X-Filename`, `Content-Type`, and `X-TTL` headers.
+- `GET /d/<opaque-id>` downloads a file until its TTL expires. Private links go to the console host for sign-in, checking current membership on every request, including HEAD and ranges. Public and legacy links need no sign-in; expired links return `410 Gone`.
 
 The server retains content-type and size limits. Safe image, PDF, and text types may render inline; other types download as attachments. There is no listing endpoint. Local storage deletes expired drops hourly. On GCS, expired objects stay until a bucket lifecycle rule deletes them (see below); the server warns at startup when it finds none (reading the lifecycle needs `storage.buckets.get`; without it the server warns that it could not check).
 
 ## Public hosting
 
-Leave `CONTEXT_DROP_UPLOAD_TOKEN` unset to accept uploads from anyone, including on `https://contextdrop.dev`. Deploy the updated server and remove any existing token from its environment to enable this behavior. Clients need only the endpoint.
+The managed service rejects unscoped uploads. Update servers before clients. A self-hosted server retains its separate unscoped public endpoint; set `CONTEXT_DROP_UPLOAD_TOKEN` to restrict it. Use person sign-in for private downloads and keep the bucket private. Never expose the storage directory or cache private responses upstream.
 
-Anonymous uploads are limited per client IP: by default 60 uploads and 250 MB per hour (`CONTEXT_DROP_UPLOADS_PER_HOUR`, `CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR`; `0` turns a limit off). Over the limit, uploads get `429` with `Retry-After`. Uploads with the upload token are never limited. The counts live in memory per server instance, so with several instances the effective limit is multiplied; keep ingress rate limits for anything stricter.
+Uploads without a configured shared token are limited per client IP: by default 60 uploads and 250 MB per hour (`CONTEXT_DROP_UPLOADS_PER_HOUR`, `CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR`; `0` turns a limit off). Over the limit, uploads get `429` with `Retry-After`. Uploads with the upload token are never limited. The counts live in memory per server instance, so with several instances the effective limit is multiplied; keep ingress rate limits for anything stricter.
 
 Limits are keyed by client IP (by /64 for IPv6). **Behind a proxy you must set `CONTEXT_DROP_PROXY_HOPS`**, or every client shares the proxy's address and one budget. It is the number of proxies that append to `X-Forwarded-For` in front of the server: `1` for Cloud Run alone, `2` behind a Google Cloud HTTPS load balancer (it appends the client and then its own address). The server takes the entry that many places from the right; anything further left is client-supplied. Leave it unset when clients connect directly. An invalid value stops the server from starting.
 

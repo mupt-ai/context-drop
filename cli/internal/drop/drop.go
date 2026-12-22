@@ -17,6 +17,8 @@ var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 // Metadata describes one uploaded drop.
 type Metadata struct {
+	PrivateOrg  string    `json:"private_org,omitempty"`
+	OrgCreated  string    `json:"org_created,omitempty"`
 	ID          string    `json:"id"`
 	ObjectKey   string    `json:"object_key"`
 	Filename    string    `json:"filename"`
@@ -37,7 +39,8 @@ func NewID() (string, error) {
 }
 
 func ValidID(id string) bool {
-	return safeIDPattern.MatchString(id)
+	// Older servers must reject private IDs even if they share this store.
+	return safeIDPattern.MatchString(strings.TrimPrefix(id, "p."))
 }
 
 func SafeFilename(name string) string {

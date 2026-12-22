@@ -150,11 +150,12 @@ var builtinTools = []map[string]any{
 			"machine": map[string]any{"type": "string", "description": "list this machine's multiplexer sessions (rex or tmux sessions, herdr workspaces); it has to accept starts from here, or be this machine"}}}},
 	{"name": "mods", "description": "List the org's mods: commands people in the org wrote and deployed, each a tool here. Says each one's name, author, description, and what it can use of the org (list, read, send: find, read, and message agents; kv: its own stored data; call: other mods).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
-	{"name": "upload", "description": "Upload a file from this machine and get a link to it that expires. Anyone who has the link can download the file until then, so do not upload credentials or private data without asking your user. " +
+	{"name": "upload", "description": "Upload a file from this machine and get a link to it that expires. Org policy controls access. Public links work for anyone. Do not upload credentials or private data without asking your user. " +
 		"To hand a file to an agent on this machine, name its path in a message instead.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"path"}, "properties": map[string]any{
-			"path": map[string]any{"type": "string", "description": "absolute path of the file"},
-			"ttl":  map[string]any{"type": "string", "description": "how long the link lasts, like 1h or 24h (default: the configured one)"}}}},
+			"path":       map[string]any{"type": "string", "description": "absolute path of the file"},
+			"visibility": map[string]any{"type": "string", "enum": []string{"private", "public"}, "description": "Requested access. Defaults to org policy, private if the org lets you choose."},
+			"ttl":        map[string]any{"type": "string", "description": "how long the link lasts, like 1h or 24h (default: the configured one)"}}}},
 }
 
 // sendTool builds the `send` MCP tool dynamically from the org's connected send-capable extensions.

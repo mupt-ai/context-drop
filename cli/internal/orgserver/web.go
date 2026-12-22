@@ -937,6 +937,7 @@ type webState struct {
 	// Style is how the org's owners said agents write to people, and StyleDefault what agents are told
 	// where they haven't.
 	Style        string `json:"style"`
+	DropPolicy   string `json:"drop_policy,omitempty"`
 	StyleDefault string `json:"style_default"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
@@ -993,6 +994,12 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
+	if role == roleOwner {
+		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
 		storeError(w, err)
 		return
