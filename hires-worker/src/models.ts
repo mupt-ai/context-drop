@@ -40,6 +40,10 @@ export const selection = ({ provider, model }: Model) => ({ provider, modelId: m
 export const DARI_ROUTER = "https://routing.dari.dev/v1";
 
 export function openModels({ provider, model, base_url }: Model, key: string): Models {
+	if (provider === "cdrop-prepaid") {
+		if ((!base_url && key !== "unused") || model !== "gpt-6-luna") throw new Error("missing prepaid inference configuration");
+		return openAICompatible(provider, "Context Drop", base_url || "https://unused.invalid", model, key, { contextWindow: 96000, maxTokens: 4096 });
+	}
 	if (provider === "custom") {
 		// Any OpenAI-compatible endpoint the org or the server named.
 		if (!base_url) throw new Error("a custom model needs a base URL");

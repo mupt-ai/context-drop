@@ -18,9 +18,15 @@ import (
 	"contextdrop.dev/context-drop/extensionapi"
 )
 
+const prepaid = "cdrop-prepaid"
+const prepaidModel = "gpt-6-luna"
+
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
+	Spend         bool `json:"spend_prepaid_credits,omitempty"`
+	SharedSpend   bool `json:"allow_shared_spending,omitempty"`
+	ownerApproved bool
 	// Older clients must not silently turn a private request into an org key charge.
 	ObsoleteScope *bool     `json:"personal,omitempty"`
 	SenderPlan    bool      `json:"sender_plan,omitempty"`
@@ -98,6 +104,11 @@ func canonicalPeople(value string) string {
 // apply makes the settings' changes to c, a hire being made when fresh. It returns the error for the
 // caller, if the settings ask for something that cannot be.
 func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
+	if c.Provider == prepaid || in.Provider == prepaid {
+		if (in.Front != nil && *in.Front) || len(in.Channels) > 0 && !slices.Equal(in.Channels, []string{None}) || !fresh && in.People != "" && canonicalPeople(in.People) != c.People {
+			return errors.New("prepaid hires use the console and the audience authorized at creation")
+		}
+	}
 	if in.ObsoleteScope != nil {
 		return errors.New("update cdrop and specify permissions instead of a hire type")
 	}
@@ -312,6 +323,28 @@ func refused(w http.ResponseWriter, err error) {
 // key fails here and not on the first message. It returns the model, the sealed key (empty for none of its
 // own), and whose saved credentials it thinks with (empty for none).
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Settings, was hire, who string, fresh bool) (Model, string, string, bool) {
+	if in.Provider == prepaid || in.Spend || in.SharedSpend || was.Provider == prepaid {
+		if in.SenderPlan || in.KeySaved || in.Key != "" || in.UsePlan != "" || !in.PlanAt.IsZero() {
+			bad(w, "prepaid hires cannot use keys or subscriptions")
+			return Model{}, "", "", false
+		}
+		if !fresh {
+			if was.Provider != prepaid || in.Model != (Model{}) || in.Spend || in.SharedSpend {
+				bad(w, "create a new hire to change prepaid funding")
+				return Model{}, "", "", false
+			}
+			return was.Model, "", "", true
+		}
+		if !in.ownerApproved || !in.Spend || in.Model != (Model{Provider: prepaid}) || was.Owner == "" || in.SharedSpend != (was.People == PeopleOrg) {
+			bad(w, "an org owner must authorize prepaid credits and confirm who can spend them")
+			return Model{}, "", "", false
+		}
+		if !e.PrepaidReady(r.Context(), org) {
+			bad(w, "prepaid inference or the managed computer is unavailable")
+			return Model{}, "", "", false
+		}
+		return Model{Provider: prepaid, Model: prepaidModel}, "", "", true
+	}
 	if in.SenderPlan {
 		if !fresh || !e.SenderPlans || in.KeySaved || in.Key != "" || in.Model != (Model{}) {
 			bad(w, "sender subscriptions require a new hire, an enabled server and no fixed model or key")
@@ -517,6 +550,13 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 // computer works out whose saved E2B key an agent's computer is on, where it is to be on one: a new agent given
 // no key of its own, or one moved there. It reports whether it could; when not, it has answered.
 func (e *Ext) computer(w http.ResponseWriter, org string, draft *hire, in Settings, fresh bool) bool {
+	if draft.Provider == prepaid || in.Provider == prepaid {
+		if in.E2BKey != "" || in.E2BSaved {
+			bad(w, "prepaid hires require the managed computer")
+			return false
+		}
+		return true
+	}
 	if strings.TrimSpace(in.E2BKey) != "" {
 		if in.E2BSaved {
 			bad(w, "give its computer a key of its own or put it on the saved one, not both")
@@ -629,6 +669,11 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	draft.MemberConsole = in.SenderPlan
 	draft.PrivateHistory = m.user != "" && !in.SenderPlan
 	draft.OrgKeys = m.admin && !draft.CreatorEdits
+	if in.Provider == prepaid {
+		draft.CreatorEdits = !in.SharedSpend
+		draft.PrivateHistory = !in.SharedSpend
+		draft.OrgKeys = false
+	}
 	draft.Machines = []string{}
 	if isSub(in.Provider) && !draft.CreatorEdits {
 		bad(w, "a subscription requires payer control")
@@ -652,7 +697,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	draft.KeySealed, draft.ModelFrom = sealed, from
-	if sealed != "" || from != "" {
+	if model.Provider == prepaid || sealed != "" || from != "" {
 		draft.Model = model
 	}
 	err := e.change(org, func(st *orgState) error {
@@ -689,7 +734,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 // channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
 // offers to make it.
 func (e *Ext) addApps(ctx context.Context, org, by string, c hire) []StatusApp {
-	if c.ModelFrom == senderPlan {
+	if c.Provider == prepaid || c.ModelFrom == senderPlan {
 		return nil
 	}
 	agent, name := c.id(org), c.Name
@@ -859,7 +904,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed, ch.ModelFrom = sealed, from
 		ch.Model = Model{}
-		if sealed != "" || from != "" || untaken(model.Provider) {
+		if model.Provider == prepaid || sealed != "" || from != "" || untaken(model.Provider) {
 			ch.Model = model
 		}
 		// Why its model failed is said of the model it had: another, or a key given for it, which was tried

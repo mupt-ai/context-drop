@@ -52,7 +52,9 @@ type Computers interface {
 // Ext runs the hires of every org.
 type Ext struct {
 	// SenderPlans enables the experimental authenticated console path. Off by default.
-	SenderPlans bool
+	SenderPlans     bool
+	PrepaidComputer func(context.Context, string, string, *int64) error
+	Prepaid         func(org, owner, hire, job, hold string) (Model, string, error)
 	// Default is the model for hires whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -484,6 +486,8 @@ func (e *Ext) runner(org, name string) *runner {
 // modelOf is the model a hire runs with: the org's own, or else the server's.
 func (e *Ext) modelOf(c hire) (Model, error) {
 	switch {
+	case c.Provider == prepaid:
+		return c.Model, nil
 	case c.ModelFrom == senderPlan:
 		// A read-only harness needs a model name, never a credential.
 		return Model{Provider: subWorker, Model: senderPlan}, nil
@@ -504,6 +508,9 @@ func (e *Ext) modelOf(c hire) (Model, error) {
 // config is the model and key one message of a hire's runs with. On a person's subscription, the key is what
 // its provider gave them, renewed where it was running out.
 func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, error) {
+	if c.Provider == prepaid {
+		return Model{}, "", errors.New("prepaid inference is disabled")
+	}
 	if c.ModelFrom == senderPlan {
 		return Model{}, "", errors.New(needConsent)
 	}
@@ -651,7 +658,7 @@ func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, too
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && c.ModelFrom == "" && e.Key != "" && !untaken(c.Provider) {
+	if c.Provider != prepaid && !out.OwnKey && c.ModelFrom == "" && e.Key != "" && !untaken(c.Provider) {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
@@ -824,4 +831,42 @@ func firstOf(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// PrepaidAvailable checks the managed computer, not the org's Team subscription.
+func (e *Ext) PrepaidAvailable(ctx context.Context) bool {
+	ok, err := e.prepaidComputerReady(ctx)
+	return err == nil && ok
+}
+
+// Keep worker transport failures distinct from a missing capability. Before
+// reservation it is safe to leave a message queued for another attempt.
+func (e *Ext) prepaidComputerReady(ctx context.Context) (bool, error) {
+	if e.Prepaid == nil || e.PrepaidComputer == nil || e.E2BKey == "" || e.off() {
+		return false, nil
+	}
+	var result struct {
+		Prepaid bool
+		Failed  string
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := e.worker(probe, "computer/check", map[string]string{"key": e.E2BKey}, &result); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		// A probe timeout isn't the runner's turn deadline.
+		return false, errors.New("prepaid computer check failed")
+	}
+	return result.Prepaid && result.Failed == "", nil
+}
+
+// PrepaidReady verifies both the worker and the path to the prepaid ledger.
+// The probe cannot be used to open a hold or dispatch a model call.
+func (e *Ext) PrepaidReady(ctx context.Context, org string) bool {
+	if !e.PrepaidAvailable(ctx) {
+		return false
+	}
+	_, proof, err := e.Prepaid(org, "", "probe", "probe", "m"+strings.Repeat("0", 40))
+	return err == nil && e.PrepaidComputer(ctx, proof, "check", nil) == nil
 }

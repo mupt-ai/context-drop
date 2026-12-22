@@ -42,10 +42,11 @@ func ParseKey(key string) (Org, error) {
 // Owner is what an owner assertion vouches for: that a person owns an org. Nonce makes the assertion
 // usable once, and it is good until Expires.
 type Owner struct {
-	User    string
-	Org     Org
-	Nonce   string
-	Expires time.Time
+	Computer string
+	User     string
+	Org      Org
+	Nonce    string
+	Expires  time.Time
 }
 
 // Assertions checks an owner assertion: a statement Context Drop's console signs for one person, about

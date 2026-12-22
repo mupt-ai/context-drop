@@ -477,3 +477,45 @@ test("a new sender fences an abandoned request without calling a model or resumi
 	assert.equal((await post("/v1/turn", { ...first, id: req.next, text: "new input" })).body.failed, "");
 	assert.equal(model.seen.length, 2);
 });
+
+test("prepaid create and resume expire at E2B without a worker or a usage report", async (t) => {
+	const { e2b } = await import("../src/sandbox/e2b.ts");
+	const who = { org: "isolated", agent: "expiry", key: "fake", prepaid: true, metered: true };
+	const opts: Body[] = [];
+	t.mock.method(Sandbox, "list", () => ({ hasNext: false }));
+	t.mock.method(Sandbox, "create", async (o: Body) => {
+		opts.push(o);
+		return { sandboxId: "box" };
+	});
+	t.mock.method(Sandbox, "connect", async (id: string, o: Body) => {
+		assert.equal(id, "box");
+		opts.push(o);
+		return { sandboxId: id };
+	});
+	const deadline = Date.now() + 1200000;
+	await e2b.open(who, 9999999, deadline);
+	await e2b.open(who, 9999999, deadline);
+	await assert.rejects(e2b.open(who, 1, Date.now() - 1), /expired/);
+	assert.deepEqual(opts.map((o) => o.timeoutMs), [1200000, 1200000]);
+	assert.equal(opts[0].lifecycle.onTimeout, "pause");
+	const { done } = await import("../src/sandbox/index.ts");
+	const use = { tried: true, since: Date.now() - 2000, deadline: Date.now() - 1 };
+	let running = true;
+	t.mock.method(Sandbox, "pause", async () => running);
+	assert.ok((await done(who, { ...use }))! >= 2);
+	running = false;
+	assert.equal(await done(who, { ...use }), 0);
+});
+
+test("prepaid hires use the configured relay and return zero computer seconds without a tool", async (t) => {
+	const org = await orgServer({});
+	const relay = await scriptedModel([{ say: "hello" }]);
+	t.after(() => (org.server.close(), relay.server.close()));
+	const req = request(org, relay, { org: "paid", model: { provider: "cdrop-prepaid", model: "gpt-6-luna", base_url: relay.url } });
+	assert.notEqual((await post("/v1/turn", req)).status, 200);
+	assert.equal(relay.seen.length, 0);
+	const res = await post("/v1/turn", { ...req, computer: { key: "fake", metered: true, prepaid: true } });
+	assert.equal(res.body.failed, "", JSON.stringify(res.body));
+	assert.equal(res.body.computer_seconds, 0);
+	assert.equal(relay.seen.length, 1);
+});

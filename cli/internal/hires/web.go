@@ -36,6 +36,7 @@ type webAgent struct {
 // webList is what the console's pages are drawn from.
 type webList struct {
 	SenderPlans bool `json:"sender_plans,omitempty"`
+	Prepaid     bool `json:"prepaid,omitempty"`
 	// Off is set on a server with no worker, which runs none.
 	Off bool `json:"off"`
 	// ServerModel is whether the server has a model for agents that bring no key, and ServerSandbox an
@@ -175,7 +176,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 		}
 		providers = append(providers, p)
 	}
-	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
+	out := webList{Prepaid: c.Owner && e.Prepaid != nil, SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
@@ -255,6 +256,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "owner approval required")
 		return
 	}
+	in.ownerApproved = c.Owner
 	if !e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true }) {
 		return
 	}
@@ -327,6 +329,10 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensio
 func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	if cur.Provider == prepaid {
+		bad(w, "prepaid hires only accept console messages")
 		return
 	}
 	if cur.ModelFrom == senderPlan {

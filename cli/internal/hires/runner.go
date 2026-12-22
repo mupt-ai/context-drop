@@ -596,10 +596,19 @@ func (r *runner) reads(o *pool.Origin) error {
 // extension have already been routed to the appropriate agent.
 func (r *runner) admits(o *pool.Origin) error {
 	c, err := r.get()
+	if err != nil {
+		return err
+	}
+	if c.Provider == prepaid {
+		if o == nil || o.MemberSince == "" || o.Requester == "" || c.People == PeopleOwner && o.Requester != c.Owner {
+			return pool.Errorf("forbidden", "prepaid hires require an authorized console message")
+		}
+		return nil
+	}
 	if c.ModelFrom == senderPlan {
 		return pool.Errorf("forbidden", needConsent)
 	}
-	if err != nil || c.People != PeopleOwner || o == nil {
+	if c.People != PeopleOwner || o == nil {
 		return nil
 	}
 	switch {

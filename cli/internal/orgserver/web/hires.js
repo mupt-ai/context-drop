@@ -46,7 +46,7 @@
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
   // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
-  const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
+  const tabsOf = (a) => a.sender_plan || a.provider === "cdrop-prepaid" ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const credsPath = (rest) => inOrg("agent-credentials" + (rest || ""));
   // Older personal keys are removable, never choices for a hire.
   const savedFor = (allowPlans, allowKeys = false) => !creds ? [] : [
@@ -113,19 +113,23 @@
     }
     draw();
     hear();
+    if (onPage() && openPrepaid) {
+      openPrepaid = false;
+      if (list.prepaid && list.can_make) newAgent(true);
+    }
   }
 
   // ———— Small pieces ————
 
   // standing is how an agent is doing, as a status and the words for it.
-  const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
+  const standing = (a) => (a.failed ? ["blocked", a.provider === "cdrop-prepaid" ? (a.failed.startsWith("Could not reserve credits") ? "Check Billing" : "Message Failed") : "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
-  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  const providerName = (a) => a.provider === "cdrop-prepaid" ? "Org credits" : (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
   const modelName = (a) => a.sender_plan ? "Sender’s choice" : (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  const modelLabel = (a) => a.provider === "cdrop-prepaid" ? "GPT-6 Luna" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -778,10 +782,10 @@
   // activity is an agent's conversation, as the Agents page shows any agent's, with a box to message it
   // in for whoever it hears from.
   function activity(a) {
-    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
+    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Last message failed: " + a.failed)) : null;
     const log = part(a, "heard", [a.agent], () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
       loadingLog()));
-    return [failed, log, a.can_message ? part(a, "say", [a.name, a.agent, a.sender_plan, a.sender_plan ? plans().filter(signedIn) : null], () => composer(a)) : null];
+    return [failed, log, a.can_message ? part(a, "say", [a.name, a.agent, a.provider, ownsOrg(), a.sender_plan, a.sender_plan ? plans().filter(signedIn) : null], () => composer(a)) : null];
   }
 
   // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
@@ -821,9 +825,31 @@
       box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
       go.disabled = sending || !box.value.trim() || (a.sender_plan && !consent.checked);
     };
+    const funded = a.provider === "cdrop-prepaid";
+    const payer = funded && ownsOrg();
+    const help = funded ? el("div", { class: "muted", role: "status" }) : null;
+    const hint = (words) => {
+      help.replaceChildren(words + " ");
+      if (payer) help.append(el("a", { href: "#billing", onclick: () => {
+        billingHooks.saveDraft(a, box.value);
+        parts.delete(a.name + "/say");
+      } }, "Billing & top-up"));
+    };
+    if (funded) hint(payer ? "Keep $0.40 available to start." : "Uses org credits. Ask an owner to top up if needed.");
+    if (payer) {
+      box.value = billingHooks.takeDraft(a);
+      requestAnimationFrame(fit);
+      billingHooks.credits().then((n) => {
+        if (n < 398906) hint("Not enough credits. Keep $0.40 available to start.");
+      }).catch(() => {});
+    }
     box.addEventListener("input", fit);
     const send = () => {
-      if (!box.value.trim() || go.disabled) return;
+      if (!box.value.trim() || go.disabled || box.readOnly) return;
+      if (funded) {
+        box.readOnly = true;
+        help.hidden = true;
+      }
       error.hidden = true;
       const body = { text: box.value };
       if (a.sender_plan) {
@@ -834,17 +860,27 @@
       sending = consent.disabled = select.disabled = box.readOnly = true;
       working(go, async () => {
         try {
+          const text = box.value;
+          if (payer) {
+            const n = await billingHooks.credits();
+            if (!box.isConnected || text !== box.value) return;
+            if (n < 398906) return hint("Not sent. Keep $0.40 available to start, then press Send again.");
+          }
           await api("POST", path(a, "/messages"), body);
+          if (box.value === text) box.value = "";
         } catch (e) {
           return said(error, e.message);
         }
-        box.value = "";
         fit();
         follow = true;
         await hear(true);
         // Its answer comes in a few seconds; the page reads it again before the next poll.
         setTimeout(hear, 2500);
-      }).finally(() => { sending = consent.disabled = select.disabled = box.readOnly = false; fit(); });
+        if (funded) {
+          if (payer) hint("Keep $0.40 available to start.");
+          setTimeout(load, 1800);
+        }
+      }).finally(() => { sending = consent.disabled = select.disabled = box.readOnly = false; if (funded) help.hidden = false; fit(); });
     };
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -852,7 +888,7 @@
         send();
       }
     });
-    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, notice, error, el("div", { class: "hire-say-row" }, box, go));
+    return el("form", { class: "hire-say", onsubmit: (e) => { e.preventDefault(); send(); } }, notice, error, help, el("div", { class: "hire-say-row" }, box, go));
   }
 
   // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
@@ -960,6 +996,7 @@
   }
 
   function model(a) {
+    if (a.provider === "cdrop-prepaid") return [card("Model", {}, row("Model", "GPT-6 Luna"), row("Payment", "Org credits", "Console messages use the org balance.")), card("Computer", {}, row("Managed E2B", "$0.20 per running hour · Org credits"))];
     // What is saved for it: its model may be put on it, and its computer.
     const onSaved = a.can_edit ? savedKind(false, a.provider, a.org_keys) : null;
     const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
@@ -1567,8 +1604,12 @@
 
   // ———— A new agent ————
 
-  // Keys typed here stay with this hire unless an owner opts into sharing them.
-  function newAgent() {
+  let openPrepaid = false;
+  hireHooks.newPrepaid = () => {
+    openPrepaid = true;
+    location.hash = "#hires";
+  };
+  function newAgent(withCredits) {
     const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
@@ -1581,6 +1622,13 @@
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
+    const spend = el("input", { type: "checkbox" });
+    spend.checked = withCredits === true && !!list.prepaid;
+    const share = el("input", { type: "checkbox" });
+    const shared = el("label", {}, share, " Allow everyone in this org to spend credits through this hire");
+    const authorize = el("div", { class: "field left" }, el("label", {}, spend, " Use org credits for this hire and its computer"),
+      shared,
+      el("p", { class: "plan-per" }, "Only Me by default. Console messages use the org balance. GPT-6 Luna costs $0.10 input, $0.01 cached, $0.125 cache write and $0.50 output per million tokens. Above 272,000 input tokens the rates are $0.20/$0.02/$0.25/$0.75. Computer time costs $0.20 per running hour. Keep at least $0.40 available for the first call. ", el("a", { href: "#billing", onclick: () => $("dialog").close() }, "Balance, rates and computer setup")));
     const e2b = text("E2B API key", "From e2b.dev", true);
     const e2bField = field("E2B API Key", e2b);
     const keep = tick("Save keys for the organization", false);
@@ -1591,14 +1639,17 @@
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
     const asOrg = () => !!creds && creds.can_org;
     const typed = () => {
-      senderField.hidden = !list.sender_plans || !plans().length;
+      go.textContent = spend.checked ? "Make Hire with Credits" : "Make Agent";
+      shared.hidden = !spend.checked;
+      if (shared.hidden) share.checked = false;
+      senderField.hidden = spend.checked || !list.sender_plans || !plans().length;
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
-      e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
+      e2bField.hidden = spend.checked || list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
-      keepField.hidden = !keys || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
+      keepField.hidden = spend.checked || !keys || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
     };
     const watch = () => fields.onchange(() => {
-      go.disabled = fields.needsPlan();
+      go.disabled = !spend.checked && !sender.checked && fields.needsPlan();
       typed();
       error.hidden = true;
     });
@@ -1607,7 +1658,7 @@
       for (const node of fields.nodes) node.remove();
       fields = makeFields();
       go.disabled = false;
-      if (!sender.checked) e2bField.before(...fields.nodes);
+      if (!spend.checked && !sender.checked) e2bField.before(...fields.nodes);
       e2b.value = "";
       keep.checked = false;
       error.hidden = true;
@@ -1616,15 +1667,16 @@
     };
 
     sender.addEventListener("change", rebuild);
+    spend.addEventListener("change", () => { sender.checked = false; rebuild(); });
     e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      if (!sender.checked && fields.needsPlan()) return;
-      const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
-      const chosen = !sender.checked && fields.chosen();
-      if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
-      if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      if (!spend.checked && !sender.checked && fields.needsPlan()) return;
+      const body = { name: name.value.trim(), ...(spend.checked ? { provider: "cdrop-prepaid", spend_prepaid_credits: true, people: share.checked ? "org" : "owner", allow_shared_spending: share.checked } : sender.checked ? { sender_plan: true } : fields.body()) };
+      const chosen = !spend.checked && !sender.checked && fields.chosen();
+      if (!spend.checked && !sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
+      if (!spend.checked && !sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
       if (chosen && !body.key && !savedKind(true, chosen, asOrg())) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
@@ -1661,8 +1713,9 @@
       });
     } },
       field("Name", name),
+      list.prepaid ? authorize : null,
       senderField,
-      ...fields.nodes,
+      ...(spend.checked ? [] : fields.nodes),
       e2bField,
       keepField,
       field("Prompt", told),
@@ -1969,6 +2022,7 @@
     if (!loading || list) load();
   };
   hireHooks.reset = () => {
+    openPrepaid = false;
     list = null;
     creds = null;
     places.clear();

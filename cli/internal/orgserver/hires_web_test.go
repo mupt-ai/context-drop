@@ -327,6 +327,102 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 	}
 }
 
+func TestPrepaidAuthorization(t *testing.T) {
+	a := newAgents(t, "")
+	a.Prepaid = func(org, owner, hire, job, hold string) (hires.Model, string, error) {
+		return hires.Model{Provider: "cdrop-prepaid", Model: "gpt-6-luna"}, hold, nil
+	}
+	team, prepaid := &meter{}, &meter{}
+	a.Computers = team
+	a.PrepaidComputer = func(ctx context.Context, grant, action string, seconds *int64) error {
+		switch action {
+		case "hold":
+			return prepaid.Hold(ctx, "lab", grant)
+		case "settle":
+			return prepaid.Settle(ctx, "lab", grant, *seconds)
+		case "check":
+			return nil
+		default:
+			t.Errorf("unexpected action %s", action)
+			return nil
+		}
+	}
+	a.E2BKey = ""
+	if a.PrepaidAvailable(t.Context()) {
+		t.Fatal("offered checkout without a managed computer")
+	}
+	l := newLab(t, a)
+	makeAgent := func(b *browser, name string, personal, spend, shared bool) int {
+		return b.call("POST", "agents?org=lab", true, map[string]any{"name": name, "provider": "cdrop-prepaid", "people": map[bool]string{true: "owner", false: "org"}[personal], "spend_prepaid_credits": spend, "allow_shared_spending": shared}, nil)
+	}
+	if makeAgent(l.ada, "bad", true, true, false) < 400 {
+		t.Fatal("no computer")
+	}
+	a.E2BKey = "e2b-server-key"
+	if !a.PrepaidAvailable(t.Context()) {
+		t.Fatal("managed computer unavailable")
+	}
+	if makeAgent(l.bob, "bad", true, true, false) < 400 || makeAgent(l.ada, "bad", true, false, false) < 400 || makeAgent(l.ada, "bad", false, true, false) < 400 {
+		t.Fatal("missing owner or authorization")
+	}
+	if n := makeAgent(l.ada, "private", true, true, false); n != 201 {
+		t.Fatal(n)
+	}
+	if n := makeAgent(l.ada, "shared", false, true, true); n != 201 {
+		t.Fatal(n)
+	}
+	for _, change := range []map[string]any{{"people": "org"}, {"key_saved": true}, {"e2b_saved": true}, {"sender_plan": true}, {"provider": "openai"}, {"channels": []string{"*"}}} {
+		if n := l.ada.call("PUT", "agents/private?org=lab", true, change, nil); n < 400 {
+			t.Fatal("widened private prepaid access", change)
+		}
+	}
+	mine := consoleAgents(t, l.ada)["private"]
+	if !mine.PrivateHistory || mine.People != hires.PeopleOwner || mine.OwnE2B || mine.OwnKey || mine.Provider != "cdrop-prepaid" || !mine.CanMessage {
+		t.Fatal(mine)
+	}
+	theirs := consoleAgents(t, l.bob)
+	if theirs["private"].CanMessage || !theirs["shared"].CanMessage {
+		t.Fatal("visibility changed")
+	}
+	if n := l.bob.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "spend"}, nil); n < 400 {
+		t.Fatal(n)
+	}
+	// A transient probe failure retries before spending, without a second hold.
+	fakeWorkerOf(t, a).checkDown.Store(true)
+	if n := l.ada.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "run: make"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "prepaid turn settled", func() bool { _, s, _ := prepaid.state(); return len(s) == 1 })
+	if h, s, c := prepaid.state(); len(h) != 1 || s[h[0]] != meteredSeconds || len(c) > 0 {
+		t.Fatalf("prepaid %v %v %v", h, s, c)
+	}
+	if h, s, c := team.state(); len(h)+len(s)+len(c) != 0 {
+		t.Fatal("also billed Team")
+	}
+
+	// A transport failure is not proof the sandbox never started. Don't
+	// retry the paid turn or settle an unknown duration as actual usage.
+	worker := fakeWorkerOf(t, a)
+	worker.down.Store(1)
+	if n := l.ada.call("POST", "agents/shared/messages?org=lab", true, map[string]string{"text": "worker unavailable"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "unresolved prepaid turn", func() bool { return strings.Contains(consoleAgents(t, l.ada)["shared"].Failed, "stopped responding") })
+	if h, s, c := prepaid.state(); len(h) != 2 || len(s) != 1 || len(c) != 0 || worker.down.Load() != 0 {
+		t.Fatalf("retried or settled unknown computer time: %v %v %v", h, s, c)
+	}
+	// A writer conflict, unlike a lost response, leaves the job queued for
+	// takeover. The new worker needs its own bounded computer reservation.
+	worker.conflict.Store(true)
+	if n := l.ada.call("POST", "agents/private/messages?org=lab", true, map[string]string{"text": "resume"}, nil); n != 202 {
+		t.Fatal(n)
+	}
+	waitFor(t, "prepaid handoff", func() bool { _, s, _ := prepaid.state(); return len(s) == 2 })
+	if h, s, c := prepaid.state(); len(h) != 4 || h[2] == h[3] || len(c) != 0 {
+		t.Fatalf("handoff holds: %v %v %v", h, s, c)
+	}
+}
+
 // A pending chip edit belongs to one hire, not whoever has its name when the PUT arrives.
 func TestConsoleToolEditsTargetOneHire(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)

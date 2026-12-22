@@ -102,10 +102,11 @@ type Server struct {
 	// for what it pays for; empty, billing has no way in. BillingURL is the billing service, where the
 	// console sends an org's owners. OrgDeleting, set, runs in the transaction that deletes an org, with
 	// when the org was made, and OrgDeleted after it.
-	BillingToken string
-	BillingURL   string
-	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
-	OrgDeleted   func(org string)
+	InferenceComputer func(context.Context, string) string
+	BillingToken      string
+	BillingURL        string
+	OrgDeleting       func(tx *db.Tx, org string, created time.Time) error
+	OrgDeleted        func(org string)
 	// Tasks run beside the extensions while Run does, and Run waits for them to return once it is told
 	// to stop.
 	Tasks []func(ctx context.Context)

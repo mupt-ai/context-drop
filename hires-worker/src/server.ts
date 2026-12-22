@@ -79,7 +79,7 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 		forget(org, agent);
 		return {};
 	},
-	"/v1/computer/check": async (req) => ({ failed: await checkComputer(need<{ key: string }>(req, "key").key) }),
+	"/v1/computer/check": async (req) => ({ prepaid: true, failed: await checkComputer(need<{ key: string }>(req, "key").key) }),
 	"/v1/computer/kill": async (req) => {
 		const who = need<Agent & { key: string; unless?: unknown }>(req, "org", "agent", "key");
 		await kill(who, typeof who.unless === "string" && who.unless ? who.unless : undefined);

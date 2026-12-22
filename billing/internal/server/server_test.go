@@ -70,6 +70,11 @@ type lab struct {
 
 func newLab(t *testing.T, wired bool) *lab {
 	t.Helper()
+	return newBillingLab(t, wired, nil)
+}
+
+func newBillingLab(t *testing.T, wired bool, prepaid *billing.Inference) *lab {
+	t.Helper()
 	d := dbtest.Open(t)
 	f := stripetest.New(t)
 	who := &fakeIdentity{assertions: map[string]identity.Owner{}, gone: map[string]bool{}}
@@ -84,7 +89,7 @@ func newLab(t *testing.T, wired bool) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{Billing: b, DB: d, Owners: owners, Callers: callers, Console: console})
+	s, err := New(Config{Inference: prepaid, Billing: b, DB: d, Owners: owners, Callers: callers, Console: console})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,5 +417,14 @@ func TestOnlyContextDropSaysAnOrgWasDeleted(t *testing.T) {
 	}
 	if code := post(map[string]any{"org": "acme"}, "Bearer context-drop-server"); code != http.StatusBadRequest {
 		t.Fatalf("no creation time: %d", code)
+	}
+}
+
+func TestPrepaidCheckoutRequiresOwnerAndManagedComputer(t *testing.T) {
+	l := newBillingLab(t, true, &billing.Inference{})
+	for assertion, want := range map[string]int{"invalid": 401, l.who.vouch("fresh", "ada", identity.Org{ID: "fresh", Created: time.Now()}, time.Minute): 409} {
+		if r, _ := l.post("/v1/owner/inference", map[string]string{"assertion": assertion, "computer": "managed"}); r.StatusCode != want {
+			t.Fatalf("got %d want %d", r.StatusCode, want)
+		}
 	}
 }
