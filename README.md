@@ -21,11 +21,11 @@
 ## Get started
 
 ```sh
-curl -fsSL https://contextdrop.dev/install.sh | bash
+curl -fsSL https://cdrop.dev/install.sh | bash
 cdrop setup
 ```
 
-`setup` joins your org (your browser opens [console.contextdrop.dev](https://console.contextdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity) a skill for the `cdrop` CLI. It allows Context Drop commands and tools without approval prompts. MCP (`--mcp`) and session-start briefings (`--briefing`) are separate opt-ins, even with `--yes`. Setup shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
+`setup` joins your org (your browser opens [app.cdrop.dev](https://app.cdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity) a skill for the `cdrop` CLI. It allows Context Drop commands and tools without approval prompts. MCP (`--mcp`) and session-start briefings (`--briefing`) are separate opt-ins, even with `--yes`. Setup shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
 
 ```sh
 cdrop list
