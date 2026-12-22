@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -46,6 +47,18 @@ func TestCloudAgentCommand(t *testing.T) {
 func TestUnknownCloudAgentOffline(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	if _, _, err := executeRoot(t, "start", "claud", "--name", "Fix Tests"); err == nil || !strings.Contains(err.Error(), "unsupported agent") {
+		t.Fatal(err)
+	}
+}
+
+func TestCloudStartReportsBrokenMembership(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTEXT_DROP_HOME", home)
+	path := pool.MembershipPath(home)
+	if err := os.WriteFile(path, []byte("{invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "start", "demo", "--name", "Fix Tests", "--prompt", "fix"); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatal(err)
 	}
 }
