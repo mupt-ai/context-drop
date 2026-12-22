@@ -157,9 +157,6 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 		}
 		cfg.SetUploadEndpoint(m.Server)
 	}
-	if !hasOrg && cfg.Endpoint == "" {
-		return fmt.Errorf("endpoint is required; run cdrop setup to join an org")
-	}
 	if opts.visibility != "" && opts.visibility != "public" && opts.visibility != "private" {
 		return fmt.Errorf("visibility must be private or public")
 	}
@@ -172,6 +169,9 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	clipboardEnabled, err := effectiveClipboard(opts, cfg)
 	if err != nil {
 		return err
+	}
+	if !hasOrg && cfg.Endpoint == "" {
+		return fmt.Errorf("endpoint is required; run cdrop setup to join an org")
 	}
 	data, filename, contentType, err := inputData(args, clipboardEnabled)
 	if err != nil {
