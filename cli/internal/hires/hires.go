@@ -80,10 +80,9 @@ type Ext struct {
 	// (default 10 seconds).
 	Every time.Duration
 
-	devinTestURL string // Only set by tests in this package.
-	host         corehost.CoreHost
-	ready        bool
-	kick         chan struct{}
+	host  corehost.CoreHost
+	ready bool
+	kick  chan struct{}
 
 	// rates counts each API key's messages this minute (see api.go).
 	rateMu sync.Mutex

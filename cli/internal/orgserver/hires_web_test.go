@@ -481,17 +481,3 @@ func TestBlankHireKeyStillRequiresApproval(t *testing.T) {
 		}
 	}
 }
-
-func TestDevinCloudSettingsRequireASignedInOrgOwner(t *testing.T) {
-	l := newLab(t, newAgents(t, ""))
-	const path = "devin-cloud?org=lab"
-	var saved map[string]any
-	if code := l.ada.call("GET", path, true, nil, &saved); code != http.StatusOK || saved["org_id"] != "" {
-		t.Fatalf("owner: %d, %v", code, saved)
-	}
-	for _, method := range []string{"GET", "PUT", "DELETE"} {
-		if code := l.bob.call(method, path, true, nil, nil); code != http.StatusForbidden {
-			t.Fatalf("member %s: %d", method, code)
-		}
-	}
-}

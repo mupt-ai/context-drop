@@ -27,6 +27,7 @@ func newStartCommand() *cobra.Command {
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
 		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
 			"appears in `cdrop list`, and print its ID.\n\n" +
+			"For a connected cloud provider, use `cdrop start PROVIDER --name NAME --prompt TEXT` without a machine.\n\n" +
 			"--name is required in a multiplexer: " + nameHelp + ".\n" +
 			"It labels the tmux window, the herdr tab, or the rex window start opens and the agent's block in it;\n" +
 			"a split into a window already there (--window or --pane) labels only the block, and the window keeps\n" +
@@ -59,8 +60,6 @@ func newStartCommand() *cobra.Command {
 			"and that machine's launch_in and launch_command fill in the ones you leave out. That machine shares the\n" +
 			"agent, so it prints an ID you can read and message from here, --wait reads the reply through the org,\n" +
 			"--name labels its tab there, and --share has nothing to add.\n\n" +
-			"`cdrop start devin --name NAME --prompt \"...\"` starts a session on Devin's cloud instead (see `cdrop devin`);\n" +
-			"--wait works, and the name titles it.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
 			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +
@@ -90,6 +89,29 @@ func newStartCommand() *cobra.Command {
 					worktree = &tree
 				}
 			}
+			if strings.HasPrefix(machine, pool.CloudPrefix) {
+				return fmt.Errorf("omit --machine for a cloud agent")
+			}
+			if _, local := harnessNames[kind]; !local && machine == "" && pool.ValidMachineName(kind) {
+				m, err := orgMembership()
+				if err != nil {
+					return err
+				}
+				ext, ok, err := findExtension(cmd.Context(), pool.Client{Membership: m}, kind)
+				if err != nil {
+					return err
+				}
+				if !ok || !ext.Cloud {
+					return fmt.Errorf("unknown agent %q; use %s or a connected cloud agent", kind, series(harnessKinds, "or"))
+				}
+				if !ext.Connected {
+					return fmt.Errorf("connect %s in Connections first", ext.Title)
+				}
+				if share {
+					return fmt.Errorf("cloud sessions cannot be shared")
+				}
+				machine = pool.CloudPrefix + kind
+			}
 			if machine != "" {
 				m, err := orgMembership()
 				if err != nil {
@@ -112,13 +134,7 @@ func newStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if kind == agents.Devin {
-				// A Devin session runs on Devin's computer: no folder, app, or worktree here applies.
-				if worktree != nil {
-					return fmt.Errorf("a Devin session runs in Devin's cloud, not in a worktree here")
-				}
-				in = ""
-			} else if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			if info, err := os.Stat(abs); err != nil || !info.IsDir() {
 				return fmt.Errorf("--cwd %s is not a directory", abs)
 			}
 			named := in != ""
@@ -126,9 +142,7 @@ func newStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if kind != agents.Devin {
-				in = firstNonEmptyString(in, cfg.LaunchIn)
-			}
+			in = firstNonEmptyString(in, cfg.LaunchIn)
 			command = firstNonEmptyString(command, cfg.LaunchCommandFor(kind))
 			app := agents.LaunchApp(in)
 			if app != "" && !named && !agents.AppStarts(kind) {
@@ -159,9 +173,6 @@ func newStartCommand() *cobra.Command {
 				},
 			})
 			where := agents.Where(res.Mux, res.Location.Session, res.Pane) + res.Description()
-			if kind == agents.Devin && err == nil {
-				where = "Devin's cloud: " + res.Command
-			}
 			if err != nil {
 				if res.Pane != "" {
 					return fmt.Errorf("%w (opened %s)", err, where)
@@ -213,13 +224,8 @@ func newStartCommand() *cobra.Command {
 			}
 			if prompt != "" && atLaunch && wait {
 				// It got the prompt on its command line; wait for its reply.
-				// A brand-new session has no earlier copy of the prompt. A Devin session holds it from before its
-				// launch returned, stamped by Devin's clock, so all of it is read.
-				since := time.Now().Add(-timeout)
-				if kind == agents.Devin {
-					since = time.Time{}
-				}
-				final, err := waitForPrompt(cmd, res.Session, prompt, since, 0, waitTimeout)
+				// A brand-new session has no earlier copy of the prompt.
+				final, err := waitForPrompt(cmd, res.Session, prompt, time.Now().Add(-timeout), 0, waitTimeout)
 				if err != nil {
 					return err
 				}

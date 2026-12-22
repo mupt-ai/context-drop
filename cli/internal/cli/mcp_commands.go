@@ -26,7 +26,7 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session, Name string }
 		_ = json.Unmarshal(args, &in)
 		kind := strings.ToLower(strings.TrimSpace(in.Harness))
-		if _, ok := harnessNames[kind]; !ok {
+		if _, ok := harnessNames[kind]; !ok && (!pool.ValidMachineName(kind) || in.Machine != "" || in.Name == "") {
 			return "", fmt.Errorf("harness %q: use %s", in.Harness, series(harnessKinds, "or"))
 		}
 		if !agents.Named(in.Name) {

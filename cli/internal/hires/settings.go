@@ -264,11 +264,8 @@ func applyToolChanges(c *hire, in Settings, defDenied map[string]bool) {
 		}
 	}
 	sort.Strings(c.Denied)
-	// Revoking reads cancels outstanding relays, not the ability to send.
-	if c.Cloud != nil && !c.has("read_agent") {
-		for id, s := range c.Cloud.Sessions {
-			c.Cloud.Sessions[id] = cloudSession{Name: s.Name}
-		}
+	if !c.has("read_agent") {
+		c.CloudWait = nil
 	}
 }
 
@@ -858,8 +855,8 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
-		draft.Cloud = ch.Cloud // Grants, replies and revocations can change during model checks.
 		draft.Names = ch.Names // A rename may have committed during the model checks.
+		draft.CloudWait = ch.CloudWait
 		draft.Unsettled = ch.Unsettled
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host

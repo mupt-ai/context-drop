@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
@@ -71,9 +72,9 @@ var toolDefs = map[string]toolSpec{
 		"To keep its model on that machine, start it through dari with launcher_args [\"--private\"]: `dari pi --private` runs it on the machine's local model alone until private mode is left, which Dari asks a person at its terminal to agree to (an agent with a shell can still leave by itself, so never tell it to). " +
 		"[\"--local\"] starts it on the local model but leaves Dari's hosted models a switch away. Either way its prompt, the messages you send it, and what read_agent shows pass through Context Drop and reach you, so they are not kept on the machine; ask_agent refuses such an agent. " +
 		"A machine without dari, or whose Context Drop is too old, refuses the start before anything runs: it never starts the agent another way.",
-		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, or @devin for a granted org Devin Cloud connection"),
+		Schema: object([]string{"harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
 			"worktree": map[string]any{"type": "object", "additionalProperties": false, "description": "Start in an isolated git checkout of the granted repository, preserving the cwd subdirectory. Give branch (and optionally base) OR detach.", "properties": map[string]any{"branch": text("Existing local or origin branch to check out; with base, the new branch to create"), "base": text("Commit or ref for a new branch"), "detach": text("Commit or ref to check out with detached HEAD")}},
-			"harness":  text("claude, codex, pi, opencode, muse, or agy; or devin, a session on Devin's cloud: it runs on Devin's own computer, not on the machine, with no folder, multiplexer, worktree, launcher or args, so the prompt must hold everything (the repository, the task, what done looks like), and it uses the machine owner's Devin account (the org account for @devin). What it says at the end of each turn comes back to you as a message"), "prompt": text("Its first message: the whole briefing"),
+			"harness":  text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
 			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"),
 			"session": text("The session to open it in, by its label or ID as list_sessions gives them: a Rex or tmux session, or a herdr workspace. It has to exist. " +
 				"Left out, Rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), and with no such session in the one called context-drop; tmux always uses context-drop"),
@@ -132,6 +133,18 @@ func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSp
 		if d, ok := extSpecs[n]; ok {
 			out = append(out, d)
 		} else if d, ok := toolDefs[n]; ok {
+			if n == "start_agent" && e != nil {
+				var kinds []string
+				for name, p := range e.providers(org) {
+					if s, ok := p.(extensionapi.Summarizer); ok && s.Summary(ctx, org).Connected {
+						kinds = append(kinds, name)
+					}
+				}
+				if len(kinds) > 0 {
+					slices.Sort(kinds)
+					d.Description += " For paid cloud agents (" + strings.Join(kinds, ", ") + "), omit machine and supply only harness, name and a complete prompt including the repo. List with machine cloud.PROVIDER."
+				}
+			}
 			d.Safe = isSafe(n)
 			out = append(out, d)
 		} else if slices.Contains(sandboxTools, n) {

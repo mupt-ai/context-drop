@@ -400,7 +400,17 @@ These six names are commands, so an org's mod cannot be called one of them: `dep
 
 ### `cdrop start AGENT --name NAME [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
-Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `cdrop list`.
+**Cloud agents.** An org owner connects **Connections → Devin Cloud** with the organization ID and a service user key from Devin → Settings → Devin API. Limit that user's repository access. Then a member can run:
+
+```sh
+cdrop start devin --name "Fix CI" --prompt "Fix the failing tests in example/repo"
+```
+
+No machine or local folder is needed. Use `cdrop list` for your sessions and `read`, `send` or `stop` with the returned `cloud.devin/…` ID. `list` shows last known status; `read` refreshes it. `start` and `send` accept `--wait`. Group sends never spend cloud credits.
+
+The extension requests 5 ACUs per new session and allows 10 prompts per org per UTC month, including follow-ups and failed attempts. This is not a dollar cap. Stop running sessions before disconnecting: disconnect forgets them, not their charges.
+
+**Local agents.** Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `cdrop list`.
 
 - In a multiplexer, `--worktree-branch fix --worktree-base origin/main` creates a new branch and checkout. `--worktree-branch fix` checks out an existing local branch, or fetches and tracks `origin/fix`. `--worktree-detach REF` checks out a commit without holding a branch. The checkout lives under the target machine's `~/.context-drop/worktrees/` (or `$CONTEXT_DROP_HOME/worktrees/`); a `--cwd` below the repository root keeps that relative directory in the new checkout. A ref beginning with a configured remote name, such as `origin/main`, fetches that branch before launch. Other starts do not need a Git repository.
 
@@ -443,14 +453,6 @@ Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigra
 - `--in t3` (or `t3-code`) starts a thread in the running T3 Code app with its `t3` command (`~/.t3/bin/t3`, which the app installs; `CONTEXT_DROP_T3_BIN` overrides it, and `T3CODE_HOME` moves `~/.t3`): `t3 thread start --json --provider P --model M DIR -`, with `--prompt` on stdin. `--prompt` is required, since a T3 Code thread begins with its first message, and `--wait` prints the reply. A folder T3 Code does not know is added first with `t3 project add`. The model is the one T3 Code lists first for the agent; when T3 Code refuses it and suggests another name (as it does when your agent's models go by other names), that one is used. Arguments after `--` go to `t3 thread start`, and `--model` or `--provider` among them replace the defaults. `--json` has the T3 Code thread ID as `pane`.
 
 `--json` prints the launch result: `mux`, `pane`, `location`, `command`, `registered`, `session`, and `status`, one of `registered`, `waiting_for_trust`, `waiting_for_setup`, `not_registered`, or `started` (with `--timeout 0`).
-
-### `cdrop devin login --org ORG_ID` and `cdrop devin status`
-
-Prototype. `cdrop start devin --name NAME --prompt TEXT [--wait]` starts a session on Devin's cloud and prints its ID (`dv-…`) and its Devin URL. The name, which titles the session, and the prompt are required, and `--cwd`, `--in`, and agent arguments do not apply. `list`, `read`, `send` (with `--wait`), and `stop` work on it like on any agent. `list` shows the Devin sessions this machine started, with where they run as `devin cloud`. Each session uses ACUs on the Devin org.
-
-Sessions are reached through the Devin CLI when it is installed and signed in (`devin auth login`): Context Drop runs `devin acp --cloud` for each call, as you, and no key reaches it. Over the CLI, `stop` asks Devin to cancel the turn. It stops following the session only after confirming a fresh idle or ended state. If confirmation times out, the session stays listed so you can check it. Cancellation does not archive the session on Devin. An API key goes first when there is one. `login` asks for a Devin API key (`cog_…`: a service user's key with the Member role, or your personal access token) without showing it, checks it against the org (`--org`, the ID at the top of Settings > Devin API), and keeps both in `~/.context-drop/devin.json`, readable by you only. `DEVIN_API_KEY` and `DEVIN_ORG_ID` come before the file. With a key, `stop` terminates the session on Devin. `status` says which of the two is in use and checks it.
-
-A Devin session runs in the cloud with no `cdrop`, so it cannot message anyone. The agent that starts one with `cdrop start devin` (or writes to it with `send`) is the one its answers go back to: the daemon follows the session, and when Devin finishes a turn it sends what Devin said to that agent as a message, with the session's URL and how to write back. `cdrop devin relay [--once]` does the same in the foreground on a machine with no daemon. Only the answer to the last message is relayed. The org's hires can start one with `start_agent` and `harness: devin`, on a machine that lets them start agents; it uses the machine owner's Devin account. The `start` tool coding agents have does not start Devin sessions.
 
 ### `cdrop setup agents [--agents LIST] [--mcp] [--no-reply] [--briefing] [--no-deliver] [--yes] [--json]`
 

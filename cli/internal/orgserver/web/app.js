@@ -2227,85 +2227,9 @@ function repositories(connection) {
 // connections are the org's connections in the order each asks for, then the rest as the server listed them.
 const connections = () => [...((state && state.integrations) || [])].sort((a, b) => (a.order || 1e9) - (b.order || 1e9));
 
-// Only a signed-in owner can see the org's Devin grant list. Keep the form
-// intact across state polls, and bind every submission to the org it came from.
-let devinPanel;
-function loadDevin() {
-  const path = inOrg("devin-cloud");
-  const panel = devinPanel = { path };
-  api("GET", path).then(data => { panel.data = data; }, err => {
-    if (err.status === 404) panel.off = true;
-    else panel.error = err.message;
-  }).finally(() => {
-    if (panel === devinPanel && state) renderIntegrations();
-  });
-}
-
-function devinConnection(panel) {
-  const { path, data } = panel;
-  const box = el("div", { class: "conn-open" });
-  const connected = !!data?.org_id;
-  const title = el("h2", {}, "Devin Cloud");
-  if (panel.error) {
-    box.append(title, el("div", { class: "notice error", role: "alert" }, panel.error),
-      el("button", { class: "btn outline sm conn-form-link", onclick: loadDevin }, "Retry"));
-    return box;
-  }
-  if (!data) { pending(box, "Devin Cloud", bone(120), bone("100%", 36)); return box; }
-  const note = text => el("p", { class: "conn-line" }, text);
-  const reload = () => { if (panel === devinPanel) { loadDevin(); renderIntegrations(); } };
-  const field = (label, input) => el("div", { class: "field left" }, el("label", { for: input.id }, label), input);
-  const input = (id, props) => el("input", { class: "input", id: "devin-" + id, autocomplete: "off", spellcheck: "false", ...props });
-  const orgID = input("org", { value: data.org_id, required: "", placeholder: "Organization ID" });
-  orgID.readOnly = connected;
-  const secret = input("key", { type: "password", placeholder: connected ? "Leave blank to keep the saved key" : "Service user API key" });
-  secret.required = !connected;
-  const number = (id, value) => input(id, { type: "number", min: 1, max: 10000, step: 1, value, required: "" });
-  const acu = number("acu", data.acu || 5), limit = number("limit", data.limit || 10);
-  const choices = data.hires.map(h => {
-    const check = el("input", { class: "devin-hire", type: "checkbox", value: h.id, name: "hire" });
-    check.checked = data.allowed.includes(h.id);
-    check.disabled = !h.starts && !check.checked;
-    return el("label", { class: "conn-acts conn-line" }, check, h.name, h.starts ? null : " (start_agent disabled)");
-  });
-  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
-  const save = el("button", { type: "submit", class: "btn primary sm" }, connected ? "Save Changes" : "Connect Devin Cloud");
-  const remove = el("button", { type: "button", class: "btn destructive sm", onclick: () =>
-    confirmDo("Disconnect Devin Cloud?", "This removes the saved key and all hire access. Sessions already running can still incur charges. Stop them in Devin first.",
-      "Disconnect", "destructive", () => api("DELETE", path, { revision: data.revision }), reload) }, "Disconnect");
-  const form = el("form", { class: "form conn-form", onsubmit: event => {
-    event.preventDefault();
-    if (panel !== devinPanel || save.disabled) return;
-    error.hidden = true;
-    const values = { org_id: orgID.value.trim(), api_key: secret.value.trim(), revision: data.revision,
-      acu: acu.valueAsNumber, limit: limit.valueAsNumber, allowed: new FormData(form).getAll("hire") };
-    secret.value = "";
-    working(save, async () => {
-      try { await api("PUT", path, values); reload(); }
-      catch (err) { error.textContent = err.message; error.hidden = false; }
-    });
-  } },
-    note("Hires can start paid sessions directly on Devin without an online machine. Find both values in Devin → Settings → Devin API."),
-    field("Devin Organization ID", orgID), field(connected ? "Replace API Key" : "API Key", secret),
-    el("div", { class: "devin-limits" }, field("ACU Limit per New Session", acu), field("Monthly Prompt Limit", limit)),
-    note(`${data.used} prompts used this month. Starts and follow-ups count across all hires, including failed attempts. Resets on the first of the month (UTC).`),
-    el("div", { class: "conn-block" }, el("h3", { class: "conn-label" }, "Allowed Hires"),
-      choices.length ? choices : el("a", { class: "conn-line", href: "#hires" }, "Create a hire to grant access."),
-      note("Only selected hires can use the key. Removing access stops tracking, not billing. Stop running sessions in Devin before revoking access.")),
-    error, el("div", { class: "conn-acts" }, save, connected ? remove : null));
-  box.append(el("div", { class: "conn-top" }, el("div", { class: "conn-name" }, title,
-    status(connected ? "online" : "offline", connected ? "Connected" : "Not Connected"))), form);
-  return box;
-}
-
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
   const list = connections();
-  if (!me.user || state.role !== "owner" || devinPanel?.path !== inOrg("devin-cloud")) devinPanel = null;
-  if (page() !== "connections") devinPanel = null;
-  if (page() === "connections" && state.keeps_agents && me.user && state.role === "owner" && !devinPanel) loadDevin();
-  if (devinPanel && !devinPanel.off) list.push({ name: "@devin", title: "Devin Cloud", icon: "plug",
-    connected: !!devinPanel.data?.org_id, devin: true });
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
@@ -2317,7 +2241,7 @@ function renderIntegrations() {
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
   const catalog = at.repos_endpoint && page() === "connections" ? repositories(at) : null;
-  const key = JSON.stringify([list, state.role, at.name, at.devin && devinPanel, catalog?.repos, catalog?.repo_base_url, catalog?.error]);
+  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.repo_base_url, catalog?.error]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
@@ -2328,7 +2252,7 @@ function renderIntegrations() {
     if (i === at) a.setAttribute("aria-current", "true");
     return a;
   }));
-  box.replaceChildren(picks, at.devin ? devinConnection(devinPanel) : connection(at, owner, catalog));
+  box.replaceChildren(picks, connection(at, owner, catalog));
 }
 
 // connMark is a connection's mark: the icon named by the extension's summary.
@@ -2662,9 +2586,6 @@ function drawOrgs() {
 
 // signedOut shows the sign-in screen, with why when a sign-in just failed.
 function signedOut(why) {
-  devinPanel = null;
-  $("integrations").replaceChildren();
-  delete $("integrations").dataset.key;
   state = null;
   open.clear();
   chatHooks.reset();

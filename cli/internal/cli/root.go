@@ -86,7 +86,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	}
 	section("Start here", newSetupCommand())
 	section("Agents", newListCommand(), newReadCommand(), newPeekCommand(), newKeysCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
-		newWhoamiCommand(), newDevinCommand())
+		newWhoamiCommand())
 	section("Hires", hires.Command(extensionCLI()))
 	section("People", newPeopleCommand(), newReplyCommand(), newUploadCommand(), newStyleCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),

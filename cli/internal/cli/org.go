@@ -70,45 +70,6 @@ var endOrphans = func(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// relayDevin carries the answers of the Devin sessions this machine started to the agents that asked for them,
-// until ctx ends; the daemon runs it. A seam for tests, which must not reach Devin.
-var relayDevin = func(ctx context.Context, log *slog.Logger, m pool.Membership) {
-	(&agents.DevinRelay{NewEnv: newEnv, Deliver: deliverFromDevin(m), Machine: m.Machine, Log: log}).Run(ctx)
-}
-
-// deliverFromDevin sends what a Devin session answered to the agent or person that asked, from this machine:
-// directly when it is on this machine, through the org otherwise.
-func deliverFromDevin(m pool.Membership) func(ctx context.Context, to, from, text string) error {
-	return func(ctx context.Context, to, from, text string) error {
-		if session, ok := onThisMachine(m, to); ok {
-			env, providers, idx, err := discover(ctx)
-			if err != nil {
-				return err
-			}
-			target, err := idx.Resolve(session)
-			if err != nil {
-				return err
-			}
-			_, err = agents.Send(ctx, env, providers, idx, target, text, agents.SendOptions{From: from})
-			return err
-		}
-		req := pool.SendRequest{Target: pool.Selector{ID: to}, Text: text, From: from}
-		if pool.IsPeopleTarget(to) {
-			req = pool.SendRequest{To: to, Text: text, From: from}
-		}
-		out, err := (pool.Client{Membership: m}).Send(ctx, req)
-		if err != nil {
-			return err
-		}
-		for _, r := range out.Results {
-			if r.Error != nil {
-				return fmt.Errorf("%s: %s", r.ID, r.Error.Message)
-			}
-		}
-		return nil
-	}
-}
-
 // joined returns the membership, or ok=false when this machine has not joined an org.
 func joined() (pool.Membership, bool, error) {
 	m, err := membership()
@@ -122,6 +83,9 @@ func joined() (pool.Membership, bool, error) {
 // org target with no session: the server finds the agent that has the name.
 func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
 	machine, session, ok = pool.SplitID(target)
+	if kind, id, cloud := pool.SplitCloudID(target); cloud {
+		machine, session, ok = pool.CloudPrefix+kind, id, true
+	}
 	if pool.IsAgentAddress(target) {
 		machine, ok = target, true
 	}
@@ -441,7 +405,6 @@ func newDaemonCommand() *cobra.Command {
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
 			go endOrphans(run, log)
-			go relayDevin(naming, log, m)
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {
@@ -751,6 +714,9 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 // onThisMachine reports whether an agent ID names a session on this machine, and which: the org's ID
 // for it (<this machine>/<session>), or the bare session ID that `list --local` and the briefing show.
 func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
+	if _, _, cloud := pool.SplitCloudID(id); cloud {
+		return "", false
+	}
 	machine, session, isOrg := pool.SplitID(id)
 	switch {
 	case pool.IsAgentAddress(id):
@@ -938,7 +904,8 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 				unchanged, last = 0, len(res.Entries)
 			}
 			status := res.Agent.Status
-			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
+			_, _, cloud := pool.SplitCloudID(id)
+			settled := (cloud && status == "offline") || status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
 			if reply, ok := pool.ReplyAfter(res.Entries, text, prior); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
 				printEntries(w, reply)
