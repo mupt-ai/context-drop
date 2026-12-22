@@ -1924,7 +1924,7 @@
     };
     button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showTip(); });
     button.addEventListener("pointerleave", e => {
-      if (e.pointerType === "mouse" && credentialTip === tip) hideCredentialHelp();
+      if (e.pointerType === "mouse" && credentialTip === tip && document.activeElement !== button) hideCredentialHelp();
     });
     button.addEventListener("click", () => { button.focus(); showTip(); });
     button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });

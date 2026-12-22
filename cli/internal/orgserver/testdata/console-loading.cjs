@@ -138,6 +138,8 @@ async function check(browser, width) {
   }
   if (width >= 600) {
     await saved.getByRole("button", { name: "About Sandboxes" }).click();
+    await saved.locator("h1").hover();
+    assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
     await saved.getByRole("button", { name: "About Subscriptions" }).hover();
     assert.match(await saved.getByRole("tooltip").innerText(), /personal/);
     await saved.locator("h1").hover();
