@@ -166,8 +166,8 @@ cdrop linear list-issues --team ENG              # a person at a terminal (with 
 `cdrop extension add URL` first tries the URL as an extension manifest, as today
 (`extensionapi.FetchManifest`, `registry.go:455`). If the URL isn't one, it probes it as MCP: a
 `server/discover`, falling back to `initialize`. Either a valid answer, or a 401 that carries
-`resource_metadata`, makes it an MCP connection. Adding is owner-approved, like `handleExtensionsAdd`
-(`registry.go:469-528`).
+`resource_metadata`, makes it an MCP connection. Adding is owner-approved, like a manifest extension
+(`registry.go:469-476`).
 
 **Three auth kinds:**
 
@@ -175,9 +175,9 @@ cdrop linear list-issues --team ENG              # a person at a terminal (with 
 - `header`: from `--header 'Authorization: Bearer …'`. It is sealed in `auth_sealed`.
 - `oauth`: the default when the server answers 401.
 
-When OAuth is needed, `add` opens the browser at the connection's Connect in the console and waits
-until it is connected. This is how `open_and_wait` steps already work for extension commands
-(`internal/cli/extension_cmd.go:241-243`). Nothing needs to be copied or pasted.
+When OAuth is needed, `add` opens the browser at the connection's page in the console, where the owner
+clicks Connect, and waits until it is connected. `open_and_wait` steps already work this way for
+extension commands (`executeDeclarativeSteps`, `internal/cli/extension_cmd.go:304`).
 
 **The OAuth flow.** Every step follows the 2026-07-28 spec (see "Verified on the web" below).
 
@@ -233,8 +233,9 @@ ourselves. Decide this in PR 1 with a spike.
   isn't a person's is a key belonging to a bot or service user. Linear, Notion and GitHub accept
   such bearer keys.
 - **Context Drop can't change how the vendor attributes a call.** It can only say what it did:
-  - Every MCP call goes into the org's audit/activity log with the caller, the turn's requester
-    (`toolCaller.Requester`, `internal/hires/tools.go:189-194`), the tool and the connection.
+  - Every MCP call goes into the org's activity log with the caller, the turn's requester, the tool
+    and the connection. Extension calls don't carry the requester today
+    (`internal/hires/tools.go:138-142`); pass it along, as `toolCaller` does for core tools (`:189-194`).
   - The connection shows "Connected as <name>". The name comes from the OIDC `id_token` or userinfo
     when the AS gives one, otherwise from the owner who clicked.
 - **Anyone who can message a hire with granted MCP writes can make it act as the connecting
@@ -252,12 +253,12 @@ ourselves. Decide this in PR 1 with a spike.
   (`internal/hires/worker.go:52-72`, built at `:282-318`).
 - **How the worker runs tools.** It turns every tool that isn't a computer tool into a
   `durable.defineTool` whose `execute` POSTs `{tool, args, turn}` back to `/v1/{org}/agents/tool`
-  (`agents-worker/src/session.ts:55-99`). Only `bash/read/write/edit` run in the worker, on E2B.
+  (`hires-worker/src/session.ts:55-99`). Only `bash/read/write/edit` run in the worker, on E2B.
 - **The server's check.** `handleTool` checks everything before it runs a tool: the host
   fingerprint, `agentHas`, membership, and `mayCallNow` (`internal/hires/tools.go:32-76`). It then
   sends unknown names to `CallExtensionTool` (`tools.go:137-143`), which leads to
   `callExtensionTool` and `bt.Binding.CallTool` (`internal/orgserver/registry.go:668-701`).
-- **The worker has no MCP dependency** (`agents-worker/package.json`), and nothing caches tool lists.
+- **The worker has no MCP dependency** (`hires-worker/package.json`), and nothing caches tool lists.
 
 ### Decision: the server proxies, the worker doesn't change
 
@@ -302,8 +303,6 @@ ourselves. Decide this in PR 1 with a spike.
 - **An unknown-tool error** from `tools/call` triggers a refresh, then returns the error.
 - **No change notifications.** `subscriptions/listen` and the older GET stream need a long-lived
   connection, which Cloud Run instances don't hold.
-- **`syncOrgExtensions` re-registers a binding when `tools_hash` changes.** It already runs at the
-  top of every catalog read and tool call (`registry.go:326`, `:598`, `:669`).
 
 ### Mapping results
 
@@ -312,7 +311,8 @@ ourselves. Decide this in PR 1 with a spike.
 - `resource_link` becomes its URI.
 - Images come back as `[image: mime, N bytes]` in the first version.
 - `isError: true` becomes an error, so the model sees it.
-- Everything is clipped to `budget` (`tools.go:238-245`).
+- Text for hires and coding agents is clipped to 24,000 bytes, the `budget` core tools use
+  (`tools.go:238`); extension results aren't clipped today. Mods and `--json` get the full result.
 - Each call times out after 60 seconds.
 - Spec features that call back into the client get a polite refusal: MRTR's `input_required`,
   elicitation, and sampling.
