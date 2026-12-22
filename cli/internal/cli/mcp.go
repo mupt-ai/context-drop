@@ -372,6 +372,14 @@ func (s *mcpServer) isExtensionTool(ctx context.Context, name string) bool {
 }
 
 func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	switch name {
+	case "list", "read", "ask", "send", "start", "stop", "people":
+		var err error
+		ctx, err = taskContext(ctx, true)
+		if err != nil {
+			return "", err
+		}
+	}
 	var out any
 	switch name {
 	case "list":

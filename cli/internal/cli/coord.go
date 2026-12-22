@@ -99,6 +99,13 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if pool.Task(ctx) == "" {
+		ctx, err = taskFromIndex(ctx, false, env, idx)
+		if err != nil {
+			return nil, err
+		}
+		idx.Sessions = visibleSessions(ctx, idx.Sessions)
+	}
 	// Each target is a session here (local) or an agent the org reaches (remote); results keep their order.
 	type target struct {
 		local  agents.Session

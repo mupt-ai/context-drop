@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -315,6 +316,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
+	mux.HandleFunc("POST /v1/{org}/start/group", s.authed(s.handleStart))
 	mux.HandleFunc("POST /v1/{org}/start/worktree", s.authed(s.handleStart))
 	mux.HandleFunc("POST /v1/{org}/stop/worktree", s.authed(s.handleStop))
 	mux.HandleFunc("POST /v1/{org}/start/sessions", s.authed(s.handleStartSessions))
@@ -783,7 +785,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	// Each agent says whose it is; a CLI from before people reads the agent alone.
 	out := []pool.Listed{}
 	owner := s.ownerOf(c.org)
-	for _, a := range s.agents(c.org) {
+	for _, a := range taskAgents(taskScope(r), s.agents(c.org)) {
 		if sel.Matches(a) {
 			out = append(out, pool.Listed{Agent: a, Owner: owner(a)})
 		}
@@ -807,13 +809,13 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		writeError(w, http.StatusBadRequest, "bad_request", "started_by requires an explicit starter ID or name")
 		return
 	}
-	snapshot := s.agents(c.org)
+	snapshot := taskAgents(taskScope(r), s.agents(c.org))
 	f, err := s.listFleet(c.org, snapshot, func(string) bool { return true }, "", q.StartedBy)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	rows := pool.WithHere(pool.Listing(snapshot), q.Selector, c.machine, q.Here)
+	rows := pool.WithHere(pool.Listing(snapshot), q.Selector, c.machine, taskAgents(taskScope(r), q.Here))
 	owner := s.ownerOf(c.org)
 	kept := rows[:0]
 	for _, row := range rows {
@@ -939,7 +941,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
-	_, machine, session, err := s.resolveAgent(c.org, in.ID)
+	_, machine, session, err := s.taskTarget(r, c.org, in.ID)
 	if err != nil {
 		writeAgentError(w, err)
 		return
@@ -947,7 +949,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	// A mod reads as nobody in particular, which a personal hire refuses.
 	origin := &pool.Origin{}
 	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine}
+		origin = &pool.Origin{Task: taskScope(r), Machine: c.machine}
 	}
 	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
 	if perr != nil {
@@ -982,7 +984,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", "question is empty")
 		return
 	}
-	id, machine, session, err := s.resolveAgent(c.org, in.ID)
+	id, machine, session, err := s.taskTarget(r, c.org, in.ID)
 	if err != nil {
 		writeAgentError(w, err)
 		return
@@ -1001,7 +1003,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
 	origin := &pool.Origin{}
 	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+		origin = &pool.Origin{Task: taskScope(r), Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 	}
 	// An agent's question shows in the console while it is being answered, then with its answer.
 	kept := ""
@@ -1041,6 +1043,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", "name the agent to start, such as claude or codex")
 		return
 	}
+	if !taskScope(r).Allows(in.Group) || (in.Group != "" && !agents.ValidGroup(in.Group)) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid or mismatched task group")
+		return
+	}
 	replyTo := ""
 	if in.Agent != "" {
 		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
@@ -1054,7 +1060,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	wait := pool.StartWaitFor(in.AppearWithin())
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
-	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
+	origin := &pool.Origin{Task: taskScope(r), Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
 	in.From = sender(in.From, c.machine)
 	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", origin, in)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
@@ -1164,7 +1170,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	default:
 		// Main agents only: a subagent ends with the session it runs in. Never the agent that asks.
-		for _, a := range s.agents(c.org) {
+		for _, a := range taskAgents(taskScope(r), s.agents(c.org)) {
 			if a.Role == pool.RoleMain && a.Status != pool.StatusOffline && a.ID != replyTo && in.Target.Matches(a) {
 				targets = append(targets, a.ID)
 			}
@@ -1182,14 +1188,14 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			full, machine, session, err := s.resolveAgent(c.org, id)
+			full, machine, session, err := s.taskTarget(r, c.org, id)
 			if err != nil {
 				results[i] = pool.StopResult{ID: id, Error: pool.AsError(err)}
 				return
 			}
 			id := full
 			// The machine decides, by the list of who may start agents on it.
-			origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
+			origin := &pool.Origin{Task: taskScope(r), Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
 			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.StopCall(in.RemoveWorktree), pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
 			s.explainUnowned(c.org, machine, perr)
@@ -1339,7 +1345,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		targets = []string{in.Target.ID}
 	} else {
 		// A group goes to main agents only; their subagents hear it through them.
-		for _, a := range s.agents(c.org) {
+		for _, a := range taskAgents(taskScope(r), s.agents(c.org)) {
 			// The sending agent is left out of its own group.
 			if a.Role == pool.RoleMain && a.Status != pool.StatusOffline && a.ID != replyTo && in.Target.Matches(a) {
 				targets = append(targets, a.ID)
@@ -1356,7 +1362,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			full, machine, session, err := s.resolveAgent(c.org, id)
+			full, machine, session, err := s.taskTarget(r, c.org, id)
 			if err != nil {
 				results[i] = pool.SendResult{ID: id, Error: pool.AsError(err)}
 				return
@@ -1364,7 +1370,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			id := full
 			origin := &pool.Origin{}
 			if c.mod == nil {
-				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+				origin = &pool.Origin{Task: taskScope(r), Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 				if pool.IsAgentMachine(machine) {
 					// A hire binds the person behind the sending agent to the turn the message starts.
 					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)

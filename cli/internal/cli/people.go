@@ -25,7 +25,8 @@ func newPeopleCommand() *cobra.Command {
 			"back to the agent that sent it. A name is never taken for a person, since names change and are shared. A\n" +
 			"person owns the agents on the machines they added, the ones started for them from another machine, and the\n" +
 			"hires they made. `cdrop people prefer` chooses the way that goes first.",
-		Args: cobra.MaximumNArgs(1),
+		Args:    cobra.MaximumNArgs(1),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()
 			if err != nil {

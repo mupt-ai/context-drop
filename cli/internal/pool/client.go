@@ -315,7 +315,9 @@ func (c Client) Name(ctx context.Context, prompt string) (string, error) {
 func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error) {
 	var out StartResult
 	path := "start"
-	if req.Worktree != nil {
+	if req.Group != "" {
+		path = "start/group"
+	} else if req.Worktree != nil {
 		path = "start/worktree"
 	}
 	return out, c.Post(ctx, path, req, &out)
@@ -417,6 +419,9 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if scope := Task(ctx); scope != "" {
+		req.Header.Set(TaskHeader, string(scope))
+	}
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}

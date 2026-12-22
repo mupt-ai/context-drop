@@ -14,6 +14,7 @@ import (
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
+	Group     string `json:"group,omitempty"`
 	ID        string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
 	Machine   string `json:"machine"`
 	Preferred string `json:"preferred,omitempty"`
@@ -97,6 +98,7 @@ type ReadResult struct {
 // Selector picks agents. An ID wins; otherwise the set fields AND together,
 // and All with no other field means every agent.
 type Selector struct {
+	Group   string `json:"group,omitempty"`
 	ID      string `json:"id,omitempty"`
 	All     bool   `json:"all,omitempty"`
 	Machine string `json:"machine,omitempty"`
@@ -109,6 +111,9 @@ func (s Selector) IsZero() bool { return s == Selector{} }
 
 // Matches reports whether an agent fits the selector's filters.
 func (s Selector) Matches(a Agent) bool {
+	if s.Group != "" && s.Group != a.Group {
+		return false
+	}
 	if s.ID != "" {
 		return a.ID == s.ID
 	}

@@ -54,7 +54,8 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 		return nil, nil, agents.Index{}, err
 	}
 	ps := providers()
-	return env, ps, agents.Discover(ctx, env, ps), nil
+	idx := agents.Discover(ctx, env, ps)
+	return env, ps, idx, idx.GroupError
 }
 
 // Agents lists this machine's live sessions as org agents.
@@ -64,7 +65,13 @@ func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 		return nil, err
 	}
 	// A copy: the scan is shared, and callers filter what they get in place.
-	return append([]Agent(nil), s.list...), nil
+	var out []Agent
+	for _, a := range s.list {
+		if Task(ctx).Allows(a.Group) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // scan looks at the machine: through m.Scans when it is set, else by itself. full also does what
@@ -113,6 +120,9 @@ func (m Machine) find(ctx context.Context, id string) (*scan, agents.Session, er
 			return nil, agents.Session{}, err
 		}
 		sess, err = resolve(s.idx, id)
+	}
+	if err == nil && !Task(ctx).Allows(sess.Group) {
+		return nil, agents.Session{}, Errorf("not_found", "no live agent %s on this machine", id)
 	}
 	return s, sess, err
 }

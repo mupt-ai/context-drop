@@ -28,6 +28,7 @@ func newPeekCommand() *cobra.Command {
 	var lines int
 	cmd := &cobra.Command{
 		Use: "peek <id> [--lines N]", Short: "Read the last lines of an agent's terminal", Args: cobra.ExactArgs(1),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if lines < 1 || lines > agents.MaxPeekLines {
 				return fmt.Errorf("lines must be between 1 and %d", agents.MaxPeekLines)
@@ -57,6 +58,7 @@ func newPeekCommand() *cobra.Command {
 func newKeysCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "keys <id> <key>", Short: "Press one control key in an agent's terminal", Args: cobra.ExactArgs(2),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := pool.KeysRequest{ID: args[0], Key: args[1]}
 			if err := agents.ValidatePaneKey(in.Key); err != nil {

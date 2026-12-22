@@ -47,6 +47,7 @@ const (
 
 // Session is one live agent session or subagent.
 type Session struct {
+	Group string `json:"group,omitempty"`
 	// ID is deterministic: the same agent session always gets the same ID.
 	ID       string `json:"id"`
 	Agent    string `json:"agent"`
@@ -132,7 +133,8 @@ func subagentNativeID(parent, child string) string { return parent + "/" + child
 
 // Index is the result of one discovery pass.
 type Index struct {
-	Sessions []Session `json:"sessions"`
+	GroupError error     `json:"-"`
+	Sessions   []Session `json:"sessions"`
 	// Warnings lists providers that failed; discovery of the others continues.
 	Warnings []string `json:"warnings,omitempty"`
 }
