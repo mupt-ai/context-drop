@@ -55,7 +55,7 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 	}
 	ps := providers()
 	idx := agents.Discover(ctx, env, ps)
-	return env, ps, idx, idx.GroupError
+	return env, ps, idx, nil
 }
 
 // Agents lists this machine's live sessions as org agents.

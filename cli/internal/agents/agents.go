@@ -53,7 +53,9 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	}
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
 	applyNames(env, idx.Sessions)
-	idx.GroupError = applyGroups(ctx, env, idx.Sessions)
+	if err := applyGroups(ctx, env, idx.Sessions); err != nil {
+		idx.Warnings = append(idx.Warnings, "task groups unavailable: "+err.Error())
+	}
 	sortSessions(idx.Sessions)
 	return idx
 }

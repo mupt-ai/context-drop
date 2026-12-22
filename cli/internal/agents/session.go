@@ -133,8 +133,7 @@ func subagentNativeID(parent, child string) string { return parent + "/" + child
 
 // Index is the result of one discovery pass.
 type Index struct {
-	GroupError error     `json:"-"`
-	Sessions   []Session `json:"sessions"`
+	Sessions []Session `json:"sessions"`
 	// Warnings lists providers that failed; discovery of the others continues.
 	Warnings []string `json:"warnings,omitempty"`
 }

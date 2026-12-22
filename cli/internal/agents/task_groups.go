@@ -29,7 +29,7 @@ func applyGroups(ctx context.Context, e *Env, sessions []Session) error {
 			byPID[r.PID] = r
 		}
 	}
-	parents := map[string]string{}
+	byID := map[string]*Session{}
 	for i := range sessions {
 		s := &sessions[i]
 		r := byPID[s.PID]
@@ -38,14 +38,20 @@ func applyGroups(ctx context.Context, e *Env, sessions []Session) error {
 				s.Group = r.Group
 			}
 		}
-		if s.Group != "" {
-			parents[s.ID] = s.Group
-		}
+		byID[s.ID] = s
 	}
+	// Follow the whole chain regardless of provider order. Bound malformed cycles.
 	for i := range sessions {
 		s := &sessions[i]
-		if s.Subagent {
-			s.Group = parents[s.ParentID]
+		if !s.Subagent {
+			continue
+		}
+		parent := byID[s.ParentID]
+		for n := 0; parent != nil && parent.Subagent && n < len(sessions); n++ {
+			parent = byID[parent.ParentID]
+		}
+		if parent != nil && !parent.Subagent {
+			s.Group = parent.Group
 		}
 	}
 	return nil

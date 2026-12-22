@@ -225,7 +225,7 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		if name == CallStartWorktreeScoped {
+		if name == CallStartWorktreeScoped || (name == CallStartGroup && len(in.AllowedRepos) > 0) {
 			checked, ok := local.(interface {
 				startScoped(context.Context, LocalStart) (StartResult, error)
 			})

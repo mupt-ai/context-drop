@@ -33,7 +33,7 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 	providers := allProviders()
 	idx := agents.Discover(ctx, env, providers)
 	idx.Sessions = visibleSessions(ctx, idx.Sessions)
-	return env, providers, idx, idx.GroupError
+	return env, providers, idx, nil
 }
 
 func printWarnings(w io.Writer, idx agents.Index) {

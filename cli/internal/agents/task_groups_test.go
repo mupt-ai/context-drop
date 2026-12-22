@@ -14,7 +14,7 @@ func TestTaskGroupLaunch(t *testing.T) {
 	}
 	scan := func() string {
 		idx := Discover(t.Context(), h.env(), []Provider{claudeProvider{}})
-		if len(idx.Sessions) != 1 || idx.GroupError != nil {
+		if len(idx.Sessions) != 1 || len(idx.Warnings) > 0 {
 			t.Fatalf("scan: %+v", idx)
 		}
 		return idx.Sessions[0].Group
@@ -27,5 +27,16 @@ func TestTaskGroupLaunch(t *testing.T) {
 	h.procs[900] = p
 	if scan() != "" {
 		t.Fatal("reused PID inherited group")
+	}
+}
+
+func TestTaskGroupNestedSubagents(t *testing.T) {
+	h := newFakeHost(t)
+	sessions := []Session{{ID: "leaf", ParentID: "child", Subagent: true}, {ID: "child", ParentID: "root", Subagent: true}, {ID: "root", Group: "red"}}
+	if err := h.env().saveLaunch(launchRecord{Session: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyGroups(t.Context(), h.env(), sessions); err != nil || sessions[0].Group != "red" || sessions[1].Group != "red" {
+		t.Fatalf("%+v %v", sessions, err)
 	}
 }

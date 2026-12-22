@@ -1091,7 +1091,9 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 					return nil, pool.Errorf("forbidden", "the hire repository scope is unavailable")
 				}
 				if len(scope) > 0 && !slices.Contains(scope, "*") {
-					method = pool.CallStartWorktreeScoped
+					if in.Group == "" {
+						method = pool.CallStartWorktreeScoped
+					}
 					repos = scope
 				}
 				break

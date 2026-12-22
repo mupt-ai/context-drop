@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -81,5 +84,31 @@ func TestTaskGroupNoticeAndInheritance(t *testing.T) {
 	}
 	if group, err := launchGroup(pool.AgentScope(""), "", false); err != nil || group != "" {
 		t.Fatalf("ungrouped: %q %v", group, err)
+	}
+}
+
+func TestTaskGroupStartDeliversNotice(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	dir := t.TempDir()
+	// Give the synthetic Pi process a stable transcript ID on its first scan.
+	pi := filepath.Join(f.home, ".pi", "agent", "sessions", "--"+strings.ReplaceAll(strings.TrimPrefix(dir, "/"), "/", "-")+"--")
+	if err := os.MkdirAll(pi, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(pi, "checkout.jsonl")
+	if err := os.WriteFile(file, []byte(`{"id":"checkout"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(file, now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := executeRoot(t, "start", "pi", "--name", "Test Checkout", "--group", "checkout", "--in", "tmux", "--cwd", dir, "--timeout", "3s", "--wait", "--wait-timeout", "50ms")
+	if err != nil || !strings.Contains(f.commands(), "Your task group is checkout. cdrop list shows teammates only.") {
+		t.Fatalf("start: %s %v %s", out, err, f.commands())
+	}
+	list, _, err := executeRoot(t, "list", "--local", "--group", "checkout", "--all")
+	if err != nil || !strings.Contains(list, strings.TrimSpace(out)) {
+		t.Fatalf("list: %v %s", err, list)
 	}
 }

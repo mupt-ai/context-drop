@@ -75,6 +75,7 @@ func newStartCommand() *cobra.Command {
 				return err
 			}
 			if group != "" {
+				wait = wait && prompt != ""
 				prompt = groupNotice(group, prompt)
 			}
 			kind := strings.ToLower(args[0])
