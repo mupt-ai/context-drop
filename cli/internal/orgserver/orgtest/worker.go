@@ -21,7 +21,7 @@ import (
 
 const WorkerSecret = "worker-secret"
 
-// FakeWorker is a deterministic stand-in for agents-worker used in hire tests.
+// FakeWorker is a deterministic stand-in for hires-worker used in hire tests.
 type FakeWorker struct {
 	*httptest.Server
 	// PostTool and ReadTool name the messaging extension tools invoked by test commands

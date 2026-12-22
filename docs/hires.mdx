@@ -276,7 +276,7 @@ A hire runs on pi-durable, Pi's durable agent harness, which commits every step 
 
 ## The worker
 
-The server does not run pi-durable itself. The hires' worker, in `agents-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the hire's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the hire, for its log and for every tool but those on its computer, which the server checks against what the hire was given and then runs. The hire's computer the worker reaches itself, with the E2B key the server sends for a hire that has one; it finds the hire's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running, and so a person's [subscription](#bring-your-own-subscription), which the server sends as it sends a key: the worker signs people in to one, renews it and serves a message with it through Dari's SDK, and keeps none of it.
+The server does not run pi-durable itself. The hires' worker, in `hires-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the hire's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the hire, for its log and for every tool but those on its computer, which the server checks against what the hire was given and then runs. The hire's computer the worker reaches itself, with the E2B key the server sends for a hire that has one; it finds the hire's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running, and so a person's [subscription](#bring-your-own-subscription), which the server sends as it sends a key: the worker signs people in to one, renews it and serves a message with it through Dari's SDK, and keeps none of it.
 
 Any number of workers can run; the more hires and messages, the more it scales. Only the server may call it.
 
@@ -290,7 +290,7 @@ Any number of workers can run; the more hires and messages, the more it scales. 
 
 A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
 
-To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `agents-worker/Dockerfile`.
+To try one on a machine: `cd hires-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `hires-worker/Dockerfile`.
 
 ## The server's side
 
