@@ -136,6 +136,13 @@ async function check(browser, width) {
     else await page.keyboard.press("Escape");
     await tip.waitFor({ state: "hidden" });
   }
+  if (width >= 600) {
+    await saved.getByRole("button", { name: "About Sandboxes" }).click();
+    await saved.getByRole("button", { name: "About Subscriptions" }).hover();
+    assert.match(await saved.getByRole("tooltip").innerText(), /personal/);
+    await saved.locator("h1").hover();
+    await saved.getByRole("tooltip").waitFor({ state: "hidden" });
+  }
   for (const label of ["Add Key", "Add Sandbox"]) {
     await saved.getByRole("button", { name: label }).click();
     await page.getByRole("dialog").getByText("Cancel").click();

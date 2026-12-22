@@ -1922,9 +1922,9 @@
       credentialTip = tip;
       tip.hidden = false;
     };
-    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse" && !credentialTip) showTip(); });
-    button.addEventListener("pointerleave", () => {
-      if (credentialTip === tip && document.activeElement !== button) hideCredentialHelp();
+    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showTip(); });
+    button.addEventListener("pointerleave", e => {
+      if (e.pointerType === "mouse" && credentialTip === tip) hideCredentialHelp();
     });
     button.addEventListener("click", () => { button.focus(); showTip(); });
     button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });
