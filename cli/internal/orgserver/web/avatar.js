@@ -638,7 +638,6 @@ function renderOrgSettings() {
     form.dataset.saved = state.drop_policy;
     form.elements.policy.value = state.drop_policy;
     $("drop-save").disabled = true;
-    $("drop-status").textContent = "";
     show("drop-error", false);
   }
   orgMark($("org-photo-mark"), state.org, state.org_photo);
@@ -655,7 +654,6 @@ function renderOrgSettings() {
 }
 
 document.getElementById("drop-form").addEventListener("change", ({ currentTarget: form }) => {
-  $("drop-status").textContent = "";
   $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
 });
 document.getElementById("drop-form").addEventListener("submit", async (e) => {
@@ -663,10 +661,7 @@ document.getElementById("drop-form").addEventListener("submit", async (e) => {
   const form = e.currentTarget, org = form.dataset.org, policy = form.elements.policy.value;
   if (org !== state.org || policy === form.dataset.saved) return;
   await changeSetting({ button: $("drop-save"), error: "drop-error", onPage: "org-settings" },
-    () => api("PUT", inOrg("org/drop-policy"), { policy }), async () => {
-      await refresh();
-      if (org === state.org && policy === state.drop_policy) $("drop-status").textContent = "Saved";
-    });
+    () => api("PUT", inOrg("org/drop-policy"), { policy }), () => refresh());
   $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
 });
 

@@ -29,13 +29,17 @@ async function check(browser,width) {
   await page.goto('https://console.invalid/?org=demo#org-settings');
   const card = page.locator('#drop-settings');
   await card.waitFor();
+  const save = card.locator('#drop-save');
   for (const policy of ['public','private','decide']) {
     const choice = card.locator(`input[value=${policy}]`);
     if (policy !== 'public') {
       await choice.check();
-      await page.locator('#drop-save').click();
-      await page.getByText('Saved', {exact:true}).waitFor();
+      assert.ok(await save.isEnabled());
+      await save.click();
+      await card.locator(`#drop-form[data-saved="${policy}"]`).waitFor();
     }
+    assert.ok(await save.isDisabled());
+    assert.equal(await card.getByText('Saved', { exact: true }).count(), 0);
     assert.equal(await choice.isChecked(),true);
     assert.equal(state.drop_policy,policy);
     await card.evaluate(el => el.scrollIntoView({block:'center'}));

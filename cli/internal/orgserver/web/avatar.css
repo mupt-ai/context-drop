@@ -134,4 +134,3 @@
 .drop-options label:hover { background: hsl(var(--muted) / .4); }
 .drop-options input { accent-color: hsl(var(--primary)); }
 .drop-options small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
-#drop-form .org-card-actions { align-items: center; }
