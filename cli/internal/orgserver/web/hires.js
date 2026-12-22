@@ -174,6 +174,11 @@
     box.checked = on;
     return box;
   };
+  function subscriptionConsent() {
+    const label = "Use my subscription for all requests to this hire";
+    const consent = tick(label, false);
+    return { consent, payer: el("label", { class: "hire-check hire-consent" }, consent, label) };
+  }
   // choice is a few choices side by side, one of them pressed.
   function choice(label, options, value) {
     const listen = [];
@@ -980,10 +985,7 @@
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
-      const consent = tick("Use my subscription", false);
-      const payer = el("label", { class: "hire-check" }, consent, el("span", {},
-        "Use my subscription for every request this hire accepts.",
-        a.creator_edits ? "" : " Other people and integrations can use it. Org owners can still edit this hire."));
+      const { consent, payer } = subscriptionConsent();
       const typed = () => {
         const out = fields.body();
         const sub = provider(out.provider).sub;
@@ -1015,7 +1017,8 @@
         const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
         fields.key.after(use);
       }
-      return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
+      const sharing = a.creator_edits ? "" : " If you choose a subscription, it covers requests from other people and integrations too. Org owners can still edit this hire.";
+      return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again." + sharing,
         side: fields.side, form: submit }, onSub ? row("Current subscription", a.own_key ? whose : "Not authorized") : null,
         ...fields.nodes, payer, ...foot.nodes);
     }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
@@ -1574,8 +1577,7 @@
       const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
       return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field });
     };
-    const consent = tick("Use my subscription", false);
-    const payer = el("label", { class: "hire-check" }, consent, "Use my subscription for every request this hire accepts");
+    const { consent, payer } = subscriptionConsent();
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
