@@ -534,9 +534,9 @@
     if (onCreds()) {
       delete $("hire-saved").dataset.key;
       return pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
-        credentialSection("Subscriptions", "Personal", bone(96, 32)),
-        credentialSection("Model Keys", "Organization", bone(92, 32)),
-        credentialSection("Sandboxes", "Organization", bone(124, 32)));
+        credentialSection("Subscriptions", bone(96, 32)),
+        credentialSection("Model Keys", bone(92, 32)),
+        credentialSection("Sandboxes", bone(124, 32)));
     }
     if (!onPage()) return;
     const [name, tab] = at();
@@ -1889,13 +1889,30 @@
     };
   }
 
+  const credentialTips = {
+    "Subscriptions": "These are your personal subscriptions. Connect a plan, then choose it explicitly when creating a hire.",
+    "Legacy Keys": "These are your personal keys from an earlier version. You can remove them here.",
+    "Model Keys": "These API keys are saved for the organization’s hires.",
+    "Sandboxes": "These accounts provide computers for the organization’s hires.",
+  };
+
+  // A tap on non-interactive content in WebKit can leave the help button focused.
+  document.addEventListener("pointerdown", e => {
+    const active = document.activeElement;
+    if (active?.matches(".hire-credentials .help button") && !active.contains(e.target)) active.blur();
+  });
+
   // Keep the action available without drawing an empty panel for it.
-  function credentialSection(title, scope, action, rows = [], error = null) {
+  function credentialSection(title, action, rows = [], error = null) {
+    const info = help(title, credentialTips[title]);
+    const button = info.querySelector("button"), tip = info.querySelector(".tip");
+    // Tapping a button doesn't always focus it. Escape dismisses help without moving focus.
+    button.addEventListener("click", () => { tip.hidden = false; button.focus(); });
+    button.addEventListener("focus", () => { tip.hidden = false; });
+    button.addEventListener("pointerenter", () => { tip.hidden = false; });
+    button.addEventListener("keydown", e => { if (e.key === "Escape") tip.hidden = true; });
     return el("section", { class: "hire-credentials", "aria-label": title },
-      el("div", { class: "hire-card-head" },
-        el("div", { class: "heading" }, el("h2", {}, title),
-          title === "Subscriptions" ? help(title, "Connect a plan, then choose it explicitly when creating a hire.") : null,
-          el("span", { class: "muted" }, scope)), action || null),
+      el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), info), action || null),
       rows.length ? el("div", { class: "hire-card" }, rows) : null, error);
   }
 
@@ -1932,11 +1949,11 @@
         onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
           : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
         icon("plus"), "Connect") : null;
-      sections.push(credentialSection("Subscriptions", "Personal", go, rows, error));
+      sections.push(credentialSection("Subscriptions", go, rows, error));
     }
 
     const legacy = (creds.mine || []).filter((i) => !i.subscription);
-    if (legacy.length) sections.push(credentialSection("Legacy Keys", "Personal", null, legacy.map((i) => {
+    if (legacy.length) sections.push(credentialSection("Legacy Keys", null, legacy.map((i) => {
       const name = sandboxFor(i)?.name || keyName(i.kind);
       return el("div", { class: "hire-row hire-saved-key" }, name,
         more("More for your legacy " + name + " key", [{ icon: "remove", label: "Remove…", run: () => remove(i, "Remove Your Legacy " + name + " Key?", "Remove Key") }]));
@@ -1945,7 +1962,7 @@
     const items = savedFor(false, true);
     const keys = items.filter((i) => !sandboxFor(i));
     const addKey = creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id, creds?.can_org)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key");
-    sections.push(credentialSection("Model Keys", "Organization", addKey, keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
+    sections.push(credentialSection("Model Keys", addKey, keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-identity" }, keyName(i.kind), i.base_url ? el("code", { class: "id" }, i.base_url) : null),
         creds.can_org ? more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }]) : null))));
@@ -1953,7 +1970,7 @@
     const saved = items.filter(sandboxFor);
     const available = sandboxes.filter((p) => !saved.some((i) => i.kind === p.kind));
     const add = creds.can_org && available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
-    sections.push(credentialSection("Sandboxes", "Organization", add, saved.map((i) => {
+    sections.push(credentialSection("Sandboxes", add, saved.map((i) => {
       const p = sandboxFor(i);
       return el("div", { class: "hire-row hire-saved-key" }, el("span", { class: "hire-identity" }, p.name),
         creds.can_org ? more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,

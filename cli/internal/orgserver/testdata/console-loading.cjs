@@ -16,7 +16,7 @@ const data = {
 };
 
 async function check(browser, width) {
-  const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: width < 600, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.stack));
   page.setDefaultTimeout(4000);
@@ -117,6 +117,18 @@ async function check(browser, width) {
   await saved.getByRole("button", { name: "Connect ChatGPT" }).waitFor();
   assert.deepEqual(await saved.locator("h2").allTextContents(), ["Subscriptions", "Model Keys", "Sandboxes"]);
   assert.equal(await saved.locator(".hire-card").count(), 0);
+  assert.doesNotMatch(await saved.innerText(), /Personal|Organization/i);
+  for (const [title, scope] of [["Subscriptions", "personal"], ["Model Keys", "organization"], ["Sandboxes", "organization"]]) {
+    const about = saved.getByRole("button", { name: "About " + title });
+    const tip = saved.getByRole("tooltip");
+    if (width < 600) await about.tap();
+    else await about.focus();
+    assert.ok((await tip.innerText()).includes(scope));
+    assert.equal(await about.getAttribute("aria-describedby"), await tip.getAttribute("id"));
+    if (width < 600) await saved.locator("h1").tap();
+    else await page.keyboard.press("Escape");
+    await tip.waitFor({ state: "hidden" });
+  }
   for (const label of ["Add Key", "Add Sandbox"]) {
     await saved.getByRole("button", { name: label }).click();
     await page.getByRole("dialog").getByText("Cancel").click();
