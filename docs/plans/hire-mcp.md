@@ -5,29 +5,45 @@ Paths are relative to `cli/` unless they start with `agents-worker/` or `docs/`.
 
 ## Goal
 
-An org connects a remote MCP server once (Linear, Notion, Sentry, GitHub, its own). After that, the
-owner can grant each hire that server's tools, the same way extension tools are granted today. Then
-the Linear extension shrinks to the parts MCP can't do: the install, the comment webhook, comments
-posted as the app, and `send linear:ENG-123`.
+An org connects a remote MCP server once, by its URL: Linear, Notion, Sentry, GitHub, or its own.
+That connection then serves four places, and none of them needs code written for a particular
+vendor:
+
+- **Hires.** Their tools, granted per hire like extension tools today.
+- **Mods.** A typed API generated from the tool schemas ("code mode").
+- **People at a terminal.** `cdrop <connection> <tool>` commands generated from the same schemas.
+- **Coding agents.** `cdrop mcp`, when an owner turns it on.
+
+For Linear, this means the extension's CRUD tools go away and nothing replaces them in code. The
+org adds `https://mcp.linear.app/mcp` like any other server. The extension keeps only what MCP
+can't do: the install, the comment webhook, comments posted as the app, and
+`send linear:ENG-123`.
 
 ## The decision in one paragraph
 
 Each MCP connection is a **core** binding in the extension registry. The new code is a generic
 protocol bridge with no vendor in it, the same kind of thing as `RemoteBinding`. Its tool list comes
-from the server's `tools/list` and is stored in the database, so it doesn't depend on a static
-manifest. Because it is a `Binding`, everything that already handles extension tools picks it up
-unchanged:
+from the server's `tools/list` and is stored in the database. Because it is a `Binding`, everything
+that already handles extension tools picks it up unchanged:
 
-- the hire tool list (`agentToolsFrom`) and its grants (`permitsExtension`, `appCatalog`);
+- hire tools and grants (`agentToolsFrom`, `permitsExtension`, `appCatalog`);
 - dispatch (`CallExtensionTool`);
+- mods (`cd.ext().call()`, through `CallMethod`);
+- declarative CLI commands (`RunCommand`);
 - the console's Connections page and each hire's Tools card;
 - `cdrop extension list/remove`;
-- and, if an owner opts in, `cdrop mcp`.
+- `cdrop mcp`.
 
-The Go server makes every MCP call. The worker keeps forwarding tool calls exactly as it does now
-and never holds an MCP token. Compiled-in extensions can also declare an MCP server of their own and
-supply the credential for it. That is how Linear's MCP tools can act as the Linear app, with no
-second connect.
+The Go server makes every MCP call and holds every token. The worker doesn't change. No extension
+knows about MCP, and core names no vendor.
+
+How easy it is for an org:
+
+```
+cdrop extension add https://mcp.linear.app/mcp   # finds it's MCP, opens the browser to authorize, lists the tools
+cdrop hire edit ops --allow linear:read          # this hire may use its read-only tools
+cdrop linear list-issues --team ENG              # a person at a terminal (with --machines on)
+```
 
 ---
 
@@ -46,43 +62,56 @@ second connect.
   (`internal/orgserver/registry.go:22-35`). Its rows are loaded into the in-memory registry by
   `syncOrgExtensions`, which re-registers a binding when its URL or version changes
   (`registry.go:373-404`).
-- **The Binding contract.** `extensionapi.Binding` (`extensionapi/registry.go:20-42`) already
-  includes `CallTool`, `Summary`, `Disconnect`, `ConnectURL` and `FinishConnect`.
+- **The Binding contract.** `extensionapi.Binding` (`extensionapi/registry.go:20-42`) already has
+  `CallTool`, `CallMethod`, `RunCommand`, `Summary`, `Disconnect`, `ConnectURL` and
+  `FinishConnect`. Those are every surface listed above.
 
 ### Plan
 
 - **Package `internal/mcpremote`** (core). This is the MCP client: Streamable HTTP, version
   negotiation, `tools/list` paging, `tools/call`, and OAuth discovery, registration and refresh
   (§2, §3). It names no vendor.
-- **`internal/orgserver/mcp_servers.go`** (core). It holds:
-  - The `mcpBinding` type, which implements `extensionapi.Binding`:
-    - `Manifest()` builds `ToolSpec`s from the stored tool snapshot.
-    - `CallTool` runs `tools/call`.
-    - `Summary` reads from the stored row and never makes a network call. This matters because
-      `ExtensionTools` runs on every turn and on every authorization check (`state.go:290`, `:378`).
-    - `ConnectURL`/`FinishConnect` implement the OAuth flow.
-    - `Disconnect` revokes the token.
-  - The table, its store functions, and the HTTP routes.
+- **`internal/orgserver/mcp_servers.go`** (core). It holds the table and its store functions, the
+  routes, and `mcpBinding`, which implements `extensionapi.Binding`:
+  - `Manifest()` builds `Tools`, `Commands`, `Capabilities` and `ModTypes` from the stored tool
+    snapshot (§4, §5).
+  - `CallTool`, `CallMethod` and `RunCommand` all end in one `tools/call`.
+  - `Summary` reads from the stored row and never makes a network call. This matters because
+    `ExtensionTools` runs on every turn and on every authorization check (`state.go:290`, `:378`).
+  - `ConnectURL` and `FinishConnect` run OAuth, and `Disconnect` revokes the token.
 - **New table `org_mcp_servers`.** Add it to `allSchema` the way every table is added
   (`internal/orgserver/store.go:141`). Columns:
   - `org`, `name`, `url`
-  - `extension`: empty for one the org added; set for one an extension declares (§7)
   - `auth_kind`: `oauth | header | none`
   - `auth_sealed`: tokens or header, as sealed JSON
   - `client_sealed`: client ID/secret, keyed by issuer
   - `issuer`
   - `tools`: JSON snapshot of the tool list
   - `tools_hash`, `listed_at`
-  - `agents`: bool, see §6
+  - `machines`: bool, see §6
   - `connected_as`
   - `added_by`, `added_at`
   - Primary key `(org, name)`.
 - **`syncOrgExtensions` loads these rows too.** It re-registers a binding when `tools_hash`
   changes, in the same way it already compares `Manifest.Version` (`registry.go:385`).
-- **Names.** The org names the connection: `--name`, defaulting to the host's first label
-  (`mcp.notion.com` → `notion`). The name must pass `ValidExtensionName`. It must not be a
-  `CoreName` (`extensionapi/manifest.go:447-450`), a reserved mod name, or the name of any binding
-  already in the registry. This is the same check `handleExtensionsAdd` runs (`registry.go:460-467`).
+
+### Names
+
+- **The default name comes from the URL's host.** Leading `mcp.`/`api.` labels and the TLD are
+  dropped: `mcp.linear.app` → `linear`, `mcp.notion.com` → `notion`, `mcp.sentry.dev` → `sentry`.
+  `--name` overrides it, for example `--name github` for `api.githubcopilot.com`.
+- **The name must be valid and free.** It must pass `ValidExtensionName`, and must not be a
+  `CoreName` (`extensionapi/manifest.go:447-450`) or a reserved mod name.
+- **A connection may share its name with an extension, and then they share the namespace.** That is
+  what lets `cdrop extension add https://mcp.linear.app/mcp` simply be `linear` on a server that
+  also bundles the Linear extension. The rule is generic: it is about two bindings with one name,
+  not about Linear.
+  - `Registry.Get` returns a composite binding.
+  - Its manifest lists the extension's commands and tools first, then the connection's.
+  - The extension wins any clash.
+  - Calls route to whichever side declared the name.
+  - The console still lists the two as separate connections, each with its own Connect.
+- **Two MCP connections may not share a name.**
 
 ### Why core and not "a new kind of extension"
 
@@ -92,15 +121,11 @@ second connect.
   stays green.
 - **An extension couldn't do it.** An extension is one manifest that registers itself in `init()`,
   and its tools are fixed when the server starts. MCP connections are per org, added at runtime,
-  and their tools change over time. An extension can't register one binding per connection, and
-  remote extensions have no Seal capability over the Host API.
+  and their tools change over time. Remote extensions also have no Seal capability over the Host
+  API.
 - **A separate bridge service is the wrong trade.** It would have to hold every org's tokens and run
   OAuth itself, which adds a service to self-hosting. Self-hosting must stay simple.
-- **Self-host gets it free.** The pure `context-drop-server` would ship with MCP support. A
-  first-party MCP extension would leave it out.
-
-The only vendor-facing hook is the optional interface in §7, which compiled extensions implement.
-Core still knows no extension by name.
+- **Self-host gets it free.** The pure `context-drop-server` ships with MCP support.
 
 ---
 
@@ -115,10 +140,9 @@ Core still knows no extension by name.
 - **AAD purposes.** `seal(plain, purpose)` takes AAD for domain separation. Only follow-ups use it
   today (`internal/orgserver/followup.go:16`).
 - **How extensions store secrets.** Each one seals its own fields into its JSON in
-  `extension_state`. Linear, for example, keeps `Install{TokenSealed, RefreshSealed, Expires}`.
-- **Linear's refresh.** Linear refreshes lazily inside a row-locked `host.Update`, so two replicas
-  never spend the same refresh token (`extensions/linear/server.go:305-345`). It also refreshes
-  hourly in the background (`extensions/linear/oauth.go:159-234`).
+  `extension_state`. Linear, for example, keeps `Install{TokenSealed, RefreshSealed, Expires}`, and
+  refreshes inside a row-locked `host.Update` so two replicas never spend one refresh token
+  (`extensions/linear/server.go:305-345`).
 - **The console's connect flow.** It is owner-only and already reusable:
   - `POST /api/connections/{name}/connect` → `Binding.ConnectURL`. The provider sends the browser
     back to `GET /connect/done` → `Binding.FinishConnect` (`internal/orgserver/connect.go:55-61`,
@@ -132,20 +156,32 @@ Core still knows no extension by name.
 
 ### Plan
 
+**Adding a server takes one command; there is no `--mcp` flag.**
+`cdrop extension add URL` first tries the URL as an extension manifest, as today
+(`extensionapi.FetchManifest`, `registry.go:455`). If the URL isn't one, it probes it as MCP: a
+`server/discover`, falling back to `initialize`. Either a valid answer, or a 401 that carries
+`resource_metadata`, makes it an MCP connection. Adding is owner-approved, like `handleExtensionsAdd`
+(`registry.go:469-528`).
+
 **Three auth kinds:**
 
-- `header`: a key given with `--header 'Authorization: Bearer …'`, or any one header. It is sealed
-  in `auth_sealed`.
-- `none`
+- `none`.
+- `header`: from `--header 'Authorization: Bearer …'`. It is sealed in `auth_sealed`.
 - `oauth`: the default when the server answers 401.
+
+When OAuth is needed, `add` opens the browser at the connection's Connect in the console and waits
+until it is connected. This is how `open_and_wait` steps already work for extension commands
+(`internal/cli/extension_cmd.go:241-243`). Nothing needs to be copied or pasted.
 
 **The OAuth flow.** Every step follows the 2026-07-28 spec (see "Verified on the web" below).
 
-1. On add, POST once with no token. A 401 gives `WWW-Authenticate: resource_metadata=…`. If that
-   header is missing, fall back to `/.well-known/oauth-protected-resource/<path>`, then the root.
-2. Read `authorization_servers` from the protected resource metadata. Fetch the AS metadata with
-   RFC 8414 first, then OIDC discovery, and check that `issuer` matches. Store `issuer`.
-3. Get a client ID, in the spec's order:
+1. **Find the protected resource metadata.** A 401 gives `WWW-Authenticate: resource_metadata=…`.
+   If that header is missing, fall back to `/.well-known/oauth-protected-resource/<path>`, then the
+   root.
+2. **Find the authorization server.** Read `authorization_servers` from that metadata. Fetch the AS
+   metadata with RFC 8414 first, then OIDC discovery, and check that `issuer` matches. Store
+   `issuer`.
+3. **Get a client ID,** in the spec's order:
    - A pre-registered client from `--client-id/--client-secret`.
    - **CIMD**, when the AS sets `client_id_metadata_document_supported`. The `client_id` is
      `https://<PublicURL>/oauth/mcp-client.json`, a static document the server serves. Its
@@ -159,25 +195,20 @@ Core still knows no extension by name.
      when the AS lists it.
 
    The PKCE verifier is HMAC(token key, state), so the flow needs no extra storage and works across
-   replicas. The issuer recorded at step 2 is what the response's `iss` is checked against.
-5. `FinishConnect` checks `iss` (RFC 9207) before redeeming the code. It sends `code_verifier` and
-   `resource`, then seals `{access, refresh, expiry, scope}` with a new AAD purpose,
-   `"context-drop/mcp/v1"`.
-6. `cdrop extension add --mcp URL` can't finish OAuth at a terminal. It prints the console link to
-   that connection's Connect button.
+   replicas.
+5. **Finish.** `FinishConnect` checks `iss` against the recorded issuer (RFC 9207) before
+   redeeming the code. It sends `code_verifier` and `resource`, then seals
+   `{access, refresh, expiry, scope}` with a new AAD purpose, `"context-drop/mcp/v1"`.
 
 **Refresh:**
 
 - Lazily, before a call, when less than 2 minutes are left. The refresh runs inside a row lock
   (`FOR UPDATE`, like `updateExtension`, `store.go:369-394`) so rotating refresh tokens survive
   replicas.
-- No background job in the first version. Hires call often enough, and a token that expires unused
-  is refreshed on its next use.
 - `invalid_grant`, or a 401 after a refresh, marks the connection not connected (`Summary` says
   "Reconnect"). Its tools then drop out of every hire through the existing `extActive` check.
-- A 403 `insufficient_scope` is returned to the hire as an error. The Connections page offers
-  Reconnect, asking for the union of the old and challenged scopes, as the spec's step-up flow says.
-  The server never re-authorizes on its own.
+- A 403 `insufficient_scope` is returned as an error. Reconnect asks for the union of the old and
+  challenged scopes, as the spec's step-up flow says. The server never re-authorizes on its own.
 - Remove revokes the token (RFC 7009) when the AS lists a `revocation_endpoint`.
 
 **Library.** Use the official Go SDK, `github.com/modelcontextprotocol/go-sdk` v1.9.1, for the
@@ -189,23 +220,19 @@ ourselves. Decide this in PR 1 with a spike.
 
 ### Whose identity the calls go out as
 
-- **An OAuth connection acts as the person who clicked Connect.** That is an org owner, since only
-  owners can connect (`connect.go:212`). Every hire's write through that connection is attributed
-  to that person in the vendor. For example, a Linear issue created by a hire shows as "created by
-  Avyay".
-- **A header key acts as whoever owns the key.**
+- **An OAuth connection acts as the person who clicked Connect.** Only owners can connect
+  (`connect.go:212`). Every write through that connection is attributed to that person in the
+  vendor.
+- **A header key acts as whoever owns the key.** For an org, the easy way to get attribution that
+  isn't a person's is a key belonging to a bot or service user. Linear, Notion and GitHub accept
+  such bearer keys.
 - **Context Drop can't change how the vendor attributes a call.** It can only say what it did:
-  - Every MCP call goes into the org's audit/activity log with the hire, the requester of the turn
+  - Every MCP call goes into the org's audit/activity log with the caller, the turn's requester
     (`toolCaller.Requester`, `internal/hires/tools.go:189-194`), the tool and the connection.
   - The connection shows "Connected as <name>". The name comes from the OIDC `id_token` or userinfo
     when the AS gives one, otherwise from the owner who clicked.
-- **What this means for org hires:**
-  - Writes default to off (§4).
-  - The docs recommend connecting with a service account.
-  - For vendors whose MCP accepts an app token, the extension-declared route in §7 keeps
-    attribution on the app.
 - **Anyone who can message a hire with granted MCP writes can make it act as the connecting
-  person.** This is the same trust model as today's extension tools. The guards are the hire's
+  identity.** This is the same trust model as today's extension tools. The guards are the hire's
   `People` setting and its grants.
 
 ---
@@ -232,10 +259,9 @@ ourselves. Decide this in PR 1 with a spike.
   If the worker connected directly, every turn would carry every granted connection's live token,
   the way E2B keys travel today.
 - **There is one place that authorizes.** `handleTool` already checks grants, membership and API-key
-  restrictions on every call. A worker-side client would skip them, or would need them duplicated.
+  restrictions on every call.
 - **Refresh and the row lock live where the tokens are sealed.**
-- **The same code path serves `cdrop mcp`** (§6), because those calls also go through
-  `callExtensionTool`.
+- **Mods, commands and `cdrop mcp` all end in the same `tools/call`.**
 - **The cost is one extra hop.** Long calls are already covered: `handleTool` extends its write
   deadline to `ToolWait` (`tools.go:69`).
 
@@ -245,33 +271,31 @@ ourselves. Decide this in PR 1 with a spike.
   reads either JSON or the request's SSE stream.
 - **It speaks both protocol generations:**
   - **2026-07-28:** `server/discover`, then stateless requests with `MCP-Protocol-Version`,
-    `Mcp-Method`, `Mcp-Name` and the `_meta` protocol version. There are no sessions.
+    `Mcp-Method`, `Mcp-Name` and the `_meta` protocol version.
   - **2025-06-18 / 2025-11-25:** `initialize` + `Mcp-Session-Id`, kept in memory for each
     `(org, connection)`. On a 404, initialize again.
 
   The SDK handles both.
-- **The deprecated HTTP+SSE transport is not supported.**
-- **stdio is not supported.** The managed server would be running org-supplied processes. An org
-  with a local server can put it behind any Streamable HTTP wrapper.
+- **The deprecated HTTP+SSE transport and stdio are not supported.** stdio would mean running
+  org-supplied processes on the managed server. A local server can sit behind any Streamable HTTP
+  wrapper.
 - **Egress goes through a client that refuses loopback, link-local and private addresses.** This
-  covers the add probe, the OAuth discovery fetches, and every call, so a URL can't read the
-  server's own network. A self-host or tailnet server can allow private addresses with one setting,
-  `CONTEXT_DROP_MCP_PRIVATE=1`. `ExtHTTP` (`internal/orgserver/server.go:58-59`) is a plain client
-  today.
+  covers the add probe, the OAuth discovery fetches, and every call. A self-host or tailnet server
+  allows private addresses with `CONTEXT_DROP_MCP_PRIVATE=1`. `ExtHTTP`
+  (`internal/orgserver/server.go:58-59`) is a plain client today.
 
 ### Discovering and refreshing tool lists
 
 - **Snapshots, not live lists.** A full `tools/list` (every `nextCursor` page) runs on add, on
   connect, on reconnect, and on `cdrop extension refresh NAME` (or the console's Refresh button).
-  The result is stored in `tools`, with `tools_hash` and `listed_at`.
+  The result is stored with `tools_hash` and `listed_at`.
 - **Lazy refresh.** When `listed_at` is older than the server's `ttlMs` (2026-07-28), or 1 hour for
   older servers, the next catalog read starts a background refresh, one per connection
   (singleflight). It never blocks a turn.
-- **Unknown tool.** A `tools/call` answered with an unknown-tool error triggers a refresh, then
-  returns the error.
+- **A failed refresh keeps the last snapshot,** and `Summary` marks it stale, as mcp2cli does.
+- **An unknown-tool error** from `tools/call` triggers a refresh, then returns the error.
 - **No change notifications.** `subscriptions/listen` and the older GET stream need a long-lived
-  connection, which Cloud Run instances don't hold. A tool that disappears drops out at the next
-  refresh, and its stale grants are harmless.
+  connection, which Cloud Run instances don't hold.
 - **`syncOrgExtensions` re-registers a binding when `tools_hash` changes.** It already runs at the
   top of every catalog read and tool call (`registry.go:326`, `:598`, `:669`).
 
@@ -281,7 +305,7 @@ ourselves. Decide this in PR 1 with a spike.
 - `structuredContent` is pretty-printed when there is no text block.
 - `resource_link` becomes its URI.
 - Images come back as `[image: mime, N bytes]` in the first version.
-- `isError: true` becomes a tool error, so the model sees it.
+- `isError: true` becomes an error, so the model sees it.
 - Everything is clipped to `budget` (`tools.go:238-245`).
 - Each call times out after 60 seconds.
 - Spec features that call back into the client get a polite refusal: MRTR's `input_required`,
@@ -308,122 +332,117 @@ ourselves. Decide this in PR 1 with a spike.
 ### Plan
 
 - **Each MCP tool becomes a `ToolSpec`:**
-  - `Audience: [hires]`, plus `agents` when the connection opts in (§6).
+  - `Audience: [hires]`, plus `agents` when the connection has `--machines` (§6).
   - `Label` is the tool's `title`, or else `annotations.title`.
   - `Description` is prefixed with the connection's title.
   - `Safe` is `readOnlyHint == true`. This flag only decides whether pi-durable may run the call
     again after a restart.
   - `DefaultDenied` is `!(readOnlyHint == true)`.
-- **Every MCP tool starts off for every hire.**
+- **Every MCP tool starts off for every hire, with no change to hire code.**
   - Remote tools can't set `HireDefault`, so `setAppDefaults` denies them on new hires.
   - Existing hires didn't have them in their creation catalog, so `needsGrant` asks for a grant.
-  - **No hire code changes for this.** It is how remote-extension tools already behave.
-  - Granting is explicit. The spec says annotations from untrusted servers are hints, and a server
-    can label a write read-only.
-- **Read and write still matter, for display and grouping.**
-  - Tools without `readOnlyHint: true` count as writes. That follows the spec's defaults:
-    `readOnlyHint` false, `destructiveHint` true.
-  - On the hire's Tools card, writes go behind the existing "Advanced" disclosure. Today that
-    disclosure only takes tools that are both `requires_repos` and `default_denied`
-    (`internal/orgserver/web/hires.js:1525`). Widen it to every `default_denied` tool.
-- **Tools that appear later need a grant** (`needsGrant`). Nothing is granted automatically.
-- **Grants are by name.** If a granted tool's annotations change from read-only to not read-only
-  between snapshots, the refresh drops that name from every hire's `EnabledWrites`. This is the one
-  change on the hires side.
-- **Names and prefixes:**
-  - A tool's name is `<connection>_<tool>`. Characters outside `[a-z0-9_]` become `_` (`.` and `-`
-    included, so Muse's `-`→`_` folding can't merge two names, `harness_muse.go:98`). The result
-    must pass `toolNameRE` `^[a-z][a-z0-9_-]{0,63}$` (`extensionapi/manifest.go:438`).
-  - The spec allows names up to 128 characters with `.`. A name that comes out too long, or that
-    collides after cleanup, is cut and given a 6-character hash suffix.
-  - The binding maps the prefixed name back to the server's real name for `tools/call`.
-- **No two bindings may declare the same tool name.** The registry has no such check today.
-  `FindTool` returns the first match (`extensionapi/registry.go:266-273`), and `cdrop mcp` lets a
-  built-in silently win (`internal/cli/mcp.go` `call()`). Add a check when a binding registers: a
-  later duplicate is skipped and logged.
-- **`--allow <connection>` grants all of a connection's current tools.** For example,
-  `cdrop hire edit ops --allow linear`. The name is expanded into tool names when the change is
-  written, so tools added later still need their own grant. There are no wildcard grants.
+  - This is how remote-extension tools already behave. It is right here because the spec says
+    annotations from untrusted servers are only hints.
+- **Granting is one flag:**
+  - `--allow linear` grants every current tool of the connection.
+  - `--allow linear:read` grants its current read-only tools.
+  - Either is expanded into tool names when the change is written, so tools that appear later still
+    need their own grant. There are no wildcard grants.
+- **Writes are grouped apart for display.** Tools without `readOnlyHint: true` count as writes,
+  following the spec's defaults (`readOnlyHint` false, `destructiveHint` true). On the hire's Tools
+  card they go behind the existing "Advanced" disclosure. Today that disclosure only takes tools
+  that are both `requires_repos` and `default_denied` (`internal/orgserver/web/hires.js:1525`);
+  widen it to every `default_denied` tool.
+- **Grants are by name.** If a granted tool stops being read-only between snapshots, the refresh
+  drops it from every hire's `EnabledWrites`. That is the one change on the hires side.
+- **Names:**
+  - A tool's name is `<connection>_<tool>`. Characters outside `[a-z0-9_]` become `_`, so Muse's
+    `-`→`_` folding can't merge two names (`harness_muse.go:98`). The result must pass `toolNameRE`
+    (`extensionapi/manifest.go:438`, 64 characters at most).
+  - A name that comes out too long, or collides after cleanup, gets a numeric suffix
+    (`linear_get_issue_2`), as mcporter does with flags.
+  - The binding maps the prefixed name back to the server's real name.
+- **No two bindings may declare the same tool name.** The registry has no such check today:
+  `FindTool` returns the first match (`extensionapi/registry.go:266-273`). Add one when a binding
+  registers, apart from the shared-name composite in §1, where the extension wins. A later
+  duplicate is skipped and logged.
 
 ---
 
 ## 5. Surfaces
 
-### CLI
+### CLI: managing connections
 
 The top-level name `mcp` is taken by the hidden stdio server (`internal/cli/mcp.go:25-45`, registered
-at `internal/cli/root.go:98`). MCP connections are registry bindings, so they belong in the existing
+at `internal/cli/root.go:98`). Connections are registry bindings, so they live in the existing
 `cdrop extension` group (`internal/cli/extension_cmd.go:25`):
 
 ```
-cdrop extension add https://mcp.notion.com/mcp --mcp [--name notion] \
-    [--header 'Authorization: Bearer …'] [--client-id ID --client-secret S] [--machines]
+cdrop extension add URL [--name N] [--header 'Authorization: Bearer …'] \
+    [--client-id ID --client-secret S] [--machines]
 cdrop extension list                 # MCP connections appear as kind mcp, with tool counts
-cdrop extension refresh notion       # list the server's tools again
-cdrop extension remove notion        # revokes the token, drops the tools and their grants
-cdrop hire edit ops --allow notion   # grant all its current tools
-cdrop hire edit ops --allow notion_create_page --deny notion_delete_block
+cdrop extension refresh NAME         # list the server's tools again
+cdrop extension edit NAME --machines=false
+cdrop extension remove NAME          # revokes the token, drops the tools and their grants
 ```
 
-- `add --mcp` is owner-approved, like `handleExtensionsAdd`'s approval (`registry.go:469-528`). The
-  approval subject is the URL and the auth kind.
 - `add` and `refresh` print the tool names, with a mark on writes.
 - `remove` also deletes the connection's names from every hire's `Denied`/`EnabledWrites`.
-- No new top-level command is needed. `--machines` can be changed later with
-  `cdrop extension edit NAME --machines=false`.
 
-### Commands generated from tools
+### CLI: commands generated from tools
 
-A connection's tools also become `cdrop <connection> <tool>` commands. The CLI needs no change for
-this; it is already generic:
+A connection's tools become `cdrop <connection> <tool>` commands. The CLI needs no change for this;
+it is already generic:
 
 - `cdrop linear …` goes to `callMod` (`internal/cli/mods.go:119-127`). `callMod` lists the org's
   extensions (`POST extensions`) and finds the one named `linear`.
 - `runDeclarativeExtensionCommand` (`internal/cli/extension_cmd.go:244-292`) matches the command
-  against that extension's `Commands`, as `ExtensionInfo.Commands` (`internal/orgserver/registry.go:160-170`).
+  against that binding's `Commands`, from `ExtensionInfo.Commands`
+  (`internal/orgserver/registry.go:160-170`).
 - `parseDeclarativeArgs` (`extension_cmd.go:472`) parses and types the flags.
 - The result is POSTed to `extensions/{name}/command`, which goes to `handleExtCommand`
   (`registry.go:297`, `:704`) and then `Binding.RunCommand`.
-- The steps that come back (text, JSON, table) are printed.
+- The steps that come back are printed.
 
-So an MCP connection only has to put the right `CommandSpec`s in its manifest
-(`extensionapi/manifest.go:296-323`), and answer `RunCommand`. `mcpBinding.Manifest().Commands`
-adds one command per tool:
+So `mcpBinding` only has to describe `CommandSpec`s (`extensionapi/manifest.go:296-323`) and answer
+`RunCommand`. The mapping follows what mcporter, mcp2cli and Restish already do:
 
-- **Name.** The tool name in kebab case. For example, `list_issues` becomes
-  `cdrop linear list-issues`.
+- **Command names.** The tool name in kebab case: `list_issues` → `list-issues`. A dotted tool
+  name becomes nested subcommands: `draft.create` → `cdrop gmail draft create`.
+- **Names come from the server, and nothing is overridden per vendor.** If a vendor renames a tool,
+  the command changes with it, with no alias. `cdrop extension refresh` picks it up, like Restish's
+  `api sync`.
 - **Flags.** Each top-level `inputSchema` property becomes a kebab-case flag (`teamId` →
-  `--team-id`). Its description comes from the property's description, plus its `enum` values.
+  `--team-id`). Its help text is the property's description plus its `enum` values.
   - `string` and `number` become a string flag, and numbers are parsed on the server;
   - `integer` becomes `int`;
-  - `boolean` becomes `bool`;
+  - `boolean` becomes `bool`, which takes only `true`/`false`;
   - an array of strings becomes `string_slice`;
-  - `required` carries over.
+  - enum values are checked before the call.
+- **Flag name clashes.** Two properties that map to one flag, or a property clashing with
+  `--input`, `--input-file`, `--json` or `--help`, get numeric suffixes (`--team-2`). The calls still
+  send the original property names.
+- **Required arguments.** They are enforced, except that one with a schema `default` may be left
+  out, and the default is sent.
 - **Positional argument.** A tool with exactly one required string property takes it positionally:
   `cdrop linear get-issue ENG-123`.
-- **Anything else.** Nested objects, unions, or a property whose flag name would clash with
-  `--input`, `--json` or `--help` go in `--input '{…}'`. Flags are applied over that object.
-- **Output.** A text step with the tool's text. With `--json`, a JSON step with `structuredContent`,
-  or else the raw content.
+- **Anything that isn't a flag.** Nested objects and unions go in `--input '{…}'` or
+  `--input-file f.json`. They merge in the order file, then `--input`, then flags, so flags win.
+- **Output and exit code.** A text step with the tool's text. `--json` prints `structuredContent`,
+  or the raw content. A result with `isError: true` prints its text and exits non-zero.
 
-`RunCommand` maps the command and flag names back to the tool and property names, coerces numbers,
-and sends the call to `tools/call` with the connection's credential. A tool's error comes back as
-the command's error. Commands and `cdrop mcp` tools follow the same
-switch, because a person at a terminal uses the connection's identity just as their agents do (§6).
-
-For Linear, the generated commands sit beside `install`/`status` under `cdrop linear`. They replace
-today's `issues`/`issue`/`teams`/`create`/`update` under the names Linear's tools use, with no
-aliases for the old ones. The wrapped binding (§7) lists Linear's own commands first, and they win
-any name clash. Its `RunCommand` sends the generated commands to the bridge and everything else to
-the extension's `HandleCommand`.
+`RunCommand` maps the command and flag names back to the tool and property names, coerces values,
+and sends one `tools/call` with the connection's credential. Generated commands follow the
+connection's `--machines` switch, because a person at a terminal uses the connection's identity
+just as their agents do (§6).
 
 ### Mods: code mode over MCP
 
 Mods already reach extensions with `cd.ext(name).call(method, input)`. That call goes to
 `POST /v1/{org}/ext/{name}/{method}` → `Binding.CallMethod` (`internal/orgserver/server.go:330`,
 `:1580-1594`), and it is gated by capabilities that extensions declare (`docs/mods/extensions.mdx`).
-`mcpBinding` implements `CallMethod` by sending the call to `tools/call`. So a mod calls any MCP tool
-by its real name, while the token stays sealed in Go, and the mods sandbox still has no network:
+`mcpBinding.CallMethod` sends the call to `tools/call`. So a mod calls any MCP tool by its real name,
+while the token stays sealed in Go and the mods sandbox still has no network:
 
 ```ts
 import type { LinearTools } from "@contextdrop/ext/linear"
@@ -435,20 +454,20 @@ export default mod({
 })
 ```
 
-- **Capabilities.** The binding declares two capabilities, in the same shape as GitHub's
+- **Capabilities.** The binding declares two, in the same shape as GitHub's
   `github:read`/`github:write`:
   - `<conn>:read` covers the tools marked read-only;
   - `<conn>:write` covers every tool, with `RequiresOwner`, so an owner approves the mod's source.
 - **Types are generated, which is the code-mode part.** `ModTypes` is generated from each tool's
   `inputSchema`/`outputSchema` into a TypeScript interface. It is served as
   `@contextdrop/ext/<conn>` through the existing per-org types (`modTypesForOrg`,
-  `internal/orgserver/registry.go:330-335`). Agents writing a mod get a typed API, not a list of
-  tool schemas, and one mod can chain several calls in code without a model round-trip between them.
+  `internal/orgserver/registry.go:330-335`). This is the pattern of Cloudflare's Code Mode and
+  Anthropic's "code execution with MCP": agents writing a mod get a typed API, and one mod can chain
+  several calls without a model round-trip between them.
 - **Code mode for hires is a later option, not part of this plan.** A hire could get one tool that
   runs a short TypeScript snippet in the mods runtime, with `cd` bound to the hire's own grants, in
-  place of dozens of MCP tool schemas. That addresses the tool-count risk in §8. It needs the mods
-  service to run unsaved code, and `handleExt` to check the hire's `permitsExtension` on each call.
-  It would get its own plan.
+  place of dozens of tool schemas. It needs the mods service to run unsaved code, and `handleExt`
+  to check the hire's `permitsExtension` on each call. It would get its own plan.
 
 ### Console
 
@@ -457,21 +476,21 @@ These follow the memories: no helper sentences, no label→value tables.
 - **The Connections page needs no new page.** `state.integrations` is built from the registry
   (`internal/orgserver/web.go:929`) and drawn by `renderIntegrations`
   (`internal/orgserver/web/app.js:2231-2256`).
-- **Owners get an "Add" control at the top of the connection list.** It has a URL field and an Add
-  button. When the server says it wants a key rather than OAuth, the field becomes a key field in
-  place. There is no explanatory copy.
+- **Owners get an "Add" control at the top of the connection list:** one URL field and an Add
+  button, which runs the same detection as the CLI. When the server wants a key rather than OAuth,
+  the field becomes a key field in place.
 - **An MCP connection's pane has:**
   - the status line. `connLine` already joins facts into one sentence (`app.js:2267-2278`). Add
     "As" to `NAMED`, so the line reads "Connected · As Avyay".
   - Connect / Reconnect.
   - Refresh.
   - Remove.
-  - The "Machines" toggle from §6, as one pre-filled control.
+  - the "Machines" toggle from §6, as one pre-filled control.
 
-  Tools are **not** listed here.
-- **Each hire's Tools card** already groups extension tools under their connection's title, in the
-  Connections order (`hires.js:1488-1495`). MCP tools show up there with no new code, apart from the
-  widened Advanced disclosure in §4.
+  Tools are not listed here.
+- **Each hire's Tools card** already groups extension tools under their connection's title
+  (`hires.js:1488-1495`). MCP tools show up there with no new code, apart from the widened Advanced
+  disclosure in §4.
 
 ---
 
@@ -496,55 +515,38 @@ These follow the memories: no helper sentences, no label→value tables.
 
 Yes, behind a per-connection `--machines` switch, off by default:
 
-- **What the switch does.** It adds `AudienceAgents` to that connection's `ToolSpec`s, and turns on its generated `cdrop <conn> <tool>` commands (§5). The tools
-  then reach every coding agent in the org through `cdrop mcp` with no change to the CLI.
+- **What the switch does.** It adds `AudienceAgents` to the connection's tools and turns on its
+  generated `cdrop <conn> <tool>` commands (§5). The tools then reach every coding agent in the
+  org through `cdrop mcp`, with no change to the CLI.
 - **It stays approval-free.** That holds in every harness, Muse included, because the names arrive
   through `AllToolNames`. Nothing writes tool names anywhere else, as AGENTS.md requires.
-- **Why it is opt-in.** A machine agent acts for its person, but calls through the connection
-  authenticate as whoever connected it. Turning `--machines` on is an owner deciding to share that
-  identity with every member's agents. Today's org Linear app already does this, as the app.
-- **Why at all.** Deleting Linear's CRUD tools would otherwise take `linear_issues`,
-  `linear_create_issue` and the rest away from coding agents that use them today (they're in this
-  session as `mcp__context-drop__linear_*`). With `--machines`, the Linear MCP tools replace them.
-- **Personal identity stays each harness's job.** A person who wants Linear as themselves adds
+- **Why it is opt-in.** Members and their agents would act as the connection's identity. Turning it
+  on is an owner's decision to share that identity.
+- **Why at all.** Coding agents use Linear's `linear_*` tools today (they are in this session as
+  `mcp__context-drop__linear_*`). When those are deleted, the Linear connection's MCP tools replace
+  them through this switch.
+- **Personal identity stays each harness's job.** Someone who wants Linear as themselves adds
   Linear's MCP to their own harness. Setup doesn't write vendor MCP configs into harnesses.
 
 ---
 
 ## 7. The Linear migration
 
-### An extension can declare an MCP server
+No Linear code is written for MCP. Linear becomes one more connection: an owner runs
+`cdrop extension add https://mcp.linear.app/mcp`, or uses Add in the console. The connection is
+named `linear`, so it shares the Linear extension's namespace (§1). The extension itself learns
+nothing about MCP; it only loses what MCP now covers.
 
-Add an optional interface to `extensionapi`, implemented only by compiled extensions:
+The result:
 
-```go
-// MCPSource is a compiled extension whose tools also come from a remote MCP server it authorizes.
-type MCPSource interface {
-    MCPServer(ctx context.Context, org string) (MCPServer, bool)
-}
-type MCPServer struct {
-    URL          string                                     // e.g. Linear's https://mcp.linear.app/mcp
-    Header       func(ctx context.Context) (http.Header, error) // the extension's own credential, refreshed by it
-    ReadOnly     []string                                   // trusted read-only tool names (compiled, so trusted)
-    HireDefaults []string                                   // tools a new hire gets, like HireDefault
-}
-```
-
-- **How core uses it.** At registration, core wraps the extension's binding. The wrapped manifest
-  lists the extension's own tools plus the MCP snapshot, prefixed with the extension's name. Calls
-  to the MCP names go to the bridge. The snapshot is stored in `org_mcp_servers` with `extension`
-  set and no auth of its own.
-- **It stays extension-free.** Core only sees an interface, with no vendor named.
-- **What Linear supplies.** Linear returns its install's `Authorization` header: the `actor=app`
-  OAuth token (`extensions/linear/api.go:265-270`), refreshed the way it already is
-  (`server.go:305-345`), or the API key in key mode.
-- **What that gives.** One Connect click gives the webhook, `send`, and MCP tools that act as the
-  app, so attribution matches the comments.
-- **One fact isn't confirmed.** Linear's docs say its MCP accepts OAuth tokens and API keys as
-  `Authorization: Bearer`, "including as an app user". It is not confirmed that an `actor=app` token
-  works. **PR 6 starts with a spike.** If the token is refused, Linear falls back to the generic
-  path: the org connects `https://mcp.linear.app/mcp` itself, and calls act as the person who
-  connected it.
+- `cdrop linear install|status` are the extension's commands; `cdrop linear list-issues` and the
+  rest are generated from the connection.
+- Hires get `message_linear` from the extension, and `linear_*` tools from the connection.
+- Comments and `send linear:ENG-123` still go out as the app. The extension's webhook still routes
+  replies back to the agent.
+- MCP reads and writes go out as whoever connected, or as the owner of the key (§2). An org that
+  wants them not to be a person can connect with a Linear API key of a bot user, since Linear's MCP
+  takes API keys as a bearer.
 
 ### What stays in `extensions/linear`
 
@@ -552,79 +554,75 @@ type MCPServer struct {
 | --- | --- |
 | Install | `oauth.go` (OAuth connect, `Run`/`Maintenance` refresh), `server.go` `handleInstall`/`installWithKey`/`handleUninstall`/`Disconnect`/`handleStatus`/`token`/`refreshTokenWithin`/`storeToken`/`saveInstall`, `Register` claims, approvals |
 | Webhook | `/events` and `/oauth` specs (`manifest.go:94-107`), `handleEvents`, `deliver`, `markSeen`, `Verify`/`Sign`, `CreateWebhook`/`DeleteWebhook` |
-| Send | `Owns`, `Send`, `route`/`routed`, `Targets`, `SendWording`, `Client.Issue` and `Client.Comment` (`api.go:122-165`), `Whoami` |
+| Send | `Owns`, `Send`, `route`/`routed`, `Targets`, `SendWording`, `Client.Do`, `Client.Issue` and `Client.Comment` (`api.go:40-165`), `Whoami` |
 | Tools | `message_linear` (the hire comment tool, `manifest.go:261-276`) |
 | Commands | `install`, `uninstall`, `status` |
-| New | `MCPServer` (as above), with `ReadOnly`/`HireDefaults` covering issue and comment reads, so a new hire can still read Linear by default as it can with `read_linear` today |
+| Mods | the `linear` capability, with no methods, for `cd.send("linear:…")` |
 
 ### What gets deleted
 
 - **Tools:** `linear_read`, `linear_issues`, `linear_issue`, `linear_create_issue`,
-  `linear_update_issue`, `linear_teams`, `read_linear` (`manifest.go:136-245`,
-  `:277-292`), and their `CallTool` cases (`manifest.go:385-460`, `:498-520`). `linear_api` depends on open question 2.
-- **Commands:** `read` (`manifest.go:326-352`) and all of `commands.go` (`issueCommands`:
+  `linear_update_issue`, `linear_teams`, `linear_api`, `read_linear` (`manifest.go:136-259`,
+  `:277-292`), and their `CallTool` cases (`manifest.go:385-470`, `:498-520`).
+- **Commands:** `read`, `api` (`manifest.go:326-375`) and all of `commands.go` (`issueCommands`:
   `issues`, `issue`, `teams`, `create`, `update`), plus their `HandleCommand` cases
-  (`manifest.go:538-541`). The commands generated from Linear's MCP tools replace them (§5).
-- **Methods and routes:** the `HandleMethod` cases `read`, `issues`, `issue`, `create_issue`,
-  `update_issue`, `teams`, `read_linear` (`server.go:153-179`), and the routes `/linear/read`,
-  `/linear/issues*`, `/linear/teams` (`server.go:246-252`). `handleRead`, `doRead` and `tool[T]` go
-  with them (`server.go:638-702`).
+  (`manifest.go:538-545`).
+- **Methods and routes:** the `HandleMethod` cases `read`, `api`, `issues`, `issue`,
+  `create_issue`, `update_issue`, `teams`, `read_linear` (`server.go:153-179`), and the routes
+  `/linear/read`, `/linear/api`, `/linear/issues*`, `/linear/teams` (`server.go:246-252`), with
+  `handleRead`, `doRead`, `tool[T]`, `doAPI`, `handleAPI` (`server.go:638-745`).
 - **Files and helpers:** all of `tools.go` (`ListIssues`, `Details`, `Teams`, `CreateIssue`,
   `UpdateIssue`, `lookup`, …) and `Client.Comments` (`api.go:166-200`).
-- **The mod method `read` and its `ModTypes` entry** (`manifest.go:21-45`). Mods call Linear's MCP
-  tools instead, under `linear:read`/`linear:write` (§5).
+- **Mod methods `read`/`api` and all of `ModTypes`** (`manifest.go:21-45`, `:86-92`).
 - **The matching tests** in `extension_test.go`, `commands_test.go` and `integration_test.go`, and
   the matching sections of `docs/linear.mdx`.
 
-**What may stay: raw GraphQL.** That is the mod method `api`, `cdrop linear api`, and the agent tool
-`linear_api` (`doAPI`/`handleAPI`, `server.go:703-745`). Linear's MCP docs don't mention a GraphQL
-tool. Keeping them costs about 40 lines, because `Client.Do` stays for `Send` anyway. See open
-question 2.
+### What changes for people
 
-**What changes for people.** Nothing is lost outright, but names change, with no aliases:
+Names change, with no aliases:
 
-- **At a terminal:** `cdrop linear issues` and the rest become the generated commands (for example,
-  `cdrop linear list-issues`).
-- **In mods:** `cd.ext("linear").call("read", …)` becomes a call to Linear's MCP tool by name.
-- **For coding agents:** `linear_issues` and the rest become the `linear_`-prefixed MCP tools. This
-  requires the Linear connection's `--machines` switch to be on (§6, open question 4).
+- **At a terminal:** `cdrop linear issues` and the rest become generated commands named after
+  Linear's tools, such as `cdrop linear list-issues`.
+- **In mods:** `cd.ext("linear").call("read", …)` becomes `cd.ext("linear").call("<tool>", …)`,
+  with generated types.
+- **For coding agents:** `linear_issues` and the rest become the connection's `linear_*` tools,
+  when it has `--machines`.
+
+**One thing is lost: raw GraphQL.** That is `linear_api`, `cdrop linear api` and the mod `api`
+method. Linear's MCP docs don't mention a GraphQL tool. This is the cost of hard-coding nothing for
+Linear (open question 3).
 
 ### PR order
 
 Each PR ships on its own and is reviewed in this order.
 
 1. **`internal/mcpremote` client.**
-   - Streamable HTTP for both protocol generations, discover/initialize, paginated `tools/list`,
-     `tools/call`, result mapping, the egress client.
+   - Streamable HTTP for both protocol generations, paginated `tools/list`, `tools/call`, result
+     mapping, the egress client.
    - Header auth only.
    - Tested against an in-process fake MCP server.
    - Includes the SDK-vs-hand-rolled OAuth spike.
-2. **Connections and hires.**
-   - `org_mcp_servers`, `mcpBinding`, registration in `syncOrgExtensions`, the cross-binding
-     duplicate check.
-   - `cdrop extension add --mcp --header`, `list`, `refresh`, `remove`.
-   - Grant cleanup on remove, `--allow <connection>`.
+2. **Connections, hires and mods.**
+   - `org_mcp_servers`, `mcpBinding`, registration in `syncOrgExtensions`, the shared-name
+     composite, the cross-binding duplicate check.
+   - `cdrop extension add` with MCP detection, `--header`, `list`, `refresh`, `edit`, `remove`.
+   - `--allow <conn>` and `<conn>:read`, and grant cleanup on remove.
    - Mods: `CallMethod`, `<conn>:read`/`<conn>:write`, generated `ModTypes`.
-   - Audience is hires and mods only. At this point a hire can use a server added with a key.
 3. **OAuth.**
    - Discovery, CIMD document + DCR fallback + pre-registered clients, PKCE through the console
      connect flow, `iss` check, refresh under the row lock, revocation, Reconnect / step-up.
-   - The AAD purpose for MCP secrets.
+   - `add` opens the browser and waits.
 4. **Console.**
    - Add/Refresh/Remove on Connections, "As" in the status line, the widened Advanced disclosure.
    - Dropping a grant when a tool stops being read-only.
 5. **`--machines`.**
-   - The connection switch and its console toggle.
-   - Tools in `cdrop mcp`, and commands generated from tools.
+   - Tools in `cdrop mcp`, and commands generated from tools, using the §5 mapping.
    - A test that a new MCP tool reaches `cdrop mcp` and Muse's allow list.
-6. **Linear on MCP.**
-   - Spike the `actor=app` token against `mcp.linear.app`.
-   - `extensionapi.MCPSource`, and core's binding wrap.
-   - Linear implements `MCPServer`.
-   - Docs: `docs/linear.mdx`, plus a new `docs/mcp.mdx` linked from `docs/extensions.mdx` and
-     `docs/hires.mdx`.
-7. **Delete Linear's CRUD tools, commands and routes** (list above). This lands only after 5 and 6
-   are deployed, so coding agents and hires never go a day without Linear tools.
+   - Docs: a new `docs/mcp.mdx`, linked from `docs/extensions.mdx` and `docs/hires.mdx`.
+6. **Linear shrinks.** Delete the list above and update `docs/linear.mdx` to say "add
+   `https://mcp.linear.app/mcp`". This lands only after 5 is deployed and the managed org has
+   connected Linear's MCP with `--machines`, so hires and coding agents never go without Linear
+   tools.
 
 ---
 
@@ -632,30 +630,26 @@ Each PR ships on its own and is reviewed in this order.
 
 **Open questions:**
 
-1. **Connected-as identity.** An OAuth connection acts as the owner who clicked Connect, so hires'
-   writes show as that person in Notion, Sentry and other vendors. Is "connect with a service
-   account" in the docs enough, or should the console say whose identity a connection uses? Today
-   it would only show "As <name>".
-2. **Raw GraphQL.** Keep Linear's `api` (the mod method, `cdrop linear api` and the `linear_api`
-   tool, about 40 lines), or drop it with the rest? My lean is to keep it until we know Linear's
-   MCP covers what people use it for.
-3. **Grant carry-over.** If Linear's MCP names a tool `create_issue`, its prefixed name is
+1. **Connected-as identity.** An OAuth connection acts as the owner who clicked Connect, so writes
+   by hires show as that person in the vendor. Is "use a bot user's key" in the docs enough?
+2. **Grant carry-over.** If Linear's MCP names a tool `create_issue`, its prefixed name is
    `linear_create_issue`, the same as today's tool. Existing grants would then carry over silently.
-   Accept that (my lean: yes, it's the same intent and needs no migration code), or clear the old
-   names?
-4. **`--machines` default.** Is off right for the generic path? For extension-declared MCP (Linear),
-   should it follow the extension's current audience instead, so coding agents keep Linear tools
-   with no step?
+   My lean is to accept that: it's the same intent and needs no migration code.
+3. **Raw GraphQL.** Losing `linear_api`/`cdrop linear api`: is that acceptable?
+4. **`--machines` default.** Is off right?
 
 **Risks:**
 
-- **`actor=app` token unconfirmed.** If Linear's MCP refuses it, Linear's MCP tools act as a person
-  (see §7).
+- **Linear attribution moves.** Hires' Linear reads and writes act as whoever connected, or the
+  key's user, not the app. Comments still go out as the app.
 - **Prompt injection.** Vendor tool results go straight into hire context. A hire with write grants
   can be steered by content in issues or pages. This risk exists with extensions today and grows
   with every vendor.
 - **Tool count.** One server can bring dozens of tools. Grants keep the per-hire list small, but
-  `--machines` puts every tool of that connection in front of every coding agent.
+  `--machines` puts every tool of that connection in front of every coding agent. Code mode for
+  hires (§5) would be the fix.
+- **Commands are only as good as the vendor's schemas.** A tool whose input is mostly nested is
+  usable only through `--input`.
 - **Version mix.** Vendors run different protocol revisions. Both generations need tests, and
   `server/discover` probing must not break older servers.
 - **Public URL needed for CIMD.** CIMD needs the AS to fetch a public `client_id` URL. A tailnet-only
@@ -665,11 +659,13 @@ Each PR ships on its own and is reviewed in this order.
 
 ## Verified on the web (2026-12-21)
 
-From modelcontextprotocol.io and vendor docs. I read the changelog and authorization pages myself.
+I read the changelog, the authorization page, and the mcporter, mcp2cli and Linear MCP pages myself.
 The rest came through a research pass that cited a source for each fact.
 
+### The spec
+
 - **Current revision.** The current spec revision is **2026-07-28**; the one before was 2025-11-25
-  (`/specification/2026-07-28/changelog`). That revision:
+  (`modelcontextprotocol.io/specification/2026-07-28/changelog`). That revision:
   - removes `Mcp-Session-Id`, the `initialize` handshake and SSE resumability;
   - adds a required `server/discover`;
   - replaces the GET stream with `subscriptions/listen`;
@@ -695,18 +691,46 @@ The rest came through a research pass that cited a source for each fact.
   `idempotentHint` false, `openWorldHint` true. Clients must treat annotations from untrusted
   servers as untrusted. Names should be 1-128 characters from `[A-Za-z0-9_.-]`. `tools/list` pages
   with `cursor`/`nextCursor`.
-- **Vendor servers:**
-  - **Linear:** `https://mcp.linear.app/mcp`, with a `/readonly` variant. OAuth with DCR, and also
-    accepts OAuth tokens and API keys as `Authorization: Bearer` (linear.app/docs/mcp).
-  - **Notion:** `https://mcp.notion.com/mcp`, OAuth. Business and Enterprise plans also have MCP
-    tokens.
-  - **Sentry:** `https://mcp.sentry.dev/mcp`, OAuth only.
-  - **GitHub:** `https://api.githubcopilot.com/mcp/`, OAuth or a PAT bearer.
-  - Notion and Sentry act as the authorizing user.
-- **SDKs.** The Go SDK is at v1.9.1. It supports 2026-07-28 from v1.7.0, and its `auth` package has
-  `AuthorizationCodeHandler` (CIMD, DCR, pre-registered clients, scope union, refresh). The
-  TypeScript v2 packages `@modelcontextprotocol/client`/`server` are at 2.6.0.
-- **Not verified:**
-  - whether Linear accepts an `actor=app` token on its MCP;
-  - the exact PKCE S256 wording;
-  - GitHub's read-only MCP URLs.
+
+### Vendor servers
+
+- **Linear:** `https://mcp.linear.app/mcp`, with a `/readonly` variant. OAuth with DCR, and it also
+  accepts OAuth tokens and API keys as `Authorization: Bearer` (`linear.app/docs/mcp`). The page
+  lists no tools by name and doesn't mention GraphQL.
+- **Notion:** `https://mcp.notion.com/mcp`, OAuth, plus MCP tokens on Business and Enterprise.
+- **Sentry:** `https://mcp.sentry.dev/mcp`, OAuth only.
+- **GitHub:** `https://api.githubcopilot.com/mcp/`, OAuth or a PAT bearer.
+
+### SDKs
+
+- **Go SDK:** v1.9.1. It supports 2026-07-28 from v1.7.0, and its `auth` package has
+  `AuthorizationCodeHandler` (CIMD, DCR, pre-registered clients, scope union, refresh).
+- **TypeScript SDK:** the v2 packages `@modelcontextprotocol/client` and `/server` are at 2.6.0.
+
+### Prior art for tools as commands and code
+
+- **mcporter** (`github.com/openclaw/mcporter`, `mcporter.sh/cli-generator.html`):
+  - `generate-cli` turns a server's tool schemas into subcommands;
+  - kebab-case flags, with numeric suffixes on collisions;
+  - required arguments that have defaults may be left out;
+  - `--raw <json>` for the full arguments;
+  - `isError` exits with status 1;
+  - `--output text|markdown|json|raw`.
+- **mcp2cli** (`mcp2cli.dev/docs/usage-guide/`):
+  - typed flags from `inputSchema`, with enums checked;
+  - dotted tool names become nested subcommands;
+  - nested objects go through `--args-json`/`--args-file`, merged file → JSON → flags;
+  - OAuth with PKCE;
+  - a cached tool list it falls back to when the server can't be reached.
+- **Restish** (`rest.sh/blog/turn-an-openapi-spec-into-a-cli-without-generating-code/`): commands
+  built at runtime from a cached OpenAPI spec, with no code generated; `api sync` refreshes it.
+- **Cloudflare Code Mode** (`blog.cloudflare.com/code-mode/`): MCP schemas become TypeScript
+  declarations, and code runs in a sandbox that reaches only the MCP bindings and never holds keys.
+- **Anthropic, "Code execution with MCP"** (`anthropic.com/engineering/code-execution-with-mcp`):
+  present MCP servers to agents as code APIs.
+
+### Not verified
+
+- The exact PKCE S256 wording.
+- GitHub's read-only MCP URLs.
+- Linear's MCP tool names.
