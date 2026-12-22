@@ -67,7 +67,7 @@ func privatePath(path string) bool {
 func resumeDrop(w http.ResponseWriter, path string) {
 	webHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<!doctype html><meta http-equiv="refresh" content="0;url=%s?resume=1"><a href="%s?resume=1">Open file</a>`, path, path)
+	fmt.Fprintf(w, `<!doctype html><meta http-equiv="refresh" content="0;url=%s"><a href="%s">Open file</a>`, path, path)
 }
 
 // AllowDownload keeps the session on the console host. No bearer grant or object URL
@@ -83,9 +83,10 @@ func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Me
 		return false
 	}
 	if c.user == nil {
-		// Retry browser navigation once. The marker never grants access; the next
-		// request still needs a session and a current membership.
-		if r.Method == http.MethodGet && r.Header.Get("Range") == "" && strings.Contains(r.Header.Get("Accept"), "text/html") && r.URL.Query().Get("resume") != "1" {
+		// A navigation from chat or email may omit the Strict session. The
+		// document's next request is same-origin, even if the original link
+		// was copied from the console. Fetch metadata never grants access.
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" && r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") == "navigate" {
 			resumeDrop(w, path)
 			return false
 		}
