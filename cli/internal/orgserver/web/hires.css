@@ -238,14 +238,12 @@
 .hire-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
 
-/* Credentials share one panel, with a separate line for each account or model. */
-.hire-scope + .hire-scope { margin-top: 24px; }
-.hire-scope > h2 { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); }
-.hire-credentials { border: 1px solid hsl(var(--border)); }
-.hire-credentials .hire-card { border: 0; padding-block: 8px; }
-.hire-credentials .hire-card + .hire-card { border-top: 1px solid hsl(var(--border)); }
-.hire-credentials .hire-card-head { gap: 8px; }
-.hire-credentials .hire-row { border: 0; padding-bottom: 12px; }
+#hire-saved .page-head { margin-bottom: 16px; }
+.hire-credentials + .hire-credentials { margin-top: 16px; }
+.hire-credentials .hire-card-head { min-height: 32px; padding: 0; gap: 8px; flex-wrap: nowrap; }
+.hire-credentials .heading { flex-wrap: wrap; row-gap: 2px; font-size: 12px; }
+.hire-credentials .hire-card { margin-top: 8px; }
+.hire-credentials .hire-row { padding-block: 10px; }
 .hire-saved-key { flex-wrap: nowrap; gap: 8px; }
 .hire-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
 .hire-identity .hire-bot { flex-wrap: wrap; row-gap: 4px; }
@@ -253,8 +251,7 @@
 .hire-identity span.id { font: 400 13px var(--sans); }
 .hire-identity .hire-sub-state { margin: 0; gap: 6px; font-size: 12px; }
 @media (max-width: 600px) {
-  #hire-saved .page-head { flex-direction: column; align-items: stretch; margin-bottom: 16px; }
-  .hire-credentials .hire-card-head, .hire-credentials .hire-row { padding-inline: 12px; }
+  .hire-credentials .hire-row { padding: 8px 12px; }
   .hire-credentials .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
   .hire-credentials .btn.sm { height: 36px; }
 }

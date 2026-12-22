@@ -10,9 +10,8 @@ const data = {
   state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
-    agents: [{ name: "luka", agent: "agent-luka", can_edit: true, model: "Pro", provider: "nova", tools: [],
+    agents: [{ name: "luka", agent: "agent-luka", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
-  "agent-credentials": { mine: [], org: [], can_org: true },
   chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
 
@@ -27,6 +26,8 @@ async function check(browser, width) {
     holds.set(key, new Promise(resolve => { release = resolve; }));
     return () => { holds.delete(key); release(); };
   }
+  const credentials = { mine: [], org: [], can_org: true, subscriptions: [{ id: "plan", name: "ChatGPT" }] };
+  const writes = [];
   let failure;
   await page.route("**/*", async route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
@@ -35,6 +36,8 @@ async function check(browser, width) {
     await holds.get(key);
     if (key === failure) return route.fulfill({ status: 500, json: {} });
     if (key === "me" && failure === "signed-out") return route.fulfill({ json: { logins: [] } });
+    if (key === "agents/luka" && route.request().method() === "PUT") writes.push(route.request().postDataJSON());
+    if (key === "agent-credentials") return route.fulfill({ json: credentials });
     return route.fulfill({ json: data[key] || {} });
   });
   const model = "hires/luka/model";
@@ -47,9 +50,9 @@ async function check(browser, width) {
   await cold(model);
   await page.evaluate(() => document.fonts.ready);
   const initial = await layout();
-  assert.equal(initial.length, 4);
+  assert.equal(initial.length, 3);
   assert.equal(await page.locator("#hire-list").isVisible(), false);
-  assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Model & Computer");
+  assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Model");
   assert.equal(await page.locator(".bone").first().evaluate(n => getComputedStyle(n).animationName), "none");
   assert.ok(await fits());
   me();
@@ -75,6 +78,33 @@ async function check(browser, width) {
   const first = await page.locator("button.hire-model").first().elementHandle();
   await page.evaluate(() => refresh());
   assert.ok(await first.evaluate(n => n.isConnected));
+  const link = name => page.locator(".hire-tabs").getByText(name, { exact: true });
+  const save = page.locator("#hire-detail").getByRole("button", { name: "Save", exact: true });
+  await page.locator("button.hire-model").filter({ hasText: "Mini" }).click();
+  await link("Computer").click();
+  await page.getByRole("combobox", { name: "E2B Account" }).click();
+  await page.getByRole("option", { name: "An E2B Key of Its Own" }).click();
+  await page.getByLabel("E2B API Key").fill("example");
+  await link("Model").click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  await link("Computer").click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, [{ provider: "nova", model: "Mini" }, { e2b_key: "example" }]);
+
+  await page.goto("about:blank");
+  const release = delay("agents");
+  await cold("hires/luka/computer");
+  await page.locator('.hire-card[aria-label="Computer"] .bone').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const computer = await layout();
+  assert.equal(computer.length, 3);
+  assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Computer");
+  release();
+  await page.getByRole("combobox", { name: "E2B Account" }).waitFor();
+  assert.deepEqual(await layout(), computer);
+  assert.ok(await fits());
   for (const hash of ["machines", "people", "hires", "credentials", "activity", "mods", "hires/luka/prompt"]) {
     await go(hash);
     const view = "#v-" + hash.split("/")[0];
@@ -82,6 +112,26 @@ async function check(browser, width) {
     await page.locator(view + " .bone:visible").first().waitFor({ state: "hidden" });
     assert.ok(await fits(), `${width}: ${hash} ready`);
   }
+  await go("credentials");
+  const saved = page.locator("#hire-saved");
+  await saved.getByRole("button", { name: "Connect ChatGPT" }).waitFor();
+  assert.deepEqual(await saved.locator("h2").allTextContents(), ["Subscriptions", "Model Keys", "Sandboxes"]);
+  assert.equal(await saved.locator(".hire-card").count(), 0);
+  for (const label of ["Add Key", "Add Sandbox"]) {
+    await saved.getByRole("button", { name: label }).click();
+    await page.getByRole("dialog").getByText("Cancel").click();
+  }
+  credentials.mine = [{ kind: "plan", name: "ChatGPT", subscription: true, account: "ada@example.invalid" }];
+  credentials.org = [{ kind: "nova" }, { kind: "e2b" }];
+  await page.evaluate(() => hireHooks.render());
+  await saved.getByText("ada@example.invalid").waitFor();
+  assert.equal(await saved.locator(".hire-card").count(), 3);
+  assert.equal(await saved.locator('.hire-card button[aria-haspopup="menu"]').count(), 3);
+  assert.ok(await fits());
+  credentials.can_org = false;
+  await page.evaluate(() => hireHooks.render());
+  await saved.getByLabel("More for the Nova key").waitFor({ state: "hidden" });
+  assert.ok(await saved.getByLabel("More for your ChatGPT subscription").isVisible());
   failure = "chat";
   await page.goto("about:blank");
   await cold("messages");
