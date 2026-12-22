@@ -14,7 +14,11 @@ import (
 func mcpError(w http.ResponseWriter, err error) {
 	var perr *pool.Error
 	if errors.As(err, &perr) {
-		writeError(w, extensionapi.StatusFor(perr), perr.Code, perr.Message)
+		status := extensionapi.StatusFor(perr)
+		if perr.Code == needsKey || perr.Code == needsName {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, perr.Code, perr.Message)
 		return
 	}
 	writeError(w, http.StatusBadGateway, "failed", err.Error())

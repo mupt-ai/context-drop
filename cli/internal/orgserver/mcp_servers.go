@@ -697,6 +697,12 @@ type newMCP struct {
 	tools []mcpremote.Tool
 }
 
+// Codes that say what to add a server again with.
+const (
+	needsKey  = "needs_key"
+	needsName = "needs_name"
+)
+
 // errNotMCP means nothing at the URL answered as an MCP server.
 var errNotMCP = errors.New("not an MCP server")
 
@@ -705,6 +711,9 @@ var errNotMCP = errors.New("not an MCP server")
 func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP, error) {
 	bad := func(format string, args ...any) (newMCP, error) {
 		return newMCP{}, pool.Errorf("bad_request", format, args...)
+	}
+	named := func(format string, args ...any) (newMCP, error) {
+		return newMCP{}, pool.Errorf(needsName, format, args...)
 	}
 	in.URL = strings.TrimSpace(in.URL)
 	if err := mcpremote.CheckURL(in.URL); err != nil {
@@ -715,25 +724,25 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		name = mcpName(in.URL)
 	}
 	if !extensionapi.ValidExtensionName(name) {
-		return bad("give the server a name with --name: lowercase letters, digits and dashes, from a letter")
+		return named("give the server a name of lowercase letters, digits and dashes, starting with a letter")
 	}
 	if slices.Contains(mods.Reserved, name) || extensionapi.CoreName(name) || slices.Contains(mcpNamePrefixes, name) || slices.Contains(mods.CoreCapabilities, name) {
-		return bad("the name %q is reserved; choose another with --name", name)
+		return named("the name %s is reserved; choose another", name)
 	}
 	s.syncOrgExtensions(org)
 	reg := s.registry()
 	for _, b := range reg.Servers(org) {
 		other := b.Manifest().Name
 		if other == name {
-			return newMCP{}, pool.Errorf("refused", "%s has an MCP server named %s already, at %s; remove it first or choose another name with --name", org, name, b.URL())
+			return named("%s has an MCP server named %s already, at %s; remove it first or choose another name", org, name, b.URL())
 		}
 		// a_b_c would be both tool c of a-b and tool b_c of a.
 		if x, y := snake(other)+"_", snake(name)+"_"; strings.HasPrefix(x, y) || strings.HasPrefix(y, x) {
-			return newMCP{}, pool.Errorf("refused", "the name %s is too close to %s; choose another with --name", name, other)
+			return named("the name %s is too close to %s; choose another", name, other)
 		}
 	}
 	if _, global := reg.Get("", name); !global && len(reg.Named(org, name)) > 0 {
-		return newMCP{}, pool.Errorf("refused", "%s has an extension named %s already; choose another name with --name", org, name)
+		return named("%s has an extension named %s already; choose another name", org, name)
 	}
 
 	now := time.Now().UnixMilli()
@@ -742,7 +751,7 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		h, v, ok := strings.Cut(in.Header, ":")
 		h, v = strings.TrimSpace(h), strings.TrimSpace(v)
 		if !ok || h == "" || v == "" || strings.ContainsAny(h+v, "\r\n") {
-			return bad("--header is a header with its value, such as 'Authorization: Bearer KEY'")
+			return bad("give the key as a header with its value, such as Authorization: Bearer KEY")
 		}
 		n.row.AuthKind, n.auth.Header = mcpHeader, mcpremote.Auth{Header: h, Value: v}
 	}
@@ -756,7 +765,7 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		n.tools, n.row.ListedAt, n.row.Connected, n.row.ConnectedAt = list.Tools, now, true, now
 		return n, nil
 	case refused && in.Header != "":
-		return bad("the server refused the key (it answered %d)", se.Code)
+		return newMCP{}, pool.Errorf(needsKey, "the server refused that key (it answered %d)", se.Code)
 	case refused && (in.ClientID != "" || s.mcp().SignsIn(ctx, in.URL, se.Challenge)):
 		if _, err := s.store.sealMCP(n.row, mcpAuth{Header: mcpremote.Bearer("x")}); err != nil {
 			return newMCP{}, err // nowhere to keep the sign-in
@@ -767,7 +776,7 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		}
 		return n, nil
 	case refused:
-		return bad("the server answered %d and does not say how to sign in; give it a key with --header 'Authorization: Bearer KEY'", se.Code)
+		return newMCP{}, pool.Errorf(needsKey, "the server wants a key (it answered %d and does not say how to sign in)", se.Code)
 	}
 	return newMCP{}, fmt.Errorf("%w: %w", errNotMCP, err)
 }

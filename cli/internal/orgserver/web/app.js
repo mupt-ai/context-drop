@@ -2195,7 +2195,7 @@ function describe(e) {
 // openConnection is the connection the address names (#connections/NAME), else the first.
 function openConnection(list) {
   const named = (location.hash.slice(1).split("/")[1] || "").split("=")[0];
-  return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
+  return list.find((i) => i.name === decodeURIComponent(named)) || list[0];
 }
 
 // Fetch the live catalog only while a screen using it is open. Bind it to the
@@ -2232,6 +2232,7 @@ const connections = () => [...((state && state.integrations) || [])].sort((a, b)
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
   const list = connections();
+  show("add-server", canAddServer());
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
@@ -2257,8 +2258,9 @@ function renderIntegrations() {
   box.replaceChildren(picks, connection(at, owner, catalog));
 }
 
-// connMark is a connection's mark: the icon named by the extension's summary.
+// connMark is a connection's mark: the icon named by the extension's summary, or an MCP server's plug.
 function connMark(i) {
+  if (i.server) return icon("plug");
   return i.icon ? icon(i.icon, "conn-logo") : null;
 }
 
@@ -2266,7 +2268,7 @@ const connState = (i) => (i.connected ? "Connected" : "Not Connected");
 
 // NAMED are the facts a connection's status line names: which workspace, and as which app or user. What
 // else the server lists is not a control here, so the page leaves it to `status` at a terminal and the docs.
-const NAMED = ["Workspace", "App", "Comments As"];
+const NAMED = ["Workspace", "App", "Comments As", "As"];
 
 // connLine is a connection's status: connected, to what; or not, with what is in the way where the
 // server says.
@@ -2382,7 +2384,7 @@ function connection(i, owner, catalog) {
   const form = canSetUp(i) ? setupForm(i) : null;
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
   const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
-  if (!i.connected) {
+  if (!i.connected && !i.server) {
     // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
     const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
     return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
@@ -2392,10 +2394,94 @@ function connection(i, owner, catalog) {
   return el("div", { class: "conn-open" }, top, iconError, next,
     catalog ? block(catalog.error || !catalog.repos?.length ? "Repositories" : "", repositoryList(catalog)) : null,
     i.front_picker && owner ? answersPicker(i) : null,
+    i.server && owner ? serverControls(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
-      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, (i.server ? "Remove " : "Disconnect ") + i.title)) : null);
 }
+
+// canAddServer is whether the person looking adds MCP servers here: an owner who is signed in.
+const canAddServer = () => !!state && state.role === "owner" && !!(me && me.user) && !state.extensions_off;
+
+// serverControls are an owner's for an MCP server: listing its tools again, and who else may call them.
+function serverControls(i) {
+  const at = "connections/" + encodeURIComponent(i.name);
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const change = (button, fn) => working(button, async () => {
+    error.hidden = true;
+    try {
+      await fn();
+      await refresh();
+    } catch (e) {
+      error.textContent = sentence(e.message) + ".";
+      error.hidden = false;
+      return false;
+    }
+    return true;
+  });
+  const relist = el("button", { type: "button", class: "btn outline sm" }, "Refresh Tools");
+  relist.addEventListener("click", () => change(relist, () => api("POST", inOrg(at + "/refresh"))));
+  const open = el("input", { type: "checkbox", class: "hire-box" });
+  open.checked = i.server.machines;
+  open.addEventListener("change", async () => {
+    if (!await change(open, () => api("PUT", inOrg(at + "/machines"), { machines: open.checked }))) open.checked = i.server.machines;
+  });
+  return el("div", { class: "conn-block" },
+    i.connected && el("div", { class: "conn-server" }, el("span", {}, i.server.tools + (i.server.tools === 1 ? " Tool" : " Tools")), relist),
+    el("label", { class: "conn-server" }, "Let Machines Use Its Tools", open), error);
+}
+
+// addServer adds an MCP server by its URL, and goes on to its sign-in where it has one. A key or a name is
+// asked for only when the server's answer says one is missing.
+function addServer() {
+  const input = (label, attrs) => {
+    const node = el("input", { class: "input", autocomplete: "off", autocapitalize: "none", spellcheck: "false", ...attrs });
+    return [node, el("label", { class: "field left" }, el("span", {}, label), node)];
+  };
+  const [url, urlField] = input("URL", { type: "url", required: "", placeholder: "https://mcp.linear.app/mcp" });
+  const [key, keyField] = input("Key", { type: "password" });
+  const [name, nameField] = input("Name", { placeholder: "linear" });
+  keyField.hidden = nameField.hidden = true;
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const go = el("button", { type: "submit", class: "btn primary" }, "Add");
+  const ask = (field, node) => {
+    const first = field.hidden;
+    field.hidden = false;
+    node.required = true;
+    node.focus();
+    return first;
+  };
+  openDialog("Add MCP Server", "", el("form", { class: "form", onsubmit: (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    working(go, async () => {
+      const body = { url: url.value.trim(), name: name.value.trim() };
+      // Most servers take a key as a bearer token; one that wants another header is given it whole.
+      if (key.value) body.header = /^[\w-]+:\s/.test(key.value) ? key.value : "Authorization: Bearer " + key.value.trim();
+      let out;
+      try {
+        out = await api("POST", inOrg("connections"), body);
+        if (out.connect_url) {
+          location.assign((await api("POST", inOrg("connections/" + encodeURIComponent(out.id) + "/connect"))).url);
+          return;
+        }
+      } catch (err) {
+        // Asked for the first time, the key needs no words: its field is there now.
+        if (err.code === "needs_key" && ask(keyField, key)) return;
+        if (err.code === "needs_name") ask(nameField, name);
+        error.textContent = sentence(err.message) + ".";
+        error.hidden = false;
+        if (out) refresh(); // added, though its sign-in could not start
+        return;
+      }
+      $("dialog").close();
+      location.hash = "#connections/" + encodeURIComponent(out.id);
+      await refresh();
+    });
+  } }, urlField, keyField, nameField, error, el("div", { class: "actions" }, go)));
+  url.focus();
+}
+$("add-server").addEventListener("click", addServer);
 
 // ICON_SIDES are how large an app's icon is sent.
 const ICON_SIDES = { min: 512, max: 1024 };
@@ -2514,10 +2600,10 @@ const CONNECT_REFUSED = {
 // #connections/NAME=OUTCOME, and leaves #connections/NAME. It returns what to tell them once the org
 // is drawn, or null when it simply worked: then the page shows it connected.
 function connectReturned() {
-  const back = /^#connections\/(\w+)=(\w+)$/.exec(location.hash);
+  const back = /^#connections\/([^=/]+)=(\w+)$/.exec(location.hash);
   if (!back) return null;
-  const [, name, outcome] = back;
-  history.replaceState(null, "", location.pathname + location.search + "#connections/" + name);
+  const name = decodeURIComponent(back[1]), outcome = back[2];
+  history.replaceState(null, "", location.pathname + location.search + "#connections/" + encodeURIComponent(name));
   if (outcome === "connected") return null;
   return () => {
     const i = state.integrations.find((x) => x.name === name);
@@ -3259,8 +3345,9 @@ function confirmLeave(owners) {
 }
 
 function confirmDisconnect(i) {
-  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
-    "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
+  const word = i.server ? "Remove" : "Disconnect";
+  confirmDo(word + " " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
+    word, "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
 }
 
 // Deleting an org takes typing its name: nothing brings it back.

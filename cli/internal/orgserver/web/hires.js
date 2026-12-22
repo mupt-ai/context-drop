@@ -1496,6 +1496,11 @@
         extGroups.get(g)[et.name] = et.label || toolLabel(et.name);
       }
       const allGroups = [...TOOLS, ...extGroups.entries()];
+      // An MCP server lists many tools. The ones that change something wait under Advanced, where it says
+      // which those are.
+      const servers = new Set((state.integrations || []).filter(i => i.server).map(i => i.name.replace(/^mcp:/, ""))
+        .filter(name => extTools.some(et => et.extension === name && et.safe)));
+      const serverWrite = et => servers.has(et.extension) && et.name.startsWith(et.extension.replaceAll("-", "_") + "_") && !et.safe;
       const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
       // Keep newer server tools editable even when this console doesn't know them yet.
       const groups = [...allGroups, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
@@ -1522,7 +1527,7 @@
             buttons.set(t, press);
             chips.append(press);
             const et = extByName.get(t);
-            if (et?.requires_repos && et.default_denied) advanced.push(t);
+            if (et?.default_denied && (et.requires_repos || serverWrite(et))) advanced.push(t);
           }
           if (advanced.length) {
             const toggle = el("button", { type: "button", class: "hire-advanced", "aria-label": title + ": Advanced",

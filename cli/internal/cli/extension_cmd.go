@@ -69,6 +69,12 @@ func newExtensionAddCommand() *cobra.Command {
 			req := map[string]any{"url": args[0], "secret": secret, "name": name, "header": header,
 				"client_id": clientID, "client_secret": clientSecret, "machines": machines}
 			if err := c.Post(cmd.Context(), "extensions/add", req, &res); err != nil {
+				var perr *pool.Error
+				if errors.As(err, &perr) && perr.Code == "needs_key" {
+					return fmt.Errorf("%w; give it with --header 'Authorization: Bearer KEY'", err)
+				} else if errors.As(err, &perr) && perr.Code == "needs_name" {
+					return fmt.Errorf("%w (--name)", err)
+				}
 				return err
 			}
 			if res.Kind == "mcp" {

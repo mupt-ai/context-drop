@@ -17,21 +17,41 @@ Both need the extension's capability in the mod's `can` list. Each extension sup
 | Extension | `can` | Send targets | Methods |
 | --- | --- | --- | --- |
 | [Slack](/slack#mods) | `slack` | `#channel`, `@person`, `slack:C/TS` | `read`, `api` |
-| [Linear](/linear) | `linear` | `linear:ENG-123` | `read`, `api` |
+| [Linear](/linear) | `linear` | `linear:ENG-123` | None |
 | [GitHub](/github#call-github-from-a-mod) | `github:read`, `github:write` | None | Reads such as `read_pr`, writes such as `comment` |
 
 ```ts
 await cd.send("#standup", "Nothing is blocked.")
 const messages = await cd.ext("slack").call("read", { target: "#deploys" })
-const data = await cd.ext("linear").call("api", { query, variables })
 const pr = await cd.ext("github").call("read_pr", { repo, pr })
 ```
 
 Each extension's page, linked above, lists its methods and their inputs.
 
+## MCP servers
+
+An [MCP server](/mcp) the org added is called the same way: each of its tools is a method, under the server's own name for it. `<name>:read` covers the tools the server says only read, and `<name>:write` the rest. The types of its tools are at `@contextdrop/ext/<name>`:
+
+```ts
+import { mod, z } from "@contextdrop/mod"
+import type { LinearTools } from "@contextdrop/ext/linear"
+
+export default mod({
+  name: "my-issues",
+  description: "List a team's issues",
+  input: z.object({ team: z.string() }),
+  can: ["linear:read"],
+  async run({ team }, cd) {
+    return cd.ext<LinearTools>("linear").call("list_issues", { team })
+  },
+})
+```
+
+A mod gets the whole result: its structured content where the tool gives some, else its text. A tool that fails throws what it said.
+
 ## Owner-gated capabilities
 
-An extension can mark a capability as needing an org owner, as GitHub does for `github:write`. Claim org ownership before deploying a mod that requests one; an owner then approves the mod's source.
+An extension can mark a capability as needing an org owner, as GitHub does for `github:write` and every MCP server does for `<name>:write`. Claim org ownership before deploying a mod that requests one; an owner then approves the mod's source.
 
 ## Versions and types
 

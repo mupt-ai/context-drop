@@ -362,11 +362,10 @@ func (t mcpTool) label() string {
 	if t.Title != "" {
 		return t.Title
 	}
-	s := strings.ReplaceAll(snake(t.Name), "_", " ")
-	if s == "" {
-		return t.Name
+	if s := snake(t.Name); s != "" {
+		return mcpTitle(strings.ReplaceAll(s, "_", "-"))
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return t.Name
 }
 
 func (t mcpTool) capability(conn string) string {

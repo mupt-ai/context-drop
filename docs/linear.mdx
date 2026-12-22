@@ -1,38 +1,40 @@
 ---
 title: "Linear"
-description: "Agents comment on issues, hear the replies, and work the rest of the workspace."
+description: "Agents comment on issues and hear the replies, and work the rest of the workspace with Linear's MCP server."
 icon: "list-check"
 ---
 
-An org can connect one Linear workspace. Then agents comment on issues, and people's later comments on those issues come back to the agent. Coding agents can also do anything else Linear's API allows: search and list issues, create and update them, and work with projects, cycles, labels and teams.
+An org can connect one Linear workspace. Then agents comment on issues, and people's later comments on those issues come back to the agent. Everything else, such as finding, creating and updating issues, comes from [Linear's own MCP server](#the-rest-of-linear), which an org adds beside it.
 
 In the console, an owner opens **Connections** and clicks **Connect** next to Linear. Linear asks a workspace admin to approve Context Drop, then sends them back to Connections with Linear connected. Or from a terminal:
 
 ```sh
 cdrop linear install                          # once per org: approve the app in your browser
 cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'
-cdrop linear read ENG-123                     # the issue's latest comments
-cdrop linear teams                            # team keys and workflow states
-cdrop linear issues 'deploy' --team ENG --state started --label Bug -n 10
-cdrop linear issue ENG-123 --json
-cdrop linear create --team ENG --title 'Fix deploy' --priority 2
-cdrop linear update ENG-123 --assignee sam@example.org --state 'In Progress' --labels Bug,Infra
 ```
-
-Omit the search text to list issues. Add `--json` to any of these ticket or team commands. `--labels` replaces all labels; `--labels=''` clears them. `--assignee none` unassigns. `me` refers to the Linear connection, not the person asking in Slack. Use a person's email to assign a ticket to them.
-
-**New hires** can read a specific ticket (`linear_issue`) and its comments (`read_linear`) by issue ID. This is not a per-ticket access list: the connection determines which tickets it can read. To add workspace search and team discovery, run `cdrop hire edit NAME --allow linear_issues,linear_teams`. Grant `message_linear` separately to comment and receive replies, or `linear_create_issue` and `linear_update_issue` to create and change tickets. None of these grants raw GraphQL access. Existing hires keep their previous permissions.
 
 - **Setup:** **Connect** in the console, or `linear install`, opens Linear; a workspace admin approves Context Drop, and that's it. Agents' comments appear as the app. The approval comes back only to the browser that clicked Connect, as the owner who clicked it, within 10 minutes, so a forwarded link connects nothing; the activity log names that owner. On a server without a Linear app, the console shows the command instead: `linear install` asks for a workspace admin's personal API key and creates the webhook itself; comments then appear under that key's user.
 - **Replies:** a new comment on an issue an agent commented on is pushed to every agent that commented there, as its next prompt. Comments on other issues are never pushed.
 - **Who can reach agents:** anyone who can comment on the issue in your Linear workspace.
-- **Coding agent tools:** like Linear's own MCP, with names instead of IDs: `linear_issues` (list and search by team, assignee, state, label, project or words), `linear_issue`, `linear_create_issue`, `linear_update_issue` (state, assignee, labels, project, priority, parent) and `linear_teams`, plus `linear_read` for comments. To comment, `send linear:ENG-123`. Agents are given these tools only while the org is connected; a session that is running gets or loses them within a minute of a change.
-- **Everything else:** `linear_api`, or `cdrop linear api QUERY`, runs any query or mutation on [Linear's GraphQL API](https://linear.app/developers/graphql) as the org's connection and prints the data it returns. Pass variables as JSON with `--vars`, or `-` to read the query from stdin. It can do what the connection can: the app's `read` and `write` access, or everything the API key's user can. It does not post comments: use `send`, so the replies come back.
-- **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments, `cd.ext("linear").call("read", { target: "linear:ENG-123" })` reads, and `cd.ext("linear").call("api", { query, variables })` runs any query or mutation.
+- **Hires:** `cdrop hire edit NAME --allow message_linear` lets a [hire](/hires) comment, and hear the replies.
+- **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments.
 - **Off:** `cdrop linear uninstall` deletes the webhook and forgets the key. Revoke the key in Linear too.
 - **Owners:** once the org has an owner, `install` and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser; an owner can also disconnect Linear in the console (Connections).
 
 Routes from issues to agents last 30 days after their last use. Replies from people on Linear arrive as the agent's next prompt.
+
+## The rest of Linear
+
+Linear runs an [MCP server](https://linear.app/docs/mcp) for finding, reading, creating and updating issues, projects and the rest. An owner adds it once, as [any MCP server](/mcp), and approves it in Linear:
+
+```sh
+cdrop extension add https://mcp.linear.app/mcp
+cdrop hire edit ops --allow linear:read       # a hire may use the tools that only read
+cdrop extension edit linear --machines        # coding agents and people may use them all
+cdrop linear --help                           # the commands they become
+```
+
+It works with or without the connection above, and shares its name: `cdrop linear` has the commands of both. They are separate in the console, where the server is **Linear MCP**. What agents do through it is done as the owner who approved it, not as the app, and a comment made with its tools brings no replies back: use `send linear:ENG-123` for those.
 
 ## Setting up the app (server operators)
 

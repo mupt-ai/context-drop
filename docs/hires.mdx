@@ -131,7 +131,7 @@ Every hire has one: it is where it works. The server's E2B account is used unles
 
 ## Its tools
 
-New hires start with app tools for coordination. They can read and post in [Slack](/slack) conversations they have access to, read a [Linear](/linear) ticket and its comments by ID, and check issues, PRs and runs or watch a PR in [GitHub](/github) repositories you attach. These are direct tools, not limits on what a separately authorized mod, computer or coding agent can do.
+New hires start with app tools for coordination. They can read and post in [Slack](/slack) conversations they have access to, and check issues, PRs and runs or watch a PR in [GitHub](/github) repositories you attach. These are direct tools, not limits on what a separately authorized mod, computer or coding agent can do.
 
 The server saves these defaults when it creates the hire. Connecting an app can activate a tool already granted, but adding a new tool later doesn't grant it. Older hires keep their previous defaults and overrides. Use **Hires → Permissions** or `cdrop hire edit NAME --allow TOOL` or `--deny TOOL` to change access. The table includes optional tools.
 
@@ -148,9 +148,8 @@ Nobody sees what a hire writes outside a tool call. It speaks by calling a tool 
 | `peek_pane(id, lines?)` | Reads the live terminal of a shared coding agent on a machine the hire may read |
 | `send_keys(id, key)` | Presses one control key in a shared coding agent's terminal on a machine that lets the hire start agents |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
-| `linear_teams`, `linear_issues`, `linear_issue` | Lists teams, searches issues and reads ticket details |
-| `linear_create_issue`, `linear_update_issue` | Creates, assigns and edits [Linear tickets](/linear). Each requires `--allow` and returns the issue URL. |
-| `message_linear`, `read_linear` | Comments on and reads a Linear issue |
+| `message_linear` | Comments on a [Linear](/linear) issue; it requires `--allow` |
+| `<server>_<tool>` | The tools of the [MCP servers](/mcp) the org added. Each requires `--allow`: by its name, by the server's (`linear`) for every tool it has now, or as `linear:read` for the ones that only read. |
 | `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api), where it works with the rest of its tools as on Slack; it has this tool only once it has an API key |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
