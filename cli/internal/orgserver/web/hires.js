@@ -1907,6 +1907,9 @@
     if (credentialTip && !e.target.closest("button, a, .tip")) hideCredentialHelp();
   });
   document.addEventListener("click", hideCredentialHelp, true);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" || e.key === "Tab") hideCredentialHelp();
+  });
 
   // Keep the action available without drawing an empty panel for it.
   function credentialSection(title, action, rows = [], error = null) {
@@ -1917,20 +1920,22 @@
       e.preventDefault(); // Don't synthesize a click on whatever moves into the tip's place.
       hideCredentialHelp();
     });
-    const showTip = () => {
+    // Escape dismisses the pinned tip without moving keyboard focus. A later
+    // hover is temporary even if this button still has focus.
+    let hoverOnly;
+    const showTip = (fromHover = false) => {
+      if (fromHover && credentialTip === tip) return;
       hideCredentialHelp();
+      hoverOnly = fromHover;
       credentialTip = tip;
       tip.hidden = false;
     };
-    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showTip(); });
+    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showTip(true); });
     button.addEventListener("pointerleave", e => {
-      if (e.pointerType === "mouse" && credentialTip === tip && document.activeElement !== button) hideCredentialHelp();
+      if (e.pointerType === "mouse" && credentialTip === tip && hoverOnly) hideCredentialHelp();
     });
     button.addEventListener("click", () => { button.focus(); showTip(); });
     button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });
-    button.addEventListener("keydown", e => {
-      if (e.key === "Escape" || e.key === "Tab") hideCredentialHelp();
-    });
     return el("section", { class: "hire-credentials", "aria-label": title },
       el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), info), action || null),
       tip, rows.length ? el("div", { class: "hire-card" }, rows) : null, error);

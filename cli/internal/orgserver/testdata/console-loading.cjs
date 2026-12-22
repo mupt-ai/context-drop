@@ -137,7 +137,12 @@ async function check(browser, width) {
     await tip.waitFor({ state: "hidden" });
   }
   if (width >= 600) {
-    await saved.getByRole("button", { name: "About Sandboxes" }).click();
+    const sandboxes = saved.getByRole("button", { name: "About Sandboxes" });
+    await sandboxes.hover(); // Escape left this button focused, not pinned.
+    assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
+    await saved.locator("h1").hover();
+    await saved.getByRole("tooltip").waitFor({ state: "hidden" });
+    await sandboxes.click();
     await saved.locator("h1").hover();
     assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
     await saved.getByRole("button", { name: "About Subscriptions" }).hover();
