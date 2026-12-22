@@ -545,10 +545,8 @@ Yes, behind a per-connection `--machines` switch, off by default:
 
 ## 7. The Linear migration
 
-No Linear code is written for MCP. Linear becomes one more connection: an owner runs
-`cdrop extension add https://mcp.linear.app/mcp`, or uses Add in the console. The connection is
-named `linear`, so it shares the Linear extension's namespace (§1). The extension itself learns
-nothing about MCP; it only loses what MCP now covers.
+No Linear code is written for MCP. An owner adds `https://mcp.linear.app/mcp`, which is named `linear`
+and so shares the Linear extension's namespace (§1). The extension only loses what MCP now covers.
 
 The result:
 
@@ -581,12 +579,15 @@ The result:
   `issues`, `issue`, `teams`, `create`, `update`), plus their `HandleCommand` cases
   (`manifest.go:538-545`).
 - **Methods and routes:** the `HandleMethod` cases `read`, `api`, `issues`, `issue`,
-  `create_issue`, `update_issue`, `teams`, `read_linear` (`server.go:153-179`), and the routes
-  `/linear/read`, `/linear/api`, `/linear/issues*`, `/linear/teams` (`server.go:246-252`), with
+  `create_issue`/`issues_create`, `update_issue`/`issues_update`, `teams`, `read_linear`
+  (`server.go:153-179`, keeping `message_linear`), and the routes `/linear/read`, `/linear/api`,
+  `/linear/issue`, `/linear/issues*`, `/linear/teams` (`server.go:246-252`), with
   `handleRead`, `doRead`, `tool[T]`, `doAPI`, `handleAPI` (`server.go:638-745`).
 - **Files and helpers:** all of `tools.go` (`ListIssues`, `Details`, `Teams`, `CreateIssue`,
   `UpdateIssue`, `lookup`, …) and `Client.Comments` (`api.go:166-200`).
-- **Mod methods `read`/`api` and all of `ModTypes`** (`manifest.go:21-45`, `:86-92`).
+- **Mod types and methods:** all of `ModTypes` (`manifest.go:20-45`, `:122`), and the `linear`
+  capability's `read`/`api` methods and their mention in its description (`:86-92`). The capability
+  itself stays.
 - **The matching tests** in `extension_test.go`, `commands_test.go` and `integration_test.go`, and
   the matching sections of `docs/linear.mdx`.
 
@@ -601,9 +602,8 @@ Names change, with no aliases:
 - **For coding agents:** `linear_issues` and the rest become the connection's `linear_*` tools,
   when it has `--machines`.
 
-**One thing is lost: raw GraphQL.** That is `linear_api`, `cdrop linear api` and the mod `api`
-method. Linear's MCP docs don't mention a GraphQL tool. This is the cost of hard-coding nothing for
-Linear (open question 3).
+**Raw GraphQL is dropped:** `linear_api`, `cdrop linear api` and the mod `api` method, with no
+replacement.
 
 ### PR order
 
@@ -618,24 +618,27 @@ Each PR ships on its own and is reviewed in this order.
 2. **Connections, hires and mods.**
    - `org_mcp_servers`, `mcpBinding`, registration in `syncOrgExtensions`, the shared-name
      composite, the cross-binding duplicate check.
-   - `cdrop extension add` with MCP detection, `--header`, `list`, `refresh`, `edit`, `remove`.
-   - `--allow <conn>` and `<conn>:read`, and grant cleanup on remove.
-   - Mods: `CallMethod`, `<conn>:read`/`<conn>:write`, generated `ModTypes`.
+   - `cdrop extension add` with MCP detection, `--header`, `list`, `refresh`, `remove`. Until PR 3, a
+     server that needs OAuth is refused with a message to pass `--header`.
+   - `--allow <conn>` and `<conn>:read`, and grant cleanup on remove and when a tool stops being
+     read-only.
+   - The route checks from §6, with every connection off for machines.
+   - Mods: `CallMethod`, `<conn>:read`/`<conn>:write`, generated `ModTypes`, the typed `cd.ext`.
 3. **OAuth.**
    - Discovery, CIMD document + DCR fallback + pre-registered clients, PKCE through the console
      connect flow, `iss` check, refresh under the row lock, revocation, Reconnect / step-up.
-   - `add` opens the browser and waits.
-4. **Console.**
-   - Add/Refresh/Remove on Connections, "As" in the status line, the widened Advanced disclosure.
-   - Dropping a grant when a tool stops being read-only.
+   - `add` opens the browser and waits, with the `mcp:<name>` console address (§1).
+4. **Console.** Add/Refresh/Remove on Connections, "As" in the status line, the widened Advanced
+   disclosure.
 5. **`--machines`.**
+   - The flag on `add` and `edit`, and the console toggle.
    - Tools in `cdrop mcp`, and commands generated from tools, using the §5 mapping.
    - A test that a new MCP tool reaches `cdrop mcp` and Muse's allow list.
    - Docs: a new `docs/mcp.mdx`, linked from `docs/extensions.mdx` and `docs/hires.mdx`.
 6. **Linear shrinks.** Delete the list above and update `docs/linear.mdx` to say "add
    `https://mcp.linear.app/mcp`". This lands only after 5 is deployed and the managed org has
-   connected Linear's MCP with `--machines`, so hires and coding agents never go without Linear
-   tools.
+   connected Linear's MCP with `--machines` and granted it to its hires, so hires and coding agents
+   never go without Linear tools.
 
 ---
 
@@ -646,15 +649,12 @@ Each PR ships on its own and is reviewed in this order.
 1. **Connected-as identity.** An OAuth connection acts as the owner who clicked Connect, so writes
    by hires show as that person in the vendor. Is "use a bot user's key" in the docs enough?
 2. **Grant carry-over.** If Linear's MCP names a tool `create_issue`, its prefixed name is
-   `linear_create_issue`, the same as today's tool. Existing grants would then carry over silently.
-   My lean is to accept that: it's the same intent and needs no migration code.
-3. **Raw GraphQL.** Losing `linear_api`/`cdrop linear api`: is that acceptable?
-4. **`--machines` default.** Is off right?
+   `linear_create_issue`, the same as today's tool. Existing explicit grants would then carry over
+   silently, to a tool that acts as the connecting identity instead of the app. My lean is to accept
+   that: it's the same intent and needs no migration code.
 
 **Risks:**
 
-- **Linear attribution moves.** Hires' Linear reads and writes act as whoever connected, or the
-  key's user, not the app. Comments still go out as the app.
 - **Prompt injection.** Vendor tool results go straight into hire context. A hire with write grants
   can be steered by content in issues or pages. This risk exists with extensions today and grows
   with every vendor.
