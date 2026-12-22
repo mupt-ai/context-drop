@@ -61,6 +61,15 @@ func privatePath(path string) bool {
 	return strings.HasPrefix(path, "/d/p.") && drop.ValidID(strings.TrimPrefix(path, "/d/"))
 }
 
+// A server redirect can still be part of a cross-site navigation. Start a new
+// navigation from a console document so the browser sends its Strict cookie.
+// Only pass a validated private path, never a request's raw query.
+func resumeDrop(w http.ResponseWriter, path string) {
+	webHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!doctype html><meta http-equiv="refresh" content="0;url=%s?resume=1"><a href="%s?resume=1">Open file</a>`, path, path)
+}
+
 // AllowDownload keeps the session on the console host. No bearer grant or object URL
 // crosses origins; even a range request needs a live session and membership.
 func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Metadata) bool {
@@ -74,6 +83,12 @@ func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Me
 		return false
 	}
 	if c.user == nil {
+		// Retry browser navigation once. The marker never grants access; the next
+		// request still needs a session and a current membership.
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" && strings.Contains(r.Header.Get("Accept"), "text/html") && r.URL.Query().Get("resume") != "1" {
+			resumeDrop(w, path)
+			return false
+		}
 		webHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(401)

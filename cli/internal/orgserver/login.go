@@ -299,8 +299,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// End the cross-site OAuth navigation before fetching a file with the Strict cookie.
 	if privatePath(next) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><meta http-equiv="refresh" content="0;url=%s"><a href="%s">Open file</a>`, next, next)
+		resumeDrop(w, next)
 		return
 	}
 	http.Redirect(w, r, next, http.StatusFound)

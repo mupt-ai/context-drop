@@ -121,7 +121,23 @@ func TestDropAccess(t *testing.T) {
 	if got := get("https://cdrop.dev"+private, "GET", "", nil, 302).Header().Get("Location"); got != l.server.ConsoleURL+private {
 		t.Fatal(got)
 	}
-	get(l.server.ConsoleURL+private, "GET", "", l.ada, 200)
+	// The cross-site redirect lacks a Strict cookie. Retry locally once, then
+	// require login if the browser really has no session.
+	for _, tc := range []struct {
+		suffix string
+		code   int
+		text   string
+	}{{"", 200, "0;url=" + private + "?resume=1"}, {"?resume=1", 401, "/auth/github/start?next=" + private}} {
+		r := httptest.NewRequest("GET", l.server.ConsoleURL+private+tc.suffix, nil)
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.text) || strings.Contains(w.Body.String(), "secret") {
+			t.Fatalf("navigation: %d %s", w.Code, w.Body)
+		}
+	}
+	get(l.server.ConsoleURL+private+"?resume=1", "GET", "", l.ada, 200)
+	get(l.server.ConsoleURL+private+"?resume=1", "GET", "", l.bob, 403)
 	if localPath(private) != private || localPath(private+"?next=//evil") != "/" {
 		t.Fatal("unsafe return")
 	}
