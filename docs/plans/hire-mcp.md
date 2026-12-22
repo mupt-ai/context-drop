@@ -464,11 +464,13 @@ export default mod({
 - **Capabilities.** The binding declares two, in the same shape as GitHub's
   `github:read`/`github:write`:
   - `<conn>:read` covers the tools marked read-only;
-  - `<conn>:write` covers every tool, with `RequiresOwner`, so an owner approves the mod's source.
+  - `<conn>:write` covers the rest, with `RequiresOwner`, so an owner approves the mod's source.
 - **Types are generated, which is the code-mode part.** `ModTypes` is generated from each tool's
   `inputSchema`/`outputSchema` into a TypeScript interface. It is served as
   `@contextdrop/ext/<conn>` through the existing per-org types (`modTypesForOrg`,
-  `internal/orgserver/registry.go:330-335`). This is the pattern of Cloudflare's Code Mode and
+  `internal/orgserver/registry.go:321-326`). `cd.ext` takes no type parameter today
+  (`internal/modsserver/js/mod.ts:24`); add an optional one that types the method, input and result,
+  so existing `cd.ext(name).call<T>()` mods still compile. This is the pattern of Cloudflare's Code Mode and
   Anthropic's "code execution with MCP": agents writing a mod get a typed API, and one mod can chain
   several calls without a model round-trip between them.
 - **Code mode for hires is a later option, not part of this plan.** A hire could get one tool that
@@ -496,8 +498,7 @@ These follow the memories: no helper sentences, no label→value tables.
 
   Tools are not listed here.
 - **Each hire's Tools card** already groups extension tools under their connection's title
-  (`hires.js:1488-1495`). MCP tools show up there with no new code, apart from the widened Advanced
-  disclosure in §4.
+  (`hires.js:1488-1497`), so MCP tools show up there. Only the Advanced disclosure changes (§4).
 
 ---
 
@@ -525,8 +526,13 @@ Yes, behind a per-connection `--machines` switch, off by default:
 - **What the switch does.** It adds `AudienceAgents` to the connection's tools and turns on its
   generated `cdrop <conn> <tool>` commands (§5). The tools then reach every coding agent in the
   org through `cdrop mcp`, with no change to the CLI.
-- **It stays approval-free.** That holds in every harness, Muse included, because the names arrive
-  through `AllToolNames`. Nothing writes tool names anywhere else, as AGENTS.md requires.
+- **The server enforces it.** Leaving a tool out of the catalog isn't enough: the tool-call route looks
+  tools up with no audience (`internal/orgserver/registry.go:670`), and capabilities only bind mods
+  (`Caller.May`, `extensionapi/extension.go:541`). With the switch off, the tool-call, method and
+  command routes refuse a machine's call to an MCP connection. They always refuse a hire's own
+  credential, which would otherwise skip its grants; a hire's calls go through `handleTool`.
+- **It stays approval-free.** That holds in every harness: the generated commands are `cdrop`
+  commands, which setup already allows, and Muse gets the tool names through `AllToolNames`.
 - **Why it is opt-in.** Members and their agents would act as the connection's identity. Turning it
   on is an owner's decision to share that identity.
 - **Why at all.** Coding agents use Linear's `linear_*` tools today (they are in this session as
