@@ -6,6 +6,10 @@ import (
 	"regexp"
 )
 
+// UnknownGroup is outside the space of launchable groups. Keep human oversight
+// when the journal is unreadable without publishing the sessions as ungrouped.
+const UnknownGroup = "?"
+
 var taskName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 func ValidGroup(name string) bool { return taskName.MatchString(name) }

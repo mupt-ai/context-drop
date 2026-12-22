@@ -1,6 +1,10 @@
 package pool
 
-import "context"
+import (
+	"context"
+
+	"contextdrop.dev/context-drop/internal/agents"
+)
 
 // TaskScope is a coordination hint, not a credential. Empty means a person
 // (or legacy client); "agent:" is an agent outside all groups.
@@ -10,7 +14,9 @@ const TaskHeader = "X-Cdrop-Task-Scope"
 
 func AgentScope(group string) TaskScope { return TaskScope("agent:" + group) }
 
-func (s TaskScope) Allows(group string) bool { return s == "" || s == AgentScope(group) }
+func (s TaskScope) Allows(group string) bool {
+	return s == "" || (group != agents.UnknownGroup && s == AgentScope(group))
+}
 
 type taskKey struct{}
 

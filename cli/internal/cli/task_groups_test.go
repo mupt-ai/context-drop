@@ -112,3 +112,33 @@ func TestTaskGroupStartDeliversNotice(t *testing.T) {
 		t.Fatalf("list: %v %s", err, list)
 	}
 }
+
+func TestTaskGroupUnreadableJournal(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	id := f.agent(44, t.TempDir())
+	home := filepath.Join(f.home, ".context-drop")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "launched.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := executeRoot(t, "list", "--local", "--all")
+	if err != nil || !rowHas(out, id, "?") {
+		t.Fatalf("human view: %s %v", out, err)
+	}
+	for _, group := range []string{"", "red", agents.UnknownGroup} {
+		ctx := pool.WithTask(t.Context(), pool.AgentScope(group))
+		m := here(pool.Membership{Machine: "mac"})
+		if list, err := m.Agents(ctx); err != nil || len(list) != 0 {
+			t.Fatalf("agent view: %v %v", list, err)
+		}
+		if _, err := m.Read(ctx, pool.LocalRead{ID: id}); err == nil {
+			t.Fatal("read unknown group")
+		}
+	}
+	f.inside(44)
+	if _, _, err := executeRoot(t, "list", "--local", "--all"); err == nil || !strings.Contains(err.Error(), "cannot determine") {
+		t.Fatalf("unknown caller: %v", err)
+	}
+}

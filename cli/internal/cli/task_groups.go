@@ -47,6 +47,9 @@ func taskFromIndex(ctx context.Context, mcp bool, env *agents.Env, idx agents.In
 				return ctx, fmt.Errorf("cannot identify caller across task groups")
 			}
 		}
+		if found[0].Group == agents.UnknownGroup {
+			return ctx, fmt.Errorf("cannot determine your task group; check launched.json")
+		}
 		if found[0].Group != "" {
 			group = found[0].Group
 		}
