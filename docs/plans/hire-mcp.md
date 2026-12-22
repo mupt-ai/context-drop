@@ -343,24 +343,25 @@ ourselves. Decide this in PR 1 with a spike.
   - `Description` is prefixed with the connection's title.
   - `Safe` is `readOnlyHint == true`. This flag only decides whether pi-durable may run the call
     again after a restart.
-  - `DefaultDenied` is `!(readOnlyHint == true)`.
-- **Every MCP tool starts off for every hire, with no change to hire code.**
-  - Remote tools can't set `HireDefault`, so `setAppDefaults` denies them on new hires.
-  - Existing hires didn't have them in their creation catalog, so `needsGrant` asks for a grant.
-  - This is how remote-extension tools already behave. It is right here because the spec says
-    annotations from untrusted servers are only hints.
+  - `DefaultDenied` is always true, so every MCP tool starts off for every hire and a grant is always
+    an `EnabledWrites` entry. Tying it to `readOnlyHint` would turn reads on by themselves for hires
+    made before the creation catalog was recorded (`needsGrant`), and the spec says annotations from
+    untrusted servers are only hints.
+  - `Capability` is `<conn>:read` or `<conn>:write` (§5), which `callExtensionTool` already checks for
+    mods (`internal/orgserver/registry.go:674`).
 - **Granting is one flag:**
   - `--allow linear` grants every current tool of the connection.
   - `--allow linear:read` grants its current read-only tools.
-  - Either is expanded into tool names when the change is written, so tools that appear later still
-    need their own grant. There are no wildcard grants.
+  - Either is expanded into tool names before the unknown-name check in `settings.go:185-194`, so
+    tools that appear later still need their own grant. There are no wildcard grants.
 - **Writes are grouped apart for display.** Tools without `readOnlyHint: true` count as writes,
   following the spec's defaults (`readOnlyHint` false, `destructiveHint` true). On the hire's Tools
   card they go behind the existing "Advanced" disclosure. Today that disclosure only takes tools
-  that are both `requires_repos` and `default_denied` (`internal/orgserver/web/hires.js:1525`);
-  widen it to every `default_denied` tool.
+  that are both `requires_repos` and `default_denied` (`internal/orgserver/web/hires.js:1525`). Send
+  `safe` to the console as well (`internal/hires/web.go:60-61`), and add tools that are
+  `default_denied` and not `safe`, so reads stay in view.
 - **Grants are by name.** If a granted tool stops being read-only between snapshots, the refresh
-  drops it from every hire's `EnabledWrites`. That is the one change on the hires side.
+  drops it from every hire's `EnabledWrites`.
 - **Names:**
   - A tool's name is `<connection>_<tool>`. Characters outside `[a-z0-9_]` become `_`, so Muse's
     `-`→`_` folding can't merge two names (`harness_muse.go:98`). The result must pass `toolNameRE`
@@ -393,7 +394,7 @@ cdrop extension remove NAME          # revokes the token, drops the tools and th
 ```
 
 - `add` and `refresh` print the tool names, with a mark on writes.
-- `remove` also deletes the connection's names from every hire's `Denied`/`EnabledWrites`.
+- `--secret` stays for manifest extensions: it is their HMAC signing secret (`extension_cmd.go:91`).
 
 ### CLI: commands generated from tools
 
@@ -402,7 +403,7 @@ it is already generic:
 
 - `cdrop linear …` goes to `callMod` (`internal/cli/mods.go:119-127`). `callMod` lists the org's
   extensions (`POST extensions`) and finds the one named `linear`.
-- `runDeclarativeExtensionCommand` (`internal/cli/extension_cmd.go:244-292`) matches the command
+- `runDeclarativeExtensionCommand` (`internal/cli/extension_cmd.go:245-302`) matches the command
   against that binding's `Commands`, from `ExtensionInfo.Commands`
   (`internal/orgserver/registry.go:160-170`).
 - `parseDeclarativeArgs` (`extension_cmd.go:472`) parses and types the flags.
@@ -422,25 +423,25 @@ So `mcpBinding` only has to describe `CommandSpec`s (`extensionapi/manifest.go:2
   `--team-id`). Its help text is the property's description plus its `enum` values.
   - `string` and `number` become a string flag, and numbers are parsed on the server;
   - `integer` becomes `int`;
-  - `boolean` becomes `bool`, which takes only `true`/`false`;
-  - an array of strings becomes `string_slice`;
+  - `boolean` becomes `bool`: `--flag` or `--flag=false`;
+  - an array of strings becomes `string_slice`, which splits on commas;
   - enum values are checked before the call.
 - **Flag name clashes.** Two properties that map to one flag, or a property clashing with
-  `--input`, `--input-file`, `--json` or `--help`, get numeric suffixes (`--team-2`). The calls still
-  send the original property names.
-- **Required arguments.** They are enforced, except that one with a schema `default` may be left
-  out, and the default is sent.
+  `--input`, `--json` or `--help`, get numeric suffixes (`--team-2`). The calls still send the
+  original property names.
+- **Required arguments.** The server enforces them after merging `--input`. The specs don't mark them
+  required, because the CLI would then refuse a value given only in `--input`
+  (`extension_cmd.go:535-541`). One with a schema `default` may be left out, and the default is sent.
 - **Positional argument.** A tool with exactly one required string property takes it positionally:
   `cdrop linear get-issue ENG-123`.
-- **Anything that isn't a flag.** Nested objects and unions go in `--input '{…}'` or
-  `--input-file f.json`. They merge in the order file, then `--input`, then flags, so flags win.
+- **Anything that isn't a flag.** Nested objects and unions go in `--input '{…}'`, and flags win over
+  it. There is no `--input-file`: the server can't read the caller's file, and `--input "$(cat f.json)"`
+  does the same.
 - **Output and exit code.** A text step with the tool's text. `--json` prints `structuredContent`,
-  or the raw content. A result with `isError: true` prints its text and exits non-zero.
+  or the raw content. For `isError: true`, `RunCommand` returns an error, so the CLI exits non-zero.
 
 `RunCommand` maps the command and flag names back to the tool and property names, coerces values,
-and sends one `tools/call` with the connection's credential. Generated commands follow the
-connection's `--machines` switch, because a person at a terminal uses the connection's identity
-just as their agents do (§6).
+and sends one `tools/call` with the connection's credential.
 
 ### Mods: code mode over MCP
 
