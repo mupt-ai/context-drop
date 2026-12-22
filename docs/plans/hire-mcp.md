@@ -1,7 +1,7 @@
 # Remote MCP servers for hires
 
-Status: plan only, nothing built. Written 2026-12-21 on branch `hire-mcp-plan` from `main` at `99efe172`.
-Paths are relative to `cli/` unless they start with `agents-worker/` or `docs/`.
+Status: plan only, nothing built. Checked 2026-12-22 against `main` at `806e46b7`.
+Paths are relative to `cli/` unless they start with `hires-worker/` or `docs/`.
 
 ## Goal
 
@@ -11,8 +11,9 @@ vendor:
 
 - **Hires.** Their tools, granted per hire like extension tools today.
 - **Mods.** A typed API generated from the tool schemas ("code mode").
-- **People at a terminal.** `cdrop <connection> <tool>` commands generated from the same schemas.
-- **Coding agents.** `cdrop mcp`, when an owner turns it on.
+- **People at a terminal.** `cdrop <connection> <tool>` commands generated from the same schemas,
+  when an owner turns on `--machines`.
+- **Coding agents.** `cdrop mcp`, under the same switch.
 
 For Linear, this means the extension's CRUD tools go away and nothing replaces them in code. The
 org adds `https://mcp.linear.app/mcp` like any other server. The extension keeps only what MCP
@@ -23,16 +24,10 @@ can't do: the install, the comment webhook, comments posted as the app, and
 
 Each MCP connection is a **core** binding in the extension registry. The new code is a generic
 protocol bridge with no vendor in it, the same kind of thing as `RemoteBinding`. Its tool list comes
-from the server's `tools/list` and is stored in the database. Because it is a `Binding`, everything
-that already handles extension tools picks it up unchanged:
-
-- hire tools and grants (`agentToolsFrom`, `permitsExtension`, `appCatalog`);
-- dispatch (`CallExtensionTool`);
-- mods (`cd.ext().call()`, through `CallMethod`);
-- declarative CLI commands (`RunCommand`);
-- the console's Connections page and each hire's Tools card;
-- `cdrop extension list/remove`;
-- `cdrop mcp`.
+from the server's `tools/list` and is stored in the database. Because it is a `Binding`, it reuses the
+paths extension tools already take: hire tools and grants, `CallExtensionTool`, `cd.ext().call()`,
+declarative CLI commands, the console, `cdrop extension` and `cdrop mcp`. The sections below say
+where each needs a small change.
 
 The Go server makes every MCP call and holds every token. The worker doesn't change. No extension
 knows about MCP, and core names no vendor.
@@ -92,8 +87,12 @@ cdrop linear list-issues --team ENG              # a person at a terminal (with 
   - `connected_as`
   - `added_by`, `added_at`
   - Primary key `(org, name)`.
-- **`syncOrgExtensions` loads these rows too.** It re-registers a binding when `tools_hash`
-  changes, in the same way it already compares `Manifest.Version` (`registry.go:385`).
+- **`syncOrgExtensions` loads these rows too.** It re-registers a binding when the URL, `tools_hash`
+  or `machines` changes, as it already compares `Manifest.Version` (`registry.go:385`). It already
+  runs before every catalog read and tool call (`host.go:326`, `registry.go:598`, `:669`).
+- **The manifest must pass `Validate`** (`extensionapi/manifest.go:480-546`), which rejects the whole
+  manifest over one bad tool. So `mcpBinding` sets a fixed semver `Version`, and gives a tool with no
+  description its title or name.
 
 ### Names
 
@@ -105,12 +104,19 @@ cdrop linear list-issues --team ENG              # a person at a terminal (with 
 - **A connection may share its name with an extension, and then they share the namespace.** That is
   what lets `cdrop extension add https://mcp.linear.app/mcp` simply be `linear` on a server that
   also bundles the Linear extension. The rule is generic: it is about two bindings with one name,
-  not about Linear.
-  - `Registry.Get` returns a composite binding.
-  - Its manifest lists the extension's commands and tools first, then the connection's.
-  - The extension wins any clash.
-  - Calls route to whichever side declared the name.
-  - The console still lists the two as separate connections, each with its own Connect.
+  not about Linear. Today `Register` refuses such a name (`extensionapi/registry.go:121-163`), as does
+  `handleExtensionsAdd` (`internal/orgserver/registry.go:460`). Both still refuse it for a manifest
+  extension, and allow it for an MCP connection:
+  - `Get` returns a composite of the two. The extension wins any clash of tool, command, method or
+    capability, and calls route to whichever side declared the name.
+  - `All` still returns both, because each has its own connected state (`host.go:328-331`).
+  - `ModTypes` joins the two sources; today the second would overwrite the first
+    (`extensionapi/registry.go:305-314`).
+  - `handleExtensionsList` gives both rows the composite's commands, since `findExtension` takes the
+    first row with the name (`internal/cli/extension_cmd.go:229-240`).
+  - Connect, refresh, edit, remove and the sync loop act on the connection alone, through a lookup
+    that skips the composite. The console lists two connections and addresses this one as
+    `mcp:<name>`, because its links and Connect route go by name (`connect.go:219`, `:348`).
 - **Two MCP connections may not share a name.**
 
 ### Why core and not "a new kind of extension"
