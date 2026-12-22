@@ -47,6 +47,7 @@ func (h *cloudTestHost) CloudProviders(string) map[string]extensionapi.CloudProv
 
 type demoProvider struct {
 	extensionapi.CloudProvider
+	status   string
 	scope    extensionapi.CloudScope
 	messages []extensionapi.CloudMessage
 }
@@ -62,7 +63,7 @@ func (p *demoProvider) SendCloud(_ context.Context, a extensionapi.CloudScope, i
 }
 
 func (p *demoProvider) ReadCloud(_ context.Context, a extensionapi.CloudScope, id string) (extensionapi.CloudAgent, []extensionapi.CloudMessage, error) {
-	return extensionapi.CloudAgent{Status: "idle"}, p.messages, nil
+	return extensionapi.CloudAgent{Status: p.status}, p.messages, nil
 }
 
 func TestHireCloudWithoutMachine(t *testing.T) {
@@ -101,6 +102,14 @@ func TestHireCloudWithoutMachine(t *testing.T) {
 			t.Fatal(w)
 		}
 		seen := map[string][32]byte{}
+		p.status = "blocked"
+		for range 2 {
+			r.cloudReply(ctx, h, full, w, seen)
+		}
+		if current, _ := r.get(); current.CloudWait[full] != w {
+			t.Fatal("blocked reply treated as final")
+		}
+		p.status = "idle"
 		for range 3 {
 			r.cloudReply(ctx, h, full, w, seen)
 		}

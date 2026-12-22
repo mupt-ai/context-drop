@@ -905,7 +905,10 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 			}
 			status := res.Agent.Status
 			_, _, cloud := pool.SplitCloudID(id)
-			settled := (cloud && status == "offline") || status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
+			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
+			if cloud {
+				settled = status == "idle" || status == "offline"
+			}
 			if reply, ok := pool.ReplyAfter(res.Entries, text, prior); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
 				printEntries(w, reply)

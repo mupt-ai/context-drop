@@ -217,7 +217,17 @@ func (r *runner) cloudReply(ctx context.Context, h hire, full string, w cloudWai
 	answer := ""
 	if h.OrgKeys && h.has("read_agent") && p != nil && time.Since(w.Since) < 24*time.Hour {
 		agent, msgs, err := p.ReadCloud(ctx, cloudScope(r.org, h), id)
-		if err != nil || (agent.Status != "idle" && agent.Status != "offline" && agent.Status != "blocked") {
+		if errors.Is(err, extensionapi.ErrCloudNotFound) {
+			_ = r.update(func(cur *hire) error {
+				if cur.CloudWait[full] != w {
+					return errNoChange
+				}
+				delete(cur.CloudWait, full)
+				return nil
+			})
+			return
+		}
+		if err != nil || (agent.Status != "idle" && agent.Status != "offline") {
 			return
 		}
 		i := len(msgs) - 1

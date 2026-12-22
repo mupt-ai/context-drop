@@ -2,8 +2,12 @@ package extensionapi
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrCloudNotFound ends waits when a session disappears or is inaccessible.
+var ErrCloudNotFound = errors.New("no such cloud session")
 
 // CloudProvider is an optional in-process extension. Its extension name is
 // the harness. No machine, shell arguments or provider credentials cross this API.

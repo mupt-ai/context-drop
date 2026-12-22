@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ func (p *cloudStub) ListCloud(_ context.Context, a extensionapi.CloudScope) ([]e
 }
 
 func (p *cloudStub) ReadCloud(_ context.Context, a extensionapi.CloudScope, id string) (extensionapi.CloudAgent, []extensionapi.CloudMessage, error) {
+	if p.owner != a {
+		return extensionapi.CloudAgent{}, nil, extensionapi.ErrCloudNotFound
+	}
 	return p.agent, []extensionapi.CloudMessage{{Role: "user", Text: "fix"}, {Role: "assistant", Text: "done"}}, nil
 }
 
@@ -74,6 +78,10 @@ func TestCloudAgentViaOrg(t *testing.T) {
 	}
 	if rows, err := b.List(ctx, pool.Selector{}); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
+	}
+	var perr *pool.Error
+	if _, err := b.Read(ctx, r.ID, pool.ReadOptions{}); !errors.As(err, &perr) || perr.Code != "not_found" {
+		t.Fatalf("missing: %v", err)
 	}
 	if read, err := a.Read(ctx, r.ID, pool.ReadOptions{After: "1"}); err != nil || len(read.Entries) != 1 || read.Entries[0].Text != "done" || read.Cursor != "2" {
 		t.Fatal(read, err)

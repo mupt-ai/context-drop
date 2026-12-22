@@ -78,6 +78,10 @@ func (s *Server) cloudCall(w http.ResponseWriter, c caller, kind, id string, op 
 		return
 	}
 	out, err := op(p, a, id)
+	if errors.Is(err, extensionapi.ErrCloudNotFound) {
+		writeError(w, 404, "not_found", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, 422, "cloud", err.Error())
 		return

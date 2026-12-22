@@ -17,8 +17,9 @@ import (
 // Round-trip through JSON like the store, including the lock on a quota update.
 type cloudHost struct {
 	extensionapi.Host
-	mu   sync.Mutex
-	data []byte
+	mu        sync.Mutex
+	data      []byte
+	failCache bool
 }
 
 func (h *cloudHost) Get(_, _ string, v any) (bool, error) {
@@ -35,6 +36,13 @@ func (h *cloudHost) Update(_ context.Context, _, _ string, v any, fn func() erro
 	}
 	if err := fn(); err != nil {
 		return err
+	}
+	if h.failCache {
+		var old state
+		_ = json.Unmarshal(h.data, &old)
+		if old.Used == v.(*state).Used {
+			return errors.New("cache unavailable")
+		}
 	}
 	data, err := json.Marshal(v)
 	if err == nil {
@@ -82,7 +90,7 @@ func TestCloudLifecycle(t *testing.T) {
 			created.Add(1)
 			w.Write([]byte(`{"session_id":"devin-1"}`))
 		case "GET " + base + "/devin-1":
-			w.Write([]byte(`{"status":"running","status_detail":"working"}`))
+			w.Write([]byte(`{"status":"running","status_detail":"waiting_for_approval"}`))
 		case "GET " + base + "/devin-1/messages":
 			w.Write([]byte(`{"items":[{"source":"user","message":"fix"},{"source":"devin","message":"done"}]}`))
 		case "POST " + base + "/devin-1/messages":
@@ -121,12 +129,14 @@ func TestCloudLifecycle(t *testing.T) {
 	if _, _, err = e.ReadCloud(ctx, other, agent.ID); err == nil || e.SendCloud(ctx, other, agent.ID, "send") == nil || e.StopCloud(ctx, other, agent.ID, true) == nil {
 		t.Fatal("cross actor")
 	}
+	h.failCache = true
 	if _, msgs, err := e.ReadCloud(ctx, a, agent.ID); err != nil || len(msgs) != 2 || msgs[1].Role != "assistant" {
 		t.Fatal(msgs, err)
 	}
 	if e.SendCloud(ctx, a, agent.ID, "test") != nil || sent.Load() != 1 {
 		t.Fatal("send")
 	}
+	h.failCache = false
 	if e.StopCloud(ctx, a, agent.ID, false) == nil || e.StopCloud(ctx, a, agent.ID, true) != nil || deleted.Load() != 1 {
 		t.Fatal("stop")
 	}

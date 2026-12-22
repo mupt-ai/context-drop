@@ -46,7 +46,7 @@ const promptLimit = 10
 const acuLimit = 5
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var errMissing = errors.New("no such Devin session")
+var errMissing = extensionapi.ErrCloudNotFound
 
 type tracked struct {
 	Actor, Remote string
@@ -133,6 +133,9 @@ func (e *Ext) open(ctx context.Context, a extensionapi.CloudScope, id string, pa
 		return client{}, tracked{}, "", err
 	}
 	if s.Sealed == "" {
+		if id != "" {
+			return client{}, tracked{}, "", errMissing
+		}
 		return client{}, tracked{}, "", errors.New("connect Devin Cloud under Connections first")
 	}
 	t := s.Sessions[id]
@@ -231,7 +234,8 @@ func (e *Ext) ReadCloud(ctx context.Context, a extensionapi.CloudScope, id strin
 	agent.Status = s.status()
 	if agent.Status != t.Agent.Status {
 		agent.Updated = time.Now().UTC()
-		err = e.change(ctx, a.Org, func(cur *state) error {
+		// List status is only a cache; never hide a live transcript if the cache fails.
+		_ = e.change(ctx, a.Org, func(cur *state) error {
 			if cur.Sessions[id] == t {
 				t.Agent = agent
 				cur.Sessions[id] = t
@@ -239,7 +243,7 @@ func (e *Ext) ReadCloud(ctx context.Context, a extensionapi.CloudScope, id strin
 			return nil
 		})
 	}
-	return agent, out, err
+	return agent, out, nil
 }
 
 func (e *Ext) SendCloud(ctx context.Context, a extensionapi.CloudScope, id, text string) error {
@@ -253,7 +257,8 @@ func (e *Ext) SendCloud(ctx context.Context, a extensionapi.CloudScope, id, text
 	if err = c.call(ctx, "POST", "/"+t.Remote+"/messages", map[string]string{"message": text}, nil); err != nil {
 		return err
 	}
-	return e.change(ctx, a.Org, func(s *state) error {
+	// The provider accepted the message. Retrying a cache miss would pay twice.
+	_ = e.change(ctx, a.Org, func(s *state) error {
 		if cur, ok := s.Sessions[id]; ok && cur.Remote == t.Remote {
 			cur.Agent.Updated = time.Now().UTC()
 			cur.Agent.Status = "working"
@@ -261,6 +266,7 @@ func (e *Ext) SendCloud(ctx context.Context, a extensionapi.CloudScope, id, text
 		}
 		return nil
 	})
+	return nil
 }
 
 func (e *Ext) StopCloud(ctx context.Context, a extensionapi.CloudScope, id string, force bool) error {

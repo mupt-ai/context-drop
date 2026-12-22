@@ -35,6 +35,9 @@ func (c client) call(ctx context.Context, method, path string, body, out any) er
 		return errAPI
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound && path != "" {
+		return errMissing
+	}
 	if res.StatusCode/100 != 2 {
 		return errAPI
 	}
