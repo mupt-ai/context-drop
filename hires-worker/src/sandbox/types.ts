@@ -47,9 +47,9 @@ export interface Provider {
 	 * An agent's sandbox, running: resumed when it was paused, and made when the agent has none. aliveMs is how long
 	 * it must stay up for what is about to run on it. Any instance of the worker must get the same one.
 	 */
-	open(who: Who, aliveMs: number): Promise<Sandbox>;
+	open(who: Who, aliveMs: number, deadline?: number): Promise<Sandbox>;
 	/** Pauses an agent's sandbox, its files and memory kept, so it costs nothing until it is opened again. */
-	pause(who: Who): Promise<void>;
+	pause(who: Who): Promise<void | boolean>;
 	/**
 	 * Throws an agent's sandbox away, files and all. With unless, another key the agent's computer is now on, a
 	 * sandbox that key reaches too is kept: both keys are to one account, and the computer has not moved.

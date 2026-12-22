@@ -80,6 +80,7 @@ type computerSpec struct {
 	Error    string                   `json:"error,omitempty"`
 	// Metered has the worker pause the computer at the end of the message, and say how long it ran.
 	Metered bool `json:"metered,omitempty"`
+	Prepaid bool `json:"prepaid,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -266,7 +267,22 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	var model Model
 	var key string
 	sender := st.ModelFrom == senderPlan || j.Grant != nil
-	if sender {
+	if st.Provider == prepaid {
+		if sender || j.MemberSince == "" || j.Requester == "" || (st.People == PeopleOwner && j.Requester != st.Owner) {
+			return "prepaid hires require an authorized console message", with, false, nil, nil
+		}
+		ready, checkErr := r.e.prepaidComputerReady(ctx)
+		if checkErr != nil {
+			return "", with, false, nil, checkErr
+		}
+		if !st.Sandbox || st.ownE2B() || !ready {
+			return "prepaid computer unavailable", with, false, nil, nil
+		}
+		// Failover can resume a queued message from the durable log. Reserve
+		// that attempt separately: the former worker may still be running.
+		// Inference stays deduplicated by job and request, not by try.
+		model, key, err = r.e.Prepaid(r.org, st.Owner, st.workerKey(), j.ID, holdID(r.org, st.workerKey(), j.ID, try))
+	} else if sender {
 		model, key, err = r.senderConfig(ctx, st, j)
 	} else {
 		model, key, err = r.e.config(ctx, r.org, st)
@@ -293,7 +309,30 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(r.org, st)
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
-		if err == nil && !st.ownE2B() && r.e.Computers != nil {
+		if st.Provider == prepaid {
+			if err != nil {
+				return "prepaid computer unavailable", with, false, nil, nil
+			}
+			if ctx.Err() != nil {
+				return "", with, false, nil, ctx.Err()
+			}
+			// Wait for a definite hold result even on withdrawal. Only a
+			// confirmed winner may release its grant before worker dispatch.
+			reserve, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			holdErr := r.e.PrepaidComputer(reserve, key, "hold", nil)
+			cancel()
+			if ctx.Err() != nil {
+				if holdErr == nil {
+					r.settlePrepaid(key, 0)
+				}
+				return "", with, false, nil, ctx.Err()
+			}
+			if holdErr != nil {
+				return "Could not reserve credits. Keep $0.40 available and check the managed computer in Billing.", with, false, nil, nil
+			}
+			req.Computer.Metered = true
+			req.Computer.Prepaid = true
+		} else if err == nil && !st.ownE2B() && r.e.Computers != nil {
 			// On the server's account, and billed: the message holds its time first.
 			hold = holdID(r.org, st.workerKey(), j.ID, try)
 			if err = r.e.Computers.Hold(ctx, r.org, hold); err != nil {
@@ -346,10 +385,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 			if hold != "" {
 				r.counted(hold, new(int64), nil)
 			}
+			if st.Provider == prepaid {
+				r.settlePrepaid(key, 0)
+			}
 			return "the sender's org membership changed", with, false, nil, err
 		}
 	}
-	if !sender && j.API == nil {
+	if !sender && st.Provider != prepaid && j.API == nil {
 		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
 		// Only previously offered messages may already be in the durable log.
 		for _, p := range st.Pending {
@@ -362,7 +404,23 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 			req.Replay = append(req.Replay, p.ID)
 		}
 	}
+	if st.Provider == prepaid && ctx.Err() != nil {
+		r.settlePrepaid(key, 0)
+		return "", with, false, nil, ctx.Err()
+	}
 	err = r.e.worker(ctx, "turn", req, &res)
+	if st.Provider == prepaid && err != nil {
+		// Preserve the runner's ownership, key withdrawal and timeout handling.
+		if ctx.Err() != nil || errors.Is(err, extensionapi.ErrWritten) || errors.Is(err, context.DeadlineExceeded) {
+			return "", with, false, nil, err
+		}
+		// Do not schedule an automatic paid retry. The worker may still be
+		// running, so only reconciliation may release the unresolved hold.
+		return "The prepaid worker stopped responding. Check the conversation before sending again. Unreported computer time is released within about two hours.", with, false, nil, nil
+	}
+	if st.Provider == prepaid && res.ComputerSeconds != nil {
+		r.settlePrepaid(key, *res.ComputerSeconds)
+	}
 	if sender && err != nil && ctx.Err() == nil && !errors.Is(err, extensionapi.ErrWritten) {
 		err = errors.New("subscription worker did not confirm completion")
 	}
@@ -379,6 +437,14 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 		steered = res.Steered
 	}
 	return res.Failed, with, sender, steered, nil
+}
+
+func (r *runner) settlePrepaid(key string, seconds int64) {
+	settle, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := r.e.PrepaidComputer(settle, key, "settle", &seconds); err != nil {
+		r.log().Warn("prepaid computer settlement pending")
+	}
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the

@@ -53,6 +53,10 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c extensionapi.C
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	if cur.Provider == prepaid {
+		bad(w, "prepaid hires only accept console messages")
+		return
+	}
 	if cur.ModelFrom == senderPlan {
 		bad(w, needConsent)
 		return

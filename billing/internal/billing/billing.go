@@ -340,6 +340,10 @@ var ended = map[string]bool{"canceled": true, "incomplete_expired": true}
 
 // Status is what an org's people see of its billing.
 type Status struct {
+	Prepaid           *Spending `json:"prepaid,omitempty"`
+	InferenceComputer bool      `json:"inference_computer,omitempty"`
+	InferenceBalance  *int64    `json:"inference_microusd,omitempty"`
+	InferenceReady    bool      `json:"inference_ready,omitempty"`
 	Entitlement
 	// Subscribed is set while the org has a subscription that has not ended, paid up or not: a new one
 	// can't be bought, and the portal is where it is changed.

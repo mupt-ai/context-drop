@@ -270,3 +270,10 @@
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
 .hire-value > .input + .btn { flex-shrink: 0; }
 .hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }
+
+@media (max-width: 560px) {
+  .hire-table :is(th, td):nth-child(n + 3):not(:nth-child(4)) { display: none; }
+  .hire-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: 6px; }
+  .hire-table .hire-name { white-space: normal; }
+  .hire-table { table-layout: fixed; width: 100%; min-width: 0; }
+}

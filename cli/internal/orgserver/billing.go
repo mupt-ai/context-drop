@@ -81,7 +81,11 @@ func (s *Server) handleWebBillingAssertion(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "not_found", "no org "+org)
 		return
 	}
-	signed, err := ownerAssertion(s.BillingToken, c.user.ID, org, created, time.Now().Add(assertionLife))
+	computer := ""
+	if s.InferenceComputer != nil {
+		computer = s.InferenceComputer(r.Context(), org)
+	}
+	signed, err := ownerAssertion(s.BillingToken, c.user.ID, org, computer, created, time.Now().Add(assertionLife))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed", "try again")
 		return
@@ -93,16 +97,17 @@ func (s *Server) handleWebBillingAssertion(w http.ResponseWriter, r *http.Reques
 // expires: "v1." + the statement + "." + its signature, each base64url without padding. The key is drawn
 // from the secret the two share, so the secret itself never signs. Billing's identity.ContextDrop
 // checks it.
-func ownerAssertion(token, user, org string, created, expires time.Time) (string, error) {
+func ownerAssertion(token, user, org, computer string, created, expires time.Time) (string, error) {
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return signAssertion(token, assertion{Audience: "billing", User: user, Org: org,
+	return signAssertion(token, assertion{Computer: computer, Audience: "billing", User: user, Org: org,
 		Created: created.UTC().Format(time.RFC3339Nano), Nonce: hex.EncodeToString(nonce), Expires: expires.Unix()})
 }
 
 type assertion struct {
+	Computer string `json:"computer,omitempty"`
 	Audience string `json:"aud"`
 	User     string `json:"user"`
 	Org      string `json:"org"`

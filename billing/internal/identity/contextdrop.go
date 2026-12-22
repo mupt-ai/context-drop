@@ -72,6 +72,7 @@ func assertionKey(token string) []byte {
 
 // assertion is what an owner assertion says, as Context Drop's console signs it.
 type assertion struct {
+	Computer string `json:"computer,omitempty"`
 	Audience string `json:"aud"`
 	User     string `json:"user"`
 	Org      string `json:"org"`
@@ -107,5 +108,5 @@ func (c ContextDrop) Verify(_ context.Context, signed string) (Owner, error) {
 	if err != nil {
 		return Owner{}, bad
 	}
-	return Owner{User: a.User, Org: Org{ID: a.Org, Created: created}, Nonce: a.Nonce, Expires: time.Unix(a.Expires, 0)}, nil
+	return Owner{Computer: a.Computer, User: a.User, Org: Org{ID: a.Org, Created: created}, Nonce: a.Nonce, Expires: time.Unix(a.Expires, 0)}, nil
 }

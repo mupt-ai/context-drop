@@ -50,7 +50,7 @@ func isSub(provider string) bool { return slices.Contains(subPlans, provider) }
 // others was. Such a hire answers nothing and says so, and stays as it is until it is given another model.
 func untaken(provider string) bool {
 	_, keyed := defaultModels[provider]
-	return provider != "" && !keyed && !isSub(provider)
+	return provider != "" && provider != prepaid && !keyed && !isSub(provider)
 }
 
 // refusedSettle is how long a renewal refused as ended waits for another server that may have just renewed the
