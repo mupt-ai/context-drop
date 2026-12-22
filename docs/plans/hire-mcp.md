@@ -357,7 +357,7 @@ at `internal/cli/root.go:98`). MCP connections are registry bindings, so they be
 
 ```
 cdrop extension add https://mcp.notion.com/mcp --mcp [--name notion] \
-    [--header 'Authorization: Bearer …'] [--client-id ID --client-secret S] [--agents]
+    [--header 'Authorization: Bearer …'] [--client-id ID --client-secret S] [--machines]
 cdrop extension list                 # MCP connections appear as kind mcp, with tool counts
 cdrop extension refresh notion       # list the server's tools again
 cdrop extension remove notion        # revokes the token, drops the tools and their grants
@@ -369,8 +369,68 @@ cdrop hire edit ops --allow notion_create_page --deny notion_delete_block
   approval subject is the URL and the auth kind.
 - `add` and `refresh` print the tool names, with a mark on writes.
 - `remove` also deletes the connection's names from every hire's `Denied`/`EnabledWrites`.
-- No new top-level command is needed. `--agents` can be changed later with
-  `cdrop extension edit NAME --agents=false`.
+- No new top-level command is needed. `--machines` can be changed later with
+  `cdrop extension edit NAME --machines=false`.
+
+### Commands generated from tools
+
+A connection's tools also become `cdrop <connection> <tool>` commands. Nothing new has to be built
+in the CLI for this: `cdrop` already builds extension commands from each manifest's `Commands`
+(`extensionapi/manifest.go:296-323`). Each command runs through `POST /v1/{org}/ext/{name}/command`
+(`internal/orgserver/registry.go:704`) to `Binding.RunCommand`.
+
+`mcpBinding.Manifest().Commands` adds one command per tool:
+
+- **Name.** The tool name with `_` → `-`. For example, `cdrop linear list-issues`.
+- **Flags.** Each top-level `inputSchema` property becomes a flag:
+  - `string` and `number` become a string flag, and numbers are parsed on the server;
+  - `integer` becomes `int`;
+  - `boolean` becomes `bool`;
+  - an array of strings becomes `string_slice`;
+  - `required` carries over.
+- **Anything else.** Nested objects, or a property named `input` or `json`, go in
+  `--input '{…}'`, which is merged under the flags.
+- **Output.** `--json` prints `structuredContent`, or the raw result.
+
+`RunCommand` sends the call to `tools/call`. Commands and `cdrop mcp` tools follow the same
+switch, because a person at a terminal uses the connection's identity just as their agents do (§6).
+
+For Linear, the generated commands sit beside `install`/`status` under `cdrop linear`. They replace
+today's `issues`/`issue`/`teams`/`create`/`update` under the names Linear's tools use, with no
+aliases for the old ones.
+
+### Mods: code mode over MCP
+
+Mods already reach extensions with `cd.ext(name).call(method, input)`. That call goes to
+`POST /v1/{org}/ext/{name}/{method}` → `Binding.CallMethod` (`internal/orgserver/server.go:330`,
+`:1580-1594`), and it is gated by capabilities that extensions declare (`docs/mods/extensions.mdx`).
+`mcpBinding` implements `CallMethod` by sending the call to `tools/call`. So a mod calls any MCP tool
+by its real name, while the token stays sealed in Go, and the mods sandbox still has no network:
+
+```ts
+import type { LinearTools } from "@contextdrop/ext/linear"
+export default mod({
+  name: "triage", description: "Unassigned urgent issues", can: ["linear:read"],
+  async run(_, cd) {
+    return cd.ext<LinearTools>("linear").call("list_issues", { priority: 1, assignee: null })
+  },
+})
+```
+
+- **Capabilities.** The binding declares two capabilities, in the same shape as GitHub's
+  `github:read`/`github:write`:
+  - `<conn>:read` covers the tools marked read-only;
+  - `<conn>:write` covers every tool, with `RequiresOwner`, so an owner approves the mod's source.
+- **Types are generated, which is the code-mode part.** `ModTypes` is generated from each tool's
+  `inputSchema`/`outputSchema` into a TypeScript interface. It is served as
+  `@contextdrop/ext/<conn>` through the existing per-org types (`modTypesForOrg`,
+  `internal/orgserver/registry.go:330-335`). Agents writing a mod get a typed API, not a list of
+  tool schemas, and one mod can chain several calls in code without a model round-trip between them.
+- **Code mode for hires is a later option, not part of this plan.** A hire could get one tool that
+  runs a short TypeScript snippet in the mods runtime, with `cd` bound to the hire's own grants, in
+  place of dozens of MCP tool schemas. That addresses the tool-count risk in §8. It needs the mods
+  service to run unsaved code, and `handleExt` to check the hire's `permitsExtension` on each call.
+  It would get its own plan.
 
 ### Console
 
@@ -388,7 +448,7 @@ These follow the memories: no helper sentences, no label→value tables.
   - Connect / Reconnect.
   - Refresh.
   - Remove.
-  - The "Agents on machines" toggle from §6, as one pre-filled control.
+  - The "Machines" toggle from §6, as one pre-filled control.
 
   Tools are **not** listed here.
 - **Each hire's Tools card** already groups extension tools under their connection's title, in the
@@ -416,18 +476,18 @@ These follow the memories: no helper sentences, no label→value tables.
 
 ### Decision
 
-Yes, behind a per-connection `--agents` switch, off by default:
+Yes, behind a per-connection `--machines` switch, off by default:
 
-- **What the switch does.** It adds `AudienceAgents` to that connection's `ToolSpec`s. Those tools
+- **What the switch does.** It adds `AudienceAgents` to that connection's `ToolSpec`s, and turns on its generated `cdrop <conn> <tool>` commands (§5). The tools
   then reach every coding agent in the org through `cdrop mcp` with no change to the CLI.
 - **It stays approval-free.** That holds in every harness, Muse included, because the names arrive
   through `AllToolNames`. Nothing writes tool names anywhere else, as AGENTS.md requires.
 - **Why it is opt-in.** A machine agent acts for its person, but calls through the connection
-  authenticate as whoever connected it. Turning `--agents` on is an owner deciding to share that
+  authenticate as whoever connected it. Turning `--machines` on is an owner deciding to share that
   identity with every member's agents. Today's org Linear app already does this, as the app.
 - **Why at all.** Deleting Linear's CRUD tools would otherwise take `linear_issues`,
   `linear_create_issue` and the rest away from coding agents that use them today (they're in this
-  session as `mcp__context-drop__linear_*`). With `--agents`, the Linear MCP tools replace them.
+  session as `mcp__context-drop__linear_*`). With `--machines`, the Linear MCP tools replace them.
 - **Personal identity stays each harness's job.** A person who wants Linear as themselves adds
   Linear's MCP to their own harness. Setup doesn't write vendor MCP configs into harnesses.
 
@@ -482,30 +542,34 @@ type MCPServer struct {
 ### What gets deleted
 
 - **Tools:** `linear_read`, `linear_issues`, `linear_issue`, `linear_create_issue`,
-  `linear_update_issue`, `linear_teams`, `linear_api`, `read_linear` (`manifest.go:136-259`,
-  `:277-292`), and their `CallTool` cases (`manifest.go:385-470`, `:498-520`).
-- **Commands:** `read`, `api` (`manifest.go:326-375`) and all of `commands.go` (`issueCommands`:
+  `linear_update_issue`, `linear_teams`, `read_linear` (`manifest.go:136-245`,
+  `:277-292`), and their `CallTool` cases (`manifest.go:385-460`, `:498-520`). `linear_api` depends on open question 2.
+- **Commands:** `read` (`manifest.go:326-352`) and all of `commands.go` (`issueCommands`:
   `issues`, `issue`, `teams`, `create`, `update`), plus their `HandleCommand` cases
-  (`manifest.go:538-545`).
-- **Methods and routes:** the `HandleMethod` cases `read`, `api`, `issues`, `issue`,
-  `create_issue`, `update_issue`, `teams`, `read_linear` (`server.go:153-179`), and the routes
-  `/linear/read`, `/linear/api`, `/linear/issues*`, `/linear/teams` (`server.go:246-252`).
-  `handleRead`, `doRead`, `tool[T]`, `doAPI` and `handleAPI` go with them (`server.go:638-745`).
+  (`manifest.go:538-541`). The commands generated from Linear's MCP tools replace them (§5).
+- **Methods and routes:** the `HandleMethod` cases `read`, `issues`, `issue`, `create_issue`,
+  `update_issue`, `teams`, `read_linear` (`server.go:153-179`), and the routes `/linear/read`,
+  `/linear/issues*`, `/linear/teams` (`server.go:246-252`). `handleRead`, `doRead` and `tool[T]` go
+  with them (`server.go:638-702`).
 - **Files and helpers:** all of `tools.go` (`ListIssues`, `Details`, `Teams`, `CreateIssue`,
   `UpdateIssue`, `lookup`, …) and `Client.Comments` (`api.go:166-200`).
-- **Mod capability methods `read`/`api` and their `ModTypes`** (`manifest.go:21-45`, `:86-92`).
-  This is open question 2.
+- **The mod method `read` and its `ModTypes` entry** (`manifest.go:21-45`). Mods call Linear's MCP
+  tools instead, under `linear:read`/`linear:write` (§5).
 - **The matching tests** in `extension_test.go`, `commands_test.go` and `integration_test.go`, and
   the matching sections of `docs/linear.mdx`.
 
-**What people lose.** This is a feature removal, so it is listed (per the "cleanup keeps
-functionality" rule):
+**What may stay: raw GraphQL.** That is the mod method `api`, `cdrop linear api`, and the agent tool
+`linear_api` (`doAPI`/`handleAPI`, `server.go:703-745`). Linear's MCP docs don't mention a GraphQL
+tool. Keeping them costs about 40 lines, because `Client.Do` stays for `Send` anyway. See open
+question 2.
 
-- **At a terminal:** `cdrop linear issues/issue/teams/create/update/read/api`. There is no MCP
-  equivalent at a terminal.
-- **In mods:** `linear.read()`/`linear.api()`, until mods can call MCP tools.
-- **For coding agents:** the `linear_*` tools disappear unless the Linear connection has `--agents`
-  on (§6). With it on, the Linear MCP tools replace them under the `linear_` prefix.
+**What changes for people.** Nothing is lost outright, but names change, with no aliases:
+
+- **At a terminal:** `cdrop linear issues` and the rest become the generated commands (for example,
+  `cdrop linear list-issues`).
+- **In mods:** `cd.ext("linear").call("read", …)` becomes a call to Linear's MCP tool by name.
+- **For coding agents:** `linear_issues` and the rest become the `linear_`-prefixed MCP tools. This
+  requires the Linear connection's `--machines` switch to be on (§6, open question 4).
 
 ### PR order
 
@@ -522,7 +586,8 @@ Each PR ships on its own and is reviewed in this order.
      duplicate check.
    - `cdrop extension add --mcp --header`, `list`, `refresh`, `remove`.
    - Grant cleanup on remove, `--allow <connection>`.
-   - Audience is hires only. At this point a hire can use a server added with a key.
+   - Mods: `CallMethod`, `<conn>:read`/`<conn>:write`, generated `ModTypes`.
+   - Audience is hires and mods only. At this point a hire can use a server added with a key.
 3. **OAuth.**
    - Discovery, CIMD document + DCR fallback + pre-registered clients, PKCE through the console
      connect flow, `iss` check, refresh under the row lock, revocation, Reconnect / step-up.
@@ -530,8 +595,9 @@ Each PR ships on its own and is reviewed in this order.
 4. **Console.**
    - Add/Refresh/Remove on Connections, "As" in the status line, the widened Advanced disclosure.
    - Dropping a grant when a tool stops being read-only.
-5. **`--agents`.**
+5. **`--machines`.**
    - The connection switch and its console toggle.
+   - Tools in `cdrop mcp`, and commands generated from tools.
    - A test that a new MCP tool reaches `cdrop mcp` and Muse's allow list.
 6. **Linear on MCP.**
    - Spike the `actor=app` token against `mcp.linear.app`.
@@ -552,14 +618,14 @@ Each PR ships on its own and is reviewed in this order.
    writes show as that person in Notion, Sentry and other vendors. Is "connect with a service
    account" in the docs enough, or should the console say whose identity a connection uses? Today
    it would only show "As <name>".
-2. **Mods' `linear.api()`/`linear.read()`.** Drop them with the CRUD tools, or keep `api` (about 40
-   lines) until mods can call MCP tools?
-3. **Terminal commands.** Is losing `cdrop linear issues/create/update` at a terminal acceptable?
-4. **Grant carry-over.** If Linear's MCP names a tool `create_issue`, its prefixed name is
+2. **Raw GraphQL.** Keep Linear's `api` (the mod method, `cdrop linear api` and the `linear_api`
+   tool, about 40 lines), or drop it with the rest? My lean is to keep it until we know Linear's
+   MCP covers what people use it for.
+3. **Grant carry-over.** If Linear's MCP names a tool `create_issue`, its prefixed name is
    `linear_create_issue`, the same as today's tool. Existing grants would then carry over silently.
    Accept that (my lean: yes, it's the same intent and needs no migration code), or clear the old
    names?
-5. **`--agents` default.** Is off right for the generic path? For extension-declared MCP (Linear),
+4. **`--machines` default.** Is off right for the generic path? For extension-declared MCP (Linear),
    should it follow the extension's current audience instead, so coding agents keep Linear tools
    with no step?
 
@@ -571,7 +637,7 @@ Each PR ships on its own and is reviewed in this order.
   can be steered by content in issues or pages. This risk exists with extensions today and grows
   with every vendor.
 - **Tool count.** One server can bring dozens of tools. Grants keep the per-hire list small, but
-  `--agents` puts every tool of that connection in front of every coding agent.
+  `--machines` puts every tool of that connection in front of every coding agent.
 - **Version mix.** Vendors run different protocol revisions. Both generations need tests, and
   `server/discover` probing must not break older servers.
 - **Public URL needed for CIMD.** CIMD needs the AS to fetch a public `client_id` URL. A tailnet-only
