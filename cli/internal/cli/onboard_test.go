@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/orgserver"
 
 	"contextdrop.dev/context-drop/internal/pool"
@@ -496,5 +497,22 @@ func TestLocalSetupRefusesOrgOptionsAndJoinedMachines(t *testing.T) {
 	}
 	if f.commands() != before || machines() != 1 {
 		t.Fatal("changed joined machine")
+	}
+}
+
+func TestLocalSetupInterruptedAfterJoining(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	if _, _, err := executeRoot(t, "setup", "--local", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	server, token := orgToJoin(t)
+	p := setupPlan{how: howInvite, server: server, invite: token, name: "laptop"}
+	if err := p.connect(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate quitting before apply rewrites config.toml.
+	cfg, err := config.LoadCLIConfigFile()
+	if err != nil || !cfg.LocalOnly || localUploadsDisabled(cfg) {
+		t.Fatalf("stale local flag should not block joined machine: %v", err)
 	}
 }

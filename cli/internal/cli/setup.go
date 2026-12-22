@@ -55,7 +55,7 @@ func runLauncherSetup(cmd *cobra.Command) error {
 			return err
 		}
 	}
-	if !cfg.LocalOnly {
+	if !localUploadsDisabled(cfg) {
 		if ok, err := ui.confirm("Set Up Uploads?", "For `cdrop upload` links. Uses the main server by default.", true); err != nil {
 			return err
 		} else if ok {

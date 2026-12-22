@@ -138,12 +138,22 @@ func addUploadFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().BoolVar(&opts.json, "json", false, "print JSON response")
 }
 
+// Membership is saved before setup finishes. If setup was interrupted, a
+// successful join takes precedence over the old config. Fail closed on errors.
+func localUploadsDisabled(cfg config.CLIConfig) bool {
+	if !cfg.LocalOnly {
+		return false
+	}
+	_, ok, err := joined()
+	return err != nil || !ok
+}
+
 func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []string) error {
 	cfg, err := config.LoadCLIConfig()
 	if err != nil {
 		return err
 	}
-	if cfg.LocalOnly {
+	if localUploadsDisabled(cfg) {
 		return fmt.Errorf("uploads are disabled in local mode; use cdrop send ID MESSAGE --file /absolute/path")
 	}
 	if opts.endpoint != "" {
