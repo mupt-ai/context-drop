@@ -23,6 +23,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/mcpremote"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -57,6 +58,8 @@ type Server struct {
 	ExtSecret string
 	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
 	ExtHTTP *http.Client
+	// MCP calls the orgs' MCP servers (defaults to a client that reaches only public addresses).
+	MCP *mcpremote.Client
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
@@ -128,6 +131,7 @@ type Server struct {
 	bgCtx      context.Context  // cancelled when Run stops, for background tasks started by HTTP handlers
 	bgStopping bool
 	bgWG       sync.WaitGroup
+	mcpAsked   map[key]time.Time // when each MCP server was last asked for its tools in the background
 	seq        atomic.Uint64
 	relay      relay
 }
@@ -1582,13 +1586,15 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
 	name := r.PathValue("name")
 	method := r.PathValue("method")
 	s.syncOrgExtensions(c.org)
-	b, ok := s.registry().Get(c.org, name)
-	if !ok {
+	named := s.registry().Named(c.org, name)
+	if len(named) == 0 {
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 		return
 	}
-	if b.CallMethod(w, r, c.ext(), method) {
-		return
+	for _, b := range named {
+		if !mayCall(w, b, c) || b.CallMethod(w, r, c.ext(), method) {
+			return
+		}
 	}
 	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
 }

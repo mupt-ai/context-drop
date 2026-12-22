@@ -2118,6 +2118,7 @@ const CHANGES = {
   "agents.create": ["make a hire", " for "], "agents.edit": ["change a hire", " for "],
   "agents.remove": ["remove a hire", " from "], "agents.start": ["start an agent on ", " in "],
   "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],
+  "extension.edit": ["change extension ", " in "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
@@ -2177,6 +2178,7 @@ function describe(e) {
     case "connection.added":
       if (HIRE.test(e.target)) return [a, " made the hire ", e.target.replace(HIRE, ""), e.detail ? " (" + e.detail + ")" : ""];
       return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
+    case "tool.called": return [a, " used " + e.detail.split(" for ")[0] + " in ", t, e.detail.includes(" for ") ? " for " + e.detail.split(" for ").slice(1).join(" for ") : ""];
     case "connection.removed":
       if (HIRE.test(e.target)) return [a, " removed the hire ", e.target.replace(HIRE, "")];
       return [a, " disconnected ", t];

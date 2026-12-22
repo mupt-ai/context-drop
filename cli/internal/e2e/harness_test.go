@@ -361,6 +361,7 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		"CONTEXT_DROP_ADMIN_TOKEN=" + testAdminToken,
 		"CONTEXT_DROP_TOKEN_KEY=" + testTokenKey,
 		"CONTEXT_DROP_HOST_SECRET=" + testHostSecret,
+		"CONTEXT_DROP_MCP_PRIVATE=1", // the MCP server under test is on loopback
 		"CONTEXT_DROP_MODS_URL=" + modsURL,
 		"CONTEXT_DROP_MODS_SECRET=" + testModsSecret,
 		"CONTEXT_DROP_MODS_API=" + coreURL,

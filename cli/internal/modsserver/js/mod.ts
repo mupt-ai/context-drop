@@ -5,9 +5,16 @@
 
 export type Capability = "list" | "read" | "send" | "call" | "kv" | (string & {})
 
-export type ExtensionClient = {
-  call<T = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<T>
-}
+// ExtensionClient calls an extension's methods. T is the extension's tools, for one that lists them:
+//
+//   import type { LinearTools } from "@contextdrop/ext/linear"
+//   await cd.ext<LinearTools>("linear").call("list_issues", { team: "ENG" })
+export type ExtensionClient<T = never> = [T] extends [never]
+  ? { call<R = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<R> }
+  : { call<M extends keyof T & string>(method: M, ...input: MethodInput<T[M]>): Promise<MethodResult<T[M]>> }
+
+type MethodInput<F> = F extends (input: infer I) => unknown ? (Record<never, never> extends I ? [input?: I] : [input: I]) : never
+type MethodResult<F> = F extends (input: never) => infer R ? R : never
 
 export type Caller =
   | { kind: "machine"; machine: string }
@@ -21,7 +28,7 @@ export type ContextDrop = {
   // Send a message to an agent or an extension target (such as "#channel", "@person", or "<ext>:id").
   send(target: string | Record<string, unknown>, text: string): Promise<Record<string, unknown>>
   // Call any extension registered on the org server: POST /v1/{org}/ext/{name}/{method}.
-  ext(name: string): ExtensionClient
+  ext<T = never>(name: string): ExtensionClient<T>
   call(name: string, input?: Record<string, unknown>): Promise<unknown>
   kv: {
     get(key: string): Promise<unknown>

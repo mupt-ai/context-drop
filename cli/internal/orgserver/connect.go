@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -53,6 +54,7 @@ const (
 )
 
 func (s *Server) registerConnect(mux *http.ServeMux) {
+	s.registerMCPWeb(mux)
 	mux.HandleFunc("POST /api/connections/{name}/connect", s.webAPI(person, s.handleWebConnect))
 	mux.HandleFunc("POST /api/connections/{name}/setup", s.webAPI(person, s.handleWebSetup))
 	mux.HandleFunc("POST /api/connections/{name}/items/{item}/connect", s.webAPI(person, s.handleWebConnectItem))
@@ -216,14 +218,24 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 	}
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
-	b, found := s.registry().Get(org, name)
+	b, id, found := s.connection(org, name)
 	if !found || !b.Manifest().HasFeature(extensionapi.FeatureConnect) {
 		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect "+name+" from the console")
 		return
 	}
-	g := connectGrant{ext: b.Manifest().Name, org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
+	g := connectGrant{ext: id, org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
 	nonce, state, ok := s.startConnect(w, r, c, &g)
 	if !ok {
+		return
+	}
+	if m, is := b.(*mcpBinding); is {
+		link, err := m.signIn(context.WithValue(r.Context(), mcpOriginKey{}, s.origin(r)), state)
+		if err != nil {
+			s.log.Warn("mcp sign-in not started", "org", org, "server", id, "err", err)
+			writeError(w, http.StatusBadGateway, "failed", err.Error())
+			return
+		}
+		s.sendToProvider(w, r, nonce, link)
 		return
 	}
 	link, ok := b.ConnectURL(r.Context(), org, state)
@@ -345,7 +357,7 @@ func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncOrgExtensions(g.org)
-	b, found := s.registry().Get(g.org, g.ext)
+	b, _, found := s.connection(g.org, g.ext)
 	if !found || !b.Manifest().HasFeature(extensionapi.FeatureConnect) {
 		back(connectFailed)
 		return
