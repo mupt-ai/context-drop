@@ -411,6 +411,9 @@ type ToolCaller struct {
 	// Requester is the person whose message the hire is working on, as the server bound them to
 	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular.
 	Requester string
+	// Hops is, for a hire, how many messages in a row hires sent each other to reach the work it is on
+	// (pool.Origin.Hops): a message it sends another hire carries one more.
+	Hops int
 }
 
 // Summary is one extension's connection, as the dashboard shows it.

@@ -116,6 +116,31 @@ func TestHiresTalkForAsLongAsTheyChoose(t *testing.T) {
 	}
 }
 
+// Two hires passing a request back and forth stop after twelve messages in a row: the thirteenth is not
+// sent, and the hire that would have sent it is told why. A message from anyone else, here a coding
+// agent's, starts the count again.
+func TestHiresStopMessagingEachOtherAfterTwelveInARow(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	qa := o.create(t, o.c, hires.Settings{Name: "qa"})
+	chain := ""
+	for i := range 13 {
+		chain += "tell " + []string{ops, qa}[i%2] + ": "
+	}
+	// qa→ops is the first; the thirteenth, qa→ops again, is the one refused.
+	tell(t, o.c, qa, chain+"is the build green?")
+	if got := said(t, o.c, qa, "tool message_agent: refused"); !strings.Contains(got, "12 messages in a row") || !strings.Contains(got, "Tell a person") {
+		t.Fatalf("qa's thirteenth message to ops: %q, want it refused and told why", got)
+	}
+	if holds(t, o.c, ops, "\n\nis the build green?") {
+		t.Fatal("the thirteenth message between the hires was delivered")
+	}
+	tell(t, o.c, qa, "tell "+ops+": and the deploy?")
+	if got := said(t, o.c, ops, "and the deploy?"); !strings.Contains(got, "From agent "+qa+".") {
+		t.Fatalf("ops was told %q, want qa's message once a coding agent started them again", got)
+	}
+}
+
 // A hire that hears only its person takes no message from another hire. The sender
 // is told the same whether the other refused it, is not there, is one removed or in another org, by ID or by name.
 func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {

@@ -128,6 +128,10 @@ type hire struct {
 // maxPeerText is the longest message one hire sends another, in bytes.
 const maxPeerText = 16 << 10
 
+// maxPeerHops is how many messages in a row hires may send each other before a person, or work from
+// anywhere else, starts them again: two hires answering each other stop there rather than going on forever.
+const maxPeerHops = 12
+
 // maxConvos is how many conversations a hire remembers being reached in.
 const maxConvos = 200
 
@@ -151,6 +155,9 @@ type job struct {
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
+	// Hops is how many messages in a row hires sent each other to get to it (pool.Origin.Hops), as the
+	// server counted them: 0 for one a person, an app, an event, or any other agent sent.
+	Hops int `json:"hops,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

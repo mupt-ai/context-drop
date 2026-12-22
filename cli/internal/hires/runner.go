@@ -507,6 +507,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if in.Origin != nil {
 		j.Requester = in.Origin.Requester
 		j.MemberSince = in.Origin.MemberSince
+		j.Hops = in.Origin.Hops
 	}
 	r.mu.Lock()
 	if !r.hosting {

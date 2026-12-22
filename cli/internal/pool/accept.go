@@ -51,6 +51,9 @@ type Origin struct {
 	Requester string `json:"requester,omitempty"`
 	// MemberSince binds a console message to one uninterrupted org membership.
 	MemberSince string `json:"member_since,omitempty"`
+	// Hops counts the messages in a row hires have sent each other to get to this one, set by the server
+	// on a message one hire sends another: one from a person, an app, an event, or any other agent is 0.
+	Hops int `json:"hops,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

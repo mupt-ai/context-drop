@@ -248,7 +248,7 @@ func (h host) Member(org, userID string) (name, since string, ok bool, err error
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
 func toolCaller(org string, c extensionapi.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName, Requester: c.Requester}
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName, Requester: c.Requester, Hops: c.Hops}
 }
 func (h host) CallTool(ctx context.Context, org string, c extensionapi.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)

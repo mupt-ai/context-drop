@@ -155,6 +155,10 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch hire, id, text str
 	if len(text) > maxPeerText {
 		return "", fmt.Errorf("the message is %d bytes, and one to a hire may be %d at most", len(text), maxPeerText)
 	}
+	if n := ch.hops(); n >= maxPeerHops {
+		return "", fmt.Errorf("not sent: hires have sent each other %d messages in a row to get here, with no person or other work starting them again, "+
+			"and %d is the most. Tell a person what you need from %s, or stop", n, maxPeerHops, id)
+	}
 	args, _ := json.Marshal(map[string]any{"id": id, "text": text})
 	if _, err := e.host.CallTool(ctx, org, e.toolCaller(org, ch), "send_to_agent", args); err != nil {
 		var perr *pool.Error
@@ -164,6 +168,19 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch hire, id, text str
 		return "", err
 	}
 	return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
+}
+
+// hops is how many messages in a row hires sent each other to reach the work the hire is on: the most of
+// the message its turn is on and those handed to that turn since, so a hire's message steered into a
+// person's turn does not start the count again.
+func (c hire) hops() int {
+	n := 0
+	for _, j := range c.Pending {
+		if j.ID == c.Turn || c.steered(j) {
+			n = max(n, j.Hops)
+		}
+	}
+	return n
 }
 
 // toolCaller is a hire as the org's tools know it: the machines it was given, whom it speaks for, and
@@ -189,6 +206,7 @@ func (e *Ext) toolCaller(org string, ch hire) extensionapi.ToolCaller {
 	if j := ch.turnJob(); j != nil {
 		tc.Requester = j.Requester
 	}
+	tc.Hops = ch.hops()
 	if tc.Requester == "" && ch.DelegateCreator {
 		tc.Requester = ch.Owner
 	}

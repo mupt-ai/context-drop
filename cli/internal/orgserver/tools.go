@@ -77,6 +77,8 @@ type Caller struct {
 	// them to the turn (pool.Origin.Requester); empty when it knows of nobody in particular. It starts agents
 	// on a machine someone else owns only with that owner's approval (see startApproval).
 	Requester string
+	// Hops is, for a hire, how many messages in a row hires sent each other to reach the work it is on.
+	Hops int
 }
 
 // requester is the person on whose behalf a caller acts: for a hire, whoever its turn is
@@ -227,6 +229,10 @@ func (s *Server) originOf(c Caller, machine string) *pool.Origin {
 	if pool.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
 		o.Requester = c.requester()
+		if c.hire() != "" {
+			// One hire's message to another is one more in a row between hires; any other caller starts the count.
+			o.Hops = c.Hops + 1
+		}
 	}
 	return o
 }
