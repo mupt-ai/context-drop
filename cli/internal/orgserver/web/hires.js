@@ -1896,24 +1896,44 @@
     "Sandboxes": "These accounts provide computers for the organization’s hires.",
   };
 
-  // A tap on non-interactive content in WebKit can leave the help button focused.
+  // Keep help in the layout until a click lands, so the next button doesn't
+  // move on pointerdown. WebKit may not send a click for a tap on plain text.
+  let credentialTip;
+  function hideCredentialHelp() {
+    if (credentialTip) credentialTip.hidden = true;
+    credentialTip = null;
+  }
   document.addEventListener("pointerdown", e => {
-    const active = document.activeElement;
-    if (active?.matches(".hire-credentials .help button") && !active.contains(e.target)) active.blur();
+    if (credentialTip && !e.target.closest("button, a, .tip")) hideCredentialHelp();
   });
+  document.addEventListener("click", hideCredentialHelp, true);
 
   // Keep the action available without drawing an empty panel for it.
   function credentialSection(title, action, rows = [], error = null) {
     const info = help(title, credentialTips[title]);
     const button = info.querySelector("button"), tip = info.querySelector(".tip");
-    // Tapping a button doesn't always focus it. Escape dismisses help without moving focus.
-    button.addEventListener("click", () => { tip.hidden = false; button.focus(); });
-    button.addEventListener("focus", () => { tip.hidden = false; });
-    button.addEventListener("pointerenter", () => { tip.hidden = false; });
-    button.addEventListener("keydown", e => { if (e.key === "Escape") tip.hidden = true; });
+    tip.hidden = true;
+    tip.addEventListener("touchend", e => {
+      e.preventDefault(); // Don't synthesize a click on whatever moves into the tip's place.
+      hideCredentialHelp();
+    });
+    const showTip = () => {
+      hideCredentialHelp();
+      credentialTip = tip;
+      tip.hidden = false;
+    };
+    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse" && !credentialTip) showTip(); });
+    button.addEventListener("pointerleave", () => {
+      if (credentialTip === tip && document.activeElement !== button) hideCredentialHelp();
+    });
+    button.addEventListener("click", () => { button.focus(); showTip(); });
+    button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });
+    button.addEventListener("keydown", e => {
+      if (e.key === "Escape" || e.key === "Tab") hideCredentialHelp();
+    });
     return el("section", { class: "hire-credentials", "aria-label": title },
       el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), info), action || null),
-      rows.length ? el("div", { class: "hire-card" }, rows) : null, error);
+      tip, rows.length ? el("div", { class: "hire-card" }, rows) : null, error);
   }
 
   function drawCreds() {
@@ -1977,6 +1997,7 @@
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]) : null);
     })));
 
+    hideCredentialHelp();
     box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")), ...sections);
   }
 
