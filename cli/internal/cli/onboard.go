@@ -568,6 +568,8 @@ func runMachineSetup(cmd *cobra.Command, f *machineFlags) error {
 	return runSetupLines(cmd, p)
 }
 
+const sessionHint = "Try your running sessions first. Restart a session only if it needs to load a new integration."
+
 // runSetupLines is setup with nobody to ask: it never waits for a key. What it was not told and cannot
 // default stops it before anything changes, with the command that says it.
 func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
@@ -638,7 +640,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 		fmt.Fprintln(out, "✓ Nothing to change: this machine is set up.")
 	}
 	if len(todo) > 0 && len(p.kinds) > 0 {
-		fmt.Fprintln(out, "Restart running agents to pick up the changes.")
+		fmt.Fprintln(out, sessionHint)
 	}
 	if f.local || p.connected || changed > 0 {
 		for _, line := range p.afterLines() {

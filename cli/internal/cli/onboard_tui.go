@@ -1197,7 +1197,7 @@ func (s *setupPages) finish() {
 		}
 	}
 	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
-		body = append(body, "Restart running agents to pick up the changes.")
+		body = append(body, sessionHint)
 	}
 	if p.state.joined && !p.flags.agentsOnly {
 		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})

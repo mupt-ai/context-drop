@@ -82,7 +82,7 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-For this device only, use `cdrop setup --local --yes` with your user's permission. It installs the CLI skill, permissions and Pi messaging extension without joining an org, starting a daemon or sharing sessions. Restart running agents. MCP and briefings are opt-in. Local setup refuses joined machines and disables uploads: pass a local path with `send --file` instead. To reply to another agent, use `cdrop send` with the sender ID in its message, not `cdrop reply`.
+For this device only, use `cdrop setup --local --yes` with your user's permission. It installs the CLI skill, permissions and Pi messaging extension without joining an org, starting a daemon or sharing sessions. Try running sessions first. Suggest restarting a session only if it needs to load a new integration, such as the Pi messaging extension. MCP and briefings are opt-in. Local setup refuses joined machines and disables uploads: pass a local path with `send --file` instead. To reply to another agent, use `cdrop send` with the sender ID in its message, not `cdrop reply`.
 
 **Only if your user wants to join an org:** one command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 

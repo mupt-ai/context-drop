@@ -32,7 +32,7 @@ curl -fsSL https://cdrop.dev/install.sh | bash
 cdrop setup --local
 ```
 
-Restart running agents, then use an ID from the list in place of `ID`:
+Try your running sessions first. Restart a session only if it needs to load a new integration, such as the Pi messaging extension. Use an ID from the list in place of `ID`:
 
 ```sh
 cdrop list --all
