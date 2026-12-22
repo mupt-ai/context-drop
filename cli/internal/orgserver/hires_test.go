@@ -25,7 +25,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A hire's tests run it against a stand-in for the hires' worker (agents-worker), which runs
+// A hire's tests run it against a stand-in for the hires' worker (hires-worker), which runs
 // pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
 // hire's conversation is the log it reads and writes on the server. It does what a model would be told
 // to: it answers a Slack message with message_slack and an agent with message_agent (but not an answer), and does what a

@@ -48,7 +48,7 @@ jobs:
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build --target server -t "$repo/server:${GITHUB_SHA::7}" cli
           docker build -f cli/Dockerfile.mods -t "$repo/mods:${GITHUB_SHA::7}" cli
-          docker build -t "$repo/agents-worker:${GITHUB_SHA::7}" agents-worker
+          docker build -t "$repo/agents-worker:${GITHUB_SHA::7}" hires-worker
           docker build -t "$repo/billing:${GITHUB_SHA::7}" billing
           docker push "$repo/server:${GITHUB_SHA::7}"
           docker push "$repo/mods:${GITHUB_SHA::7}"

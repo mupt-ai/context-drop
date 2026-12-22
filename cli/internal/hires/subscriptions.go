@@ -4,7 +4,7 @@ package hires
 // of an API key. The person signs in with the provider: the console, or `cdrop hire credentials connect`, shows
 // a link and a code to type there. What the provider gives back is kept here, sealed, as one of that person's
 // saved credentials (credentials.go), under the provider's ID where a key's provider would be. No other service
-// keeps it: Dari's SDK, which the hires' worker loads (agents-worker/src/subscriptions.ts), signs the person in,
+// keeps it: Dari's SDK, which the hires' worker loads (hires-worker/src/subscriptions.ts), signs the person in,
 // renews what the provider gave, and serves a message with it, and holds nothing in between.
 //
 // A subscription is only ever a person's, never the org's. They have one of each kind: signing in again takes

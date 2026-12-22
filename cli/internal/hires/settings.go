@@ -290,7 +290,7 @@ func (e *Ext) computerKeyWorks(w http.ResponseWriter, r *http.Request, in Settin
 }
 
 func noWorker(w http.ResponseWriter) {
-	extensionapi.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run hires; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+	extensionapi.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run hires; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see hires-worker)")
 }
 
 // errNeedsComputer is a hire with no E2B account to have its computer in.
