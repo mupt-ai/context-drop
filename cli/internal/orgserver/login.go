@@ -192,7 +192,7 @@ func (s *Server) login(name string) *Login {
 func localPath(next string) string {
 	u, err := url.Parse(next)
 	if err != nil || u.Scheme != "" || u.Host != "" ||
-		(u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && u.Path != "/oauth/authorize" && !strings.HasPrefix(u.Path, "/join/")) {
+		(!privatePath(next) && u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && u.Path != "/oauth/authorize" && !strings.HasPrefix(u.Path, "/join/")) {
 		return "/"
 	}
 	return u.RequestURI()
@@ -296,6 +296,11 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		for _, o := range orgs {
 			s.record(r, o.ID, Event{Event: evSignIn, Actor: u.Name, Detail: l.Name})
 		}
+	}
+	// End the cross-site OAuth navigation before fetching a file with the Strict cookie.
+	if privatePath(next) {
+		resumeDrop(w, next)
+		return
 	}
 	http.Redirect(w, r, next, http.StatusFound)
 }

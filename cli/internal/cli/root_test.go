@@ -29,6 +29,7 @@ func executeRoot(t *testing.T, args ...string) (string, string, error) {
 func useTempCLIConfig(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	t.Setenv("CONTEXT_DROP_CONFIG", path)
 	return path
 }

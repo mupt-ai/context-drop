@@ -103,7 +103,7 @@ It prints `To approve this machine, open URL and check that the page shows the c
 cdrop upload --json --ttl 1h ./artifact.png
 ```
 
-For another agent on this machine, `send --file` is enough. Anyone with the link can download until it expires, so don't upload credentials or private data without asking.
+For another agent on this machine, `send --file` is enough. Public links work for anyone until expiry. Use `--visibility private` to require org membership; conflicting requests fail. Do not upload credentials or private data without asking.
 
 ## More
 
