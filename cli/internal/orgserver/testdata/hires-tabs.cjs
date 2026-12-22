@@ -75,7 +75,61 @@ async function check(browser, mobile) {
   await page.waitForSelector('.hire-stack[data-tab="atlas/messaging"]');
   await checkRow();
   await checkTools(page);
+  await checkPlans(page);
   assert.deepEqual(errors, []);
+}
+
+async function checkPlans(page) {
+  await page.evaluate(() => {
+    history.replaceState(null, "", "#hires");
+    hireHooks.reset();
+    window.writes = [];
+    const provider = { id: "openai_codex", sub: true, name: "ChatGPT", models: [{ id: "sol", name: "Sol" }] };
+    api = async (method, path, body) => {
+      if (method !== "GET") {
+        writes.push({ method, body });
+        return;
+      }
+      if (path.includes("agent-credentials")) return { mine: [{ kind: provider.id, subscription: true, at: "2026-01-01T00:00:00Z" }] };
+      return { can_make: true, server_sandbox: true, sender_plans: true, max_prompt: 5000, providers: [provider], agents: [{
+        name: "atlas", agent: "agent-atlas", sources: [], can_edit: true, provider: provider.id, model: "sol", own_key: true, key_from: "Bob",
+      }] };
+    };
+    hireHooks.render();
+  });
+  const choose = async (name, value) => {
+    await page.getByRole("combobox", { name, exact: true }).click();
+    await page.getByRole("option", { name: value, exact: true }).click();
+  };
+  const writes = () => page.evaluate(() => window.writes);
+  const old = page.getByText("Use my subscription for all requests to this hire");
+  await page.locator("#hire-new").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("orbit");
+  const make = dialog.getByRole("button", { name: "Make Agent" });
+  await make.click();
+  assert.deepEqual(await writes(), []);
+  await choose("Provider", "Subscription");
+  assert.ok(await make.isDisabled());
+  await choose("Plan", "ChatGPT");
+  assert.equal(await old.count(), 0);
+  await make.click();
+  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol" } }]);
+  await dialog.waitFor({ state: "hidden" });
+  await page.evaluate(() => { location.hash = "#hires/atlas/model"; });
+  const card = page.locator('form[aria-label="Model"]');
+  await card.getByText("Bob's Subscription").waitFor();
+  const save = card.getByRole("button", { name: "Save" });
+  assert.ok(await save.isHidden());
+  await choose("Plan", "ChatGPT");
+  assert.equal(await old.count(), 0);
+  await card.getByText("Discard").click();
+  await card.evaluate(form => form.requestSubmit());
+  assert.equal((await writes()).length, 1);
+  await choose("Plan", "ChatGPT");
+  await save.click();
+  assert.deepEqual((await writes())[1], { method: "PUT", body: { provider: "openai_codex", model: "sol",
+    use_plan: "agent-atlas", plan_at: "2026-01-01T00:00:00Z" } });
 }
 
 async function checkMachines(page) {

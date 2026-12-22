@@ -174,11 +174,6 @@
     box.checked = on;
     return box;
   };
-  function subscriptionConsent() {
-    const label = "Use my subscription for all requests to this hire";
-    const consent = tick(label, false);
-    return { consent, payer: el("label", { class: "hire-check hire-consent" }, consent, label) };
-  }
   // choice is a few choices side by side, one of them pressed.
   function choice(label, options, value) {
     const listen = [];
@@ -204,8 +199,9 @@
   const savedPlan = (id) => ((creds && creds.mine) || []).find((i) => i.subscription && i.kind === id);
   // signedIn is whether the viewer is signed in to a plan that serves a model, which an agent can be put on.
   const signedIn = (p) => p.models.length > 0 && !(savedPlan(p.id) || {}).reconnect;
-  // firstPlan is the plan a form opens on: one the viewer is signed in to, where there is one.
-  const firstPlan = () => (plans().find(signedIn) || plans()[0] || { id: "" }).id;
+  // Even a single plan needs an explicit choice. The hire's current payer isn't a choice on the viewer's behalf.
+  const planSelect = () => el("select", { "aria-label": "Plan" }, el("option", { value: "" }, "Choose your plan"),
+    plans().map((p) => el("option", { value: p.id }, p.name)));
   // usualModel is the model an agent on a plan starts with: the one its sign-in was saved with, where it serves it.
   const usualModel = (p) => {
     const usual = (savedPlan(p.id) || {}).model;
@@ -265,7 +261,7 @@
     const offered = plans().length > 0;
     const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.name)));
-    const plan = el("select", { "aria-label": "Plan" }, plans().map((p) => el("option", { value: p.id }, p.name)));
+    const plan = planSelect();
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
@@ -274,14 +270,16 @@
     const whoField = wrap("Provider", picker(who)), planField = wrap("Plan", picker(plan)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
       baseField = wrap("Endpoint", base), routerField = wrap("Router", router), keyField = wrap("API Key", key);
     const listen = [];
-    const chosen = () => (who.value === SUB ? provider(plan.value) : who.value ? provider(who.value) : null);
+    const chosen = () => {
+      const id = who.value === SUB ? plan.value : who.value;
+      return id ? provider(id) : null;
+    };
     // Signed in to from here, the plan serves its models at once.
     const connect = planSignIn((id, loaded) => loaded && offer(""));
     const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
       const p = chosen();
-      // One plan needs no choosing, and one not signed in to is signed in to here.
-      planField.hidden = who.value !== SUB || plan.options.length < 2;
+      planField.hidden = who.value !== SUB;
       connect.show(p && p.sub && !signedIn(p) ? p : null);
       // A router picks the model itself: what is chosen is which router.
       whichField.hidden = !p || !p.models.length || p.router;
@@ -304,15 +302,16 @@
       typed();
     };
     const reset = () => {
-      const was = start.provider, onPlan = offered && plans().some((p) => p.id === was);
-      who.value = onPlan ? SUB : was && shownProviders(false, was).some((p) => p.id === was) ? was : none.parentNode ? "" : who.options[0].value;
-      plan.value = onPlan ? was : firstPlan();
+      if (start.provider && shownProviders(false, start.provider).some((p) => p.id === start.provider)) who.value = start.provider;
+      else if (offered) who.value = "";
+      plan.value = "";
       base.value = start.base || "";
       router.value = start.base || "";
       key.value = "";
       offer(start.model || "");
     };
     who.addEventListener("change", () => {
+      plan.value = "";
       const saved = savedKind(false, who.value, creds?.can_org);
       base.value = router.value = saved?.base_url || "";
       key.value = "";
@@ -341,6 +340,7 @@
         if (key.value.trim() && !keyField.hidden) out.key = key.value.trim();
         return out;
       },
+      needsPlan: () => who.value === SUB && !plan.value,
       chosen: () => (chosen() ? chosen().id : ""),
       // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
       unsigned: () => (chosen() && chosen().sub && !signedIn(chosen()) ? chosen() : null),
@@ -357,7 +357,7 @@
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
       eligible.length ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
-    const plan = el("select", { "aria-label": "Plan" }, eligible.map((p) => el("option", { value: p.id }, p.name)));
+    const plan = planSelect();
     const planRow = row("Plan", picker(plan));
     // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
     const connect = planSignIn((id, loaded) => {
@@ -384,10 +384,13 @@
       keyRow.hidden = !!p.sub;
       if (!who.value) {
         out.push(row("Model", "The Server's"));
+      } else if (who.value === SUB && !plan.value) {
+        keyRow.hidden = true;
+        out.push(planRow);
       } else if (p.sub) {
         // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
         // have signed in to one, and else only the one the agent is on, of someone else's.
-        if (plan.options.length > 1) out.push(planRow);
+        out.push(planRow);
         if (start.failed && start.provider === p.id) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
         if (!p.models.length && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
         if (!signedIn(p)) out.push(connect.node);
@@ -435,12 +438,12 @@
       draw();
       changed();
     };
-    who.addEventListener("change", switched);
+    who.addEventListener("change", () => { plan.value = ""; switched(); });
     plan.addEventListener("change", switched);
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
       who.value = was();
-      plan.value = onPlan() ? start.provider : firstPlan();
+      plan.value = "";
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
       base.value = start.base || "";
@@ -455,6 +458,7 @@
       switched();
     }
     return {
+      needsPlan: () => who.value === SUB && !plan.value,
       side: picker(who),
       nodes: [rows, keyRow],
       key,
@@ -985,22 +989,18 @@
       // The key it has is its provider's: another provider's model takes that provider's key, saved or
       // typed, and so does any model of its own while it runs on the server's.
       const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider) && !kinds.includes(fields.chosen());
-      const { consent, payer } = subscriptionConsent();
       const typed = () => {
         const out = fields.body();
         const sub = provider(out.provider).sub;
-        payer.hidden = !sub;
-        consent.disabled = !!sub && (!!fields.unsigned() || !savedPlan(out.provider)?.at);
         fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
-        const ready = sub ? consent.checked && !consent.disabled : !needsKey() || out.key;
-        foot.show(fields.differs() || !!out.key || consent.checked, !!out.model && !!ready);
+        const ready = sub ? !fields.unsigned() && savedPlan(out.provider)?.at : !needsKey() || out.key;
+        foot.show(!fields.needsPlan() && (sub || fields.differs() || !!out.key), !!out.model && !!ready);
       };
-      consent.addEventListener("change", typed);
-      fields.onchange(() => { consent.checked = false; typed(); });
+      fields.onchange(typed);
       const submit = () => {
+        if (fields.needsPlan() || foot.save.disabled) return;
         const body = fields.body();
         if (provider(body.provider).sub) {
-          if (!consent.checked || consent.disabled) return said(foot.error, "Confirm use of your subscription first.");
           body.use_plan = a.agent;
           body.plan_at = savedPlan(body.provider)?.at;
         }
@@ -1020,7 +1020,7 @@
       const sharing = a.creator_edits ? "" : " If you choose a subscription, it covers requests from other people and integrations too. Org owners can still edit this hire.";
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again." + sharing,
         side: fields.side, form: submit }, onSub ? row("Current subscription", a.own_key ? whose : "Not authorized") : null,
-        ...fields.nodes, payer, ...foot.nodes);
+        onSub ? row("Current model", modelLabel(a)) : null, ...fields.nodes, ...foot.nodes);
     }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
@@ -1580,9 +1580,9 @@
     const makeFields = () => {
       const saved = creds?.can_org && savedModel();
       const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
-      return modelFields({ start, first: !saved && list.server_model ? "The Server's Model" : "", wrap: field });
+      const first = !saved && list.server_model ? "The Server's Model" : plans().length && !saved ? "Choose a provider" : "";
+      return modelFields({ start, first, wrap: field });
     };
-    const { consent, payer } = subscriptionConsent();
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
@@ -1596,21 +1596,23 @@
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
     const asOrg = () => !!creds && creds.can_org;
     const typed = () => {
-      payer.hidden = sender.checked || !provider(fields.chosen()).sub;
-      if (payer.hidden || consent.dataset.provider !== fields.chosen()) consent.checked = false;
-      consent.dataset.provider = fields.chosen();
       senderField.hidden = !list.sender_plans || !plans().length;
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
-      keepField.hidden = !keys || !asOrg() || !payer.hidden;
+      keepField.hidden = !keys || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
     };
-    const watch = () => fields.onchange(() => { typed(); error.hidden = true; });
+    const watch = () => fields.onchange(() => {
+      go.disabled = fields.needsPlan();
+      typed();
+      error.hidden = true;
+    });
     watch();
     const rebuild = () => {
       for (const node of fields.nodes) node.remove();
       fields = makeFields();
-      if (!sender.checked) payer.before(...fields.nodes);
+      go.disabled = false;
+      if (!sender.checked) e2bField.before(...fields.nodes);
       e2b.value = "";
       keep.checked = false;
       error.hidden = true;
@@ -1618,17 +1620,16 @@
       typed();
     };
 
-    consent.addEventListener("change", () => { error.hidden = true; });
     sender.addEventListener("change", rebuild);
     e2b.addEventListener("input", typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
+      if (!sender.checked && fields.needsPlan()) return;
       const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
       const chosen = !sender.checked && fields.chosen();
       if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
       if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
-      if (chosen && provider(chosen).sub && !consent.checked) return said(error, "Confirm use of your subscription first.");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
       if (chosen && !body.key && !savedKind(true, chosen, asOrg())) return said(error, "Choosing its model takes a key of your own for that model");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
@@ -1667,7 +1668,6 @@
       field("Name", name),
       senderField,
       ...fields.nodes,
-      payer,
       e2bField,
       keepField,
       field("Prompt", told),
