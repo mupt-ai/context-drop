@@ -55,11 +55,13 @@ func runLauncherSetup(cmd *cobra.Command) error {
 			return err
 		}
 	}
-	if ok, err := ui.confirm("Set Up Uploads?", "For `cdrop upload` links. Uses the main server by default.", true); err != nil {
-		return err
-	} else if ok {
-		if err := setupUploads(ui, &cfg); err != nil {
+	if !cfg.LocalOnly {
+		if ok, err := ui.confirm("Set Up Uploads?", "For `cdrop upload` links. Uses the main server by default.", true); err != nil {
 			return err
+		} else if ok {
+			if err := setupUploads(ui, &cfg); err != nil {
+				return err
+			}
 		}
 	}
 	cfg.SetupDone = true

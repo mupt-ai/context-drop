@@ -72,6 +72,9 @@ func runSetupPages(cmd *cobra.Command, p *setupPlan) error {
 	subtitle := "Setting up this machine"
 	if p.flags.agentsOnly {
 		subtitle = "Setting up your agents"
+		if p.flags.local {
+			subtitle = "Local messaging on this device only"
+		}
 	}
 	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle), fresh: !p.state.joined && !p.flags.agentsOnly}
 	if s.fresh {
@@ -155,7 +158,13 @@ func (s *setupPages) steps() []pageStep {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.mcp && !f.agents.briefing && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
-		{"launch", before(func() bool { _, values, apps := launchChoices(); return again() && (len(values) > 2 || apps != "") }), s.askLaunch},
+		{"launch", before(func() bool {
+			if f.local {
+				return false
+			}
+			_, values, apps := launchChoices()
+			return again() && (len(values) > 2 || apps != "")
+		}), s.askLaunch},
 		{"review", before(again), s.review},
 		{"apply", before(func() bool { return true }), s.apply},
 		{"add", func() bool {
@@ -894,7 +903,9 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			s.harness.items = append(s.harness.items, it)
 		}
 		s.mcp = &checkItem{heading: "Options", label: "Add MCP server", note: "optional", checked: p.tools, uncounted: true}
-		if slices.Contains(kinds, "pi") {
+		if s.p.flags.local && slices.Contains(kinds, "pi") {
+			s.mcp.note = "optional; Pi messaging works without MCP"
+		} else if slices.Contains(kinds, "pi") {
 			s.mcp.note = "optional; includes Pi's messaging extension"
 		}
 		s.harness.items = append(s.harness.items, s.mcp)
@@ -1169,6 +1180,9 @@ func (s *setupPages) finish() {
 	var body []string
 	var next [][2]string
 	switch {
+	case p.flags.local:
+		s.t.outroTitle = "Local messaging is set up"
+		body = append(body, p.afterLines()...)
 	case p.flags.agentsOnly || !p.state.joined:
 		s.t.outroTitle = "Your agents are set up"
 	case !p.connected:

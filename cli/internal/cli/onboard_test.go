@@ -451,3 +451,50 @@ func TestClaudeInboundReadsWhatTheSettingsSay(t *testing.T) {
 		t.Errorf("claudeInbound of a missing file = %q", got)
 	}
 }
+
+func TestLocalSetupAndReplies(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi", "codex")
+	out, _, err := executeRoot(t, "setup", "--local", "--yes")
+	if err != nil || !strings.Contains(out, "cdrop list") || !strings.Contains(out, "Pi: extension") || strings.Contains(out, "MCP server") || strings.Contains(out, "briefing") || f.commands() != "" {
+		t.Fatalf("setup: %v\n%s\n%s", err, out, f.commands())
+	}
+	if _, ok, err := joined(); ok || err != nil {
+		t.Fatalf("joined=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(f.path(daemonPlist)); !os.IsNotExist(err) {
+		t.Fatal("unexpected daemon")
+	}
+	if out, _, err := executeRoot(t, "setup", "--local", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+		t.Fatalf("rerun: %v %s", err, out)
+	}
+	if _, _, err := executeRoot(t, "upload", "missing"); err == nil || !strings.Contains(err.Error(), "disabled in local mode") {
+		t.Fatalf("upload: %v", err)
+	}
+	a, b := f.agent(42, "/work/app"), f.agent(43, "/work/tests")
+	for _, step := range []struct {
+		pid      int
+		from, to string
+	}{{42, a, b}, {43, b, a}} {
+		f.inside(step.pid)
+		if _, _, err := executeRoot(t, "send", step.to, "hello"); err != nil || !strings.Contains(f.commands(), "cdrop send "+step.from) {
+			t.Fatalf("message: %v %s", err, f.commands())
+		}
+	}
+}
+
+func TestLocalSetupRefusesOrgOptionsAndJoinedMachines(t *testing.T) {
+	f, machines, closeServer := joinedMachine(t)
+	defer closeServer()
+	before := f.commands()
+	for _, flag := range []string{"--join", "--share-all", "--server=example.com", "--invite=token", "--accept=mine"} {
+		if _, _, err := executeRoot(t, "setup", "--local", flag, "--yes"); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("%s: %v", flag, err)
+		}
+	}
+	if _, _, err := executeRoot(t, "setup", "--local", "--yes"); err == nil || !strings.Contains(err.Error(), "already in org") {
+		t.Fatalf("joined: %v", err)
+	}
+	if f.commands() != before || machines() != 1 {
+		t.Fatal("changed joined machine")
+	}
+}

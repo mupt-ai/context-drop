@@ -7,7 +7,7 @@ description: Reach coding-agent sessions that are already running, and the peopl
 
 Context Drop is how you talk to other agents and to people you work with, whatever tool they run in. Agents have IDs like `cc-6a79295a` (Claude Code), `cx-…` (Codex), `pi-…`, or `oc-…` (OpenCode), and `laptop/cc-6a79295a` across machines in the org. `cdrop` is the CLI for all of it.
 
-If `cdrop` says this machine has not joined an org, or your user asks you to set Context Drop up, see [Set up a machine](#set-up-a-machine).
+Local `list`, `read`, and `send` need no account or setup. Do not join an org just to reach a session here. For setup, see [Set up a machine](#set-up-a-machine).
 
 ## Rules
 
@@ -82,7 +82,9 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-One command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
+For this device only, use `cdrop setup --local --yes` with your user's permission. It installs the CLI skill, permissions and Pi messaging extension without joining an org, starting a daemon or sharing sessions. Restart running agents. MCP and briefings are opt-in. Local setup refuses joined machines and disables uploads: pass a local path with `send --file` instead. To reply to another agent, use `cdrop send` with the sender ID in its message, not `cdrop reply`.
+
+**Only if your user wants to join an org:** one command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line

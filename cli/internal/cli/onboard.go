@@ -50,6 +50,7 @@ type machineFlags struct {
 	mustJoin, lenient bool
 	// agentsOnly is `setup agents`: only the harnesses.
 	agentsOnly bool
+	local      bool // harness-only setup for an unjoined machine; disable uploads
 }
 
 func (f *machineFlags) register(cmd *cobra.Command) {
@@ -66,6 +67,14 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 }
 
 func (f *machineFlags) check(cmd *cobra.Command) error {
+	if f.local {
+		for _, name := range []string{"join", "invite", "new-org", "admin-token", "server", "org", "name", "share", "share-all", "share-none", "accept", "read-only", "allow-start"} {
+			if cmd.Flags().Changed(name) {
+				return fmt.Errorf("--local cannot be combined with --%s", name)
+			}
+		}
+		f.agentsOnly, f.noDaemon = true, true
+	}
 	if err := f.share.check(); err != nil {
 		return err
 	}
@@ -118,10 +127,13 @@ func readMachineState(f *machineFlags) (machineState, error) {
 	if st.member, st.joined, err = joined(); err != nil {
 		return st, err
 	}
-	if st.joined && (f.mustJoin || f.join || f.invite != "" || f.newOrg != "") {
+	if st.joined && (f.local || f.mustJoin || f.join || f.invite != "" || f.newOrg != "") {
 		return st, fmt.Errorf("this machine is already in org %s as %s; run `cdrop leave` first", st.member.Org, st.member.Machine)
 	}
 	st.installed, st.service = installedShare()
+	if f.local && st.service {
+		return st, fmt.Errorf("an org service is installed; remove it before local setup")
+	}
 	st.args, _, _ = serviceArgs()
 	if argv, _, err := serviceArgv(); err == nil && len(argv) > 0 {
 		st.exe = argv[0]
@@ -314,7 +326,8 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 	}
 	var todo []harnessStep
 	for _, s := range p.state.steps {
-		wanted := s.Part == partSkill || (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
+		localDelivery := s.localDelivery && p.flags.local && !p.flags.agents.noMCP
+		wanted := s.Part == partSkill || localDelivery || (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
 		if s.needsTools && !tools[s.Kind] {
 			wanted = false // nothing to change until the tools are there
 		}
@@ -328,6 +341,7 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 // setupResult is what setup did, as --json prints it.
 type setupResult struct {
 	Event   string `json:"event"` // "done"
+	Local   bool   `json:"local,omitempty"`
 	Org     string `json:"org,omitempty"`
 	Machine string `json:"machine,omitempty"`
 	Server  string `json:"server,omitempty"`
@@ -419,7 +433,7 @@ func (c setupChange) line() string {
 // each one as it is made, and keeps going past a failure.
 func (p *setupPlan) apply(report func(setupChange)) {
 	m := p.state.member
-	p.result = setupResult{Event: "done", Org: m.Org, Machine: m.Machine, Server: m.Server, Joined: p.connected, Agents: []agentResult{}}
+	p.result = setupResult{Event: "done", Local: p.flags.local, Org: m.Org, Machine: m.Machine, Server: m.Server, Joined: p.connected, Agents: []agentResult{}}
 	fail := func(c setupChange) {
 		p.result.Failed = append(p.result.Failed, c.Text)
 		report(c)
@@ -486,13 +500,17 @@ func (p *setupPlan) apply(report func(setupChange)) {
 	cfg, err := config.LoadCLIConfigFile()
 	if err != nil {
 		fail(setupChange{Text: "saving setup to ~/.context-drop/config.toml", Err: err})
-	} else if !cfg.SetupDone || p.launchChange() {
+		return
+	}
+	local := p.flags.local || (cfg.LocalOnly && !p.state.joined)
+	if !cfg.SetupDone || p.launchChange() || cfg.LocalOnly != local {
+		cfg.LocalOnly = local
 		cfg.SetupDone = true
 		if p.launchChange() {
 			cfg.LaunchIn = p.launchIn
 		}
-		if err := config.SaveCLIConfig(cfg); err != nil && p.launchChange() {
-			fail(setupChange{Text: "where new agents open", Err: err})
+		if err := config.SaveCLIConfig(cfg); err != nil {
+			fail(setupChange{Text: "saving setup to ~/.context-drop/config.toml", Err: err})
 		} else if p.launchChange() {
 			report(setupChange{Text: "New agents open: " + launchLabel(p.launchIn)})
 		}
@@ -576,7 +594,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	}
 	if !f.agentsOnly && !p.state.joined && p.how == "" {
 		return fmt.Errorf("this machine is not in an org yet, and setup has no terminal to ask how it gets into one. "+
-			"With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
+			"For this device only, run `cdrop setup --local --yes`. With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
 			"with an invite from `cdrop invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
 	}
 	// Changing a person's harness config takes their say-so: --yes, or naming the harnesses.
@@ -622,7 +640,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	if len(todo) > 0 && len(p.kinds) > 0 {
 		fmt.Fprintln(out, "Restart running agents to pick up the changes.")
 	}
-	if p.connected || changed > 0 {
+	if f.local || p.connected || changed > 0 {
 		for _, line := range p.afterLines() {
 			fmt.Fprintln(out, line)
 		}
@@ -632,6 +650,9 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 
 // afterLines say what to do next, once a machine is set up.
 func (p *setupPlan) afterLines() []string {
+	if p.flags.local {
+		return []string{"Local only: no org, daemon, sharing or uploads.", `Run cdrop list --all, then cdrop read ID or cdrop send ID "hello".`}
+	}
 	if p.flags.agentsOnly || !p.state.joined {
 		return nil
 	}
@@ -650,7 +671,9 @@ func (p *setupPlan) afterLines() []string {
 func (p *setupPlan) command(join bool) string {
 	f := &p.flags
 	words := []string{"cdrop", "setup"}
-	if f.agentsOnly {
+	if f.local {
+		words = append(words, "--local")
+	} else if f.agentsOnly {
 		words = append(words, "agents")
 	}
 	add := func(set bool, flag ...string) {
@@ -684,7 +707,10 @@ func (p *setupPlan) command(join bool) string {
 	return strings.Join(append(words, "--yes"), " ")
 }
 
-const setupLong = "Set this machine up for Context Drop, or change how it is set up. It does three things:\n\n" +
+const setupLong = "For this device only, run `cdrop setup --local`. No account, server, sharing or daemon.\n" +
+	"Installs the CLI skill, permissions and Pi messaging extension. MCP and briefings stay optional.\n" +
+	"Local setup disables uploads and refuses machines already in an org.\n\n" +
+	"Without --local, setup does three things:\n\n" +
 	"  1. Puts the machine in an org: a person approves it in their browser (--join), or it uses an invite\n" +
 	"     (--invite cdi_…, from `cdrop invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
 	"  2. Runs the daemon in the background from login on, which keeps the machine connected. A connected\n" +
@@ -764,12 +790,13 @@ func newSetupCommand() *cobra.Command {
 	var f machineFlags
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Set this machine up: join an org, run the daemon, install the cdrop skill",
+		Short: "Set up local messaging (--local) or join an org",
 		Long:  setupLong,
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
 	}
 	f.register(cmd)
+	cmd.Flags().BoolVar(&f.local, "local", false, "message agents on this device only, without joining an org")
 	cmd.Flags().BoolVar(&f.join, "join", false, "join an org by having a person approve this machine in their browser")
 	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which cdrop invite prints on a machine in the org")
 	cmd.Flags().StringVar(&f.newOrg, "new-org", "", "start an org with this name, with this machine in it")

@@ -22,6 +22,29 @@
 
 ```sh
 curl -fsSL https://cdrop.dev/install.sh | bash
+```
+
+### On this device
+
+`cdrop list`, `read`, and `send` work without setup. To teach installed agents those commands and enable Pi’s messaging extension, run:
+
+```sh
+cdrop setup --local
+```
+
+Restart running agents, then use an ID from the list in place of `ID`:
+
+```sh
+cdrop list --all
+cdrop read ID
+cdrop send ID 'Which tests did you run?'
+```
+
+Agents can reply with the `cdrop send` command in the message. No account, server, background daemon or sharing is needed. Local setup disables uploads; use `send --file /absolute/path` instead. It won't change a machine already in an org. MCP and session-start briefings are opt-in. The agents themselves may still use online model providers.
+
+### Across machines
+
+```sh
 cdrop setup
 ```
 
