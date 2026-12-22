@@ -164,6 +164,9 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	r.mu.Unlock()
 	log.Info("hire up", "agent", r.id(), "waiting", len(st.Pending))
 	go r.warm(ctx)
+	watch, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	go r.watchCloud(watch)
 	defer func() {
 		r.mu.Lock()
 		r.hosting, r.queue, r.busy = false, nil, false

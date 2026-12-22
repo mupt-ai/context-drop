@@ -108,7 +108,7 @@ var builtinTools = []map[string]any{
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"machine": map[string]any{"type": "string", "description": "only agents on this machine"},
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
-			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"}}}},
+			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, agy, or a connected cloud provider (omit machine and supply a prompt; paid compute)"}}}},
 	{"name": "people", "description": "List the people in the org: each one's ID (which send takes), name, email, role, how a message reaches them through the org's extensions (such as a Slack DM), and the agents they own. " +
 		"A person owns the agents on the machines they added, the ones started for them from another machine, and the hires they made (a hire is an agent the org's server keeps running, agent-NAME). " +
 		"Use it to find whose an agent is, which agents someone has, and how to reach the person behind them.",

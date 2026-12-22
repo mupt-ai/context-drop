@@ -400,7 +400,17 @@ These six names are commands, so an org's mod cannot be called one of them: `dep
 
 ### `cdrop start AGENT --name NAME [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
-Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `cdrop list`.
+**Cloud agents.** An org owner connects **Connections → Devin Cloud** with the organization ID and a service user key from Devin → Settings → Devin API. Limit that user's repository access. Then a member can run:
+
+```sh
+cdrop start devin --name "Fix CI" --prompt "Fix the failing tests in example/repo"
+```
+
+No machine or local folder is needed. Use `cdrop list` for your sessions and `read`, `send` or `stop` with the returned `cloud.devin/…` ID. `list` shows last known status; `read` refreshes it. `start` and `send` accept `--wait`. Group sends never spend cloud credits.
+
+The extension requests 5 ACUs per new session and allows 10 prompts per org per UTC month, including follow-ups and failed attempts. This is not a dollar cap. Stop running sessions before disconnecting: disconnect forgets them, not their charges.
+
+**Local agents.** Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `cdrop list`.
 
 - In a multiplexer, `--worktree-branch fix --worktree-base origin/main` creates a new branch and checkout. `--worktree-branch fix` checks out an existing local branch, or fetches and tracks `origin/fix`. `--worktree-detach REF` checks out a commit without holding a branch. The checkout lives under the target machine's `~/.context-drop/worktrees/` (or `$CONTEXT_DROP_HOME/worktrees/`); a `--cwd` below the repository root keeps that relative directory in the new checkout. A ref beginning with a configured remote name, such as `origin/main`, fetches that branch before launch. Other starts do not need a Git repository.
 

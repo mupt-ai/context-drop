@@ -264,6 +264,9 @@ func applyToolChanges(c *hire, in Settings, defDenied map[string]bool) {
 		}
 	}
 	sort.Strings(c.Denied)
+	if !c.has("read_agent") {
+		c.CloudWait = nil
+	}
 }
 
 // computerKeyWorks tries an E2B key the org gave, and answers the request when E2B will not take it. The
@@ -853,6 +856,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		draft.Names = ch.Names // A rename may have committed during the model checks.
+		draft.CloudWait = ch.CloudWait
 		draft.Unsettled = ch.Unsettled
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host

@@ -159,6 +159,7 @@ func scanOrgExtensions(rows rowScanner) ([]StoredOrgExtension, error) {
 
 // ExtensionInfo is one row returned by `POST /v1/{org}/extensions` (`cdrop extension list`).
 type ExtensionInfo struct {
+	Cloud       bool                       `json:"cloud,omitempty"`
 	Name        string                     `json:"name"`
 	Version     string                     `json:"version"`
 	Title       string                     `json:"title"`
@@ -414,7 +415,8 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 	for _, b := range list {
 		m := b.Manifest()
 		sum, _ := b.Summary(r.Context(), c.org)
-		out = append(out, ExtensionInfo{
+		_, cloud := b.InProcess().(extensionapi.CloudProvider)
+		out = append(out, ExtensionInfo{Cloud: cloud,
 			Name:        m.Name,
 			Version:     m.Version,
 			Title:       m.DisplayTitle(),

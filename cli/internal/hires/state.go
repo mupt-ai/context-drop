@@ -60,8 +60,9 @@ const All = "*"
 
 // hire is one hire and everything it was given.
 type hire struct {
-	Name  string   `json:"name"`
-	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
+	CloudWait map[string]cloudWait `json:"cloud_wait,omitempty"`
+	Name      string               `json:"name"`
+	Names     []string             `json:"names,omitempty"` // Preferred name first, then all previous addresses.
 	// Session is its session on its machine, made with it: one made again under the same name is another
 	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
 	// is the one its name made.

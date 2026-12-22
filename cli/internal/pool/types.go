@@ -335,3 +335,13 @@ func SplitID(id string) (machine, session string, ok bool) {
 	}
 	return machine, session, true
 }
+
+// A dot is illegal in machine names. Keep cloud addresses out of SplitID:
+// they are not machine credentials, launch grants, or delivery routes.
+const CloudPrefix = "cloud."
+
+func SplitCloudID(id string) (kind, session string, ok bool) {
+	prefix, session, found := strings.Cut(id, "/")
+	kind, cloud := strings.CutPrefix(prefix, CloudPrefix)
+	return kind, session, found && cloud && ValidMachineName(kind) && ValidMachineName(session)
+}

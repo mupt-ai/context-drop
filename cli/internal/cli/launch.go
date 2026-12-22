@@ -27,6 +27,7 @@ func newStartCommand() *cobra.Command {
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
 		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
 			"appears in `cdrop list`, and print its ID.\n\n" +
+			"For a connected cloud provider, use `cdrop start PROVIDER --name NAME --prompt TEXT` without a machine.\n\n" +
 			"--name is required in a multiplexer: " + nameHelp + ".\n" +
 			"It labels the tmux window, the herdr tab, or the rex window start opens and the agent's block in it;\n" +
 			"a split into a window already there (--window or --pane) labels only the block, and the window keeps\n" +
@@ -87,6 +88,34 @@ func newStartCommand() *cobra.Command {
 					}
 					worktree = &tree
 				}
+			}
+			if strings.HasPrefix(machine, pool.CloudPrefix) {
+				return fmt.Errorf("omit --machine for a cloud agent")
+			}
+			if _, local := harnessNames[kind]; !local && machine == "" && pool.ValidMachineName(kind) {
+				unsupported := fmt.Errorf("unsupported agent %q (want %s or a connected cloud provider)", kind, strings.Join(agents.Kinds, ", "))
+				m, ok, err := joined()
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return unsupported
+				}
+				ext, ok, err := findExtension(cmd.Context(), pool.Client{Membership: m}, kind)
+				if err != nil {
+					return fmt.Errorf("%w; cloud provider discovery failed: %w", unsupported, err)
+				}
+				if !ok || !ext.Cloud {
+					return unsupported
+				}
+				if !ext.Connected {
+					return fmt.Errorf("connect %s in Connections first", ext.Title)
+				}
+				if share || trust || worktree != nil || dir != "" || in != "" || command != "" || at != (agents.Placement{}) || len(agentArgs) > 0 || cmd.Flags().Changed("timeout") {
+					return fmt.Errorf("cloud starts take a name and prompt, not machine options")
+				}
+				// Cloud starts use the member identity, not a locally discovered agent.
+				return startRemote(cmd, m, pool.StartRequest{Machine: pool.CloudPrefix + kind, Kind: kind, Name: name, Prompt: prompt}, wait, waitTimeout, asJSON)
 			}
 			if machine != "" {
 				m, err := orgMembership()

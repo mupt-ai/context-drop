@@ -83,6 +83,9 @@ func joined() (pool.Membership, bool, error) {
 // org target with no session: the server finds the agent that has the name.
 func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
 	machine, session, ok = pool.SplitID(target)
+	if kind, id, cloud := pool.SplitCloudID(target); cloud {
+		machine, session, ok = pool.CloudPrefix+kind, id, true
+	}
 	if pool.IsAgentAddress(target) {
 		machine, ok = target, true
 	}
@@ -711,6 +714,9 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 // onThisMachine reports whether an agent ID names a session on this machine, and which: the org's ID
 // for it (<this machine>/<session>), or the bare session ID that `list --local` and the briefing show.
 func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
+	if _, _, cloud := pool.SplitCloudID(id); cloud {
+		return "", false
+	}
 	machine, session, isOrg := pool.SplitID(id)
 	switch {
 	case pool.IsAgentAddress(id):
@@ -898,11 +904,18 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 				unchanged, last = 0, len(res.Entries)
 			}
 			status := res.Agent.Status
+			_, _, cloud := pool.SplitCloudID(id)
 			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
+			if cloud {
+				settled = status == "idle" || status == "offline"
+			}
 			if reply, ok := pool.ReplyAfter(res.Entries, text, prior); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
 				printEntries(w, reply)
 				return nil
+			}
+			if cloud && status == "offline" {
+				return fmt.Errorf("%s ended without a reply", id)
 			}
 		}
 		select {

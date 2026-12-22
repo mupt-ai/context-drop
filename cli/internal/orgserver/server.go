@@ -784,7 +784,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	// Each agent says whose it is; a CLI from before people reads the agent alone.
 	out := []pool.Listed{}
 	owner := s.ownerOf(c.org)
-	for _, a := range s.agents(c.org) {
+	for _, a := range s.withCloud(r.Context(), c, s.agents(c.org)) {
 		if sel.Matches(a) {
 			out = append(out, pool.Listed{Agent: a, Owner: owner(a)})
 		}
@@ -808,7 +808,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		writeError(w, http.StatusBadRequest, "bad_request", "started_by requires an explicit starter ID or name")
 		return
 	}
-	snapshot := s.agents(c.org)
+	snapshot := s.withCloud(r.Context(), c, s.agents(c.org))
 	f, err := s.listFleet(c.org, snapshot, func(string) bool { return true }, "", q.StartedBy)
 	if err != nil {
 		storeError(w, err)
@@ -940,6 +940,11 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if s.cloudTarget(w, c, in.ID, func(p extensionapi.CloudProvider, a extensionapi.CloudScope, _ string) (any, error) {
+		return cloudRead(r.Context(), p, a, in.ID, in.ReadOptions)
+	}) {
+		return
+	}
 	_, machine, session, err := s.resolveAgent(c.org, in.ID)
 	if err != nil {
 		writeAgentError(w, err)
@@ -1032,6 +1037,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var in pool.StartRequest
 	if !decode(w, r, &in) {
+		return
+	}
+	if strings.HasPrefix(in.Machine, pool.CloudPrefix) {
+		s.startCloud(w, r, c, in)
 		return
 	}
 	if !pool.ValidMachineName(in.Machine) {
@@ -1144,6 +1153,15 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Timeout != nil && (*in.Timeout < 0 || *in.Timeout > pool.MaxStopTimeout) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to end must be between 0 and %s", pool.MaxStopTimeout))
+		return
+	}
+	if s.cloudTarget(w, c, in.Target.ID, func(p extensionapi.CloudProvider, a extensionapi.CloudScope, id string) (any, error) {
+		if in.RemoveWorktree {
+			return nil, errors.New("cloud agents have no local worktree")
+		}
+		err := p.StopCloud(r.Context(), a, id, in.Force)
+		return pool.StopResponse{Results: []pool.StopResult{{ID: in.Target.ID, Stopped: err == nil, How: "terminated"}}}, err
+	}) {
 		return
 	}
 	replyTo := ""
@@ -1329,6 +1347,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Target.IsZero() {
 		writeError(w, http.StatusBadRequest, "bad_request", "name a target: an agent ID, or all, machine, cwd, or kind")
+		return
+	}
+	if s.cloudTarget(w, c, in.Target.ID, func(p extensionapi.CloudProvider, a extensionapi.CloudScope, id string) (any, error) {
+		err := p.SendCloud(r.Context(), a, id, in.Text)
+		return pool.SendResponse{Results: []pool.SendResult{{ID: in.Target.ID, Delivered: err == nil}}}, err
+	}) {
 		return
 	}
 	var targets []string

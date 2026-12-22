@@ -3,7 +3,9 @@ package hires
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
@@ -108,7 +110,7 @@ func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
 // toolsFor returns the tool specs the model is told of, combining core tools with registry-provided
 // extension tools for org.
-func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSpec {
+func (e *Ext) toolsFor(ctx context.Context, org string, h hire, names []string) []toolSpec {
 	extSpecs := map[string]toolSpec{}
 	if e != nil && e.host != nil {
 		for _, rt := range e.host.ExtensionTools(ctx, org, extensionapi.AudienceHires) {
@@ -132,6 +134,24 @@ func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSp
 		if d, ok := extSpecs[n]; ok {
 			out = append(out, d)
 		} else if d, ok := toolDefs[n]; ok {
+			if n == "start_agent" && e != nil && h.OrgKeys && h.Session != "" {
+				var kinds []string
+				for name, p := range e.providers(org) {
+					if s, ok := p.(extensionapi.Summarizer); ok && s.Summary(ctx, org).Connected {
+						kinds = append(kinds, name)
+					}
+				}
+				if len(kinds) > 0 {
+					slices.Sort(kinds)
+					d.Schema = maps.Clone(d.Schema)
+					d.Schema["required"] = []string{"harness", "name", "prompt"}
+					props := maps.Clone(d.Schema["properties"].(map[string]any))
+					props["machine"] = text("Required for local harnesses. Omit only for a connected cloud provider.")
+					props["harness"] = text("Local: " + strings.Join(agents.Kinds, ", ") + ". Cloud: " + strings.Join(kinds, ", "))
+					d.Schema["properties"] = props
+					d.Description += " For paid cloud agents (" + strings.Join(kinds, ", ") + "), omit machine and supply only harness, name and a complete prompt including the repo. List with machine cloud.PROVIDER."
+				}
+			}
 			d.Safe = isSafe(n)
 			out = append(out, d)
 		} else if slices.Contains(sandboxTools, n) {
