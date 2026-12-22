@@ -146,7 +146,8 @@ func (e *Ext) toolsFor(ctx context.Context, org string, h hire, names []string) 
 					d.Schema = maps.Clone(d.Schema)
 					d.Schema["required"] = []string{"harness", "name", "prompt"}
 					props := maps.Clone(d.Schema["properties"].(map[string]any))
-					props["harness"] = text("A local harness or connected cloud provider: " + strings.Join(kinds, ", "))
+					props["machine"] = text("Required for local harnesses. Omit only for a connected cloud provider.")
+					props["harness"] = text("Local: " + strings.Join(agents.Kinds, ", ") + ". Cloud: " + strings.Join(kinds, ", "))
 					d.Schema["properties"] = props
 					d.Description += " For paid cloud agents (" + strings.Join(kinds, ", ") + "), omit machine and supply only harness, name and a complete prompt including the repo. List with machine cloud.PROVIDER."
 				}

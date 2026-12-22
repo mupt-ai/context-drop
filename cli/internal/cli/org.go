@@ -914,6 +914,9 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 				printEntries(w, reply)
 				return nil
 			}
+			if cloud && status == "offline" {
+				return fmt.Errorf("%s ended without a reply", id)
+			}
 		}
 		select {
 		case <-ctx.Done():

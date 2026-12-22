@@ -93,16 +93,17 @@ func newStartCommand() *cobra.Command {
 				return fmt.Errorf("omit --machine for a cloud agent")
 			}
 			if _, local := harnessNames[kind]; !local && machine == "" && pool.ValidMachineName(kind) {
-				m, err := orgMembership()
-				if err != nil {
-					return err
+				unsupported := fmt.Errorf("unsupported agent %q (want %s or a connected cloud provider)", kind, strings.Join(agents.Kinds, ", "))
+				m, ok, err := joined()
+				if err != nil || !ok {
+					return unsupported
 				}
 				ext, ok, err := findExtension(cmd.Context(), pool.Client{Membership: m}, kind)
 				if err != nil {
-					return err
+					return fmt.Errorf("%w; cloud provider discovery failed: %v", unsupported, err)
 				}
 				if !ok || !ext.Cloud {
-					return fmt.Errorf("unknown agent %q; use %s or a connected cloud agent", kind, series(harnessKinds, "or"))
+					return unsupported
 				}
 				if !ext.Connected {
 					return fmt.Errorf("connect %s in Connections first", ext.Title)

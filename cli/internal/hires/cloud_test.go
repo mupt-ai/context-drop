@@ -3,6 +3,7 @@ package hires
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,7 @@ func (h *cloudTestHost) CloudProviders(string) map[string]extensionapi.CloudProv
 
 type demoProvider struct {
 	extensionapi.CloudProvider
+	fail     bool
 	status   string
 	scope    extensionapi.CloudScope
 	messages []extensionapi.CloudMessage
@@ -58,6 +60,9 @@ func (p *demoProvider) StartCloud(ctx context.Context, a extensionapi.CloudScope
 }
 
 func (p *demoProvider) SendCloud(_ context.Context, a extensionapi.CloudScope, id, text string) error {
+	if p.fail {
+		return errors.New("failed send")
+	}
 	p.messages = append(p.messages, extensionapi.CloudMessage{Role: "user", Text: text}, extensionapi.CloudMessage{Role: "assistant", Text: "done"})
 	return nil
 }
@@ -81,6 +86,9 @@ func TestHireCloudWithoutMachine(t *testing.T) {
 		}
 	}
 	const start = `{"harness":"demo","name":"Fix Tests","prompt":"fix"}`
+	if _, handled, _ := e.cloudTool(ctx, "lab", h, tool{Tool: "start_agent", Args: json.RawMessage(`{"harness":"claude"}`)}); handled {
+		t.Fatal("hijacked local start")
+	}
 	call("start_agent", start, false)
 	h.OrgKeys = true
 	h.Denied = []string{"start_agent"}
@@ -118,7 +126,21 @@ func TestHireCloudWithoutMachine(t *testing.T) {
 			t.Fatal(h.Pending)
 		}
 		if i == 0 {
+			p.fail = true
+			call("message_agent", follow, false)
+			p.fail = false
 			call("message_agent", follow, true)
 		}
+	}
+	call("message_agent", follow, true)
+	h, _ = r.get()
+	p.status = "offline"
+	p.messages = p.messages[:len(p.messages)-1]
+	seen := map[string][32]byte{}
+	for range 2 {
+		r.cloudReply(ctx, h, full, h.CloudWait[full], seen)
+	}
+	if got, _ := r.get(); len(got.Pending) != 3 || !strings.Contains(got.Pending[2].Text, "ended without a reply") {
+		t.Fatal(got.Pending)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -53,18 +54,23 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 	kind, id, cloud := pool.SplitCloudID(v.ID)
 	switch in.Tool {
 	case "start_agent":
-		kind, cloud = v.Harness, v.Machine == "" && v.Harness != ""
+		if v.Machine != "" || slices.Contains(agents.Kinds, v.Harness) {
+			return "", false, nil
+		}
+		kind, cloud = v.Harness, true
 	case "list_agents":
 		kind, cloud = strings.CutPrefix(v.Machine, pool.CloudPrefix)
-
 	}
 	if !cloud {
+		return "", false, nil
+	}
+	p := e.providers(org)[kind]
+	if p == nil && in.Tool == "start_agent" {
 		return "", false, nil
 	}
 	if h.Session == "" || !h.OrgKeys || !h.has(in.Tool) || h.mayCallNow(in.Tool, in.Turn) != "" || (in.Tool == "message_agent" && !h.has("start_agent")) {
 		return "", true, errors.New("cloud agents require org key access and the corresponding agent tools")
 	}
-	p := e.providers(org)[kind]
 	if p == nil {
 		return "", true, errors.New("no such cloud provider; for a local agent name a machine")
 	}
@@ -124,7 +130,7 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 	// No new unscoped jobs for app or sender-funded turns.
 	j := h.turnJob()
 	watch := h.has("read_agent") && (j == nil || j.API == nil && j.Grant == nil)
-	pending := cloudWait{Since: time.Now().UTC(), Digest: sha256.Sum256([]byte(strings.TrimSpace(v.Text)))}
+	pending := cloudWait{Token: newID(), Since: time.Now().UTC(), Digest: sha256.Sum256([]byte(strings.TrimSpace(v.Text)))}
 	if !start && watch {
 		_, msgs, err := p.ReadCloud(ctx, a, id)
 		if err != nil {
@@ -162,7 +168,7 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 		}
 		if err := p.SendCloud(ctx, a, id, v.Text); err != nil {
 			_ = e.update(org, h.Name, func(cur *hire) error {
-				if cur.CloudWait[v.ID] == pending {
+				if cur.CloudWait[v.ID].Token == pending.Token {
 					delete(cur.CloudWait, v.ID)
 				}
 				return nil
@@ -179,6 +185,7 @@ func (e *Ext) cloudTool(ctx context.Context, org string, h hire, in tool) (strin
 // Only the hosting runner polls. Keep the prompt digest and transcript position,
 // not another copy of the prompt. Never deliver a previous, identical turn.
 type cloudWait struct {
+	Token  string
 	Since  time.Time
 	Digest [32]byte
 	After  int
@@ -215,49 +222,52 @@ func (r *runner) cloudReply(ctx context.Context, h hire, full string, w cloudWai
 	kind, id, _ := pool.SplitCloudID(full)
 	p := r.e.providers(r.org)[kind]
 	answer := ""
-	if h.OrgKeys && h.has("read_agent") && p != nil && time.Since(w.Since) < 24*time.Hour {
-		agent, msgs, err := p.ReadCloud(ctx, cloudScope(r.org, h), id)
-		if errors.Is(err, extensionapi.ErrCloudNotFound) {
-			_ = r.update(func(cur *hire) error {
-				if cur.CloudWait[full] != w {
-					return errNoChange
-				}
-				delete(cur.CloudWait, full)
-				return nil
-			})
-			return
-		}
-		if err != nil || (agent.Status != "idle" && agent.Status != "offline") {
-			return
-		}
-		i := len(msgs) - 1
-		for i >= 0 && msgs[i].Role != "user" {
-			i--
-		}
-		if i < w.After || sha256.Sum256([]byte(strings.TrimSpace(msgs[i].Text))) != w.Digest {
-			return
-		}
-		for _, m := range msgs[i+1:] {
-			if m.Role == "assistant" {
-				answer += m.Text + "\n"
-				if len(answer) > maxPeerText {
-					answer = answer[:maxPeerText] + "…"
-					break
+	if h.OrgKeys && h.has("read_agent") {
+		switch {
+		case p == nil:
+			answer = "The cloud provider is no longer available."
+		case time.Since(w.Since) >= 24*time.Hour:
+			answer = "No confirmed reply within 24 hours. Check the cloud session directly."
+		default:
+			agent, msgs, err := p.ReadCloud(ctx, cloudScope(r.org, h), id)
+			if errors.Is(err, extensionapi.ErrCloudNotFound) {
+				answer = "The cloud session is no longer available."
+				break
+			}
+			if err != nil || agent.Status != "idle" && agent.Status != "offline" {
+				return
+			}
+			i := len(msgs) - 1
+			for i >= 0 && msgs[i].Role != "user" {
+				i--
+			}
+			if i >= w.After && sha256.Sum256([]byte(strings.TrimSpace(msgs[i].Text))) == w.Digest {
+				for _, m := range msgs[i+1:] {
+					if m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
+						answer += m.Text + "\n"
+						if len(answer) > maxPeerText {
+							answer = answer[:maxPeerText] + "…"
+							break
+						}
+					}
 				}
 			}
-		}
-		if answer == "" && agent.Status != "offline" {
-			return
-		}
-		raw, _ := json.Marshal(msgs[i:])
-		mark := sha256.Sum256(append([]byte(w.Since.String()), raw...))
-		if mark != prev {
-			seen[full] = mark
-			return
+			if answer == "" {
+				if agent.Status != "offline" {
+					return
+				}
+				answer = "The cloud session ended without a reply."
+			}
+			raw, _ := json.Marshal(msgs[max(0, i):])
+			mark := sha256.Sum256(append([]byte(w.Token+":"+agent.Status), raw...))
+			if mark != prev {
+				seen[full] = mark
+				return
+			}
 		}
 	}
 	_ = r.update(func(cur *hire) error {
-		if cur.CloudWait[full] != w {
+		if cur.CloudWait[full].Token != w.Token || w.Token == "" {
 			return errNoChange
 		}
 		if answer != "" && cur.OrgKeys && cur.has("read_agent") {

@@ -42,3 +42,10 @@ func TestCloudAgentCommand(t *testing.T) {
 		t.Fatal("local cloud id")
 	}
 }
+
+func TestUnknownCloudAgentOffline(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
+	if _, _, err := executeRoot(t, "start", "claud", "--name", "Fix Tests"); err == nil || !strings.Contains(err.Error(), "unsupported agent") {
+		t.Fatal(err)
+	}
+}
