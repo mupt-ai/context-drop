@@ -374,30 +374,48 @@ cdrop hire edit ops --allow notion_create_page --deny notion_delete_block
 
 ### Commands generated from tools
 
-A connection's tools also become `cdrop <connection> <tool>` commands. Nothing new has to be built
-in the CLI for this: `cdrop` already builds extension commands from each manifest's `Commands`
-(`extensionapi/manifest.go:296-323`). Each command runs through `POST /v1/{org}/ext/{name}/command`
-(`internal/orgserver/registry.go:704`) to `Binding.RunCommand`.
+A connection's tools also become `cdrop <connection> <tool>` commands. The CLI needs no change for
+this; it is already generic:
 
-`mcpBinding.Manifest().Commands` adds one command per tool:
+- `cdrop linear …` goes to `callMod` (`internal/cli/mods.go:119-127`). `callMod` lists the org's
+  extensions (`POST extensions`) and finds the one named `linear`.
+- `runDeclarativeExtensionCommand` (`internal/cli/extension_cmd.go:244-292`) matches the command
+  against that extension's `Commands`, as `ExtensionInfo.Commands` (`internal/orgserver/registry.go:160-170`).
+- `parseDeclarativeArgs` (`extension_cmd.go:472`) parses and types the flags.
+- The result is POSTed to `extensions/{name}/command`, which goes to `handleExtCommand`
+  (`registry.go:297`, `:704`) and then `Binding.RunCommand`.
+- The steps that come back (text, JSON, table) are printed.
 
-- **Name.** The tool name with `_` → `-`. For example, `cdrop linear list-issues`.
-- **Flags.** Each top-level `inputSchema` property becomes a flag:
+So an MCP connection only has to put the right `CommandSpec`s in its manifest
+(`extensionapi/manifest.go:296-323`), and answer `RunCommand`. `mcpBinding.Manifest().Commands`
+adds one command per tool:
+
+- **Name.** The tool name in kebab case. For example, `list_issues` becomes
+  `cdrop linear list-issues`.
+- **Flags.** Each top-level `inputSchema` property becomes a kebab-case flag (`teamId` →
+  `--team-id`). Its description comes from the property's description, plus its `enum` values.
   - `string` and `number` become a string flag, and numbers are parsed on the server;
   - `integer` becomes `int`;
   - `boolean` becomes `bool`;
   - an array of strings becomes `string_slice`;
   - `required` carries over.
-- **Anything else.** Nested objects, or a property named `input` or `json`, go in
-  `--input '{…}'`, which is merged under the flags.
-- **Output.** `--json` prints `structuredContent`, or the raw result.
+- **Positional argument.** A tool with exactly one required string property takes it positionally:
+  `cdrop linear get-issue ENG-123`.
+- **Anything else.** Nested objects, unions, or a property whose flag name would clash with
+  `--input`, `--json` or `--help` go in `--input '{…}'`. Flags are applied over that object.
+- **Output.** A text step with the tool's text. With `--json`, a JSON step with `structuredContent`,
+  or else the raw content.
 
-`RunCommand` sends the call to `tools/call`. Commands and `cdrop mcp` tools follow the same
+`RunCommand` maps the command and flag names back to the tool and property names, coerces numbers,
+and sends the call to `tools/call` with the connection's credential. A tool's error comes back as
+the command's error. Commands and `cdrop mcp` tools follow the same
 switch, because a person at a terminal uses the connection's identity just as their agents do (§6).
 
 For Linear, the generated commands sit beside `install`/`status` under `cdrop linear`. They replace
 today's `issues`/`issue`/`teams`/`create`/`update` under the names Linear's tools use, with no
-aliases for the old ones.
+aliases for the old ones. The wrapped binding (§7) lists Linear's own commands first, and they win
+any name clash. Its `RunCommand` sends the generated commands to the bridge and everything else to
+the extension's `HandleCommand`.
 
 ### Mods: code mode over MCP
 
