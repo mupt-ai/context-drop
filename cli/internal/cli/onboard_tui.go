@@ -1179,10 +1179,13 @@ func (s *setupPages) finish() {
 	m := p.state.member
 	var body []string
 	var next [][2]string
+	noteWidth := s.t.width() - 3 // flowNote adds three cells on each side; width already excludes the left gutter.
 	switch {
 	case p.flags.local:
 		s.t.outroTitle = "Local messaging is set up"
-		body = append(body, p.afterLines()...)
+		for _, line := range p.afterLines() {
+			body = append(body, wrapWords(line, noteWidth)...)
+		}
 	case p.flags.agentsOnly || !p.state.joined:
 		s.t.outroTitle = "Your agents are set up"
 	case !p.connected:
@@ -1197,7 +1200,7 @@ func (s *setupPages) finish() {
 		}
 	}
 	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
-		body = append(body, sessionHint)
+		body = append(body, wrapWords(sessionHint, noteWidth)...)
 	}
 	if p.state.joined && !p.flags.agentsOnly {
 		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})

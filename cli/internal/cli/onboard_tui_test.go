@@ -816,3 +816,19 @@ func TestSetupPagesShowTheOwnersIDAsMyMachines(t *testing.T) {
 		t.Errorf("the daemon runs with %q", got)
 	}
 }
+
+func TestLocalSetupHintFitsTerminal(t *testing.T) {
+	p := &setupPlan{flags: machineFlags{local: true, agentsOnly: true}, result: setupResult{Agents: []agentResult{{Status: "added"}}}}
+	for _, cols := range []int{48, 80} {
+		s := setupPages{p: p, t: &tui{cols: cols}}
+		s.finish()
+		if !strings.Contains(strings.Join(s.t.outro, " "), sessionHint) {
+			t.Fatal("missing restart guidance")
+		}
+		for _, line := range flowNote(s.t.outroTitle, s.t.outro) {
+			if visibleWidth(line) >= cols {
+				t.Errorf("clipped at %d columns: %s", cols, line)
+			}
+		}
+	}
+}
