@@ -42,31 +42,30 @@ func holdForBox(ctx context.Context, env *Env, m multiplexer, s Session, began t
 	look := func() boxState {
 		screen, err := m.screen(ctx, env, *s.Location)
 		if err != nil {
-			return boxUnread
+			return boxNone
 		}
 		return readBox(s.Agent, screen)
 	}
-	for held := false; ; {
+	// Once a box was on the screen, one that is gone may have given way to a permission prompt, which the
+	// message would answer: the message before this one can bring one up.
+	for seen := false; ; {
 		queued := !first()
-		if !queued {
-			box := look()
-			if box != boxDraft {
-				if err := stillRuns(ctx, env, s); err != nil {
-					return nil, err
-				}
-				// Once a draft was seen, only an empty box will do: one that is gone may have given way
-				// to a permission prompt, which the message would answer.
-				if box == boxEmpty || !held {
-					if look() == box && ctx.Err() == nil {
-						return leave, nil
-					}
-				}
+		box := look()
+		if !queued && (box == boxEmpty || box == boxUnread || box == boxNone && !seen) {
+			if err := stillRuns(ctx, env, s); err != nil {
+				return nil, err
 			}
-			held = true
+			if look() == box && ctx.Err() == nil {
+				return leave, nil
+			}
 		}
+		seen = seen || box != boxNone
 		if time.Since(began)+holdEvery > holdFor {
-			if queued {
+			switch {
+			case queued:
 				return nil, fmt.Errorf("%s has other messages waiting to be typed into its input box; nothing of this one was typed, so send it again later", s.ID)
+			case box == boxNone:
+				return nil, fmt.Errorf("%s no longer shows its input box, and may be waiting at a permission prompt; nothing was typed, so send the message again later", s.ID)
 			}
 			return nil, fmt.Errorf("%s has unsent text in its input box, which someone may be writing; nothing was typed, so send the message again later", s.ID)
 		}
@@ -157,7 +156,8 @@ const screenRows = 200
 type boxState int
 
 const (
-	boxUnread boxState = iota // no box was found, or what is in it cannot be told
+	boxNone   boxState = iota // no box was found
+	boxUnread                 // there is one, but what is in it cannot be told
 	boxEmpty
 	boxDraft
 )
@@ -185,7 +185,7 @@ func readBox(agent, screen string) boxState {
 		}
 	}
 	if len(lines) < 2 {
-		return boxUnread
+		return boxNone
 	}
 	bottom := lines[0]
 	box := rows[lines[1]+1 : bottom]
@@ -201,7 +201,7 @@ func readBox(agent, screen string) boxState {
 			return boxDraft // one so long that the mark has scrolled away with its start
 		}
 		if !marked {
-			return boxUnread
+			return boxNone
 		}
 	}
 	var typed []styledRune
@@ -214,7 +214,7 @@ func readBox(agent, screen string) boxState {
 	}
 	switch {
 	case len(box) == 0:
-		return boxUnread
+		return boxNone
 	case len(typed) == 0:
 		return boxEmpty
 	case agent == Pi:

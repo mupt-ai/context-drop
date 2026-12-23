@@ -74,9 +74,11 @@ func TestReadBox(t *testing.T) {
 		"pi empty":                            {Pi, pi("\x1b[7m\x1b[39m \x1b[0m"), boxEmpty},
 		"pi draft":                            {Pi, pi("\x1b[39mh\x1b[7m \x1b[0m"), boxDraft},
 		"pi cursor home":                      {Pi, pi("\x1b[7m\x1b[39mm\x1b[0my draft text"), boxDraft},
-		"a shell":                             {Antigravity, "$ ls\nREADME.md\n$ ", boxUnread},
-		"a menu, no box":                      {Antigravity, "some reply\n" + strings.Repeat("─", 30) + "\n> Yes\n  No\n", boxUnread},
-		"nothing":                             {Muse, "", boxUnread},
+		"a shell":                             {Antigravity, "$ ls\nREADME.md\n$ ", boxNone},
+		"agy question": {Antigravity, "\x1b[38;5;238m" + strings.Repeat("─", 20) + "\n\x1b[1m\x1b[38;5;111m> the prompt\x1b[0m\n\x1b[38;5;238m" + line +
+			"\n\n\x1b[1m\x1b[39mQuestion 1/1: Tea or coffee?\x1b[0m\n\n\x1b[38;5;111m> 1. Tea\x1b[39m\n  2. Coffee\n", boxNone},
+		"a menu, no box": {Antigravity, "some reply\n" + strings.Repeat("─", 30) + "\n> Yes\n  No\n", boxNone},
+		"nothing":        {Muse, "", boxNone},
 	} {
 		if got := readBox(tc.agent, tc.screen); got != tc.want {
 			t.Errorf("%s: read as %d, want %d", name, got, tc.want)
@@ -206,40 +208,75 @@ func TestTheBoxIsReadAgainRightBeforeThePaste(t *testing.T) {
 	}
 }
 
-// Once a draft was seen, a box that is gone may be a permission prompt, not an empty box.
-func TestABoxThatGoesAwayIsNotEmpty(t *testing.T) {
-	d := newDrafting(t, nil)
-	line := strings.Repeat("─", 30)
-	d.draft = func(look int) string {
-		if look == 1 {
-			return "half a prompt"
+// A box that goes away while a message waits may have given way to a permission prompt, which the message
+// would answer. It may wait for a draft to clear, or for the message before it, which can bring one up.
+func TestAMessageDoesNotAnswerAPromptThatTookTheBoxsPlace(t *testing.T) {
+	prompt := []byte("Allow this command?\n> Yes\n  No\n")
+	t.Run("after a draft", func(t *testing.T) {
+		d := newDrafting(t, func(int) string { return "half a prompt" })
+		inner := d.respond
+		d.respond = func(args []string) ([]byte, error) {
+			out, err := inner(args)
+			if args[1] == "capture-pane" && d.looks > 1 {
+				return prompt, nil
+			}
+			return out, err
 		}
-		return strings.Repeat("Allow this command?\n", 3) + line + "x" // no two lines alike
-	}
-	inner := d.respond
-	d.respond = func(args []string) ([]byte, error) {
-		out, err := inner(args)
-		if args[1] == "capture-pane" && d.looks > 1 {
-			return []byte("Allow this command?\n> Yes\n  No\n"), nil
+		err := d.send(t.Context(), "hello", SendOptions{})
+		if err == nil || !strings.Contains(err.Error(), "permission prompt") || len(d.typed) != 0 {
+			t.Errorf("typed %q (%v), want nothing typed", d.typed, err)
 		}
-		return out, err
-	}
-	if err := d.send(t.Context(), "hello", SendOptions{}); err == nil || len(d.typed) != 0 {
-		t.Errorf("typed %q into a pane whose box had gone (%v)", d.typed, err)
-	}
+	})
+	t.Run("after another message", func(t *testing.T) {
+		d := newDrafting(t, func(int) string { return "" })
+		holdFor = 300 * time.Millisecond
+		inner := d.respond
+		d.respond = func(args []string) ([]byte, error) {
+			out, err := inner(args)
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if args[1] == "capture-pane" && slices.Contains(d.typed, "Enter") {
+				return prompt, nil
+			}
+			return out, err
+		}
+		_, before := queueForPane(d.env(), Location{Mux: MuxTmux, Pane: "%1"})
+		second := make(chan error)
+		go func() { second <- d.send(t.Context(), "second", SendOptions{}) }()
+		for looked := 0; looked == 0; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			looked = d.looks
+			d.mu.Unlock()
+		}
+		d.mu.Lock()
+		d.typed = append(d.typed, "first", "Enter")
+		d.mu.Unlock()
+		before()
+		if err := <-second; err == nil || !strings.Contains(err.Error(), "permission prompt") || !slices.Equal(d.typed, []string{"first", "Enter"}) {
+			t.Errorf("typed %q (%v), want only the first message", d.typed, err)
+		}
+	})
 }
 
 func TestAnUnreadableBoxHoldsNothingUp(t *testing.T) {
 	d := newDrafting(t, func(int) string { return "" })
+	inner := d.respond
 	d.respond = func(args []string) ([]byte, error) {
 		if args[1] == "capture-pane" {
 			return nil, fmt.Errorf("no such command")
 		}
-		d.typed = append(d.typed, args[1])
-		return nil, nil
+		return inner(args)
 	}
-	if err := d.send(t.Context(), "hello", SendOptions{}); err != nil || len(d.typed) == 0 {
-		t.Errorf("typed %q (%v), want the message", d.typed, err)
+	// Nor does it once the message has waited for another.
+	_, before := queueForPane(d.env(), Location{Mux: MuxTmux, Pane: "%1"})
+	time.AfterFunc(20*time.Millisecond, before)
+	for _, text := range []string{"hello", "again"} {
+		if err := d.send(t.Context(), text, SendOptions{}); err != nil {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	if want := []string{"hello", "Enter", "again", "Enter"}; !slices.Equal(d.typed, want) {
+		t.Errorf("typed %q, want %q", d.typed, want)
 	}
 }
 
@@ -256,14 +293,20 @@ func TestGivingUpNeverLeavesHalfAMessage(t *testing.T) {
 
 	d = newDrafting(t, func(int) string { return "" })
 	ctx, cancel = context.WithCancel(t.Context())
-	inner := d.respond
-	d.respond = func(args []string) ([]byte, error) {
-		if args[1] == "paste-buffer" {
+	env := d.env()
+	run := env.Run
+	env.Run = func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+		out, err := run(ctx, stdin, name, args...)
+		if args[0] == "load-buffer" {
 			cancel()
 		}
-		return inner(args)
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // a command dies with its context
+		}
+		return out, err
 	}
-	if err := d.send(ctx, "hello", SendOptions{}); err != nil || !slices.Equal(d.typed, []string{"hello", "Enter"}) {
+	s := Session{ID: "pi-1", Agent: Pi, Location: &Location{Mux: MuxTmux, Pane: "%1"}}
+	if err := typeMessage(ctx, env, s, "hello", SendOptions{}); err != nil || !slices.Equal(d.typed, []string{"hello", "Enter"}) {
 		t.Errorf("typed %q (%v), want the message and its Enter", d.typed, err)
 	}
 }

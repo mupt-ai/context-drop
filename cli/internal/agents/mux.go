@@ -364,14 +364,15 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, opts Sen
 		return err
 	}
 	defer release()
+	// From here on, a sender that gives up must not leave the message in the box without its Enter, to be
+	// joined to whatever is typed next. A multiplexer that hangs still ends the send.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), typeFor)
+	defer cancel()
 	if line := pasteLine(text); line != "" {
 		if err := m.paste(ctx, env, *s.Location, line); err != nil {
 			return err
 		}
 	}
-	// The message is in the box now, and a sender that gives up must not leave it there without its Enter,
-	// to be joined to whatever is typed next.
-	ctx = context.WithoutCancel(ctx)
 	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
 	// Enter in it and never submit, so the UI gets a moment to take the paste first.
 	time.Sleep(submitPause)
@@ -430,6 +431,9 @@ func ancestorPane(ctx context.Context, env *Env, pid int, panes map[int]Location
 	}
 	return Location{}, false
 }
+
+// typeFor is how long pasting a message and pressing its keys may take in all.
+const typeFor = 20 * time.Second
 
 // submitPause is the time between pasting a message into a pane and pressing Enter.
 var submitPause = 300 * time.Millisecond
