@@ -379,9 +379,9 @@ func TestManagedDirectoryMarker(t *testing.T) {
 }
 
 // A checkout is removed only once the process it was made for is known to have ended. Stop reads the
-// process table again, since discovery may have read it a while ago, and signals nothing that has taken
-// the PID since. Waiting for the end reads it too: Pi can change a session's ID, which takes the session
-// off the list, while its process runs on.
+// process table again, since discovery may have read it a while ago: it closes the pane of that process
+// alone, and signals nothing that has taken the PID since. Waiting for the end reads it too: Pi can
+// change a session's ID, which takes the session off the list, while its process runs on.
 func TestWorktreeNeedsProofOfExit(t *testing.T) {
 	start := time.Now()
 	for _, tc := range []struct {
@@ -392,7 +392,7 @@ func TestWorktreeNeedsProofOfExit(t *testing.T) {
 		says     string    // what Stop did, or why it did nothing
 		ended    bool
 	}{
-		{name: "still alive", now: Process{PID: 42, Start: start, Command: "pi"}, recorded: start, says: "sent SIGTERM to pi (pid 42)"},
+		{name: "still alive", now: Process{PID: 42, Start: start, Command: "pi"}, recorded: start, says: "closed tmux pane %3"},
 		{name: "unknown start", now: Process{PID: 42}, recorded: start, says: "process 42 changed since discovery"},
 		{name: "scan failed", scanErr: errors.New("process table unavailable"), recorded: start, says: "cannot check process 42"},
 		{name: "pid reused", now: Process{PID: 42, Start: start.Add(time.Hour)}, recorded: start, says: "process 42 changed since discovery", ended: true},
@@ -405,7 +405,8 @@ func TestWorktreeNeedsProofOfExit(t *testing.T) {
 			e := h.env()
 			e.Signal = func(int, syscall.Signal) error { return nil }
 			_, _ = e.Procs(t.Context()) // Discovery saw the session's process.
-			r := launchRecord{Session: "pi-test", Agent: Pi, PID: 42, Started: tc.recorded, At: start, Worktree: "/managed/worktree"}
+			r := launchRecord{Session: "pi-test", Agent: Pi, PID: 42, Started: tc.recorded, At: start,
+				Mux: MuxTmux, Pane: "%3", Worktree: "/managed/worktree"}
 			if err := e.saveLaunch(r); err != nil {
 				t.Fatal(err)
 			}
