@@ -1,0 +1,158 @@
+{
+  "create": {
+    "team": {
+      "name": "team",
+      "prompt": "Help the team.",
+      "people": "org",
+      "front": false,
+      "channels": [],
+      "allow": [
+        "message_discord"
+      ],
+      "deny": [
+        "list_agents",
+        "list_people",
+        "list_machines",
+        "read_agent",
+        "message_agent",
+        "ask_agent",
+        "start_agent",
+        "stop_agent",
+        "peek_pane",
+        "send_keys",
+        "list_sessions",
+        "agent_messages",
+        "message_app",
+        "list_mods",
+        "call_mod",
+        "bash",
+        "read",
+        "write",
+        "edit"
+      ]
+    },
+    "private": {
+      "name": "private",
+      "prompt": "Help the team.",
+      "people": "owner",
+      "front": false,
+      "channels": [],
+      "allow": [
+        "message_discord"
+      ],
+      "deny": [
+        "list_agents",
+        "list_people",
+        "list_machines",
+        "read_agent",
+        "message_agent",
+        "ask_agent",
+        "start_agent",
+        "stop_agent",
+        "peek_pane",
+        "send_keys",
+        "list_sessions",
+        "agent_messages",
+        "message_app",
+        "list_mods",
+        "call_mod",
+        "bash",
+        "read",
+        "write",
+        "edit"
+      ]
+    },
+    "hosted": {
+      "name": "hosted",
+      "prompt": "Help the team.",
+      "people": "org",
+      "front": false,
+      "channels": [],
+      "allow": [
+        "message_discord",
+        "bash",
+        "read",
+        "write",
+        "edit"
+      ],
+      "deny": [
+        "list_agents",
+        "list_people",
+        "list_machines",
+        "read_agent",
+        "message_agent",
+        "ask_agent",
+        "start_agent",
+        "stop_agent",
+        "peek_pane",
+        "send_keys",
+        "list_sessions",
+        "agent_messages",
+        "message_app",
+        "list_mods",
+        "call_mod"
+      ]
+    },
+    "coordinate": {
+      "machines": [
+        "edit-pc"
+      ],
+      "name": "coordinate",
+      "prompt": "Help the team.",
+      "people": "org",
+      "front": false,
+      "channels": [],
+      "allow": [
+        "message_discord",
+        "list_machines",
+        "list_agents",
+        "message_agent"
+      ],
+      "deny": [
+        "list_people",
+        "read_agent",
+        "ask_agent",
+        "start_agent",
+        "stop_agent",
+        "peek_pane",
+        "send_keys",
+        "list_sessions",
+        "agent_messages",
+        "message_app",
+        "list_mods",
+        "call_mod",
+        "bash",
+        "read",
+        "write",
+        "edit"
+      ]
+    }
+  },
+  "edit": {
+    "open": {
+      "people": "org"
+    },
+    "enable": {
+      "allow": [
+        "message_discord"
+      ]
+    },
+    "scope": {
+      "allow": [],
+      "deny": [
+        "ask_agent"
+      ],
+      "machines": [
+        "edit-pc"
+      ]
+    },
+    "clear": {
+      "allow": [],
+      "deny": [],
+      "machines": []
+    },
+    "prompt": {
+      "prompt": "Check the destination first."
+    }
+  }
+}

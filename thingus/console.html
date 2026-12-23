@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Thingus · Console</title>
+    <link rel="icon" href="./mark.svg" />
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./discord/manage.css" />
+    <link rel="stylesheet" href="./console.css" />
+    <script type="module" src="./console.js"></script>
+  </head>
+  <body>
+    <div id="gate" class="gate"><p role="status">Opening Thingus…</p></div>
+    <div class="shell" hidden>
+      <aside>
+        <a class="brand" href="../"
+          ><img src="mark.svg" width="30" height="30" alt="" />Thingus</a
+        >
+        <label id="team-name" for="team">Workspace</label>
+        <select id="team" aria-label="Workspace"></select>
+        <nav id="links" aria-label="Console"></nav>
+        <div id="who"></div>
+      </aside>
+      <div class="body">
+        <header>
+          <div id="crumb"></div>
+          <div id="actions"></div>
+        </header>
+        <main tabindex="-1" id="main"></main>
+      </div>
+    </div>
+    <noscript>Enable JavaScript to manage your agents.</noscript>
+  </body>
+</html>
