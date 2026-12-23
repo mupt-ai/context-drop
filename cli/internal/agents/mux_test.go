@@ -770,3 +770,46 @@ func TestTmuxPasteDeletesAFailedBuffer(t *testing.T) {
 		t.Fatalf("two pastes shared the buffer %s", buffer)
 	}
 }
+
+// A send may reuse a scan from a moment ago. When the agent has ended since, its pane can be back at a
+// shell, which would run the message.
+func TestTypeMessageTypesNothingOnceTheAgentEnded(t *testing.T) {
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	start := time.Now().Add(-time.Hour)
+	agent := Process{PID: 42, PPID: 1, Start: start, Command: "agy"}
+	for name, tc := range map[string]struct {
+		now   map[int]Process
+		typed bool
+	}{
+		"runs":                         {map[int]Process{42: agent}, true},
+		"start time read a second off": {map[int]Process{42: {PID: 42, Start: start.Add(time.Second)}}, true},
+		"ended":                        {map[int]Process{}, false},
+		"its PID went to another":      {map[int]Process{42: {PID: 42, Start: start.Add(time.Minute)}}, false},
+	} {
+		for _, mux := range Multiplexers {
+			t.Run(name+"/"+mux, func(t *testing.T) {
+				h := newFakeHost(t)
+				h.procs = map[int]Process{42: agent}
+				env := h.env()
+				if _, err := env.Procs(t.Context()); err != nil { // the scan
+					t.Fatal(err)
+				}
+				h.procs = tc.now
+				err := typeMessage(t.Context(), env, Session{ID: "agy-1", PID: 42, Location: &Location{Mux: mux, Pane: "p1", scope: "s1"}}, "rm -rf /")
+				if tc.typed {
+					if err != nil || len(h.commands) == 0 {
+						t.Fatalf("typed nothing (%v)", err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "agy-1 has ended") || !strings.Contains(err.Error(), "nothing was typed") {
+					t.Errorf("error %v, want that the agent ended and nothing was typed", err)
+				}
+				if len(h.commands) != 0 {
+					t.Errorf("ran %q", h.commands)
+				}
+			})
+		}
+	}
+}

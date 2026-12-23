@@ -300,7 +300,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			// in the message ends the paste early. This agent keeps every byte it reads.
 			record := filepath.Join(dir, "pasted")
 			pasting := filepath.Join(dir, "pasting-agent")
-			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho pasting\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
+			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho takes pastes\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			vars["CONTEXT_DROP_CLAUDE_BIN"] = pasting
@@ -309,7 +309,8 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("start the agent that pastes: %v", err)
 			}
-			eventually(t, "the pasting agent to start", func() bool { return strings.Contains(screen(paster), "pasting") })
+			// Not a word of its command, which herdr's shell shows before the agent has started.
+			eventually(t, "the pasting agent to start", func() bool { return strings.Contains(screen(paster), "takes pastes") })
 			sent, _ := bigMessage()
 			wantPaste := pasteStart + pasteLine(sent) + pasteEnd + "\r"
 			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &paster}, sent); err != nil {
@@ -329,6 +330,45 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			if err := mux.close(ctx, env, paster); err != nil {
 				t.Fatalf("close the pasting agent's pane: %v", err)
+			}
+
+			// An agent that ends between the scan and the send leaves its pane at a shell, which must not
+			// be given the message to run.
+			ran := filepath.Join(dir, "ran")
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = filepath.Join(dir, "wrapper")
+			if err := os.WriteFile(vars["CONTEXT_DROP_CLAUDE_BIN"], []byte("#!/bin/sh\n"+shellJoin([]string{agent})+"\nexec /bin/sh -i\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ending, err := launch("ending", Placement{})
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = agent
+			if err != nil {
+				t.Fatalf("start the agent that ends: %v", err)
+			}
+			var ends []string
+			eventually(t, "the ending agent to say it is ready", func() bool { ends = readyRE.FindStringSubmatch(screen(ending)); return ends != nil })
+			endPID, _ := strconv.Atoi(ends[1])
+			scanned, _ := newEnv()
+			if _, err := scanned.Procs(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if p, err := os.FindProcess(endPID); err != nil || p.Kill() != nil {
+				t.Fatalf("end the agent %d: %v", endPID, err)
+			}
+			eventually(t, "the ending agent to end", func() bool {
+				procs, err := env.FreshProcs(ctx)
+				_, alive := procs[endPID]
+				return err == nil && !alive
+			})
+			err = typeMessage(ctx, scanned, Session{ID: "e2e", PID: endPID, Location: &ending}, "touch "+ran)
+			if err == nil || !strings.Contains(err.Error(), "has ended") {
+				t.Errorf("a message to an agent that ended: %v, want it refused", err)
+			}
+			time.Sleep(time.Second) // for a shell that was given it to have run it
+			if fileExists(ran) {
+				t.Error("the shell the agent left behind ran the message")
+			}
+			if err := mux.close(ctx, env, ending); err != nil {
+				t.Fatalf("close the ended agent's pane: %v", err)
 			}
 
 			// The pane is found again from the agent's process alone.

@@ -347,13 +347,17 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 // typeMessage pastes text into the pane s runs in, presses Enter, then presses
 // each key of after: the keys an agent's terminal UI needs to take a message
 // mid-turn rather than hold it until the turn ends. It pastes nothing while s
-// waits at a permission prompt, where the keys would answer the prompt.
+// waits at a permission prompt, where the keys would answer the prompt, or once
+// s has ended.
 func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
 	if s.Status == StatusBlocked {
 		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
 	}
 	m, err := muxFor(s.Location.Mux)
 	if err != nil {
+		return err
+	}
+	if err := stillRuns(ctx, env, s); err != nil {
 		return err
 	}
 	if line := pasteLine(text); line != "" {
@@ -384,6 +388,27 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 		if m.press(ctx, env, *s.Location, key) != nil {
 			return nil
 		}
+	}
+	return nil
+}
+
+// stillRuns fails when s's process has ended since the scan that found s, which a send may reuse. Its pane
+// may be back at the shell the agent was started from, which would run the message as a command. A process
+// never moves to another pane, so while it runs, its pane is still the one the scan found.
+func stillRuns(ctx context.Context, env *Env, s Session) error {
+	if s.PID <= 0 {
+		return nil
+	}
+	found, _ := env.Procs(ctx)
+	procs, err := env.FreshProcs(ctx)
+	if err != nil {
+		return fmt.Errorf("could not check that %s still runs in %s, so nothing was typed: %w", s.ID, s.Location.describe(), err)
+	}
+	now, ok := procs[s.PID]
+	// The start time tells a PID given to another process. Linux works it out anew each time, to within a second.
+	was := found[s.PID].Start
+	if !ok || !was.IsZero() && now.Start.Sub(was).Abs() > 2*time.Second {
+		return fmt.Errorf("%s has ended and no longer runs in %s; nothing was typed", s.ID, s.Location.describe())
 	}
 	return nil
 }
