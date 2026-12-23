@@ -280,8 +280,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
 	confirmed := false
-	// An agent that takes its prompt on its command line creates its session with that prompt, past every
-	// first-run screen. Once it registers, words like a screen's in its pane are the task's.
+	// The agent shows a prompt it took on its command line, whose words can be those of a first-run screen.
 	atLaunch := opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args))
 	for {
 		select {
@@ -315,8 +314,8 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			lastScreen = screen
 		}
 		waiting := firstRunScreen(screen)
-		if res.Registered && atLaunch {
-			waiting = ""
+		if waiting != "" && res.Registered && atLaunch && tookPrompt(ctx, env, provider, res.Session.ID, opts.Prompt, launchedAt) {
+			waiting = "" // it is past every such screen, so the words are the task's
 		}
 		if waiting == ScreenTrust && opts.Trust && !confirmed && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
@@ -354,6 +353,18 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			return res, nil
 		}
 	}
+}
+
+// tookPrompt reports whether session id has taken in prompt since the launch. That a session is live does not
+// say so: its lock may be held before its first message, and its transcript begins with that.
+func tookPrompt(ctx context.Context, env *Env, p Provider, id, prompt string, since time.Time) bool {
+	for _, s := range Discover(ctx, env, []Provider{p}).Sessions {
+		if s.ID == id {
+			msgs, err := p.Transcript(ctx, env, s)
+			return err == nil && !TakenIn(msgs, prompt, since).IsZero()
+		}
+	}
+	return false
 }
 
 // launchSlack allows for clock and timestamp granularity around the launch time.

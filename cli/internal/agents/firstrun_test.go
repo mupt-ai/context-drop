@@ -45,19 +45,25 @@ func TestTrustDoesNotRepeatEnter(t *testing.T) {
 }
 
 // Codex takes its prompt on its command line and shows it in its pane, where words of the task can be those
-// of a first-run screen. Its session exists only past those screens, so once it does they are the task's.
+// of a first-run screen. They are the task's once its session has the prompt, not as soon as there is one.
 func TestLaunchDoesNotTakeThePromptForAScreen(t *testing.T) {
 	for _, prompt := range []string{"Fix the Sign in with ChatGPT button", "Reword 'Do you trust the contents of this directory?'"} {
-		for _, registers := range []bool{true, false} {
+		for _, taken := range []bool{true, false} {
 			h := newFakeHost(t)
 			dir := t.TempDir()
 			h.respond = func(args []string) ([]byte, error) {
 				switch args[1] {
 				case "new-window":
-					if registers {
-						h.procs[900] = Process{PID: 900, TTY: "/dev/ttys050", Command: "codex", Start: time.Now()}
-						h.cwds[900] = dir
-						h.open[h.write(".codex/thread-writer-locks/launched.lock", "")] = []int{900}
+					now := time.Now()
+					h.procs[900] = Process{PID: 900, TTY: "/dev/ttys050", Command: "codex", Start: now}
+					h.cwds[900] = dir
+					h.open[h.write(".codex/thread-writer-locks/launched.lock", "")] = []int{900}
+					if taken {
+						stamp := now.UTC().Format(time.RFC3339Nano)
+						h.write(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-launched.jsonl", jsonl(
+							map[string]any{"type": "session_meta", "payload": map[string]any{"id": "launched", "cwd": dir, "timestamp": stamp}},
+							map[string]any{"type": "response_item", "timestamp": stamp, "payload": map[string]any{"type": "message", "role": "user",
+								"content": []any{map[string]any{"type": "input_text", "text": prompt}}}}))
 					}
 					return []byte("%4\tcontext-drop\t1\n"), nil
 				case "capture-pane":
@@ -68,9 +74,38 @@ func TestLaunchDoesNotTakeThePromptForAScreen(t *testing.T) {
 			res, err := Launch(context.Background(), newEnvFor(h), []Provider{codexProvider{}}, LaunchOptions{
 				Kind: Codex, Dir: dir, Name: "x", Mux: MuxTmux, Prompt: prompt, Timeout: 30 * time.Millisecond, Interval: time.Millisecond,
 			})
-			if err != nil || res.Registered != registers || (res.Status == LaunchRegistered) != registers {
-				t.Errorf("%q, registers=%v: res=%+v err=%v", prompt, registers, res, err)
+			if err != nil || !res.Registered || (res.Status == LaunchRegistered) != taken {
+				t.Errorf("%q, taken=%v: res=%+v err=%v", prompt, taken, res, err)
 			}
 		}
+	}
+}
+
+// A session that is live before it has the prompt may still be at a first-run screen, which --trust answers.
+func TestLaunchAnswersTheScreenOfALiveSessionWithoutItsPrompt(t *testing.T) {
+	const trust = "Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit"
+	h := newFakeHost(t)
+	dir := t.TempDir()
+	screen, keys := trust, 0
+	h.respond = func(args []string) ([]byte, error) {
+		switch args[1] {
+		case "new-window":
+			h.procs[900] = Process{PID: 900, TTY: "/dev/ttys050", Command: "agy", Start: time.Now()}
+			h.cwds[900] = dir
+			h.open[h.write(".gemini/antigravity-cli/presence/launched.lock", "")] = []int{900}
+			return []byte("%4\tcontext-drop\t1\n"), nil
+		case "capture-pane":
+			return []byte(screen), nil
+		case "send-keys":
+			keys++
+			screen = "> "
+		}
+		return nil, nil
+	}
+	res, err := Launch(context.Background(), newEnvFor(h), []Provider{antigravityProvider{}}, LaunchOptions{
+		Kind: Antigravity, Dir: dir, Name: "x", Mux: MuxTmux, Prompt: "fix it", Trust: true, Timeout: 5 * time.Second, Interval: time.Millisecond,
+	})
+	if err != nil || res.Status != LaunchRegistered || keys != 1 {
+		t.Fatalf("res=%+v keys=%d err=%v", res, keys, err)
 	}
 }
