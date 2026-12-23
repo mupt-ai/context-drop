@@ -1,12 +1,17 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -144,23 +149,14 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	}
 	rows.Close()
 	found = s.withSlow(ctx, now, found)
-	// Claim each before checking it, so servers sharing the database don't check one twice.
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
-	for _, d := range found {
-		next := now.Add(checkAfter(now.Sub(time.UnixMilli(d.sent)))).UnixMilli()
-		res, err := s.store.db.ExecContext(ctx, `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
-		if err != nil {
-			continue
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			continue
-		}
-		k := [2]string{d.org, d.agent}
+	for _, r := range s.claimReceipts(ctx, now, found) {
+		k := [2]string{r.org, r.agent}
 		if byAgent[k] == nil {
 			order = append(order, k)
 		}
-		byAgent[k] = append(byAgent[k], d.receipt)
+		byAgent[k] = append(byAgent[k], r)
 	}
 	if len(order) == 0 {
 		return
@@ -244,6 +240,67 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 		rows.Close()
 	}
 	return found
+}
+
+// errClaimed is a receipt another server claimed, or settled, first.
+var errClaimed = errors.New("receipt claimed by another server")
+
+// claimReceipts claims receipts before they are checked, so servers sharing the database don't check
+// one twice, and returns those this server claimed. The receipts of one message to name slow together
+// (withSlow) are claimed together or not at all: were two servers each to claim some, each would name
+// its own, and the conversation would hear twice. Those left are still due, and the next pass looks
+// at them afresh.
+func (s *Server) claimReceipts(ctx context.Context, now time.Time, found []due) []receipt {
+	type msg struct{ org, ext, message string }
+	var groups [][]due
+	slow := map[msg]int{} // where in groups a message's receipts to name slow are
+	for _, d := range found {
+		if d.withSlow {
+			k := msg{d.org, d.ext, d.message}
+			if i, ok := slow[k]; ok {
+				groups[i] = append(groups[i], d)
+				continue
+			}
+			slow[k] = len(groups)
+		}
+		groups = append(groups, []due{d})
+	}
+	claim := func(res sql.Result, err error) error {
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errClaimed
+		}
+		return nil
+	}
+	const update = `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`
+	next := func(d due) int64 { return now.Add(checkAfter(now.Sub(time.UnixMilli(d.sent)))).UnixMilli() }
+	var out []receipt
+	for _, g := range groups {
+		var err error
+		if len(g) == 1 {
+			err = claim(s.store.db.ExecContext(ctx, update, next(g[0]), g[0].id, g[0].next))
+		} else {
+			// In one order on every server, so two claiming the same receipts don't deadlock.
+			slices.SortFunc(g, func(a, b due) int { return cmp.Compare(a.id, b.id) })
+			err = s.store.db.InTx(ctx, func(tx *db.Tx) error {
+				for _, d := range g {
+					if err := claim(tx.Exec(update, next(d), d.id, d.next)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		}
+		if err != nil {
+			continue
+		}
+		for _, d := range g {
+			out = append(out, d.receipt)
+		}
+	}
+	return out
 }
 
 // told is a receipt an extension hears about.
