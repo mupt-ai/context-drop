@@ -23,6 +23,7 @@ import {
   canOpen,
   blockedComputer,
   discordPosting,
+  sharedBotNote,
   discordIdentity,
   sessionScope,
   messagePolicy,
@@ -371,22 +372,7 @@ async function detail(ctx, name) {
         "To keep it to one person, ask the server operator for a dedicated application instead.",
       ),
     );
-  else if (closedReason(a))
-    discord.append(
-      p(closedReason(a)),
-      p(
-        a.sender_plan
-          ? "Use another hire for Discord."
-          : "Ask whoever can edit this hire to let the workspace message it, or the server operator for a dedicated application.",
-      ),
-    );
-  else if (a.delegate_creator)
-    discord.append(
-      p(
-        "This hire uses its owner’s access to computers, so it isn’t offered for the shared bot. Use another hire for Discord.",
-      ),
-    );
-  else discord.append(p("Uses the workspace’s shared bot."));
+  else discord.append(...sharedBotNote(a).map((text) => p(text)));
   if (owner && (identity === "dedicated" || identity === "shared")) {
     const view = await api("discord/access").catch(() => null);
     if (!view)

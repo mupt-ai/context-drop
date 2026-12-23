@@ -23,6 +23,7 @@ import {
   previewMention,
   nativeHire,
   answersDiscord,
+  discordConnected,
   routeParts,
 } from "./model.js";
 import { sample } from "./sample.js";
@@ -187,8 +188,9 @@ async function start() {
     window.scrollTo(0, 0);
     try {
       const catalog = await call("agents").catch((err) => {
-        if (!["access", "setup"].includes(page)) throw err;
-        return { off: true, agents: [] };
+        // The access editor works without the list.
+        if (page !== "access") throw err;
+        return { failed: err.message };
       });
       catalog.agents ??= [];
       const ctx = {
@@ -206,6 +208,8 @@ async function start() {
         },
       };
       root.replaceChildren();
+      if (catalog.failed)
+        root.append(notice("Couldn’t load your hires. " + catalog.failed));
       if (catalog.off)
         root.append(
           notice(
@@ -444,7 +448,7 @@ async function setup(ctx) {
     root.append(div("step", prefix, section(title, p(text), action)));
   }
   step(
-    servers.length,
+    owner ? servers.length : discordConnected(catalog),
     "Connect Discord",
     owner
       ? "Choose the server in Discord and approve Drop. You need Manage Server there. Return here and refresh."
@@ -455,7 +459,7 @@ async function setup(ctx) {
     ready,
     "Choose a teammate",
     hired && !ready
-      ? "None of your hires can answer through Drop yet. A new hire hears only its owner, and posting to Discord is off. Open one to change both, or create another here."
+      ? "None of your hires can answer through Drop yet. One has to take messages from anyone in the workspace and be able to post to Discord. Open a hire to see what it’s missing, or create another here."
       : "Give your hire a job. To answer through Drop it has to take messages from anyone in the workspace. One that hears only you needs its own Discord bot.",
     row(
       hired > 0 && link("#hires", "Choose a hire →"),

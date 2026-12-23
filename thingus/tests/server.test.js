@@ -6,6 +6,7 @@ import {
   audience,
   canOpen,
   closedReason,
+  discordConnected,
   discordPosting,
   grantLinks,
   hireSettings,
@@ -15,6 +16,7 @@ import {
   scopeChanges,
   sessionScope,
   shareable,
+  sharedBotNote,
   visibleSessions,
 } from "../src/model.js";
 import { sample } from "../src/sample.js";
@@ -57,6 +59,31 @@ test("each kind of hire comes back reachable the way the form said", () => {
   const own = server.created_private;
   assert.equal(audience(own), "Hears only Ada Lovelace");
   assert.ok(!answersDiscord(own) && canOpen(own));
+});
+
+test("a hire that can't be opened to the shared bot says what would help", () => {
+  const fresh = server.created_elsewhere;
+  const note = (a) => sharedBotNote({ ...fresh, ...a }).join(" ");
+  assert.match(note({ can_edit: false }), /let the workspace message it/);
+  assert.match(note({ people: "org" }), /^Uses the workspace/);
+  assert.match(note({ sender_plan: true }), /own plan.*another hire/);
+  // Opening one that acts with its owner's access changes nothing.
+  for (const people of ["owner", "org"]) {
+    const legacy = { ...fresh, people, delegate_creator: true };
+    assert.ok(!canOpen(legacy) && !shareable(legacy));
+    assert.match(note(legacy), /another hire/);
+    assert.doesNotMatch(note(legacy), /let the workspace/);
+  }
+});
+
+test("a member can see that Discord is connected", () => {
+  assert.ok(discordConnected(catalog));
+  const tools = catalog.extension_tools.map((t) => ({
+    ...t,
+    connected: false,
+  }));
+  assert.ok(!discordConnected({ ...catalog, extension_tools: tools }));
+  assert.ok(!discordConnected({ agents: [] }));
 });
 
 test("a hire made elsewhere cannot answer in Discord until it is opened", () => {

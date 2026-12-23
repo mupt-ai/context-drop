@@ -146,6 +146,29 @@ export const answersDiscord = (a) =>
   (discordIdentity(a) === "dedicated" ||
     (discordIdentity(a) === "shared" && shareable(a)));
 
+// What to say about the shared bot on a hire this person can't open to it.
+export function sharedBotNote(a) {
+  if (a.sender_plan) return [closedReason(a), "Use another hire for Discord."];
+  // Opening one of these to the workspace would not get it offered.
+  if (a.delegate_creator)
+    return [
+      "This hire uses its owner’s access to computers, so it isn’t offered for the shared bot. Use another hire for Discord.",
+    ];
+  if (closedReason(a))
+    return [
+      closedReason(a),
+      "Ask whoever can edit this hire to let the workspace message it, or the server operator for a dedicated application.",
+    ];
+  return ["Uses the workspace’s shared bot."];
+}
+
+// Whether the workspace has a Discord server. Members can see this, but not
+// the servers themselves.
+export const discordConnected = (catalog) =>
+  catalog.extension_tools?.some(
+    (t) => t.name === "message_discord" && t.connected,
+  ) === true;
+
 // Only a hire the workspace's owners control can answer as its default.
 const isDefault = (a) => a.front === true && !a.creator_edits;
 
