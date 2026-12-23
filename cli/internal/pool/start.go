@@ -45,7 +45,7 @@ const (
 	CallStart               = "start"
 	CallStartWith           = "start_with"
 	// CallStartLaunch is CallStartWith for a start that names a launcher (StartOptions.Launcher), or that
-	// a persistent agent asks for with arguments: a daemon from before it answers unsupported, so it never
+	// a hire asks for with arguments: a daemon from before it answers unsupported, so it never
 	// starts the agent without the launcher it was asked for (on a hosted model where a local one was
 	// asked for), or with arguments it does not hold to its owner's say.
 	CallStartLaunch = "start_launch"
@@ -64,17 +64,17 @@ func StartCall(asker string, o StartOptions) string {
 	return CallStart
 }
 
-// CallStartsIn asks a machine where a persistent agent starts agents on it. A daemon from before it
+// CallStartsIn asks a machine where a hire starts agents on it. A daemon from before it
 // answers unsupported.
 const CallStartsIn = "starts_in"
 
-// LocalStartsIn asks where the persistent agent Origin names starts agents on this machine.
+// LocalStartsIn asks where the hire Origin names starts agents on this machine.
 type LocalStartsIn struct {
 	Origin  *Origin `json:"origin,omitempty"`
 	Details bool    `json:"details,omitempty"` // inspect the granted folders on disk
 }
 
-// StartPlace is where a persistent agent starts agents on a machine that lets it: the folders its owner
+// StartPlace is where a hire starts agents on a machine that lets it: the folders its owner
 // named for it (Named), or with none named the ones the machine shares. None is a machine that lets it in
 // but where it starts nothing.
 type StartPlace struct {
@@ -91,7 +91,7 @@ type FolderInfo struct {
 	NoOrigin bool   `json:"no_origin,omitempty"` // confirmed absent; an empty Repo alone is inconclusive
 }
 
-// StartPlacer is a Local that says where a persistent agent starts agents on it.
+// StartPlacer is a Local that says where a hire starts agents on it.
 type StartPlacer interface {
 	StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error)
 }
@@ -211,7 +211,7 @@ type LocalStart struct {
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
 	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
-	// machine sets it itself, for an agent a persistent agent starts; what a caller sends is not read.
+	// machine sets it itself, for an agent a hire starts; what a caller sends is not read.
 	Unattended   bool     `json:"-"`
 	AllowedRepos []string `json:"allowed_repos,omitempty"`
 	allowRepo    func(string) error
@@ -247,7 +247,7 @@ type Starter interface {
 }
 
 // Who may start agents on a machine (Shared.AllowStart): anyone in the org, the machines added by whoever
-// added it, or by name a machine (like "desk"), a person (their ID, like "u_1a2b3c"), or a persistent agent
+// added it, or by name a machine (like "desk"), a person (their ID, like "u_1a2b3c"), or a hire
 // (its full ID, like "agent-ops/pi-1a2b3c4d"). StartNobody is
 // how a person says nobody; it is never in the list. A machine may be named like one of these words,
 // and is then written "machine:org" (see StartMachine).
@@ -275,15 +275,15 @@ func StarterMachine(who string) (string, bool) {
 	return who, who != StartOrg && who != StartMine && who != StartNobody && ValidMachineName(who)
 }
 
-// IsPersistentID reports whether id is a persistent agent's full ID: its machine (agent-NAME) and its session.
-func IsPersistentID(id string) bool {
+// IsHireID reports whether id is a hire's full ID: its machine (agent-NAME) and its session.
+func IsHireID(id string) bool {
 	machine, _, ok := SplitID(id)
 	return ok && IsAgentMachine(machine)
 }
 
 // ValidStarter reports whether who can be one of Shared.AllowStart.
 func ValidStarter(who string) bool {
-	if who == StartOrg || who == StartMine || IsPersonID(who) || IsPersistentID(who) {
+	if who == StartOrg || who == StartMine || IsPersonID(who) || IsHireID(who) {
 		return true
 	}
 	_, ok := StarterMachine(who)
@@ -315,12 +315,12 @@ func MayStart(allow []string, machine string, o *Origin) bool {
 			if o.Owner == who {
 				return true
 			}
-		case IsPersistentID(who):
+		case IsHireID(who):
 			if o.Agent == who {
 				return true
 			}
 		default:
-			// A persistent agent's machine alone stands only for the one its name made (Origin.ByName).
+			// A hire's machine alone stands only for the one its name made (Origin.ByName).
 			if name, ok := StarterMachine(who); ok && o.Machine == name && (!IsAgentMachine(name) || o.ByName) {
 				return true
 			}
@@ -344,7 +344,7 @@ func (s Shared) starts(o *Origin, verb string) error {
 	return nil
 }
 
-// startScoped is the dedicated RPC for a persistent agent's picked repositories.
+// startScoped is the dedicated RPC for a hire's picked repositories.
 func (s Shared) startScoped(ctx context.Context, in LocalStart) (StartResult, error) {
 	if in.Worktree == nil || len(in.AllowedRepos) == 0 || in.Origin == nil || !IsAgentMachine(in.Origin.Machine) {
 		return StartResult{}, Errorf("forbidden", "missing authenticated worktree scope")
@@ -362,7 +362,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	if !ok {
 		return StartResult{}, Errorf("unsupported", "%s cannot start agents", s.Machine)
 	}
-	// A persistent agent starts agents only in the folders this machine's owner gave it, and with nobody
+	// A hire starts agents only in the folders this machine's owner gave it, and with nobody
 	// at the terminal: an agent that stops to ask for permission there would wait for ever.
 	in.Unattended = IsAgentMachine(in.Origin.Machine)
 	if in.Unattended {
@@ -393,33 +393,33 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	return starter.Start(ctx, in)
 }
 
-// agentOptions refuses the options a persistent agent may not start an agent with here. It picks
+// agentOptions refuses the options a hire may not start an agent with here. It picks
 // where in the multiplexer the agent opens, how long it waits, and a launcher by name, never a command
 // line: that runs whatever it says. Arguments of its own, which can take an agent outside the folders it
 // was given (another directory, another sandbox) or to another model, it gives only where the machine's
-// owner let it (`cdrop agent start-here NAME --args`). A start on local inference is held to that alone:
+// owner let it (`cdrop hire start-here NAME --args`). A start on local inference is held to that alone:
 // the launcher's flag and model, and nothing that could choose another model or provider.
 func (s Shared) agentOptions(origin *Origin, o StartOptions) error {
 	name := strings.TrimPrefix(origin.Machine, AgentPrefix)
 	if o.Command != "" {
-		return Errorf("forbidden", "a persistent agent does not choose the command line an agent starts with on %s; it names a launcher (%s)", s.Machine, strings.Join(agents.Launchers, ", "))
+		return Errorf("forbidden", "a hire does not choose the command line an agent starts with on %s; it names a launcher (%s)", s.Machine, strings.Join(agents.Launchers, ", "))
 	}
 	if err := agents.ValidLauncher(o.Launcher, o.LauncherArgs); err != nil {
 		return Errorf("bad_request", "%v", err)
 	}
 	if flag, model, rest := agents.LocalInference(o.Launcher, o.LauncherArgs); flag != "" {
 		if len(rest) > 0 || len(o.Args) > 0 {
-			return Errorf("bad_request", "an agent started on local inference (%s %s%s) takes no other arguments from a persistent agent: one could choose a hosted model or provider", o.Launcher, flag, prefixed(" ", model))
+			return Errorf("bad_request", "an agent started on local inference (%s %s%s) takes no other arguments from a hire: one could choose a hosted model or provider", o.Launcher, flag, prefixed(" ", model))
 		}
 		return nil
 	}
 	if (len(o.LauncherArgs) > 0 || len(o.Args) > 0) && !s.startArgs(origin) {
-		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop agent start-here %s --args`", s.Machine, name, name)
+		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop hire start-here %s --args`", s.Machine, name, name)
 	}
 	return nil
 }
 
-// startArgs reports whether the machine's owner let a persistent agent give the agents it starts here
+// startArgs reports whether the machine's owner let a hire give the agents it starts here
 // arguments of their own: by its full ID, or by its machine's name for the agent its name made (Origin.ByName).
 func (s Shared) startArgs(o *Origin) bool {
 	if s.StartArgs == nil {
@@ -435,7 +435,7 @@ func prefixed(prefix, s string) string {
 	return prefix + s
 }
 
-// startDir is the folder a persistent agent's agent starts in: the one it named, which has to be one of
+// startDir is the folder a hire's agent starts in: the one it named, which has to be one of
 // the folders it was given here or below one, or with none named the first of them. A folder that leads
 // out of them through a symlink is refused as the folder it leads to. A refusal's code is "folder": the
 // agent is let in, so it is not the machine's list that has to change.
@@ -443,7 +443,7 @@ func (s Shared) startDir(o *Origin, dir string) (string, error) {
 	name := strings.TrimPrefix(o.Machine, AgentPrefix)
 	given := s.startFolders(o).Folders
 	if len(given) == 0 {
-		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
+		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop hire start-here %s DIR` there", s.Machine, name, name)
 	}
 	if dir == "" {
 		return given[0], nil
@@ -471,7 +471,7 @@ func (s Shared) startDir(o *Origin, dir string) (string, error) {
 	return dir, nil
 }
 
-// startFolders are the folders a persistent agent starts agents in here: the ones its owner named for it, by
+// startFolders are the folders a hire starts agents in here: the ones its owner named for it, by
 // its full ID or, for the one its name made (Origin.ByName), by its machine, or with none named the ones this
 // machine shares.
 func (s Shared) startFolders(o *Origin) StartPlace {
@@ -492,14 +492,14 @@ func (s Shared) startFolders(o *Origin) StartPlace {
 	return out
 }
 
-// StartsIn says where the persistent agent that asks starts agents here, if this machine lets it start
+// StartsIn says where the hire that asks starts agents here, if this machine lets it start
 // any: who may not is told no more than that.
 func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error) {
 	if err := s.starts(in.Origin, "start"); err != nil {
 		return StartPlace{}, err
 	}
 	if !IsAgentMachine(in.Origin.Machine) {
-		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
+		return StartPlace{}, Errorf("bad_request", "only a hire starts agents in the folders it was given")
 	}
 	place := s.startFolders(in.Origin)
 	place.FolderDetails = in.folderDetails(ctx, place.Folders, statStartFolder)
@@ -732,7 +732,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
-		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
+		Prompt: in.Prompt, ReplyTo: in.ReplyTo, Trust: in.Trust, Timeout: timeout,
 		// An agent that asked for it, from another machine or the org's server, has it as its helper.
 		StartedBy: agents.Starter{ID: in.ReplyTo},
 	})

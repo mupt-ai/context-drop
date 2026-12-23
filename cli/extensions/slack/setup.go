@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -57,18 +57,18 @@ type SetupResult struct {
 // created first without events, so its signing secret is saved before Slack sends the first signed
 // request to the events URL; then it is pointed at the server. An org that has its app already only
 // hands over a fresh token, unless it asks for a new app.
-func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extension.Caller) {
-	if !extension.MachinesOnly(w, c) {
+func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
 	var in SetupRequest
-	if !extension.Decode(w, r, &in) {
+	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	e.forgetGoneApp(r.Context(), c.Org, true)
 	plan, perr := e.planSetup(c.Org, in)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
 	if !e.shost.Approved(w, r, c, Name+".connect", plan.subject) {
@@ -76,10 +76,10 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extension.Ca
 	}
 	res, perr := e.setUp(r.Context(), c.Org, c.Machine, plan)
 	if perr != nil {
-		extension.Fail(w, perr)
+		extensionapi.Fail(w, perr)
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, res)
+	extensionapi.WriteJSON(w, http.StatusOK, res)
 }
 
 // appChecked is when each org's app was last found in Slack, so the dashboard and status do not ask Slack
@@ -286,7 +286,7 @@ func (e *Ext) giveDefaultIcon(ctx context.Context, org, token, app string) bool 
 	return true
 }
 
-// SetupForm implements extension.Former: an owner gives the org its own app from the dashboard, with the
+// SetupForm implements extensionapi.Former: an owner gives the org its own app from the dashboard, with the
 // name and the configuration token's refresh token that Summary's form asks for. Being the owner, they
 // need nobody's approval.
 func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]string) error {

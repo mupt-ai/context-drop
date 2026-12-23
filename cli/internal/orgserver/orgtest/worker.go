@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 )
 
 const WorkerSecret = "worker-secret"
 
-// FakeWorker is a deterministic stand-in for agents-worker used in persistent-agent tests.
+// FakeWorker is a deterministic stand-in for hires-worker used in hire tests.
 type FakeWorker struct {
 	*httptest.Server
 	// PostTool and ReadTool name the messaging extension tools invoked by test commands
@@ -114,12 +114,12 @@ func NewFakeWorker(t *testing.T, postTool, readTool string) *FakeWorker {
 	return w
 }
 
-// NewAgents creates a persistent.Ext backed by a FakeWorker.
-func NewAgents(t *testing.T, postTool, readTool string) *persistent.Ext {
+// NewAgents creates a hires.Ext backed by a FakeWorker.
+func NewAgents(t *testing.T, postTool, readTool string) *hires.Ext {
 	t.Helper()
 	w := NewFakeWorker(t, postTool, readTool)
 	fakeWorkers.Store(w.URL, w)
-	return &persistent.Ext{
+	return &hires.Ext{
 		Every:       20 * time.Millisecond,
 		Retry:       20 * time.Millisecond,
 		Worker:      w.URL,
@@ -128,7 +128,7 @@ func NewAgents(t *testing.T, postTool, readTool string) *persistent.Ext {
 	}
 }
 
-func FakeWorkerOf(t *testing.T, ext *persistent.Ext) *FakeWorker {
+func FakeWorkerOf(t *testing.T, ext *hires.Ext) *FakeWorker {
 	t.Helper()
 	w, ok := fakeWorkers.Load(ext.Worker)
 	if !ok {
@@ -266,7 +266,7 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		switch {
 		case code == http.StatusConflict:
-			send(http.StatusConflict, map[string]any{"error": "another server is writing this persistent agent's conversation", "written": true})
+			send(http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true})
 		case err != nil:
 			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		default:

@@ -34,6 +34,7 @@ type CLIConfig struct {
 	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
+	LocalOnly bool // local setup disables uploads until this machine joins an org
 	// NoAutoUpdate stops the daemon installing new releases of cdrop as they come out: the file's
 	// auto_update = false. CONTEXT_DROP_AUTO_UPDATE overrides it, read by the daemon, not here.
 	NoAutoUpdate bool
@@ -67,6 +68,14 @@ func CLIConfigPath() (string, error) {
 	return filepath.Join(root, "config.toml"), nil
 }
 
+// SetUploadEndpoint never carries a previous server's token to a new endpoint.
+func (cfg *CLIConfig) SetUploadEndpoint(endpoint string) {
+	if cfg.Endpoint != "" && strings.TrimRight(cfg.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
+		cfg.UploadToken = ""
+	}
+	cfg.Endpoint = endpoint
+}
+
 func LoadCLIConfig() (CLIConfig, error) {
 	cfg := DefaultCLIConfig()
 	path, err := CLIConfigPath()
@@ -78,7 +87,7 @@ func LoadCLIConfig() (CLIConfig, error) {
 	}
 
 	if v := os.Getenv("CONTEXT_DROP_ENDPOINT"); v != "" {
-		cfg.Endpoint = v
+		cfg.SetUploadEndpoint(v)
 	}
 	if v := os.Getenv("CONTEXT_DROP_UPLOAD_TOKEN"); v != "" {
 		cfg.UploadToken = v
@@ -111,6 +120,7 @@ type configFile struct {
 	LaunchIn       *string           `toml:"launch_in"`
 	LaunchCommand  *string           `toml:"launch_command"`
 	LaunchCommands map[string]string `toml:"launch_commands"`
+	LocalOnly      bool              `toml:"local_only"`
 	SetupDone      *bool             `toml:"setup_done"`
 	AutoUpdate     *bool             `toml:"auto_update"`
 }
@@ -142,6 +152,7 @@ func loadCLIConfigFile(path string, cfg *CLIConfig) error {
 	if f.Clipboard != nil {
 		cfg.Clipboard = *f.Clipboard
 	}
+	cfg.LocalOnly = f.LocalOnly
 	if f.SetupDone != nil {
 		cfg.SetupDone = *f.SetupDone
 	}
@@ -194,10 +205,11 @@ func SaveCLIConfig(cfg CLIConfig) error {
 		Clipboard      bool              `toml:"clipboard"`
 		LaunchIn       string            `toml:"launch_in,omitempty"`
 		LaunchCommand  string            `toml:"launch_command,omitempty"`
+		LocalOnly      bool              `toml:"local_only,omitempty"`
 		SetupDone      bool              `toml:"setup_done,omitempty"`
 		AutoUpdate     *bool             `toml:"auto_update,omitempty"`
 		LaunchCommands map[string]string `toml:"launch_commands,omitempty"`
-	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.SetupDone, autoUpdate, commands}
+	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.LocalOnly, cfg.SetupDone, autoUpdate, commands}
 	var buf bytes.Buffer
 	enc := toml.NewEncoder(&buf)
 	enc.Indent = ""
@@ -212,7 +224,9 @@ func withoutRuntimeEnvOverrides(path string, cfg CLIConfig) (CLIConfig, error) {
 	if err := loadCLIConfigFile(path, &persisted); err != nil {
 		return cfg, err
 	}
-	cfg.Endpoint = preserveEnvString(cfg.Endpoint, persisted.Endpoint, "CONTEXT_DROP_ENDPOINT")
+	if v := os.Getenv("CONTEXT_DROP_ENDPOINT"); v != "" && cfg.Endpoint == v && cfg.Endpoint != persisted.Endpoint {
+		cfg.Endpoint, cfg.UploadToken = persisted.Endpoint, persisted.UploadToken
+	}
 	cfg.UploadToken = preserveEnvString(cfg.UploadToken, persisted.UploadToken, "CONTEXT_DROP_UPLOAD_TOKEN")
 	cfg.DefaultTTL = preserveEnvDuration(cfg.DefaultTTL, persisted.DefaultTTL, "CONTEXT_DROP_TTL")
 	return cfg, nil
@@ -282,6 +296,8 @@ type ServerConfig struct {
 	TokenKey string
 	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
 	HostSecret string
+	// MCPPrivate lets the MCP servers owners add be at private and loopback addresses.
+	MCPPrivate bool
 	// OpenAIAPIKey gives the server a small model (internal/llm); LLMModel picks it.
 	OpenAIAPIKey string
 	LLMModel     string
@@ -296,15 +312,23 @@ type ServerConfig struct {
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
+	// OldConsoleURL is an origin the dashboard was at before ConsoleURL, for a server that changed its
+	// name. It keeps serving the dashboard to whoever is signed in there; sign-in is at ConsoleURL.
+	OldConsoleURL string
+	// CallbackURL is the origin integrations were set up with, when it is not BaseURL: extensions give
+	// it for OAuth redirects and webhooks, so an app registered before BaseURL changed keeps working.
+	// Requests to it must reach this server.
+	CallbackURL       string
+	RetireLegacyHosts bool
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
-	// AgentsKey is a model key for the persistent agents of orgs that bring none; without it, every
+	// AgentsKey is a model key for the hires of orgs that bring none; without it, every
 	// org brings its own. AgentsProvider, AgentsModel, and AgentsBaseURL say what it
 	// is a key for, when the key alone does not.
 	AgentsKey string
-	// AgentsWorker is the address of the persistent agents' worker, which runs their conversations on pi-durable, and
-	// AgentsWorkerToken the secret it takes calls with. Without a worker, this server runs no persistent agents.
+	// AgentsWorker is the address of the hires' worker, which runs their conversations on pi-durable, and
+	// AgentsWorkerToken the secret it takes calls with. Without a worker, this server runs no hires.
 	// AgentsAPI is the address the worker reaches this server at (default: the base URL).
 	AgentsWorker      string
 	AgentsWorkerToken string
@@ -312,16 +336,16 @@ type ServerConfig struct {
 	AgentsProvider    string
 	AgentsModel       string
 	AgentsBaseURL     string
-	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key of their
-	// own; without it, a persistent agent has a computer only when its org brings a key. E2BTemplate is the E2B
+	// E2BKey is the E2B account hires' computers are made in, for orgs that bring no E2B key of their
+	// own; without it, a hire has a computer only when its org brings a key. E2BTemplate is the E2B
 	// template they are made from; empty is E2B's base image.
 	E2BKey      string
 	E2BTemplate string
-	// DariLinkClientID and DariLinkClientSecret are the server's app at Dari Link, a confidential client
-	// registered with the redirect URI BaseURL/v1/agents/dari-link. With them, a persistent agent can think
-	// with a person's own plans through Dari Link.
-	DariLinkClientID     string
-	DariLinkClientSecret string
+	// BillingURL is the billing service (the billing/ module), for a server that bills orgs for the computers
+	// it pays for, and BillingToken the secret the two share. With them, a hire's computer on the
+	// server's E2B account runs only for an org that pays for it, and the org is billed for its time.
+	BillingURL   string
+	BillingToken string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -333,6 +357,13 @@ type ServerConfig struct {
 	TailscaleFunnel bool
 	// TailscaleGrantsOnly takes orgs' people only from the tailnet's policy file.
 	TailscaleGrantsOnly bool
+	// PostHogKey turns on product analytics for the console, the activity log and messages sent, sent to the PostHog
+	// project it is the key of, at PostHogHost. SentryDSN turns on error reports, from the server and
+	// the console, to that Sentry project, under SentryEnvironment. Unset, the server sends neither.
+	PostHogKey        string
+	PostHogHost       string
+	SentryDSN         string
+	SentryEnvironment string
 }
 
 // envBool reads a switch: true or 1 turns it on.
@@ -350,6 +381,15 @@ func envOptionalBool(key string) *bool {
 	}
 	b := v == "true" || v == "1"
 	return &b
+}
+
+// originOf reads a setting that must be an origin: a scheme and a host, and nothing after them.
+func originOf(key, v string) (*url.URL, error) {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || v != u.Scheme+"://"+u.Host {
+		return nil, fmt.Errorf("%s must be an origin like https://console.example.com, got %q", key, v)
+	}
+	return u, nil
 }
 
 func LoadServerConfig() (ServerConfig, error) {
@@ -379,12 +419,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		AgentsBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_BASE_URL")),
 		E2BKey:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
 		E2BTemplate:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
-
-		DariLinkClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_ID")),
-		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),
-		MaxBytes:             envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+		BillingURL:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_URL")),
+		BillingToken:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_TOKEN")),
+		MaxBytes:       envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		HostSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
+		MCPPrivate:         envBool("CONTEXT_DROP_MCP_PRIVATE"),
 		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		LLMModel:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
 		GitHubClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),
@@ -394,6 +434,9 @@ func LoadServerConfig() (ServerConfig, error) {
 		GoogleClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
 		ConsoleURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
+		OldConsoleURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_OLD_CONSOLE_URL")), "/"),
+		RetireLegacyHosts:  envBool("CONTEXT_DROP_RETIRE_LEGACY_HOSTS"),
+		CallbackURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CALLBACK_URL")), "/"),
 		TokenKey:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_TOKEN_KEY")),
 
 		UploadsPerHour:     int(envInt64("CONTEXT_DROP_UPLOADS_PER_HOUR", 60)),
@@ -404,6 +447,11 @@ func LoadServerConfig() (ServerConfig, error) {
 		TailscaleDir:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_TAILSCALE_DIR")),
 		TailscaleFunnel:     envBool("CONTEXT_DROP_TAILSCALE_FUNNEL"),
 		TailscaleGrantsOnly: envBool("CONTEXT_DROP_TAILSCALE_GRANTS_ONLY"),
+
+		PostHogKey:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_POSTHOG_KEY")),
+		PostHogHost:       strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_POSTHOG_HOST")), "/"),
+		SentryDSN:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_SENTRY_DSN")),
+		SentryEnvironment: strings.TrimSpace(os.Getenv("CONTEXT_DROP_SENTRY_ENVIRONMENT")),
 	}
 	if cfg.Tailscale {
 		// The tailnet is where the server is reached: its address there is its base URL, found when
@@ -446,15 +494,36 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
 		}
 	}
+	base, _ := url.Parse(cfg.BaseURL)
+	onBase := func(u *url.URL) bool { return base != nil && strings.EqualFold(u.Host, base.Host) }
+	var console *url.URL
 	if cfg.ConsoleURL != "" {
-		u, perr := url.Parse(cfg.ConsoleURL)
-		base, _ := url.Parse(cfg.BaseURL)
-		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
-			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be an origin like https://console.example.com, got %q", cfg.ConsoleURL)
+		if console, err = originOf("CONTEXT_DROP_CONSOLE_URL", cfg.ConsoleURL); err != nil {
+			return cfg, err
 		}
-		if base != nil && strings.EqualFold(u.Host, base.Host) {
+		if onBase(console) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
 		}
+	}
+	if cfg.OldConsoleURL != "" {
+		old, err := originOf("CONTEXT_DROP_OLD_CONSOLE_URL", cfg.OldConsoleURL)
+		if err != nil {
+			return cfg, err
+		}
+		if console == nil {
+			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL needs CONTEXT_DROP_CONSOLE_URL, where the dashboard is now")
+		}
+		if onBase(old) || strings.EqualFold(old.Host, console.Host) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL and CONTEXT_DROP_CONSOLE_URL")
+		}
+	}
+	if cfg.CallbackURL != "" {
+		if _, err := originOf("CONTEXT_DROP_CALLBACK_URL", cfg.CallbackURL); err != nil {
+			return cfg, err
+		}
+	}
+	if cfg.RetireLegacyHosts && (cfg.BaseURL != "https://cdrop.dev" || cfg.ConsoleURL != "https://app.cdrop.dev" || cfg.CallbackURL != "" || cfg.OldConsoleURL != "") {
+		return cfg, fmt.Errorf("CONTEXT_DROP_RETIRE_LEGACY_HOSTS requires the new hosted origins and no compatibility settings")
 	}
 	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)
 	if err != nil {

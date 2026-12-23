@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 )
 
-// A persistent agent has a picture of its own, which whoever changes the agent puts up and takes down in
+// A hire has a picture of its own, which whoever changes the agent puts up and takes down in
 // the console, and everyone in the org sees beside it.
-func TestAPersistentAgentsPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
+func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)
 	at := func(b *browser, name string) string { return "?org=lab&at=" + url.QueryEscape(madeAt(t, b, name)) }
 	face := picture(t, "png", 900, 900, color.RGBA{R: 200, G: 80, B: 40, A: 255})
@@ -77,7 +77,7 @@ func TestAPersistentAgentsPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 	}
 }
 
-// A persistent agent removed and made again under its name is another agent: it has none of the first
+// A hire removed and made again under its name is another agent: it has none of the first
 // one's picture, and a change the page meant for the first one does not reach it.
 func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 	l, _, _, _, desk := staffedLab(t)
@@ -90,7 +90,7 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 		t.Fatalf("removing bob: %d", code)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if err := desk.Post(context.Background(), "agents/create", persistent.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if again := madeAt(t, l.bob, "bob"); again == first {

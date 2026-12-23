@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/storage"
 )
@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -158,6 +158,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
 	{"machines", "allow_start", "TEXT NOT NULL DEFAULT ''"},
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
+	{"org_members", "prefer", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
@@ -362,6 +363,10 @@ func (s *Store) GetExtension(name, org string, v any) (bool, error) {
 // UpdateExtension reads an org's state into v, runs fn, and writes v back, holding the row so no
 // other server changes it in between. fn must not use the store. An error from fn writes nothing.
 func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn func() error) error {
+	return s.updateExtension(ctx, name, org, v, func(*db.Tx) error { return fn() })
+}
+
+func (s *Store) updateExtension(ctx context.Context, name, org string, v any, fn func(*db.Tx) error) error {
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO extension_state VALUES (?, ?, '{}') ON CONFLICT (name, org) DO NOTHING`, name, org); err != nil {
 			return err
@@ -373,7 +378,7 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		if err := fn(); err != nil {
+		if err := fn(tx); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(v)
@@ -494,7 +499,7 @@ var ErrWritten = errors.New("the log has an entry there")
 
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
-func (s *Store) AppendLog(name, org string, e extension.Entry) error {
+func (s *Store) AppendLog(name, org string, e extensionapi.Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
@@ -509,21 +514,82 @@ func (s *Store) AppendLog(name, org string, e extension.Entry) error {
 }
 
 // LogEntries returns a log's entries at from and after, in order.
-func (s *Store) LogEntries(name, org string, from int64) ([]extension.Entry, error) {
+func (s *Store) LogEntries(name, org string, from int64) ([]extensionapi.Entry, error) {
 	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []extension.Entry
+	var out []extensionapi.Entry
 	for rows.Next() {
-		var e extension.Entry
+		var e extensionapi.Entry
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// LogPage returns a log's entries from from on, in order, as many as fit in maxBytes of data and no more than
+// maxEntries; the first is returned even when it alone is larger. more says whether the log has entries after the
+// last one returned. The sizes are read first, from the key and each entry's length, so a page never loads more
+// entries' data than it returns. A page whose entries change between the two reads (the log trimmed or deleted
+// meanwhile) is read again, so a page is never shorter than the sizes said without saying so.
+func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+	for range 3 {
+		es, more, want, err := s.logPage(name, org, from, maxBytes, maxEntries)
+		if err != nil || len(es) == want {
+			return es, more, err
+		}
+	}
+	return nil, false, errors.New("the log kept changing while it was read")
+}
+
+func (s *Store) logPage(name, org string, from int64, maxBytes, maxEntries int) (_ []extensionapi.Entry, more bool, taken int, _ error) {
+	size := "length(CAST(data AS BLOB))"
+	if s.db.PG {
+		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
+	}
+	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	var last int64
+	total, seen, full := 0, 0, false
+	for rows.Next() {
+		var seq int64
+		var n int
+		if err := rows.Scan(&seq, &n); err != nil {
+			rows.Close()
+			return nil, false, 0, err
+		}
+		seen++
+		if full = full || taken == maxEntries || (taken > 0 && total+n > maxBytes); !full {
+			taken, total, last = taken+1, total+n, seq
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, 0, err
+	}
+	if taken == 0 {
+		return nil, false, 0, nil
+	}
+	rows, err = s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq <= ? ORDER BY seq`, name, org, from, last)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	defer rows.Close()
+	out := make([]extensionapi.Entry, 0, taken)
+	for rows.Next() {
+		var e extensionapi.Entry
+		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
+			return nil, false, 0, err
+		}
+		out = append(out, e)
+	}
+	return out, seen > taken, taken, rows.Err()
 }
 
 // LogHead returns the place of a log's last entry, or 0 when it has none. It reads the key alone, never an

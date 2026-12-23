@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -213,7 +213,7 @@ func (s *Server) keepSent(org string, m ChatMessage, res pool.SendResult) string
 		m.Receipt = chatWaiting
 	}
 	id := s.keepMessage(org, m)
-	if watched && id != "" && !s.watch(org, m.To.ID, m.Text, res, "", extension.Watch{}, id) {
+	if watched && id != "" && !s.watch(org, m.To.ID, m.Text, res, "", extensionapi.Watch{}, id) {
 		_, _ = s.store.db.Exec(`UPDATE chat_messages SET receipt = '' WHERE org = ? AND id = ?`, org, id)
 	}
 	return id
@@ -272,7 +272,7 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 	if len(in.To) > 1 {
 		batch = newID()
 	}
-	kept := 0
+	kept, reached := 0, 0
 	for _, to := range in.To {
 		id := c.machine + "/" + to.ID
 		if _, _, ok := pool.SplitID(id); !ok || id == from {
@@ -289,6 +289,13 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 			kept++
 		}
 		s.recordMessage(r, c.org, from, id, in.Kind, to.Error)
+		if to.Error == nil {
+			reached++
+		}
+	}
+	// A question is no message: it was put to a copy of the agent, which the agent itself never hears.
+	if in.Kind == chatSend {
+		s.trackSent(r.Context(), sentMessage{org: c.org, from: partyAgent, to: partyAgent, via: viaLocal, reached: reached})
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"kept": kept})
 }

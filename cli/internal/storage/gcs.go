@@ -40,6 +40,9 @@ func (s *GCSStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) 
 	bucket := s.client.Bucket(s.bucket)
 
 	blobWriter := bucket.Object(s.objectName(meta.ID, drop.BlobName)).NewWriter(ctx)
+	if meta.PrivateOrg != "" {
+		blobWriter.CacheControl = "private, no-store"
+	}
 	blobWriter.ContentType = meta.ContentType
 	blobWriter.Metadata = map[string]string{
 		"filename":   meta.Filename,
@@ -58,6 +61,9 @@ func (s *GCSStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) 
 		return err
 	}
 	metaWriter := bucket.Object(s.objectName(meta.ID, drop.MetaName)).NewWriter(ctx)
+	if meta.PrivateOrg != "" {
+		metaWriter.CacheControl = "private, no-store"
+	}
 	metaWriter.ContentType = "application/json"
 	if _, err := io.Copy(metaWriter, bytes.NewReader(data)); err != nil {
 		_ = metaWriter.Close()

@@ -9,11 +9,12 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
-var _ extension.Source = (*Ext)(nil)
-var _ extension.ItemConnecter = (*Ext)(nil)
+var _ extensionapi.Source = (*Ext)(nil)
+var _ extensionapi.AppRenamer = (*Ext)(nil)
+var _ extensionapi.ItemConnecter = (*Ext)(nil)
 
 // Link rotates on link, removal and loss of the last grant, invalidating
 // outstanding OAuth returns. Owner is the org account, User the Discord ID.
@@ -91,7 +92,7 @@ func (e *Ext) identity(org, machine string) (string, string, error) {
 	}
 	// The routing API must distinguish the owner's machine from an
 	// unlinked person. Never infer ownership from a display name.
-	r := extension.Reach{Kind: Name, Tool: postTool, User: "discord"}
+	r := extensionapi.Reach{Kind: Name, Tool: postTool, User: "discord"}
 	if e.host.MayReach(org, machine, r) == nil {
 		return "", "", errors.New("a private bot requires owner-only access")
 	}
@@ -163,7 +164,7 @@ func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string,
 		}
 		g := st.channel(ch)
 		if g == nil || !g.enabled() || !e.ownsGuild(org, g.Guild) {
-			return nil, extension.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
+			return nil, extensionapi.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
 		}
 		ids[i] = ch
 	}
@@ -179,7 +180,7 @@ func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string,
 			return nil, err
 		}
 		if len(resolved) != len(other) {
-			return nil, extension.Errorf("bad_request", "could not resolve all channels on %s", src.Title)
+			return nil, extensionapi.Errorf("bad_request", "could not resolve all channels on %s", src.Title)
 		}
 		for i, id := range ids {
 			if id == "" {
@@ -188,15 +189,15 @@ func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string,
 		}
 		return ids, nil
 	}
-	return nil, extension.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
+	return nil, extensionapi.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
 }
 
 func invite(app string) string {
 	return "https://discord.com/oauth2/authorize?client_id=" + app + "&scope=bot&permissions=274877975552"
 }
 
-func (e *Ext) Apps(_ context.Context, org, agent string) extension.AgentSource {
-	out := extension.AgentSource{Title: "Discord", OverhearOff: "Explicit mentions and replies only."}
+func (e *Ext) Apps(_ context.Context, org, agent string) extensionapi.AgentSource {
+	out := extensionapi.AgentSource{Title: "Discord", OverhearOff: "Explicit mentions and replies only."}
 	st, err := e.get(org)
 	if err != nil || len(st.Guilds) == 0 {
 		return out
@@ -208,7 +209,7 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extension.AgentSource {
 		out.Ready = bot != nil
 		return out
 	}
-	a := extension.App{Name: b.Name}
+	a := extensionapi.App{Name: b.Name}
 	if bot != nil && bot.app == b.App {
 		a.InstallURL = invite(b.App)
 		a.Installed = b.Active
@@ -216,42 +217,42 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extension.AgentSource {
 			a.InstallURL = "/discord/link?" + url.Values{"org": {org}, "item": {b.Name + "." + b.Link}}.Encode()
 		}
 	}
-	out.Apps = []extension.App{a}
+	out.Apps = []extensionapi.App{a}
 	return out
 }
 
-func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extension.App, error) {
+func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensionapi.App, error) {
 	bot := e.bot(org, agent)
 	machine, _, _ := strings.Cut(agent, "/")
 	full, owner, err := e.identity(org, machine)
 	if err != nil {
-		return extension.App{}, extension.Errorf("forbidden", "Discord agent: %v", err)
+		return extensionapi.App{}, extensionapi.Errorf("forbidden", "Discord agent: %v", err)
 	}
 	if full != agent || bot == nil {
-		return extension.App{}, extension.Errorf("forbidden", "no Discord application configured for this agent")
+		return extensionapi.App{}, extensionapi.Errorf("forbidden", "no Discord application configured for this agent")
 	}
 	// An unlinked account can never prompt an owner-only agent. Reject a
 	// missing owner machine before persisting a bot with no linking action.
 	if owner == "" {
 		if err := e.checkOrgAudience(org, machine, "discord"); err != nil {
-			return extension.App{}, err
+			return extensionapi.App{}, err
 		}
 	}
 	if err := bot.verify(ctx); err != nil {
-		return extension.App{}, err
+		return extensionapi.App{}, err
 	}
 	err = e.changeBindings(ctx, org, "app/"+bot.app, func(st *state) error {
 		if len(st.Guilds) == 0 || st.byApp(bot.app) != nil || st.bound(agent) != nil {
-			return extension.Errorf("refused", "connect a server and choose an unused bot")
+			return extensionapi.Errorf("refused", "connect a server and choose an unused bot")
 		}
 		st.Bots = append(st.Bots, binding{App: bot.app, Agent: agent, Name: name, Owner: owner, Link: rand.Text()})
 		st.forgetAgent(agent)
 		return nil
 	})
 	if err != nil {
-		return extension.App{}, err
+		return extensionapi.App{}, err
 	}
-	return extension.App{Name: name, InstallURL: invite(bot.app)}, nil
+	return extensionapi.App{Name: name, InstallURL: invite(bot.app)}, nil
 }
 
 func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
@@ -266,11 +267,35 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	}
 	return e.RemoveApp(ctx, org, agent, "")
 }
+
+// RenameApps implements extensionapi.AppRenamer. A binding goes by its agent's
+// name in the console only. The operator names the bot itself in Discord, where
+// nothing here changes it, so there is no old name to report.
+func (e *Ext) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	named := func(st *state) *binding {
+		if b := st.bound(agent); b != nil && slices.Contains(from, b.Name) {
+			return b
+		}
+		return nil
+	}
+	st, err := e.get(org)
+	if err != nil || named(&st) == nil {
+		return err
+	}
+	var cur state
+	return e.host.Update(ctx, Name, org, &cur, func() error {
+		if b := named(&cur); b != nil {
+			b.Name = to
+		}
+		return nil
+	})
+}
+
 func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
 	return e.changeBindings(ctx, org, "", func(st *state) error {
 		if name != "" {
 			if b := st.bound(agent); b == nil || b.Name != name {
-				return extension.Errorf("not_found", "unknown Discord application")
+				return extensionapi.Errorf("not_found", "unknown Discord application")
 			}
 		}
 		st.Bots = slices.DeleteFunc(st.Bots, func(b binding) bool { return b.Agent == agent })
@@ -281,14 +306,17 @@ func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
 
 // The host checks membership, browser and OAuth state. Check the current
 // personal owner at both ends, including after agent deletion/recreation.
-func (e *Ext) linkable(c extension.WebCaller, item string) *binding {
+// The random link alone identifies a binding: the name before it is for the
+// console's address, and a rename must not strand an approval under way.
+func (e *Ext) linkable(c extensionapi.WebCaller, item string) *binding {
 	st, err := e.get(c.Org)
-	if err != nil || c.UserID == "" {
+	_, link, _ := strings.Cut(item, ".")
+	if err != nil || c.UserID == "" || link == "" {
 		return nil
 	}
 	for i := range st.Bots {
 		b := &st.Bots[i]
-		if b.Name+"."+b.Link != item || b.Owner != c.UserID || b.User != "" {
+		if b.Link != link || b.Owner != c.UserID || b.User != "" {
 			continue
 		}
 		machine, _, _ := strings.Cut(b.Agent, "/")
@@ -300,9 +328,9 @@ func (e *Ext) linkable(c extension.WebCaller, item string) *binding {
 	return nil
 }
 
-func (e *Ext) ConnectItem(_ context.Context, c extension.WebCaller, item, state string) (string, error) {
+func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, state string) (string, error) {
 	if e.linkable(c, item) == nil || state == "" {
-		return "", extension.Errorf("forbidden", "only the personal agent owner may link this account")
+		return "", extensionapi.Errorf("forbidden", "only the personal agent owner may link this account")
 	}
 	q := url.Values{"client_id": {e.app}, "response_type": {"code"}, "redirect_uri": {e.redirect()}, "scope": {"identify"}, "state": {state}}
 	return "https://discord.com/oauth2/authorize?" + q.Encode(), nil
@@ -310,23 +338,23 @@ func (e *Ext) ConnectItem(_ context.Context, c extension.WebCaller, item, state 
 
 func (e *Ext) ItemPage(item string) string {
 	name, _, _ := strings.Cut(item, ".")
-	return "persistent/" + url.PathEscape(name) + "/messaging"
+	return "hires/" + url.PathEscape(name) + "/messaging"
 }
 
-func (e *Ext) FinishItem(r *http.Request, c extension.WebCaller, item, nonce, code string) string {
+func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, item, nonce, code string) string {
 	b := e.linkable(c, item)
 	if b == nil {
-		return extension.ItemForbidden
+		return extensionapi.ItemForbidden
 	}
 	var grant struct {
 		Token string `json:"access_token"`
 	}
 	if err := e.exchange(r.Context(), code, &grant); err != nil || grant.Token == "" {
-		return extension.ItemFailed
+		return extensionapi.ItemFailed
 	}
 	var u user
 	if err := e.do(r.Context(), http.MethodGet, "/users/@me", nil, &u, "Bearer "+grant.Token); err != nil || !id(u.ID) || u.Bot || u.System {
-		return extension.ItemFailed
+		return extensionapi.ItemFailed
 	}
 	var st state
 	if err := e.host.Update(r.Context(), Name, c.Org, &st, func() error {
@@ -337,7 +365,7 @@ func (e *Ext) FinishItem(r *http.Request, c extension.WebCaller, item, nonce, co
 		cur.User, cur.Link = u.ID, rand.Text()
 		return nil
 	}); err != nil {
-		return extension.ItemExpired
+		return extensionapi.ItemExpired
 	}
 	return ""
 }

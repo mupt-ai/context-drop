@@ -14,7 +14,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        # Google's mirror of Docker Hub: a runner's anonymous pulls from Docker Hub are rate-limited (429).
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: pw
         ports: ['5432:5432']
@@ -37,7 +38,7 @@ jobs:
         working-directory: cli
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./internal/orgserver ./internal/mods ./internal/managed ./extensions/...
+        run: go test -race -count=1 ./internal/orgserver ./internal/mods ./internal/modsserver ./internal/managed ./extensions/...
         working-directory: cli
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
@@ -60,13 +61,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: agents-worker/package-lock.json
+          cache-dependency-path: hires-worker/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: agents-worker
+        working-directory: hires-worker
 
       - run: npm run check
-        working-directory: agents-worker
+        working-directory: hires-worker
 
       - run: npm test
-        working-directory: agents-worker
+        working-directory: hires-worker

@@ -38,6 +38,8 @@ type LaunchOptions struct {
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
+	// ReplyTo identifies the remote agent to answer when Prompt goes on the command line.
+	ReplyTo string
 	// ByHand opens an app for a person to send the prompt, even when the app
 	// could be made to run it by itself (see AppSendsPrompt).
 	ByHand bool
@@ -147,7 +149,7 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 			// command (help, resume) or starts with "-".
 			argv = append(argv, "--")
 		}
-		argv = append(argv, opts.Prompt)
+		argv = append(argv, SendOptions{ReplyTo: opts.ReplyTo}.withSender(opts.Prompt))
 	}
 	return argv, nil
 }

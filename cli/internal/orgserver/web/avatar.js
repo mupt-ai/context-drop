@@ -599,7 +599,7 @@ function machinePhotoDialog(name) {
 
   draw();
   openDialog("Icon for " + name, "", controls, error,
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Done")));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Done")));
   // A saved pick redraws the machine's row, and the button that opened this with it: closing puts the
   // keyboard on the button that is there now.
   $("dialog").addEventListener("close", () => {
@@ -629,7 +629,17 @@ function orgMark(node, id, photo) {
 function renderOrgSettings() {
   const owner = !!state && state.role === "owner";
   show("nav-org-settings", owner);
+  show("nav-billing", !!state && !!state.billing);
+  show("drop-settings", owner && !!state.drop_policy);
   if (!owner) return;
+  const form = $("drop-form");
+  if (form.dataset.org !== state.org || form.dataset.saved !== state.drop_policy) {
+    form.dataset.org = state.org;
+    form.dataset.saved = state.drop_policy;
+    form.elements.policy.value = state.drop_policy;
+    $("drop-save").disabled = true;
+    show("drop-error", false);
+  }
   orgMark($("org-photo-mark"), state.org, state.org_photo);
   $("org-name-text").textContent = state.org_name || state.org;
   $("org-id-text").textContent = state.org;
@@ -642,6 +652,18 @@ function renderOrgSettings() {
   styleShown = state.style || "";
   show("style-reset", !!state.style);
 }
+
+document.getElementById("drop-form").addEventListener("change", ({ currentTarget: form }) => {
+  $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
+});
+document.getElementById("drop-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget, org = form.dataset.org, policy = form.elements.policy.value;
+  if (org !== state.org || policy === form.dataset.saved) return;
+  await changeSetting({ button: $("drop-save"), error: "drop-error", onPage: "org-settings" },
+    () => api("PUT", inOrg("org/drop-policy"), { policy }), () => refresh());
+  $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
+});
 
 // ———— How agents write to people ————
 

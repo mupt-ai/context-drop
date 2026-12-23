@@ -38,17 +38,19 @@ type Origin struct {
 	SameOwner bool `json:"same_owner,omitempty"`
 	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
 	Owner string `json:"owner,omitempty"`
-	// Agent is the full ID of the persistent agent that asks, set on a start: a machine's list lets it in by
+	// Agent is the full ID of the hire that asks, set on a start: a machine's list lets it in by
 	// that ID, which is that one agent's alone. ByName is set for one made before each had a session of its
 	// own, the one its name made: a list that names its machine alone (agent-ops) lets it in too, and lets in
-	// no persistent agent made since.
+	// no hire made since.
 	Agent  string `json:"agent,omitempty"`
 	ByName bool   `json:"by_name,omitempty"`
 	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
-	// it, as the server knows them: never as the message says. A persistent agent binds it to the turn the
+	// it, as the server knows them: never as the message says. A hire binds it to the turn the
 	// message starts, and starts agents on another person's machine only with that person's approval.
 	// Empty when the server knows of nobody in particular.
 	Requester string `json:"requester,omitempty"`
+	// MemberSince binds a console message to one uninterrupted org membership.
+	MemberSince string `json:"member_since,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

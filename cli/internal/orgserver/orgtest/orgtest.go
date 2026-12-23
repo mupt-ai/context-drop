@@ -27,13 +27,13 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -190,7 +190,7 @@ func TestStore(t *testing.T) *orgserver.Store {
 	return store
 }
 
-func NewOrg(t *testing.T, exts ...extension.Extension) *Org {
+func NewOrg(t *testing.T, exts ...extensionapi.Extension) *Org {
 	t.Helper()
 	store := TestStore(t)
 	token, err := store.CreateOrg("acme")
@@ -202,12 +202,12 @@ func NewOrg(t *testing.T, exts ...extension.Extension) *Org {
 	return o
 }
 
-func NewOrgOn(t *testing.T, store *orgserver.Store, exts ...extension.Extension) *Org {
+func NewOrgOn(t *testing.T, store *orgserver.Store, exts ...extensionapi.Extension) *Org {
 	t.Helper()
 	return BuiltOn(t, store, "", exts...)
 }
 
-func BuiltOn(t *testing.T, store *orgserver.Store, build string, exts ...extension.Extension) *Org {
+func BuiltOn(t *testing.T, store *orgserver.Store, build string, exts ...extensionapi.Extension) *Org {
 	t.Helper()
 	s := orgserver.New(store, "admin-secret", nil)
 	s.Build = build
@@ -305,7 +305,7 @@ func (o *Org) RunMods() {
 	o.Server.Mods = client
 }
 
-func WithMods(t *testing.T, exts ...extension.Extension) *Org {
+func WithMods(t *testing.T, exts ...extensionapi.Extension) *Org {
 	t.Helper()
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
@@ -486,7 +486,7 @@ func (b *Browser) Me() WebMe {
 	return me
 }
 
-func NewAccounts(t *testing.T, exts ...extension.Extension) (*Org, *logintest.Provider) {
+func NewAccounts(t *testing.T, exts ...extensionapi.Extension) (*Org, *logintest.Provider) {
 	t.Helper()
 	o := NewOrg(t, exts...)
 	p := logintest.New()
@@ -525,7 +525,7 @@ type Lab struct {
 	Name string
 }
 
-func NewLab(t *testing.T, exts ...extension.Extension) Lab {
+func NewLab(t *testing.T, exts ...extensionapi.Extension) Lab {
 	t.Helper()
 	o, p := NewAccounts(t, exts...)
 	a, _ := SignInAs(t, o, p, Ada)
@@ -544,7 +544,7 @@ func NewLab(t *testing.T, exts ...extension.Extension) Lab {
 }
 
 type WebState struct {
-	Integrations []extension.Summary `json:"integrations"`
+	Integrations []extensionapi.Summary `json:"integrations"`
 }
 
 func (l Lab) State(b *Browser) WebState {
@@ -607,10 +607,10 @@ func Logged(t *testing.T, b *Browser, org, event string) []string {
 	return out
 }
 
-func Integration(t *testing.T, b *Browser, org, name string) extension.Summary {
+func Integration(t *testing.T, b *Browser, org, name string) extensionapi.Summary {
 	t.Helper()
 	var st struct {
-		Integrations []extension.Summary `json:"integrations"`
+		Integrations []extensionapi.Summary `json:"integrations"`
 	}
 	if code := b.Call("GET", "state?org="+org, true, nil, &st); code != http.StatusOK {
 		t.Fatalf("state of %s: %d", org, code)
@@ -621,7 +621,7 @@ func Integration(t *testing.T, b *Browser, org, name string) extension.Summary {
 		}
 	}
 	t.Fatalf("%s has no %s connection: %+v", org, name, st.Integrations)
-	return extension.Summary{}
+	return extensionapi.Summary{}
 }
 
 func ClickConnect(t *testing.T, b *Browser, org, name string) (int, *url.URL) {
@@ -673,14 +673,14 @@ func Fetch(t *testing.T, b *Browser, path string) (int, string, []byte) {
 	return resp.StatusCode, resp.Header.Get("Content-Type"), raw
 }
 
-// ConsoleAgent is a persistent agent as the console's page gets it.
+// ConsoleAgent is a hire as the console's page gets it.
 type ConsoleAgent struct {
-	persistent.Status
-	CanEdit    bool                    `json:"can_edit"`
-	CanRemove  bool                    `json:"can_remove"`
-	CanMessage bool                    `json:"can_message"`
-	Sources    []extension.AgentSource `json:"sources"`
-	Photo      string                  `json:"photo"`
+	hires.Status
+	CanEdit    bool                       `json:"can_edit"`
+	CanRemove  bool                       `json:"can_remove"`
+	CanMessage bool                       `json:"can_message"`
+	Sources    []extensionapi.AgentSource `json:"sources"`
+	Photo      string                     `json:"photo"`
 }
 
 func ConsoleAgents(t *testing.T, b *Browser) map[string]ConsoleAgent {
@@ -739,7 +739,7 @@ func Finished(t *testing.T, what string, done <-chan error) error {
 func Said(t *testing.T, c pool.Client, agent, prefix string) string {
 	t.Helper()
 	var got string
-	WaitFor(t, "the persistent agent's "+prefix, func() bool {
+	WaitFor(t, "the hire's "+prefix, func() bool {
 		res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
 		if err != nil {
 			return false
@@ -772,7 +772,7 @@ func (d fromDevice) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-func NewTailnet(t *testing.T, exts ...extension.Extension) *FakeTailnet {
+func NewTailnet(t *testing.T, exts ...extensionapi.Extension) *FakeTailnet {
 	t.Helper()
 	store := TestStore(t)
 	s := orgserver.New(store, "admin-secret", nil)

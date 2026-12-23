@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -32,7 +32,7 @@ type file struct {
 // maxNamedFiles is how many of a message's files an agent is told the names of; the rest are counted.
 const maxNamedFiles = 10
 
-// A persistent agent is given the PNG and JPEG images of a message said to it, no more than maxGiven of them,
+// A hire is given the PNG and JPEG images of a message said to it, no more than maxGiven of them,
 // each no larger than maxImageBytes, nor more than maxPixels when decoded. The agent's server fetches them when
 // the agent takes the message in (Attachment), and its worker fits them to the model.
 const (
@@ -89,7 +89,7 @@ func attachments(ev event) string {
 	return strings.Join(lines, "\n")
 }
 
-// give marks the files of a message said to a persistent agent that it is given, and returns them as the
+// give marks the files of a message said to a hire that it is given, and returns them as the
 // server carries them to the agent's server: which file, in which message, through which install (app, the
 // agent's own bot, or empty for the org's app). Only a workspace's own conversation gives any: not one
 // shared with another organization, nor a message from a person of another workspace.
@@ -135,19 +135,19 @@ var (
 	errNotImage     = errors.New("only PNG and JPEG images are opened")
 )
 
-// Attachment implements extension.Attacher: it fetches a file a message to agent came with, through the
+// Attachment implements extensionapi.Attacher: it fetches a file a message to agent came with, through the
 // install that took the message, once it has checked again that the agent may have it. The install must
 // still be there and still the agent's (its own bot, or the org's app it speaks as), the person may still
 // reach the agent there, and Slack must say the file is theirs, in that conversation, and an image small
 // enough. The file is fetched from Slack's own file host only, and nowhere it redirects to.
-func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (extension.File, error) {
+func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (extensionapi.File, error) {
 	var ref fileRef
 	if json.Unmarshal([]byte(a.Ref), &ref) != nil || ref.Team == "" || ref.Channel == "" || ref.User == "" || ref.File == "" {
-		return extension.File{}, errNotThisFile
+		return extensionapi.File{}, errNotThisFile
 	}
 	tok, err := e.attachmentToken(ctx, org, agent, ref)
 	if err != nil {
-		return extension.File{}, err
+		return extensionapi.File{}, err
 	}
 	raw, err := Client{Token: tok, Base: e.API}.Form(ctx, "files.info", url.Values{"file": {ref.File}})
 	var se *Error
@@ -161,11 +161,11 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 			b.Asks = nil
 			return nil
 		})
-		return extension.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack %s` gives the link", persistentName(agent))
+		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop hire app %s` gives the link", hireName(agent))
 	case errors.As(err, &se) && se.Code == "missing_scope":
-		return extension.File{}, errNoFilesScope
+		return extensionapi.File{}, errNoFilesScope
 	case err != nil:
-		return extension.File{}, errRefused
+		return extensionapi.File{}, errRefused
 	}
 	var info struct {
 		File struct {
@@ -181,7 +181,7 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 		} `json:"file"`
 	}
 	if json.Unmarshal(raw, &info) != nil {
-		return extension.File{}, errRefused
+		return extensionapi.File{}, errRefused
 	}
 	f := info.File
 	in := slices.Contains(f.Channels, ref.Channel) || slices.Contains(f.Groups, ref.Channel) || slices.Contains(f.IMs, ref.Channel)
@@ -191,17 +191,17 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	}
 	switch {
 	case f.User != ref.User || !in || f.External:
-		return extension.File{}, errNotThisFile
+		return extensionapi.File{}, errNotThisFile
 	case !slices.Contains(givenTypes, f.Mimetype):
-		return extension.File{}, errNotImage
+		return extensionapi.File{}, errNotImage
 	case f.Size > maxImageBytes:
-		return extension.File{}, errTooLarge
+		return extensionapi.File{}, errTooLarge
 	}
 	return e.download(ctx, tok, f.Download, f.Mimetype)
 }
 
-// persistentName is a persistent agent's name, from its agent ID.
-func persistentName(agent string) string {
+// hireName is a hire's name, from its agent ID.
+func hireName(agent string) string {
 	machine, _, _ := pool.SplitID(agent)
 	return strings.TrimPrefix(machine, pool.AgentPrefix)
 }
@@ -235,42 +235,42 @@ func (e *Ext) attachmentToken(ctx context.Context, org, agent string, ref fileRe
 
 // download fetches a file from Slack's file host with the token, following no redirect, so the token goes
 // nowhere else, and keeps it only if its bytes are the image Slack said it is.
-func (e *Ext) download(ctx context.Context, tok, address, declared string) (extension.File, error) {
+func (e *Ext) download(ctx context.Context, tok, address, declared string) (extensionapi.File, error) {
 	u, err := url.Parse(address)
 	if err != nil || !e.fileHost(u) {
-		return extension.File{}, errNoAddress
+		return extensionapi.File{}, errNoAddress
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return extension.File{}, errNoAddress
+		return extensionapi.File{}, errNoAddress
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	cl := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := cl.Do(req)
 	if err != nil {
-		return extension.File{}, errRefused
+		return extensionapi.File{}, errRefused
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return extension.File{}, errRefused
+		return extensionapi.File{}, errRefused
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxImageBytes+1))
 	switch {
 	case err != nil:
-		return extension.File{}, errRefused
+		return extensionapi.File{}, errRefused
 	case len(data) > maxImageBytes:
-		return extension.File{}, errTooLarge
+		return extensionapi.File{}, errTooLarge
 	}
 	// Slack answers a request it won't serve with a page, not an error: the bytes say what came.
 	typ := http.DetectContentType(data)
 	if typ != declared {
-		return extension.File{}, errNotImage
+		return extensionapi.File{}, errNotImage
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
-		return extension.File{}, errNotImage
+		return extensionapi.File{}, errNotImage
 	}
-	return extension.File{Data: data, Type: typ}, nil
+	return extensionapi.File{Data: data, Type: typ}, nil
 }
 
 // fileHost says u is Slack's file host, over HTTPS; a server pointed at another Web API (a test's) takes

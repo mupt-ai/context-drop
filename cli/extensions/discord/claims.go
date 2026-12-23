@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // The host stores org state and routing keys separately. Serialize changes
@@ -25,7 +25,7 @@ func (e *Ext) changeBindings(ctx context.Context, org string, add string, fn fun
 	ticket := rand.Text()
 	err := e.host.Update(ctx, Name, org, &before, func() error {
 		if time.Now().Before(before.Pending.Until) {
-			return extension.Errorf("refused", "Discord setup in progress, try again")
+			return extensionapi.Errorf("refused", "Discord setup in progress, try again")
 		}
 		keys := append(before.Pending.Keys, before.keys()...)
 		if add != "" {

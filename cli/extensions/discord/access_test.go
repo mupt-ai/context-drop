@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 )
 
 func TestServerPickerAndNomination(t *testing.T) {
@@ -67,8 +67,9 @@ func TestDiscordChannelOverridesAreIndependent(t *testing.T) {
 	policy(t, l, "22", "server", channelID+",46", "33,44", "", 200)
 	policy(t, l, "77", "server", "78", "33", "", 200)
 	create := func(name string) string {
-		var st persistent.Status
-		if code := l.Ada.Call("POST", "agents?org=lab", true, persistent.Settings{Name: name, Key: "sk-ant-right", Allow: []string{postTool}}, &st); code != 201 {
+		var st hires.Status
+		spec := hires.Settings{Name: name, Key: "sk-ant-right", People: hires.PeopleOrg, Front: new(name == "studio"), Allow: []string{postTool}}
+		if code := l.Ada.Call("POST", "agents?org=lab", true, spec, &st); code != 201 {
 			t.Fatal(code)
 		}
 		waitForAgent(t, l, st.Agent)

@@ -6,7 +6,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/context-drop-server ./cmd/context-drop-server \
 	&& CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/context-drop-managed ./cmd/context-drop-managed
 
-# Production (managed service): compiles in Slack, Linear, and GitHub in-process, installed at
+# Production (managed service): compiles in Discord, Slack, Linear, and GitHub in-process, installed at
 # /context-drop-server so Cloud Run, Terraform, and env vars stay unchanged. No Deno, so nothing
 # that runs mod code shares a container with the server's credentials; point CONTEXT_DROP_MODS_URL
 # at the separate mods image (Dockerfile.mods).

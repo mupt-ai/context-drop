@@ -109,9 +109,9 @@ func isCLI(command string) bool {
 // CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
 // to start an agent through. The CLI's tests hold this to the commands it has.
 var CLICommands = []string{
-	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
+	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "people", "reply", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "extension", "ext", "extensions", "deploy", "mods", "call", "update",
-	"style", "agent", "uninstall", "version", "whoami", "mcp", "briefing", "help", "completion",
+	"style", "hire", "uninstall", "version", "whoami", "mcp", "briefing", "help", "completion",
 }
 
 // LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
@@ -180,9 +180,7 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	if err != nil {
 		return s, err
 	}
-	if line := senderLine(opts); line != "" {
-		text = line + "\n\n" + text
-	}
+	text = opts.withSender(text)
 	if asleep(s) {
 		return s, sendT3(ctx, env, s, text)
 	}

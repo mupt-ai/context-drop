@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -134,10 +135,10 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 	if !s.Connected || !s.FrontPicker || len(s.Form) != 5 || s.Form[1].Value != "server" || s.Form[4].Value != "save" || !strings.Contains(s.Detail, "Studio (22)") {
 		t.Fatalf("install: %+v", s)
 	}
-	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "other", "test-code"); !errors.Is(err, extension.ErrTaken) {
+	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "other", "test-code"); !errors.Is(err, extensionapi.ErrTaken) {
 		t.Fatalf("second org claimed guild: %v", err)
 	}
-	c := extension.NewCaller("lab", "desk", "", nil)
+	c := extensionapi.NewCaller("lab", "desk", "", nil)
 	if _, err := e.Send(t.Context(), c, prefix+channelID, "early", "agent", ""); err == nil {
 		t.Fatal("sent before granting access")
 	}
@@ -227,7 +228,7 @@ func TestStandaloneCodingSessionAndCatalog(t *testing.T) {
 		if err := c.Post(ctx, "extensions/catalog", struct{}{}, &cat); err != nil {
 			t.Fatal(err)
 		}
-		return slices.ContainsFunc(cat.SendTargets, func(s extension.SendTargetInfo) bool { return s.Name == Name })
+		return slices.ContainsFunc(cat.SendTargets, func(s extensionapi.SendTargetInfo) bool { return s.Name == Name })
 	}
 	if visible() {
 		t.Fatal("advertised before install")
@@ -239,7 +240,7 @@ func TestStandaloneCodingSessionAndCatalog(t *testing.T) {
 	if ids, err := e.host.Places(ctx, Name, "acme", []string{prefix + channelID}); err != nil || len(ids) != 1 || ids[0] != channelID {
 		t.Fatalf("explicit source: %v, %v", ids, err)
 	}
-	var status extension.CommandResponse
+	var status extensionapi.CommandResponse
 	if err := c.Post(ctx, "extensions/discord/command", map[string]any{"command": []string{"status"}}, &status); err != nil || !status.Done || !strings.Contains(status.Steps[0].Text, prefix+channelID) {
 		t.Fatalf("status: %+v %v", status, err)
 	}
@@ -302,15 +303,15 @@ func TestFirstPostToExplicitChannel(t *testing.T) {
 			enable(t, e)
 			c := o.Join(machine())
 			ctx := t.Context()
-			var st persistent.Status
-			if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "studio", Key: "sk-ant-right", Channels: []string{ch}, Allow: []string{postTool}}, &st); err != nil {
+			var st hires.Status
+			if err := c.Post(ctx, "agents/create", hires.Settings{Name: "studio", Key: "sk-ant-right", Front: new(true), Channels: []string{ch}, Allow: []string{postTool}}, &st); err != nil {
 				t.Fatal(err)
 			}
 			orgtest.WaitFor(t, "agent", func() bool { return e.host.AsApp("acme", st.Agent) })
 			if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
 				t.Fatal(err)
 			}
-			caller := extension.NewCaller("acme", "agent-studio", "", nil)
+			caller := extensionapi.NewCaller("acme", "agent-studio", "", nil)
 			caller.ReplyTo = st.Agent
 			if _, err := e.Send(ctx, caller, prefix+channelID, "hello", "studio", st.Agent); err != nil {
 				t.Fatal(err)
@@ -326,14 +327,14 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	enable(t, e)
 	c := o.Join(machine())
 	ctx := t.Context()
-	var st persistent.Status
-	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "studio", Key: "sk-ant-right", Allow: []string{postTool}}, &st); err != nil {
+	var st hires.Status
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "studio", Key: "sk-ant-right", Front: new(true), Allow: []string{postTool}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "front agent", func() bool {
 		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
 	})
-	if got, ok := agents.Front("acme", extension.Sender{Channel: channelID}); !ok || got != st.Agent {
+	if got, ok := agents.Front("acme", extensionapi.Sender{Channel: channelID}); !ok || got != st.Agent {
 		t.Fatalf("front: %q %v", got, ok)
 	}
 	if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
@@ -348,7 +349,7 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Fatalf("no front response, turns: %+v", orgtest.FakeWorkerOf(t, agents).Given())
 	}
-	orgtest.WaitFor(t, "persistent agent reply address", func() bool {
+	orgtest.WaitFor(t, "hire reply address", func() bool {
 		s, _ := e.get("acme")
 		return len(s.Guilds[0].Routes) == 1 && s.Guilds[0].Routes[0].Agent == st.Agent
 	})
@@ -384,9 +385,9 @@ func TestTeamAgentCoordinatesASharedSession(t *testing.T) {
 	c := l.Add(l.Invite(l.Ada), desk, "org")
 	installGuild(t, l, "test-code")
 	policy(t, l, "22", "server", channelID, "33", "save", 200)
-	var a persistent.Status
-	spec := persistent.Settings{
-		Name: "editor", Key: "sk-ant-right", Machines: []string{"desk"},
+	var a hires.Status
+	spec := hires.Settings{
+		Name: "editor", Key: "sk-ant-right", People: hires.PeopleOrg, Machines: []string{"desk"},
 		Allow: []string{postTool, "list_machines", "list_agents", "message_agent"},
 	}
 	if code := l.Ada.Call("POST", "agents?org=lab", true, spec, &a); code != 201 {
@@ -420,8 +421,40 @@ func TestTeamAgentCoordinatesASharedSession(t *testing.T) {
 	}
 }
 
+type countedHost struct {
+	extensionapi.Host
+	messages []string
+}
+
+func (h *countedHost) Deliver(ctx context.Context, org, agent, text, from string) *extensionapi.Error {
+	h.messages = append(h.messages, extensionapi.MessageOf(ctx))
+	return h.Host.Deliver(ctx, org, agent, text, from)
+}
+
+// One message can mention several bots, and is counted once however many hear it.
+func TestEveryBotNamesTheMessageAlike(t *testing.T) {
+	e, _ := mockDiscord(t)
+	l := orgtest.NewLab(t, e, orgtest.NewAgents(t, postTool, ""))
+	installGuild(t, l, "test-code")
+	policy(t, l, "22", "", channelID, "33", "", 200)
+	var bots []*Ext
+	for name, app := range map[string]string{"studio": "12", "bob": "13"} {
+		bot := agentBot(t, l, e, name, app, false)
+		policy(t, l, "22", app, channelID, "33", "", 200)
+		bots = append(bots, bot)
+	}
+	counted := &countedHost{Host: e.host}
+	for _, bot := range bots {
+		bot.host = counted
+		bot.deliver(t.Context(), mention(bot.app, "22", channelID, "700"))
+	}
+	if want := target(channelID, "700"); !slices.Equal(counted.messages, []string{want, want}) {
+		t.Fatalf("heard as %v, want %s twice", counted.messages, want)
+	}
+}
+
 type failingRelease struct {
-	extension.Host
+	extensionapi.Host
 }
 
 func (f failingRelease) Release(string, string, string) error {
@@ -453,8 +486,11 @@ func TestOwnerOnlyFrontDoesNotAcceptGuildWithWildcard(t *testing.T) {
 	enable(t, e)
 	c := o.Join(machine())
 	ctx := t.Context()
-	var st persistent.Status
-	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "studio", Key: "sk-ant-right", People: persistent.PeopleOwner, Channels: []string{"*"}, Allow: []string{postTool}}, &st); err != nil {
+	var st hires.Status
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "studio", Key: "sk-ant-right", Front: new(true), Channels: []string{"*"}, Allow: []string{postTool}}, &st); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Post(ctx, "agents/edit", hires.Settings{Name: "studio", People: hires.PeopleOwner}, nil); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "front agent", func() bool { return e.host.AsApp("acme", st.Agent) })

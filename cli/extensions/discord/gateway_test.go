@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/coder/websocket"
@@ -185,7 +185,7 @@ func dispatchOwnerDM(t *testing.T, e, bot *Ext, dm message, posts <-chan post) {
 }
 
 type failedRead struct {
-	extension.Host
+	extensionapi.Host
 	method string
 }
 
@@ -195,9 +195,9 @@ func (h failedRead) Get(name, org string, v any) (bool, error) {
 	}
 	return h.Host.Get(name, org, v)
 }
-func (h failedRead) Address(org, machine string) (string, *extension.Error) {
+func (h failedRead) Address(org, machine string) (string, *extensionapi.Error) {
 	if h.method == "Address" {
-		return "", extension.Errorf("internal", "temporary read error")
+		return "", extensionapi.Errorf("internal", "temporary read error")
 	}
 	return h.Host.Address(org, machine)
 }

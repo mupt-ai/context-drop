@@ -6,15 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 )
 
 func TestDriverAndManifest(t *testing.T) {
 	env := map[string]string{}
-	cfg := extension.BuildContext{Getenv: func(k string) string { return env[k] }}
+	cfg := extensionapi.BuildContext{Getenv: func(k string) string { return env[k] }}
 	if ext, err := Build(t.Context(), cfg); err != nil || ext != nil {
 		t.Fatal("Discord must be opt-in")
 	}
@@ -42,27 +42,27 @@ func TestDriverAndManifest(t *testing.T) {
 			t.Fatal("invalid configuration accepted or exposed")
 		}
 	}
-	m := extension.ManifestOf(e)
-	if !slices.Contains(m.Needs, extension.NeedAddress) {
+	m := extensionapi.ManifestOf(e)
+	if !slices.Contains(m.Needs, extensionapi.NeedAddress) {
 		t.Fatal("missing host address capability")
 	}
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, feature := range []extension.Feature{extension.FeatureSend, extension.FeatureTools, extension.FeatureCommands, extension.FeatureCapabilities, extension.FeatureBackground, extension.FeatureConnect, extension.FeatureItemConnect, extension.FeatureSource, extension.FeatureSummary, extension.FeatureForm, extension.FeatureDisconnect} {
+	for _, feature := range []extensionapi.Feature{extensionapi.FeatureSend, extensionapi.FeatureTools, extensionapi.FeatureCommands, extensionapi.FeatureCapabilities, extensionapi.FeatureBackground, extensionapi.FeatureConnect, extensionapi.FeatureItemConnect, extensionapi.FeatureSource, extensionapi.FeatureSummary, extensionapi.FeatureForm, extensionapi.FeatureDisconnect} {
 		if !m.HasFeature(feature) {
 			t.Errorf("missing feature %q", feature)
 		}
 	}
-	reg := extension.NewRegistry()
-	if err := reg.Register("", extension.NewLocalBinding(e, nil)); err != nil {
+	reg := extensionapi.NewRegistry()
+	if err := reg.Register("", extensionapi.NewLocalBinding(e, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reg.FindTool("acme", postTool, extension.AudiencePersistent); !ok || len(reg.PublicWebhooks()) != 0 {
-		t.Fatal("unexpected persistent tool or public routes")
+	if _, ok := reg.FindTool("acme", postTool, extensionapi.AudienceHires); !ok || len(reg.PublicWebhooks()) != 0 {
+		t.Fatal("unexpected hire tool or public routes")
 	}
-	if len(m.Tools) != 1 || !m.Tools[0].DefaultDenied || m.Tools[0].Safe || m.Tools[0].HasAudience(extension.AudienceAgents) {
-		t.Fatal("posting must be opt-in and not retryable")
+	if len(m.Tools) != 1 || !m.Tools[0].DefaultDenied || m.Tools[0].Safe || !m.Tools[0].Sends || m.Tools[0].HasAudience(extensionapi.AudienceAgents) {
+		t.Fatal("posting must be opt-in, counted as a message and not retryable")
 	}
 	for _, target := range []string{"#team", "@maya", "slack:C123/456", prefix + channelID} {
 		if e.Owns(target) != m.MatchesTarget(target) || e.Owns(target) == slack.IsTarget(target) {
@@ -95,7 +95,7 @@ func TestSendGuardsAndRouteExpiry(t *testing.T) {
 	o := orgtest.NewOrg(t, e)
 	enable(t, e)
 	ctx := t.Context()
-	c := extension.NewCaller("acme", "desk", "", nil)
+	c := extensionapi.NewCaller("acme", "desk", "", nil)
 	for _, to := range []string{"discord:", "discord:1/", "discord:1/2/3", "discord:#studio", "discord:1/../other", "discord:01", "discord:46", "discord:123456789012345678901", "slack:C123"} {
 		if _, err := e.Send(ctx, c, to, "hi", "desk", ""); err == nil {
 			t.Errorf("sent to %s", to)
@@ -105,16 +105,16 @@ func TestSendGuardsAndRouteExpiry(t *testing.T) {
 		t.Fatal("oversize post")
 	}
 	if _, err := e.CallTool(ctx, c, postTool, []byte(`{"reply_to":"agent-ops/abc"}`)); err == nil {
-		t.Fatal("spoofed persistent agent")
+		t.Fatal("spoofed hire")
 	}
-	mod := extension.NewCaller("acme", "", "alerts", nil)
+	mod := extensionapi.NewCaller("acme", "", "alerts", nil)
 	if _, err := e.Send(ctx, mod, prefix+channelID, "hi", "alerts", ""); err == nil {
 		t.Fatal("missing mod capability")
 	}
 	if len(posts) != 0 {
 		t.Fatal("rejected send reached Discord")
 	}
-	mod = extension.NewCaller("acme", "", "alerts", map[string]bool{Name: true})
+	mod = extensionapi.NewCaller("acme", "", "alerts", map[string]bool{Name: true})
 	if _, err := e.Send(ctx, mod, prefix+channelID, "hi", "alerts", "desk/cc-00000001"); err != nil {
 		t.Fatal(err)
 	}
@@ -136,33 +136,33 @@ func TestSendGuardsAndRouteExpiry(t *testing.T) {
 	}
 }
 
-func TestPersistentPermissions(t *testing.T) {
+func TestHirePermissions(t *testing.T) {
 	e, posts := mockDiscord(t)
 	agents := orgtest.NewAgents(t, postTool, "")
 	o := orgtest.NewOrg(t, e, agents)
 	enable(t, e)
 	c := o.Join(machine())
 	ctx := t.Context()
-	var st persistent.Status
-	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	var st hires.Status
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true)}, &st); err != nil {
 		t.Fatal(err)
 	}
-	caller := extension.NewCaller("acme", "agent-ops", "", nil)
+	caller := extensionapi.NewCaller("acme", "agent-ops", "", nil)
 	caller.ReplyTo = st.Agent
 	checkDenied := func() {
 		t.Helper()
 		if _, err := e.Send(ctx, caller, prefix+channelID, "private", "ops", st.Agent); err == nil {
-			t.Fatal("persistent agent could post")
+			t.Fatal("hire could post")
 		}
-		mod := extension.NewCaller("acme", "", "alerts", map[string]bool{Name: true})
+		mod := extensionapi.NewCaller("acme", "", "alerts", map[string]bool{Name: true})
 		mod.OriginMachine = caller.Machine
 		if _, err := e.Send(ctx, mod, prefix+channelID, "private", "alerts", ""); err == nil {
-			t.Fatal("bypassed persistent policy through mod")
+			t.Fatal("bypassed hire policy through mod")
 		}
 	}
 	checkDenied()
 	e.deliver(ctx, incoming("800", ""))
-	if err := c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Allow: []string{postTool}, People: persistent.PeopleOwner, Channels: []string{persistent.None}}, nil); err != nil {
+	if err := c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Allow: []string{postTool}, People: hires.PeopleOwner, Channels: []string{hires.None}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.deliver(ctx, incoming("801", ""))

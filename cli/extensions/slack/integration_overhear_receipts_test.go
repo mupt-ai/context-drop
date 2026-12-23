@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// stallingStaff is an org whose persistent agents' worker hangs on the first message that says "stall
+// stallingStaff is an org whose hires' worker hangs on the first message that says "stall
 // once", until the test calls resume: an agent busy with something while what it overheard waits.
 func stallingStaff(t *testing.T, installed bool) (o *staffed, w *fakeWorker, resume func()) {
 	t.Helper()
@@ -31,7 +31,7 @@ func stallingStaff(t *testing.T, installed bool) (o *staffed, w *fakeWorker, res
 	return o, w, resume
 }
 
-// busy has a persistent agent start on a message it hangs on, so what it is handed next waits.
+// busy has a hire start on a message it hangs on, so what it is handed next waits.
 func (o *staffed) busy(t *testing.T, w *fakeWorker, agent string) {
 	t.Helper()
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
@@ -61,7 +61,7 @@ func (o *staffed) notices() []string {
 func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *testing.T) {
 	o, w, resume := stallingStaff(t, true)
 	var weighed atomic.Int32
-	o.ext.Relevant = func(_ context.Context, _ extension.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
 		weighed.Add(1)
 		switch {
 		case strings.Contains(text, "boom"):
@@ -72,8 +72,8 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		return true, "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	o.busy(t, w, ops)
 	event := func(id, text, ts string) {
@@ -119,11 +119,11 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 	// Were the app told an agent is slow on it, or ended first, it would have no conversation to say so
 	// in, nor a route to drop. Nor does it take 📨 off once every agent is done: 📨 went on after the
 	// hand-over, and may land later than this.
-	quiet := extension.Watch{Message: "C0000DEP/" + ts}
-	o.ext.Receipts(context.Background(), "acme", []extension.Receipt{
-		{Watch: quiet, Agent: ops, State: extension.ReceiptSlow, Status: "working", Waiting: 1, Read: 1},
-		{Watch: quiet, Agent: ops, State: extension.ReceiptEnded, Waiting: 1, Read: 1},
-		{Watch: quiet, Agent: ops, State: extension.ReceiptRead, Waiting: 0, Read: 2},
+	quiet := extensionapi.Watch{Message: "C0000DEP/" + ts}
+	o.ext.Receipts(context.Background(), "acme", []extensionapi.Receipt{
+		{Watch: quiet, Agent: ops, State: extensionapi.ReceiptSlow, Status: "working", Waiting: 1, Read: 1},
+		{Watch: quiet, Agent: ops, State: extensionapi.ReceiptEnded, Waiting: 1, Read: 1},
+		{Watch: quiet, Agent: ops, State: extensionapi.ReceiptRead, Waiting: 0, Read: 2},
 	})
 	if got := o.notices(); len(got) != 0 {
 		t.Fatalf("told the channel %q about an agent slow on, or ended before, what it overheard, want nothing", got)
@@ -160,11 +160,11 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	o := newStaffed(t, true)
 	prompt := "You watch deploys."
-	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	// The agent the message names is removed while the model weighs it, so it can't be handed over.
-	o.ext.Relevant = func(ctx context.Context, l extension.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(ctx context.Context, l extensionapi.Listener, text string) (bool, string, error) {
 		if strings.Contains(text, "remove "+l.Name) {
 			if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": l.Name}, nil); err != nil {
 				return false, "", err
@@ -187,7 +187,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	none := slackTS(2)
 	event("E2", "remove watch, the deploy is failing", none)
 	waitFor(t, "watch to be removed", func() bool {
-		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == persistent.Machine("watch") })
+		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == hires.Machine("watch") })
 	})
 	time.Sleep(3 * orgserver.ReadSlow())
 	if got := append(o.slack.reactions("add", none), o.slack.reactions("remove", none)...); len(got) != 0 {
@@ -206,11 +206,11 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 // says nothing of it, nor of the agent ending before it saw the message.
 func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *testing.T) {
 	o, w, _ := stallingStaff(t, false)
-	o.ext.Relevant = func(_ context.Context, _ extension.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	hear := func(id, text, ts string) {
 		t.Helper()

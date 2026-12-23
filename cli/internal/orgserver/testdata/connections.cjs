@@ -1,0 +1,78 @@
+// Run with Node and Playwright. Exercise the embedded console without a live installation.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+async function check(browser, width) {
+  const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: "dark" });
+  page.setDefaultTimeout(4000);
+  const user = { id: "ada", name: "Ada", added_at: "2025-01-01", email: "ada@example.invalid", role: "owner" };
+  const integrations = [
+    { name: "slack", title: "Slack", icon: "slack", docs: "slack", detail: "Demo · Lab Agents", link: "https://example.invalid/edit",
+      link_text: "Edit App", icon_app: "A001", apps_url: "https://example.invalid/apps", link_note: "404 guidance", connect: true, connect_label: "Install App" },
+    { name: "github", title: "GitHub", icon: "github", docs: "github", detail: "studio · GitHub App", connected: true,
+      link: "https://example.invalid/configure", link_text: "Configure on GitHub", repos_endpoint: "repos" },
+  ];
+  const data = {
+    me: { user, orgs: [{ id: "demo" }] },
+    state: { org: "demo", role: "owner", people: [user], machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }], agents: [], integrations },
+    repos: { repo_base_url: "https://example.invalid/", repos: Array.from({ length: 101 }, (_, i) => `studio/project-${i}`) },
+  };
+  await page.route("**/*", route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../web", file) });
+    if (file === "api/repos" && !data.repos) return route.fulfill({ status: 503, json: { error: { message: "Catalog unavailable" } } });
+    return route.fulfill({ json: data[file.slice(4)] || {} });
+  });
+  const open = async name => {
+    await page.goto("about:blank");
+    await page.goto("https://console.invalid/?org=demo#connections/" + name);
+  };
+  const panel = page.locator(".conn-open");
+  const fits = () => panel.evaluate(n => n.scrollWidth <= n.clientWidth && document.documentElement.scrollWidth <= innerWidth);
+  await open("slack");
+  await panel.getByText("Install App").waitFor();
+  assert.ok(await fits());
+  assert.doesNotMatch(await panel.textContent(), /Trouble opening|404 guidance|Your Apps/);
+  assert.equal(await panel.getByText("Edit App").getAttribute("href"), integrations[0].link);
+  await page.locator('.conn-pick[href="#connections/github"]').click();
+  const summary = panel.locator("summary");
+  await summary.waitFor();
+  assert.equal(await summary.textContent(), "101 repositories · studio");
+  assert.ok(await panel.getByText("Configure on GitHub").isVisible());
+  assert.ok(await panel.getByText("Disconnect GitHub").isVisible());
+  assert.ok(await panel.getByText("Docs").isVisible());
+  assert.ok(await fits());
+  await summary.press("Enter");
+  const links = panel.locator("li a");
+  await links.first().waitFor();
+  assert.equal(await links.count(), 50);
+  assert.equal(await links.first().textContent(), "project-0");
+  assert.ok(await panel.locator("ul").evaluate(n => n.scrollHeight > n.clientHeight));
+  await panel.getByText("Next", { exact: true }).click();
+  assert.equal(await links.first().textContent(), "project-50");
+  const search = panel.getByRole("searchbox");
+  await search.fill("missing");
+  assert.ok(await panel.getByText("No matches").isVisible());
+  await search.fill("STUDIO/project-100");
+  assert.equal(await links.getAttribute("href"), "https://example.invalid/studio/project-100");
+  assert.ok(await fits());
+  data.repos.repos = ["studio/site", "other/site"];
+  await open("github");
+  await summary.click();
+  assert.equal(await links.first().textContent(), "studio/site");
+  data.repos.repos = [];
+  await open("github");
+  await panel.getByText("No repositories").waitFor();
+  delete data.repos;
+  await open("github");
+  await panel.getByRole("alert").filter({ hasText: "Catalog unavailable" }).waitFor();
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [1366, 390, 320]) await check(browser, width);
+  } finally { await browser.close(); }
+})();
