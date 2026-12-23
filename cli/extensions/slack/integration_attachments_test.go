@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,9 +14,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -199,6 +203,103 @@ func TestFilesInFollowedSlackThreads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Voice messages that come while the hire works on another join that turn through the same checks and transcription as
+// one with a turn of its own. The worker gets one of them for each time it asks, so that several don't use up its
+// wait, and one it asks for again is checked again.
+func TestVoiceMessagesJoinARunningTurn(t *testing.T) {
+	agents := newAgents(t, "")
+	calls := voice(t, agents, http.StatusOK)
+	type turn struct{ ID, API, Org, Token string }
+	turns, release := make(chan turn, 1), make(chan struct{})
+	rest, err := url.Parse(agents.Worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := httputil.NewSingleHostReverseProxy(rest)
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/turn" {
+			others.ServeHTTP(w, r)
+			return
+		}
+		var in turn
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		select {
+		case turns <- in:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		io.WriteString(w, `{"failed":""}`)
+	}))
+	t.Cleanup(worker.Close)
+	t.Cleanup(func() { close(release) })
+	agents.Worker = worker.URL
+	o := staffedOrg(t, agents)
+	o.ops(t)
+	o.upload("FVOICE", "D0000ALX", "audio/mp4", len(clip), fakeDownload{Body: clip}, clipInfo)
+	o.dm(t, "E1", "a long task", slackTS(1))
+	var running turn
+	select {
+	case running = <-turns:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn never started")
+	}
+	type message struct {
+		ID, Text string
+		Images   []workerImage
+	}
+	ask := func(have ...string) []message {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"turn": running.ID, "have": have})
+		req, _ := http.NewRequest("POST", running.API+"/v1/"+running.Org+"/agents/steer", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+running.Token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(res.Body)
+		var out struct{ Messages []message }
+		if err != nil || res.StatusCode != http.StatusOK || json.Unmarshal(raw, &out) != nil {
+			t.Fatalf("steer answered %s %q, %v", res.Status, raw, err)
+		}
+		return out.Messages
+	}
+	joins := func(have ...string) message {
+		t.Helper()
+		var got []message
+		waitFor(t, "a voice message to join the turn", func() bool { got = ask(have...); return len(got) > 0 })
+		if len(got) != 1 || len(got[0].Images) != 0 {
+			t.Fatalf("want one message at a time and no images, got %+v", got)
+		}
+		return got[0]
+	}
+	first, second := slackTS(2), slackTS(3)
+	o.slackEvent(t, "E2", clipEvent(first))
+	one := joins()
+	o.slackEvent(t, "E3", clipEvent(second))
+	two := joins(one.ID)
+	for ts, m := range map[string]message{first: one, second: two} {
+		wantVoice(t, workerTurn{Text: m.Text})
+		if !strings.Contains(m.Text, "ts: "+ts) {
+			t.Fatalf("want the message sent at %s, got %q", ts, m.Text)
+		}
+	}
+	if again := joins(); again.ID != one.ID || calls.Load() != 3 {
+		t.Fatalf("asked with neither, it got %q after %d transcriptions, want the first alone", again.Text, calls.Load())
+	}
+	restrict(t, o.c)
+	denied := joins()
+	if denied.ID != one.ID || !strings.Contains(denied.Text, "may no longer reach you there") || strings.Contains(denied.Text, "Voice message transcript") ||
+		calls.Load() != 3 || len(o.fetched()) != 3 {
+		t.Fatalf("a recording was opened after its sender lost access: %q, %d transcriptions, %d downloads", denied.Text, calls.Load(), len(o.fetched()))
 	}
 }
 

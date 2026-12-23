@@ -181,6 +181,11 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 			}
 		}
 		out = append(out, s)
+		if fetched {
+			// The worker waits a minute at most, and asks for all of it again after that. Fetching and transcribing
+			// one message's files may take half of it (attachmentWait), so what came behind joins when it next asks.
+			break
+		}
 	}
 	if fetched && !current() {
 		return
