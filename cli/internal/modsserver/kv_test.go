@@ -273,6 +273,16 @@ func TestDataFromBeforeExpiryIsKeptAndCounted(t *testing.T) {
 			if stored, err := s.Stored("acme"); err != nil || stored["board"] != int64(len(`old"kept"`)) {
 				t.Fatalf("stored = %v, %v", stored, err)
 			}
+			// While a release rolls out, a server from before sizes were kept still writes.
+			if _, err := s.db.Exec(`INSERT INTO mod_kv (org, mod, key, value) VALUES ('acme', 'late', 'a', '"123"'), ('acme', 'late', 'b', '1')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.KV("acme", "late", "set", "a", json.RawMessage(`null`), nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			if stored, err := s.Stored("acme"); err != nil || stored["late"] != int64(len(`b1`)) {
+				t.Fatalf("stored = %v, %v; want 2 for late", stored, err)
+			}
 		}
 	})
 }
