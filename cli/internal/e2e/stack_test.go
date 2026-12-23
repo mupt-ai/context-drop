@@ -22,6 +22,9 @@ func TestStackEndToEnd(t *testing.T) {
 	t.Run("Linear", func(t *testing.T) {
 		runScenarioLinear(t, managed)
 	})
+	t.Run("MCP", func(t *testing.T) {
+		runScenarioMCP(t, managed)
+	})
 	t.Run("Slack", func(t *testing.T) {
 		runScenarioSlack(t, managed)
 	})

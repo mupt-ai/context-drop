@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -79,7 +78,7 @@ func joined() (pool.Membership, bool, error) {
 	return m, err == nil, err
 }
 
-// orgID splits an org agent ID when this machine has joined an org. A persistent agent's name (agent-ops) is an
+// orgID splits an org agent ID when this machine has joined an org. A hire's name (agent-ops) is an
 // org target with no session: the server finds the agent that has the name.
 func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
 	machine, session, ok = pool.SplitID(target)
@@ -611,7 +610,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(cmd.Context(), q)
 	if errors.Is(err, pool.ErrUnsupported) {
-		var shared []pool.Agent
+		var shared []pool.Listed
 		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
 			page = q.Page(pool.WithHere(shared, q.Selector, m.Machine, q.Here))
 		}
@@ -642,16 +641,19 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			hereOnly++
 		}
 	}
-	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	columns := []string{"ID", "AGENT", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
+	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
+	if hasOwner {
+		columns = append(columns, "OWNER")
+	}
 	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
 	if hasStarter {
-		header += "\tSTARTED BY"
+		columns = append(columns, "STARTED BY")
 	}
 	if hereOnly > 0 {
-		header += "\tNETWORK"
+		columns = append(columns, "NETWORK")
 	}
-	fmt.Fprintln(w, header)
+	t := newTable(cmd.OutOrStdout(), columns...)
 	for _, a := range list {
 		id := a.Address()
 		if a.Role != pool.RoleMain {
@@ -662,17 +664,27 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		if a.Machine == m.Machine {
 			cwd = shortPath(cwd)
 		}
-		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
-			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		row := []string{id, a.Kind, a.Status, ago(active), cwd,
+			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-")}
+		if hasOwner {
+			owner := "-"
+			if a.Owner != nil {
+				owner = truncateRunes(a.Owner.Name, 30)
+				if a.Owner.ID != "" {
+					owner += " (" + a.Owner.ID + ")"
+				}
+			}
+			row = append(row, owner)
+		}
 		if hasStarter {
-			row += "\t" + a.StarterLabel()
+			row = append(row, a.StarterLabel())
 		}
 		if hereOnly > 0 {
-			row += "\t" + map[bool]string{false: "org", true: "here only"}[a.HereOnly]
+			row = append(row, map[bool]string{false: "org", true: "here only"}[a.HereOnly])
 		}
-		fmt.Fprintln(w, row)
+		t.row(row...)
 	}
-	if err := w.Flush(); err != nil {
+	if err := t.flush(); err != nil {
 		return err
 	}
 	sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
@@ -737,6 +749,24 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 }
 
 // localAsk answers a question about a session on this machine from its transcript, the same way.
+// notAnAgent is what ask says of a target no agent here has, which may be meant for a person: a person is asked
+// with send, by their ID.
+func notAnAgent(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question by their ID from `cdrop people`: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+	}
+	return err
+}
+
+// notAPersonID is what send says of a target no agent here has that is no person's ID either, such as a name: a
+// person is reached by their ID only, so a name is never guessed at.
+func notAPersonID(target string, err error) error {
+	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
+		return fmt.Errorf("no agent here is called %q. A person is reached by their ID, like u_1a2b3c, never by their name: `cdrop people` lists them", target)
+	}
+	return err
+}
+
 func localAsk(ctx context.Context, session, question, from string) (string, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
@@ -744,7 +774,7 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	}
 	s, err := idx.Resolve(session)
 	if err != nil {
-		return "", err
+		return "", notAnAgent(session, err)
 	}
 	opts := agents.SendOptions{From: from}
 	me, selfErr := agents.Self(ctx, env, idx, selfPID())
@@ -830,7 +860,7 @@ var orgWaitEvery = 2 * time.Second
 func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent string, timeout time.Duration) error {
 	c := pool.Client{Membership: m}
 	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
-	// An agent this machine may not read, such as someone's personal persistent agent, still takes its
+	// An agent this machine may not read, such as someone's personal hire, still takes its
 	// messages by its own rules: the message is sent, and its answer not waited for.
 	var perr *pool.Error
 	unread := errors.As(err, &perr) && perr.Code == "forbidden"

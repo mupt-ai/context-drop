@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -16,6 +17,8 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -133,16 +136,19 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 		files[i].Source = h.ext
 	}
 	// A person, not a machine, sent it: only a machine that accepts the whole org takes it. Who they are, when
-	// the extension knows, goes to a persistent agent, to bind to the turn the message starts.
+	// the extension knows, goes to a hire, to bind to the turn the message starts.
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
+		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
 	}
 	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)
 	var res pool.SendResult
 	if perr == nil {
 		_ = json.Unmarshal(raw, &res)
+		// A person's, when the extension says who they are in the org; else nobody can say whose.
+		h.s.trackSent(ctx, sentMessage{org: org, from: partyHuman, person: extensionapi.RequesterOf(ctx), to: partyAgent, via: h.s.via(h.ext), reached: 1})
 	}
 	return res, perr
 }
@@ -207,7 +213,7 @@ func (h host) Sources(ctx context.Context, org, agent string) []extensionapi.Age
 	return out
 }
 
-// source is the extension named kind that persistent agents hear people through, or the first
+// source is the extension named kind that hires hear people through, or the first
 // registered Source when kind is empty.
 func (h host) source(kind string) (extensionapi.Source, error) {
 	for _, e := range h.s.Extensions {
@@ -242,6 +248,16 @@ func (h host) RemoveApps(ctx context.Context, org, agent string) error {
 	for _, e := range h.s.Extensions {
 		if src, ok := e.(extensionapi.Source); ok {
 			errs = append(errs, src.RemoveApps(ctx, org, agent))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (h host) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	var errs []error
+	for _, e := range h.s.Extensions {
+		if r, ok := e.(extensionapi.AppRenamer); ok {
+			errs = append(errs, r.RenameApps(ctx, org, agent, from, to))
 		}
 	}
 	return errors.Join(errs...)
@@ -340,6 +356,19 @@ func (h host) Get(name, org string, v any) (bool, error) { return h.s.store.GetE
 func (h host) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	return h.s.store.UpdateExtension(ctx, name, org, v, fn)
 }
+func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		return fn(func(userID, since string) (bool, error) {
+			// A separate Member call here would deadlock on SQLite's single connection.
+			var epoch string
+			err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+			if db.NoRows(err) {
+				return false, nil
+			}
+			return err == nil && epoch == since, err
+		})
+	})
+}
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {
 		return extensionapi.ErrTaken
@@ -357,6 +386,9 @@ func (h host) Append(name, org string, e extensionapi.Entry) error {
 func (h host) Entries(name, org string, from int64) ([]extensionapi.Entry, error) {
 	return h.s.store.LogEntries(name, org, from)
 }
+func (h host) EntriesPage(name, org string, from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+	return h.s.store.LogPage(name, org, from, maxBytes, maxEntries)
+}
 func (h host) Head(name, org string) (int64, error)         { return h.s.store.LogHead(name, org) }
 func (h host) Trim(name, org string, before int64) error    { return h.s.store.TrimLog(name, org, before) }
 func (h host) Release(name, key, org string) error          { return h.s.store.ReleaseKey(name, key, org) }
@@ -364,7 +396,7 @@ func (h host) Owner(name, key string) (string, bool, error) { return h.s.store.K
 func (h host) Once(name, id string) bool                    { return h.s.store.Once(name, id) }
 func (h host) Seal(plain string) (string, error)            { return h.s.store.Seal(plain) }
 func (h host) Unseal(sealed string) (string, error)         { return h.s.store.Unseal(sealed) }
-func (h host) PublicURL() string                            { return h.s.PublicURL }
+func (h host) PublicURL() string                            { return cmp.Or(h.s.CallbackURL, h.s.PublicURL) }
 func (h host) Log() *slog.Logger                            { return h.s.log }
 
 func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.handOff(w, r) }

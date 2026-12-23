@@ -5,9 +5,16 @@
 
 export type Capability = "list" | "read" | "send" | "call" | "kv" | (string & {})
 
-export type ExtensionClient = {
-  call<T = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<T>
-}
+// ExtensionClient calls an extension's methods. T is the extension's tools, for one that lists them:
+//
+//   import type { LinearTools } from "@contextdrop/ext/linear"
+//   await cd.ext<LinearTools>("linear").call("list_issues", { team: "ENG" })
+export type ExtensionClient<T = never> = [T] extends [never]
+  ? { call<R = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<R> }
+  : { call<M extends keyof T & string>(method: M, ...input: MethodInput<T[M]>): Promise<MethodResult<T[M]>> }
+
+type MethodInput<F> = F extends (input: infer I) => unknown ? (Record<never, never> extends I ? [input?: I] : [input: I]) : never
+type MethodResult<F> = F extends (input: never) => infer R ? R : never
 
 export type Caller =
   | { kind: "machine"; machine: string }
@@ -21,13 +28,18 @@ export type ContextDrop = {
   // Send a message to an agent or an extension target (such as "#channel", "@person", or "<ext>:id").
   send(target: string | Record<string, unknown>, text: string): Promise<Record<string, unknown>>
   // Call any extension registered on the org server: POST /v1/{org}/ext/{name}/{method}.
-  ext(name: string): ExtensionClient
+  ext<T = never>(name: string): ExtensionClient<T>
   call(name: string, input?: Record<string, unknown>): Promise<unknown>
   kv: {
     get(key: string): Promise<unknown>
-    set(key: string, value: unknown): Promise<void>
+    // ttl is how many seconds the value lives, after which the key is absent; without one it is kept.
+    // Each write starts over: setting a key again without a ttl keeps it.
+    set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>
     // cas writes value only if the key still holds expected (undefined = absent); returns whether it wrote.
-    cas(key: string, expected: unknown, value: unknown): Promise<boolean>
+    cas(key: string, expected: unknown, value: unknown, options?: { ttl?: number }): Promise<boolean>
+    // list returns the entries whose key starts with prefix, in key order (reverse: last first), up to
+    // limit (100, at most 1000). For the next page, pass the last key as after.
+    list(prefix?: string, options?: { after?: string; limit?: number; reverse?: boolean }): Promise<{ key: string; value: unknown }[]>
   }
 }
 

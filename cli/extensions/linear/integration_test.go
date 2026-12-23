@@ -17,10 +17,10 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/linear"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -29,9 +29,8 @@ type fakeLinear struct {
 	mu       sync.Mutex
 	comments []string
 	secret   string
-	auth     []string         // the Authorization header of each GraphQL call
-	grants   []string         // the grant type of each token request
-	vars     []map[string]any // the variables of each GraphQL call
+	auth     []string // the Authorization header of each GraphQL call
+	grants   []string // the grant type of each token request
 }
 
 func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +50,6 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	f.mu.Lock()
 	f.auth = append(f.auth, r.Header.Get("Authorization"))
-	f.vars = append(f.vars, in.Variables)
 	f.mu.Unlock()
 	var data any
 	switch q := in.Query; {
@@ -70,25 +68,6 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := len(f.comments)
 		f.mu.Unlock()
 		data = map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{"id": "c-" + string(rune('0'+n)), "url": "https://linear.app/x"}}}
-	case strings.Contains(q, "issueCreate"), strings.Contains(q, "issueUpdate"):
-		data = map[string]any{"issueCreate": map[string]any{"issue": linearIssue("ENG-2")}, "issueUpdate": map[string]any{"issue": linearIssue("ENG-1")}}
-	case strings.Contains(q, "users("):
-		data = map[string]any{"users": map[string]any{"nodes": []any{map[string]any{"id": "u-1", "name": "Sam"}, map[string]any{"id": "u-2", "name": "Sam"}}}}
-	case strings.Contains(q, "issueLabels"):
-		data = map[string]any{"issueLabels": map[string]any{"nodes": []any{map[string]any{"id": "label-1", "name": "Bug"}}}}
-	case strings.Contains(q, "workflowStates"):
-		nodes := []any{map[string]any{"id": "st-1", "name": "In Progress"}}
-		if f, _ := in.Variables["f"].(map[string]any); f["name"] != nil && f["name"].(map[string]any)["eqIgnoreCase"] != "in progress" {
-			nodes = []any{}
-		}
-		data = map[string]any{"workflowStates": map[string]any{"nodes": nodes}}
-	case strings.Contains(q, "issues("):
-		data = map[string]any{"issues": map[string]any{"nodes": []any{linearIssue("ENG-1")}}}
-	case strings.Contains(q, "nope"):
-		_ = json.NewEncoder(w).Encode(map[string]any{"errors": []any{map[string]any{"message": "Cannot query field \"nope\" on type \"Query\"."}}})
-		return
-	case strings.Contains(q, "teams"):
-		data = map[string]any{"teams": map[string]any{"nodes": []any{map[string]any{"id": "team-1", "key": "ENG", "name": "Engineering", "first": in.Variables["first"]}}}}
 	case strings.Contains(q, "issue("):
 		data = map[string]any{"issue": linearIssue("ENG-1")}
 	}
@@ -96,8 +75,7 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func linearIssue(id string) map[string]any {
-	return map[string]any{"id": "issue-uuid", "identifier": id, "title": "Flaky deploy", "url": "https://linear.app/acme/issue/" + id,
-		"state": map[string]any{"name": "Todo"}, "team": map[string]any{"id": "team-1", "key": "ENG"}, "priorityLabel": "High"}
+	return map[string]any{"id": "issue-uuid", "identifier": id, "url": "https://linear.app/acme/issue/" + id}
 }
 
 func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
@@ -162,11 +140,11 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 	}
 }
 
-func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T) {
+func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
 	ctx := context.Background()
-	var st persistent.Status
-	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	var st hires.Status
+	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
@@ -179,7 +157,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T)
 	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call message_linear {"issue":"ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	orgtest.WaitFor(t, "the persistent agent's comment", func() bool {
+	orgtest.WaitFor(t, "the hire's comment", func() bool {
 		fl.mu.Lock()
 		defer fl.mu.Unlock()
 		return len(fl.comments) == 2
@@ -192,7 +170,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T)
 		t.Fatalf("webhook status %d", code)
 	}
 	if got := orgtest.Said(t, c, ops, "Linear comment from Sam"); !strings.Contains(got, "us-east-1, please") || strings.Contains(got, pool.StyleNote(style)) {
-		t.Fatalf("the persistent agent got %q, want the comment without the org's style", got)
+		t.Fatalf("the hire got %q, want the comment without the org's style", got)
 	}
 	orgtest.WaitFor(t, "the comment to reach the laptop's agent", func() bool {
 		laptop.Mu.Lock()
@@ -205,83 +183,6 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T)
 		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, pool.StyleNote(style)) {
 			t.Fatalf("the laptop's agent got %q, want the org's style under it", s.Text)
 		}
-	}
-}
-
-func TestAgentsRunAnyLinearQuery(t *testing.T) {
-	_, _, _, c := linearOrg(t)
-	var out struct {
-		Teams struct {
-			Nodes []struct {
-				Key   string
-				First float64
-			}
-		}
-	}
-	err := c.Post(context.Background(), "linear/api", linear.APIRequest{Query: "query($first: Int) { teams(first: $first) { nodes { key } } }",
-		Variables: map[string]any{"first": 5}}, &out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out.Teams.Nodes) != 1 || out.Teams.Nodes[0].Key != "ENG" || out.Teams.Nodes[0].First != 5 {
-		t.Fatalf("got %+v, want Linear's data with the variables passed on", out)
-	}
-	err = c.Post(context.Background(), "linear/api", linear.APIRequest{Query: "query { nope }"}, nil)
-	if err == nil || !strings.Contains(err.Error(), `Cannot query field "nope"`) {
-		t.Fatalf("err %v, want Linear's message", err)
-	}
-}
-
-func TestLinearToolsTakeNamesAndSendIDs(t *testing.T) {
-	_, fl, _, c := linearOrg(t)
-	ctx := context.Background()
-	lastInput := func() map[string]any {
-		fl.mu.Lock()
-		defer fl.mu.Unlock()
-		return fl.vars[len(fl.vars)-1]["input"].(map[string]any)
-	}
-	var list []linear.IssueInfo
-	if err := c.Post(ctx, "linear/issues", linear.IssueFilter{Team: "eng", Assignee: "me"}, &list); err != nil {
-		t.Fatal(err)
-	}
-	filter := fl.vars[len(fl.vars)-1]["filter"].(map[string]any)
-	if len(list) != 1 || list[0].Identifier != "ENG-1" || list[0].State != "Todo" || list[0].Priority != "High" || filter["assignee"] == nil || filter["team"] == nil {
-		t.Fatalf("list %+v with filter %v", list, filter)
-	}
-
-	title, who, labels := "Fix it", "me", []string{"bug"}
-	var made linear.IssueInfo
-	if err := c.Post(ctx, "linear/issues/create", linear.IssueInput{Team: "ENG", Title: &title, Assignee: &who, Labels: &labels}, &made); err != nil {
-		t.Fatal(err)
-	}
-	in := lastInput()
-	if made.Identifier != "ENG-2" || in["teamId"] != "team-1" || in["assigneeId"] != "u-bot" || in["labelIds"].([]any)[0] != "label-1" || in["title"] != "Fix it" {
-		t.Fatalf("made %+v from input %v", made, in)
-	}
-
-	state := "in progress"
-	if err := c.Post(ctx, "linear/issues/update", linear.UpdateRequest{ID: "ENG-1", IssueInput: linear.IssueInput{State: &state}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if in := lastInput(); in["stateId"] != "st-1" || fl.vars[len(fl.vars)-1]["id"] != "issue-uuid" {
-		t.Fatalf("update sent %v", fl.vars[len(fl.vars)-1])
-	}
-	nope := "Nonexistent"
-	err := c.Post(ctx, "linear/issues/update", linear.UpdateRequest{ID: "ENG-1", IssueInput: linear.IssueInput{State: &nope}}, nil)
-	if err == nil || !strings.Contains(err.Error(), "In Progress") {
-		t.Fatalf("err %v, want the states to choose from", err)
-	}
-	sam := "sam"
-	err = c.Post(ctx, "linear/issues/update", linear.UpdateRequest{ID: "ENG-1", IssueInput: linear.IssueInput{Assignee: &sam}}, nil)
-	if err == nil || !strings.Contains(err.Error(), "more than one") {
-		t.Fatalf("err %v, want two people called Sam refused, not one picked", err)
-	}
-	err = c.Post(ctx, "linear/api", linear.APIRequest{Query: `mutation { commentCreate(input: {issueId: "x", body: "hi"}) { success } }`}, nil)
-	if err == nil || !strings.Contains(err.Error(), "send linear:") {
-		t.Fatalf("err %v, want a comment through linear/api sent to send", err)
-	}
-	if err := c.Post(ctx, "linear/issues/create", linear.IssueInput{Team: "ENG"}, nil); err == nil {
-		t.Fatal("an issue with no title was created")
 	}
 }
 

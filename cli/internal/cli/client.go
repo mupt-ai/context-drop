@@ -8,20 +8,23 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
 type UploadRequest struct {
-	Endpoint    string
-	UploadToken string
-	Filename    string
-	ContentType string
-	TTL         time.Duration
-	Data        []byte
+	Org, Credential, Visibility string
+	Endpoint                    string
+	UploadToken                 string
+	Filename                    string
+	ContentType                 string
+	TTL                         time.Duration
+	Data                        []byte
 }
 
 type UploadResponse struct {
+	Visibility  string    `json:"visibility,omitempty"`
 	ID          string    `json:"id"`
 	URL         string    `json:"url"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -37,12 +40,26 @@ func Upload(ctx context.Context, req UploadRequest) (UploadResponse, error) {
 		return UploadResponse{}, fmt.Errorf("upload data is empty")
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(req.Endpoint, "/")+"/v1/drops", bytes.NewReader(req.Data))
+	path := "/v1/drops"
+	if req.Org != "" {
+		path = "/v1/" + url.PathEscape(req.Org) + "/drops"
+	} else if req.Visibility == "private" {
+		return UploadResponse{}, fmt.Errorf("private uploads require org membership")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(req.Endpoint, "/")+path, bytes.NewReader(req.Data))
 	if err != nil {
 		return UploadResponse{}, err
 	}
-	if req.UploadToken != "" {
+	if req.Org != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+req.Credential)
+		if req.UploadToken != "" {
+			httpReq.Header.Set("X-Upload-Token", req.UploadToken)
+		}
+	} else if req.UploadToken != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+req.UploadToken)
+	}
+	if req.Visibility != "" {
+		httpReq.Header.Set("X-Visibility", req.Visibility)
 	}
 	httpReq.Header.Set("X-Filename", req.Filename)
 	if req.ContentType != "" {
@@ -63,6 +80,9 @@ func Upload(ctx context.Context, req UploadRequest) (UploadResponse, error) {
 	var out UploadResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return UploadResponse{}, fmt.Errorf("upload failed: %w", err)
+	}
+	if req.Visibility != "" && out.Visibility != req.Visibility {
+		return UploadResponse{}, fmt.Errorf("server did not confirm requested visibility")
 	}
 	return out, nil
 }
@@ -87,4 +107,8 @@ func readError(resp *http.Response) error {
 	return errors.New(message)
 }
 
-var httpClient = &http.Client{Timeout: 60 * time.Second}
+var httpClient = &http.Client{
+	Timeout: 60 * time.Second,
+	// A 307 or 308 can replay the file even if the transport drops Authorization.
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

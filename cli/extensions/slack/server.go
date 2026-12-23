@@ -140,7 +140,7 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionap
 		e.handleBots(w, r, c)
 		return true
 	case "message_slack", "read_slack":
-		e.handlePersistentToolMethod(w, r, c, method)
+		e.handleHireToolMethod(w, r, c, method)
 		return true
 	}
 	return false
@@ -864,7 +864,7 @@ const maxUsername = 80
 
 // agentUsername is the name an agent posts under through the org's app: its name and the machine it runs
 // on, "fix login (laptop)", so two agents of the same name on different machines can be told apart. An
-// agent with no name goes by its harness and session. A persistent agent's address already names it, so
+// agent with no name goes by its harness and session. A hire's address already names it, so
 // it gets no machine.
 func agentUsername(name, agent string) string {
 	machine, session, ok := pool.SplitID(agent)
@@ -1316,10 +1316,10 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 
 // deliver pushes a person's message to the agents waiting on it: a reply in a thread an agent posted
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
-// else in a channel stays there, for agents to pull with a read, unless a persistent agent overhears it
+// else in a channel stays there, for agents to pull with a read, unless a hire overhears it
 // (see hear.go).
 //
-// An org with a front agent (a persistent agent) has someone to take what people say to the app itself:
+// An org with a front agent (a hire) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
 func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
@@ -1365,8 +1365,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 		agents = []string{front}
 	}
 	if len(agents) == 0 && !dm && !mentioned {
-		// A channel message no agent is waiting on, and not said to the app: pull only, unless a persistent
-		// agent given the channel overhears it, which through the org's app is in auto mode.
+		// A channel message no agent is waiting on, and not said to the app: pull only, unless a hire
+		// given the channel overhears it, which through the org's app is in auto mode.
 		if !threaded && modeOf(inst) == ModeAuto {
 			e.overhear(ctx, org, cl, ev, nil)
 		}
@@ -1458,7 +1458,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 				}
 				said, asked = frontText(member, opened, note, given), false
 			}
-			queued, perr := e.reach(e.asPerson(ctx, org, ev.User), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
+			queued, perr := e.reach(e.asPerson(ctx, org, ev), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -1711,7 +1711,7 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	handOff(dctx)
-	// It may answer where it was asked. That is so before the message is handed over: a persistent agent
+	// It may answer where it was asked. That is so before the message is handed over: a hire
 	// can be answering before the hand-over returns, and its answer must not be refused.
 	e.shost.Reached(dctx, org, id, ev.Channel)
 	return true, e.shost.DeliverWatched(dctx, org, id, text, who, watch, files...)
@@ -1784,7 +1784,7 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 		return out
 	}
 	in, _, werr := e.workspace(org)
-	if st.App != nil {
+	if st.App != nil && st.App.AppID != "" {
 		out.Link, out.LinkText, out.IconApp = SettingsURL(st.App.AppID), "Edit App", st.App.AppID
 	}
 	app := "" // the app the workspace has, as the dashboard names it
@@ -1853,9 +1853,9 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
 		out.Facts = append(out.Facts, extensionapi.Fact{Label: "Messages to Agents", Value: mode})
-		// This is the org's app: persistent agents with installed bots of their own hear where their bots were
+		// This is the org's app: hires with installed bots of their own hear where their bots were
 		// invited, whatever the mode. Other agents' bots overhear nothing.
-		heard := "Heard by Persistent Agents When Relevant"
+		heard := "Heard by Hires When Relevant"
 		hearingBot := func(b Bot) bool {
 			return b.TokenSealed != "" && !b.Archived && b.Agent != "" && e.shost.AsApp(ctx, org, b.Agent)
 		}

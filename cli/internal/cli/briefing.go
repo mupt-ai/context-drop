@@ -37,14 +37,14 @@ func newBriefingCommand() *cobra.Command {
 	var hook bool
 	cmd := &cobra.Command{
 		Use: "briefing",
-		// Harnesses run this when a session starts; `setup agents` adds the hook that does.
+		// Harnesses run this when a session starts; `setup agents --briefing` adds the hook that does.
 		Hidden: true,
 		Short:  "Print what a starting agent session is told: what Context Drop is for",
 		Long: "Print what an agent session that is starting is told: when to use Context Drop. It names no other\n" +
 			"session: a machine or an org can run thousands, and a session finds the ones it needs with `list`. A\n" +
 			"session whose harness runs Context Drop's MCP server is told of its tools instead of the commands, since\n" +
 			"the server says the rest. It reads only this machine, so it is quick and needs no org.\n\n" +
-			"Agent harnesses run it from a session-start hook, which `cdrop setup agents` adds. With --hook it\n" +
+			"Agent harnesses run it from a session-start hook, which `cdrop setup agents --briefing` adds. With --hook it\n" +
 			"reads the JSON a harness gives its hooks on standard input (for the session's ID) and never fails, so a\n" +
 			"session always starts. Claude Code, Codex, and Muse Code take the text as it is; --as antigravity\n" +
 			"prints it the way Antigravity's hooks hand a session text.",

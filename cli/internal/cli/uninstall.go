@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
@@ -41,6 +40,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	}
 	r := &removals{}
 	for _, h := range harnesses {
+		r.skill(h.kind, home)
 		h.removals(r, home)
 	}
 	return r.todo, r.notes, nil
@@ -139,11 +139,11 @@ func newUninstallCommand() *cobra.Command {
 					fmt.Fprintln(out, "This takes Context Drop off this machine:")
 				}
 				fmt.Fprintln(out)
-				w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+				t := newTable(out)
 				for _, r := range todo {
-					fmt.Fprintf(w, "  %s\t%s\n", r.Who, r.What)
+					t.row("  "+r.Who, r.What)
 				}
-				w.Flush()
+				_ = t.flush()
 				fmt.Fprintln(out)
 				if !isInteractive(cmd) {
 					return errors.New("nothing was removed: pass --yes to remove these without being asked")

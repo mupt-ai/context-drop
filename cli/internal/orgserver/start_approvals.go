@@ -14,9 +14,9 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A persistent agent works for whoever sent the message it is on: the server binds that person to the turn
+// A hire works for whoever sent the message it is on: the server binds that person to the turn
 // when the message arrives (pool.Origin.Requester), from how they signed in or linked their account, never
-// from what the message says. A personal persistent agent defaults to its own person when no requester is
+// from what the message says. A personal hire defaults to its own person when no requester is
 // bound to the turn. It starts an agent on a machine at once only for the person who owns the machine. For
 // anyone else, or for nobody the server knows, the machine's owner approves that one start first, in the
 // console, as an org's owner approves a machine's change (approvals.go). A machine nobody owns, in an org
@@ -24,7 +24,7 @@ import (
 //
 // The first start_agent asks, and answers at once with the link to pass on. When the owner approves on
 // /approve, the server claims that approval, executes the start automatically, and messages the requesting
-// persistent agent with the outcome (or tells it if the owner turned it down). Legacy requests without
+// hire with the outcome (or tells it if the owner turned it down). Legacy requests without
 // stored execution data, or approvals made outside the web endpoint, can still be completed by calling
 // start_agent again with the same arguments.
 
@@ -50,7 +50,7 @@ type startDetail struct {
 }
 
 // pendingStartRun holds what the server needs to execute a pending start automatically once the owner
-// approves it on /approve, and to deliver the outcome back to the requesting persistent agent. It is stored
+// approves it on /approve, and to deliver the outcome back to the requesting hire. It is stored
 // inside approvals.detail alongside startDetail and never returned by Store.Approval.
 type pendingStartRun struct {
 	CallerName string            `json:"caller_name,omitempty"`
@@ -104,7 +104,7 @@ func startExecTimeout(req pool.StartRequest) time.Duration {
 	return min(approvalTTL, pool.StartWaitFor(req.AppearWithin())+30*time.Second)
 }
 
-// startRequest finds where the live requests a persistent agent made for a start stand. There may be more
+// startRequest finds where the live requests a hire made for a start stand. There may be more
 // than one, such as two calls that asked at once: an approval of any of them, by someone who still owns the
 // machine, is the answer, then a claimed auto-start, then a refusal of any; one approved by someone who no
 // longer owns it is no answer. row names the approval to spend (its code_hash), and who is who approved it,
@@ -154,7 +154,7 @@ func (s *Store) openStart(org, asker string, c change, detail startDetail) (stri
 }
 
 // openStartRun asks a machine's owner to approve a start, storing run so approving on /approve can execute
-// it automatically and notify the requesting persistent agent.
+// it automatically and notify the requesting hire.
 func (s *Store) openStartRun(org, asker string, c change, detail startDetail, run *pendingStartRun) (string, error) {
 	raw, err := json.Marshal(storedStart{startDetail: detail, Run: run})
 	if err != nil {
@@ -272,7 +272,7 @@ func (s *Store) denyStart(code, userID string) error {
 }
 
 // denyStartRun turns a start down and returns its stored execution context, if any, so the server can notify
-// the requesting persistent agent immediately.
+// the requesting hire immediately.
 func (s *Store) denyStartRun(code, userID string) (run *pendingStartRun, err error) {
 	now := time.Now().UnixMilli()
 	codeHash := hash(plainCode(code))
@@ -332,10 +332,10 @@ func (s *Store) machineOwners(org, machine string) ([]string, error) {
 	return names, nil
 }
 
-// startApproval returns a nil error when a persistent agent may start the agent req asks for now: the
+// startApproval returns a nil error when a hire may start the agent req asks for now: the
 // machine is the requester's, or nobody's, or its owner approved this start, which is then spent; restore
 // gives a spent approval back, for a start that never began. Otherwise it returns what to tell the agent,
-// having asked the owner if nobody had yet. asker is the persistent agent's machine.
+// having asked the owner if nobody had yet. asker is the hire's machine.
 func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req pool.StartRequest) (restore func(), err error) {
 	restore = func() {}
 	requester := c.requester()
@@ -439,7 +439,7 @@ func (s *Server) acquireBG() (base context.Context, release func(), ok bool) {
 }
 
 // launchApprovedStart runs an already-reserved background goroutine that executes the start the machine's
-// owner approved on /approve and delivers the outcome to the requesting persistent agent as a message.
+// owner approved on /approve and delivers the outcome to the requesting hire as a message.
 func (s *Server) launchApprovedStart(base context.Context, release func(), org, asker, approverID, approverName string, ch change, run *pendingStartRun) {
 	if run == nil {
 		release()
@@ -486,7 +486,19 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 		defer cancel()
 		var text string
 		var err error
-		if _, err = s.starter(c, run.Request.Machine, func(string) bool { return true }); err != nil {
+		// An approval consents to one request. It cannot restore a revoked
+		// machine or start tool grant while the approval was waiting.
+		given := func(machine string) bool {
+			for _, ext := range s.Extensions {
+				if grants, ok := ext.(interface {
+					AllowsStart(org, id, machine string) bool
+				}); ok {
+					return grants.AllowsStart(org, run.ReplyTo, machine)
+				}
+			}
+			return false
+		}
+		if _, err = s.starter(c, run.Request.Machine, given); err != nil {
 			restore()
 		} else {
 			text, err = s.finishStart(ctx, c, asker, run.Request, restore)
@@ -504,8 +516,8 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 	}()
 }
 
-// launchStartDenied runs an already-reserved background goroutine that tells the requesting persistent
-// agent the machine's owner turned down the start.
+// launchStartDenied runs an already-reserved background goroutine that tells the requesting hire
+// the machine's owner turned down the start.
 func (s *Server) launchStartDenied(base context.Context, release func(), org, approverName string, run *pendingStartRun) {
 	if run == nil {
 		release()
@@ -520,7 +532,7 @@ func (s *Server) launchStartDenied(base context.Context, release func(), org, ap
 	}()
 }
 
-// notifyStartAgent delivers an approval outcome message to the persistent agent that requested the start,
+// notifyStartAgent delivers an approval outcome message to the hire that requested the start,
 // keeping the original requester bound to the turn so approving one start does not escalate privileges.
 func (s *Server) notifyStartAgent(base context.Context, org, agentID, requester, approverName, text string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(base), 10*time.Second)

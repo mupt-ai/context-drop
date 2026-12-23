@@ -5,10 +5,10 @@ description: "Connect an org to the services around it: Slack, Linear, GitHub, o
 icon: "plug"
 ---
 
-An extension connects a Context Drop org to an outside service: a place people talk, such as Slack, or a tool agents work in, such as Linear or GitHub. While the org is connected to it, an extension can add:
+An extension connects a Context Drop org to an outside service: a place people talk, such as Slack, or a tool agents work in, such as Linear or GitHub. A service with a remote [MCP server](/mcp) needs no extension: an owner adds the server by its URL. While the org is connected to it, an extension can add:
 
 - **Send targets**, so `cdrop send` reaches the service (`#channel`, `@person`, `linear:ENG-123`).
-- **Tools** for coding agents and persistent agents.
+- **Tools** for coding agents and hires.
 - **Capabilities** that the org's [mods](/mods/extensions) call.
 - **Commands** under `cdrop <extension>`, and a connection on the console's **Connections** page.
 - **Webhooks** the service calls, so what happens there reaches agents.

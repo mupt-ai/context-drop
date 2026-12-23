@@ -290,6 +290,10 @@ button.nav-item { width: 100%; border: 0; background: none; font-family: inherit
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-actions { display: flex; flex-shrink: 0; gap: 8px; }
+/* A main page's title, with one line under it saying what the page is. */
+.page-title { flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; }
+.page-title h1 { max-width: 100%; }
+.page-sub { font-size: 14px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 /* Lined up with the page under it: 1096px wide, centred, never closer than 32px to the edges. */
 .content > .notice { margin: 24px max(32px, calc((100% - 1096px) / 2)) 0; }
 
@@ -329,7 +333,12 @@ td .btn.sm { height: 28px; margin: -4px 0; }
 .person-text { min-width: 0; line-height: 18px; }
 .person-line { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .person-line .chip { margin: 0; font-weight: 450; }
-.person-email { font-size: 12px; color: hsl(var(--faint)); }
+.person-email { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--faint)); }
+.person-email .person-id { flex: none; margin: -2px 0; font-family: var(--mono); font-size: 11px; }
+.person-facts { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.person-facts .link-btn { flex: none; font-size: 12px; }
+.person-facts:has(.person-way) { margin-top: 6px; }
+.person-facts .select.sm.person-way select, .person-facts .select.sm.person-way .select-button { width: auto; height: 24px; font-size: 12px; }
 
 /* The messages row spans all five columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
@@ -529,7 +538,7 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-pick[aria-current] { font-weight: 550; }
 .conn-pick .dot { margin-left: auto; }
 .conn-pick.on .dot { background: hsl(var(--brand)); }
-.conn-logo { width: 18px; height: 18px; flex-shrink: 0; }
+.conn-logo { fill: currentColor; width: 18px; height: 18px; flex-shrink: 0; }
 .conn-open { display: grid; align-content: start; gap: 20px; min-width: 0; padding: 24px; }
 .conn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .conn-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.035); }
@@ -538,7 +547,16 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 /* Its status names the workspace and app, or what is in the way, so it wraps, its dot on the first line. */
 .conn-name .status { align-items: flex-start; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 .conn-name .status .dot { margin-top: 7px; }
-.conn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.conn-repos { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; padding: 12px; font-size: 13px; overflow-wrap: anywhere; }
+.conn-repos summary { cursor: pointer; font-weight: 550; }
+.conn-repos .input { margin: 12px 0 6px; min-width: 0; }
+.conn-repos ul { list-style: none; margin: 0; padding: 0; max-height: min(36vh, 260px); overflow-y: auto; }
+.conn-repos a { text-decoration: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 6px; border-radius: 6px; }
+.conn-repos a:hover, .conn-repos a:focus-visible { background: hsl(var(--accent)); outline-offset: -2px; }
+.conn-repos .icon { color: hsl(var(--muted-foreground)); width: 14px; height: 14px; }
+.conn-repos .conn-acts:has(.conn-line:not(:empty)) { margin-top: 8px; }
+.conn-repos .conn-line { margin-right: auto; }
+.conn-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .conn-line { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 /* Something left to run on a connection that is on. */
 .conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025); }
@@ -556,6 +574,9 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-get:hover, .conn-get:focus-visible { color: hsl(var(--foreground)); }
 .conn-get .icon { width: 12px; height: 12px; }
 .conn-form-go { display: flex; }
+/* An MCP server's controls, each at the end of its line. */
+.conn-server { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; }
+label.conn-server { cursor: pointer; }
 /* The way out, apart from everything else. */
 .conn-off { display: flex; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 #dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
@@ -616,7 +637,7 @@ dialog.intro-dialog { max-width: 680px; }
   .shell { display: block; }
   .topbar {
     position: sticky; top: 0; z-index: var(--z-topbar); display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
+    height: 56px; padding: 0 16px 0 12px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
   .sidebar { position: fixed; z-index: var(--z-drawer); top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
@@ -683,7 +704,7 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-params td { height: 40px; font-size: 13px; }
 .mod-params td:first-child { white-space: nowrap; }
 .mod-params tr:last-child { border-bottom: 0; }
-#mod-detail .panel { overflow-x: auto; }
+#mods-panel, #mod-detail .panel { overflow-x: auto; }
 #mod-detail .mod-can { flex-wrap: wrap; }
 .mod-source { margin-top: 22px; }
 .source-bar, .source-nav, .source-tools, .source-bar h2 { display: flex; align-items: center; gap: 8px; }
@@ -754,3 +775,20 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
   /* A heading's pin and menu sit side by side: each keeps its own width to press. */
   .item-tools .icon-btn.sm::before { width: 100%; }
 }
+
+/* The first read uses the same grids, controls and breakpoints as the data. */
+.bone, .shell[inert] :is(#org-name, #account-name, #account-sub, #topbar-org):empty {
+  display: block; min-width: 0; max-width: 100%; width: 88px; height: 10px;
+  background: hsl(var(--foreground) / .09); border-radius: 4px;
+}
+:is(.hire-model-name, .hire-prompt-input, .chat-row-text) > .bone + .bone { margin-top: 8px; }
+.shell[inert] .tile dd { display: flex; align-items: center; min-height: 32px; }
+.shell[inert] .tile .detail { display: flex; align-items: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .bone { animation: bone-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes bone-pulse { 50% { opacity: .52; } }
+.shell[inert] .account-text { row-gap: 8px; }
+.shell[inert] #account-sub:empty { width: 56px; }
+.hire-price > .bone { margin-left: auto; }
+:is(.hire-model-name, .chat-row-text):has(.bone) { grid-template-columns: minmax(0, 1fr); }

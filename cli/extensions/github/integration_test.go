@@ -11,14 +11,14 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extensions/github"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-func TestNestedGitHubModKeepsPersistentCaller(t *testing.T) {
+func TestNestedGitHubModKeepsHireCaller(t *testing.T) {
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
 	}
@@ -59,14 +59,14 @@ export default mod({name:"delegate",description:"Call reader",can:["call"],async
 		t.Fatal(err)
 	}
 	agent := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: "agent-ops", Credential: hosting.Credential}}
-	// The machine gets as far as checking the connection. The persistent agent's
+	// The machine gets as far as checking the connection. The hire's
 	// repo scope refuses the operation first, even when a second mod makes it.
 	for _, name := range []string{"reader", "delegate", "legacy"} {
 		if _, err := orgtest.Call(machine, name, nil); err == nil || !strings.Contains(err.Error(), "has not connected GitHub") {
 			t.Fatalf("machine -> %s: %v", name, err)
 		}
 		if _, err := orgtest.Call(agent, name, nil); err == nil || !strings.Contains(err.Error(), "outside the attached repositories") {
-			t.Fatalf("persistent -> %s: %v", name, err)
+			t.Fatalf("hire -> %s: %v", name, err)
 		}
 	}
 }
@@ -75,7 +75,7 @@ func TestGitHubModWriteBoundary(t *testing.T) {
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("needs Deno")
 	}
-	p := &persistent.Ext{}
+	p := &hires.Ext{}
 	gh := &github.Ext{}
 	l := orgtest.NewLab(t, p, gh)
 	l.RunMods()
@@ -100,7 +100,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	agent := pool.Client{Membership: pool.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
 	config := func(repo string, enabled []string) {
 		row := map[string]any{"name": "ops", "host": orgtest.Hash(hosting.Credential), "repos": []string{repo}, "enabled_writes": enabled}
-		if err := l.Server.Store().SaveExtension(persistent.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}); err != nil {
+		if err := l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -114,7 +114,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 		}
 	}
 	config("octo/docs", nil)
-	check(direct(laptop), "require a persistent agent")
+	check(direct(laptop), "require a hire")
 	check(direct(agent), "agent GitHub tool")
 	for _, c := range []pool.Client{agent, laptop} {
 		for _, name := range []string{"writer", "chain"} {
@@ -130,7 +130,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	_, err = orgtest.Call(agent, "chain", nil)
 	check(err, "outside the attached repositories")
 	// A Mod still running for an old hosting must not inherit a replacement agent's grants.
-	if err := l.Server.Store().SaveExtension(persistent.Name, "lab", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "host": "replacement", "repos": []string{"*"}}}}); err != nil {
+	if err := l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "host": "replacement", "repos": []string{"*"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = orgtest.Call(agent, "writer", nil)
@@ -220,4 +220,43 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 	if gotAuth != "Bearer github_pat_pre_move" {
 		t.Fatalf("GitHub API auth = %q, want Bearer github_pat_pre_move", gotAuth)
 	}
+}
+
+func TestNewHireGitHubGrants(t *testing.T) {
+	p := orgtest.NewAgents(t, "", "")
+	o := orgtest.NewOrg(t, p, &github.Ext{})
+	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
+	var st hires.Status
+	if err := c.Post(t.Context(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st); err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Agents map[string]struct{ Host string }
+	}
+	orgtest.WaitFor(t, "worker", func() bool {
+		_, _ = o.Server.Store().GetExtension(hires.Name, "acme", &state)
+		return state.Agents["ops"].Host != ""
+	})
+	check := func(tool string, want bool) {
+		t.Helper()
+		repos, err := p.AgentRepoScope("acme", "agent-ops", state.Agents["ops"].Host, tool)
+		if (err == nil) != want || want && (len(repos) != 1 || repos[0] != "octo/docs") {
+			t.Errorf("%s: want access=%t, got %v %v", tool, want, repos, err)
+		}
+	}
+	for _, tool := range (&github.Ext{}).Manifest().Tools {
+		switch tool.Name {
+		case "github_list", "github_read_pr", "github_watch_pr", "github_read_issue", "github_list_runs":
+			check(tool.Name, true)
+		default:
+			check(tool.Name, false)
+		}
+	}
+	if err := c.Post(t.Context(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("github_read_file", true)
+	check("github_comment", true)
+	check("github_read_pr", false)
+	check("github_read_job_log", false)
 }

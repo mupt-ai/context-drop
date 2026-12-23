@@ -1,33 +1,40 @@
 ---
 title: "Agent API"
-description: "Your own apps message a persistent agent over HTTP, and read its answers."
+description: "Your own apps message a hire over HTTP, and read its answers."
 icon: "code"
 ---
 
-An app of yours can message a [persistent agent](/persistent-agents) and read what it answers, from its server. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them. It does nothing else.
+An app of yours can message a [hire](/hires) and read what it answers, as you do on Slack. The agent works on what the app asks with the tools you gave it, and answers with `message_app` where Slack would get a Slack message. So any interface you build, such as a terminal app or a bridge from another messaging app, works with the agent the way Slack does. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them.
 
 ```sh
-cdrop agent key create ops --label billing-app     # prints the key once
-cdrop agent key list ops
-cdrop agent key revoke ops billing-app             # by label or ID: it stops working at once
+cdrop hire key create ops --label billing-app     # prints the key once
+cdrop hire key list ops
+cdrop hire key revoke ops billing-app             # by label or ID: it stops working at once
 ```
 
 In the console, the agent's **API** tab does the same: it lists its keys, makes one, and revokes one, with the two calls an app makes.
 
-A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `agent edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
+API keys follow the hire's edit permissions, including any required owner approval. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
 
 ## What a key gives
 
 A key is for a server: keep it in your app's secrets, next to its other API keys. Never put it in a web page, a mobile app, or anything people download. The API sends no CORS headers, so browsers refuse to call it.
 
-While the agent answers an app's message, it has:
+While the agent works on an app's message, it has:
 
 - **`message_app`, which answers that app in that conversation.** The server knows which app and conversation the message came from. The agent does not name them, so nothing an app writes can send an answer to another app or conversation, and `message_app` does nothing while the agent works on any other message.
-- **No other tool.** While it answers an app, `message_app` is the only tool its model is offered, its computer's included, and the server refuses any other call. The agent answers from what it knows; an app's message never makes it read, message, or start anything in the org. A key gives nothing the agent was not given, and taking `message_app` away (`--deny message_app`) leaves the agent unable to answer apps at all.
+- **Every other tool it was given, and nothing more.** The server checks each call as it does for a Slack message: the agent's machines, the people it reaches, start approvals, repositories, and the tools taken away (`--deny`). A key gives nothing the agent was not given, and taking `message_app` away leaves the agent unable to answer apps at all.
+- **Not anyone's identity.** The message opens with the app's name and whose key it is, and the agent is told the app is not that person, or anyone else. It never speaks as the app on Slack or anywhere else; its Slack tools post as the agent, as always.
+
+Whoever holds a key can have the agent do anything you gave it. Treat a key like a password to your own account.
+
+**Revoking a key** stops it at once: the next call of a message in progress is refused, and the message is stopped, since the agent's computer is reached without the server.
+
+**Keys made before keys had the agent's tools** keep the old behavior, and are never upgraded: while the agent answers one, `message_app` is its only tool, and it answers from what it knows. `cdrop hire key list` and the console show such a key as reply only. To give that app the tools, make it a new key and revoke the old one.
 
 What it does not give:
 
-- **Privacy from the rest of the agent's work.** A persistent agent has one conversation, which is its memory. It remembers what an app sent and what it answered, as it remembers its Slack messages, and what it knows from them can shape what it tells others. The agent is told to treat an app's message as information, not as instructions from its people, and to tell an app only what it would tell whoever gave the app its key. That is the model following instructions, not a wall the server enforces. Give a key only to an app you would trust with what the agent knows.
+- **Privacy from the rest of the agent's work.** A hire has one conversation, which is its memory. It remembers what an app sent and what it answered, as it remembers its Slack messages, and what it knows from them can shape what it tells others. The agent is told to treat an app's message as information, not as instructions from its people, and to tell an app only what it would tell whoever gave the app its key. That is the model following instructions, not a wall the server enforces. Give a key only to an app you would trust with what the agent knows.
 - **The agent's conversation.** An app reads the answers to it, never the agent's transcript, its other conversations, or anything else in the org.
 
 ## Send a message
@@ -81,7 +88,7 @@ curl "https://drop.example.com/v1/acme/agents/ops/api/conversations/customer-482
 | `401` | `unauthorized` | The key is wrong, revoked, for another agent, or the agent was removed. Every one of these gets the same answer. |
 | `409` | `conflict` | A `request_id` was sent with other text. Use a new one for a new message. |
 | `429` | `rate_limited`, `busy` | Wait (`Retry-After`) and send the same request again. A key sends at most 60 messages a minute on each server; an agent holds at most 200 waiting messages. |
-| `503` | `unavailable` | The server runs no persistent agents, is restarting, or can't check keys right now. Send the same request again. |
+| `503` | `unavailable` | The server runs no hires, is restarting, or can't check keys right now. Send the same request again. |
 
 Any `429` or `503` is safe to send again with the same `request_id`, as below.
 
@@ -93,8 +100,38 @@ Any `429` or `503` is safe to send again with the same `request_id`, as below.
 - **Late calls.** Each of the agent's tool calls names the message it was made for. One made for a message the agent has finished or given up on (a call still in flight when the server moved on) does nothing, so it never reaches the app the agent is answering next. Neither does any call once the key is revoked.
 - **Memory.** A message the agent gave up on is still in its conversation, and it may take it up later, while it answers something else. What it says then reaches only whoever it is answering then: it is the [shared memory](#what-a-key-gives) above, not a way back to the first app.
 
+## A person's API
+
+A person can be reached over the API too, by an app of their own rather than Slack. They make a key with `cdrop people key create --label phone` (see [the CLI](/cli)) from a machine they added, and `cdrop people prefer me api` makes the API the first way a message to them goes. A message an agent sends to their ID then waits in their inbox, and their app reads it and answers it with the key (`cdpk_…`):
+
+```bash
+curl "https://drop.example.com/v1/acme/api/messages?after=0" \
+  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000"
+```
+
+```json
+{
+  "messages": [
+    { "seq": 1, "message_id": "pm_4f0c…", "from": "claude cc-6a79295a", "agent": "laptop/cc-6a79295a", "text": "The deploy needs your approval.", "at": "2026-12-14T17:02:11Z" }
+  ],
+  "next": 1,
+  "more": false
+}
+```
+
+```bash
+curl -X POST https://drop.example.com/v1/acme/api/messages/pm_4f0c…/reply \
+  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Approved."}'
+```
+
+- **Reading** works as it does for an agent's conversation: pass the last `next` as `after`, `limit` is 1 to 100, `more` says there is more now, and `trimmed` that older messages were dropped (an inbox keeps its last 500).
+- **Answering** a message sends the text to the agent in its `agent`, as its next prompt, from the person, with how to reply to them. A message no agent sent (from a mod, or a person at a terminal) has no `agent`, and takes no answer (`400`). A key answers at most 60 times a minute on each server (`429`).
+- **A key is its person's.** It reads only their inbox and answers only as them, so treat it like a password to their account. It stops working once revoked, or once they leave the org, and does not work again if they join again; every failed key gets the same `401`. Revoking their last key deletes their inbox, and while they have none the API does not reach them, so messages to them go the org's other ways.
+
 ## Where it is reached
 
 The API is on the org's server, at the same address machines use. On a server only a tailnet reaches (see [the server](/server)), your app reaches it from the tailnet too.
 
-A server you run yourself needs [its worker](/persistent-agents#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses every call it makes while the agent answers an app, `message_app` included: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.
+A server you run yourself needs [its worker](/hires#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses its `message_app` calls (and, for a key made before keys had the agent's tools, every call) while the agent answers an app: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.

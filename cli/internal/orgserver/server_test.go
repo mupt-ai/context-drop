@@ -295,7 +295,7 @@ func TestMachinesShareOnePool(t *testing.T) {
 	o.join(devbox)
 	ctx := context.Background()
 
-	var list []pool.Agent
+	var list []pool.Listed
 	waitFor(t, "both machines to report", func() bool {
 		list, _ = c.List(ctx, pool.Selector{})
 		return len(list) == 3
@@ -418,7 +418,7 @@ func TestACredentialTheServerCannotCheckIsNotRefused(t *testing.T) {
 	}
 }
 
-func ids(list []pool.Agent) []string {
+func ids(list []pool.Listed) []string {
 	var out []string
 	for _, a := range list {
 		out = append(out, a.ID)

@@ -52,7 +52,8 @@ const (
 	evDisconnected    = "connection.removed"
 	evModDeployed     = "mod.deployed"    // actor replaced the mod target in the console
 	evModRemoved      = "mod.removed"     // actor removed the mod target in the console
-	evChanged         = "console.changed" // actor changed target, such as a persistent agent, in the console
+	evChanged         = "console.changed" // actor changed target, such as a hire, in the console
+	evToolCalled      = "tool.called"     // actor called a tool of the MCP server target; detail is the tool, and who a hire did it for
 	evMessage         = "message"         // actor sent target a message; detail is its kind, and whether it was refused
 	joinedByInvite    = "invite"
 	joinedByApproval  = "approval"

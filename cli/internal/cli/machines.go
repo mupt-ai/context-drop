@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -43,8 +43,7 @@ func newMachinesCommand() *cobra.Command {
 				}
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MACHINE\tSTATUS\tAGENTS\tACCEPTS\tSTARTS\tADDED BY\tJOINED\tLAST SEEN")
+			t := newTable(cmd.OutOrStdout(), "MACHINE", "STATUS", "AGENTS", "ACCEPTS", "STARTS", "ADDED BY", "JOINED", "LAST SEEN")
 			for _, mc := range list {
 				name, status, seen := mc.Name, "offline", "-"
 				if mc.Name == m.Machine {
@@ -60,10 +59,10 @@ func newMachinesCommand() *cobra.Command {
 				if mc.Startable {
 					starts = "yes"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", name, status, mc.Agents, firstNonEmptyString(mc.Accept, "-"), starts,
+				t.row(name, status, strconv.Itoa(mc.Agents), firstNonEmptyString(mc.Accept, "-"), starts,
 					firstNonEmptyString(mc.AddedBy, mc.AddedByMachine, "-"), joinedOn(mc.JoinedAt), seen)
 			}
-			return w.Flush()
+			return t.flush()
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the machines as JSON")
@@ -121,11 +120,11 @@ func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error
 		fmt.Fprintf(out, "%s, which has no %ss yet.\n", head, word)
 	} else {
 		fmt.Fprintf(out, "%s. Its %ss:\n", head, word)
-		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		t := newTable(out)
 		for _, s := range res.Sessions {
-			fmt.Fprintf(w, "  %s\t%s\n", firstNonEmptyString(s.Name, "-"), s.ID)
+			t.row("  "+firstNonEmptyString(s.Name, "-"), s.ID)
 		}
-		if err := w.Flush(); err != nil {
+		if err := t.flush(); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "`%s --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.\n", start)

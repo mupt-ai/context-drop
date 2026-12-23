@@ -102,7 +102,7 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 				return
 			}
 		}
-		extensionapi.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names})
+		extensionapi.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
 	}))
 	for _, tool := range slices.Concat(Reads, Writes) {
 		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
@@ -156,7 +156,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 			return
 		}
 	} else if write && c.Mod == "" {
-		fail(w, pool.Errorf("forbidden", "GitHub writes require a persistent agent or a write-capable Mod"))
+		fail(w, pool.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod"))
 		return
 	}
 	out, err := e.execute(r.Context(), c.Org, scope, tool, in)
@@ -315,16 +315,15 @@ func (e *Ext) Summary(_ context.Context, org string) extensionapi.Summary {
 		Since:         i.Since,
 		By:            i.By,
 		Connect:       e.App.Slug != "" && i.ID == 0,
-		ConnectLabel:  "Install GitHub App",
+		ConnectLabel:  "Connect GitHub",
 		Setup:         "cdrop github install",
-		FormTitle:     "Use a Fine-Grained Token Instead",
-		FormRefreshes: true,
 		ReposEndpoint: "github/repos",
 	}
 	if !s.Connected {
-		s.Form = []extensionapi.Field{{Name: "token", Label: "Fine-Grained Token", Secret: true, Hint: "github_pat_..."}}
-		s.FormLink = "https://github.com/settings/personal-access-tokens/new"
-		s.FormNote = "Give the token read access to the repositories agents may use."
+		if !s.Connect {
+			s.Setup = ""
+			s.Detail = "GitHub App unavailable. Ask the server administrator to configure it."
+		}
 		return s
 	}
 	if i.ID != 0 {
@@ -337,6 +336,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensionapi.Summary {
 		s.LinkText = "Configure on GitHub"
 	} else {
 		s.Detail = i.Account + " · Fine-Grained Token"
+		s.ConnectLabel = "Switch to GitHub App"
 		s.SetupNote = "A read-only clone on an agent's computer needs the GitHub App."
 		if !s.Connect {
 			s.Setup = ""

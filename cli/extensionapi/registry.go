@@ -106,6 +106,9 @@ type MemoryRegistry struct {
 	global []Binding            // registration order for server-wide extensions
 	byGlob map[string]Binding   // name -> binding
 	byOrg  map[string][]Binding // org -> bindings (sorted by name)
+	// servers are the orgs' MCP servers (sorted by name). They are kept apart because one may have the
+	// name of another extension: the two then share it, and the extension wins where both have a thing.
+	servers map[string][]Binding
 }
 
 var _ Registry = (*MemoryRegistry)(nil)
@@ -115,6 +118,8 @@ func NewRegistry() *MemoryRegistry {
 	return &MemoryRegistry{
 		byGlob: map[string]Binding{},
 		byOrg:  map[string][]Binding{},
+
+		servers: map[string][]Binding{},
 	}
 }
 
@@ -145,21 +150,69 @@ func (r *MemoryRegistry) Register(org string, b Binding) error {
 	if _, shadowed := r.byGlob[m.Name]; shadowed {
 		return fmt.Errorf("extension name %q is already provided by a server-wide extension", m.Name)
 	}
-	list := r.byOrg[org]
-	replaced := false
-	for i, prev := range list {
-		if prev.Manifest().Name == m.Name {
-			list[i] = b
-			replaced = true
-			break
+	r.byOrg[org] = putBinding(r.byOrg[org], b)
+	return nil
+}
+
+// putBinding returns a copy of list with b in it by name, in place of the one that had its name.
+func putBinding(list []Binding, b Binding) []Binding {
+	name := b.Manifest().Name
+	list = slices.DeleteFunc(slices.Clone(list), func(prev Binding) bool { return prev.Manifest().Name == name })
+	list = append(list, b)
+	sort.Slice(list, func(i, j int) bool { return list[i].Manifest().Name < list[j].Manifest().Name })
+	return list
+}
+
+// RegisterServer adds an org's MCP server, which may have the name of another extension.
+func (r *MemoryRegistry) RegisterServer(org string, b Binding) error {
+	m := b.Manifest()
+	if err := m.Validate(); err != nil {
+		return fmt.Errorf("MCP server %q: %w", m.Name, err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.servers[org] = putBinding(r.servers[org], b)
+	return nil
+}
+
+// UnregisterServer removes an org's MCP server.
+func (r *MemoryRegistry) UnregisterServer(org, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := slices.DeleteFunc(slices.Clone(r.servers[org]), func(b Binding) bool { return b.Manifest().Name == name })
+	if len(list) == 0 {
+		delete(r.servers, org)
+		return
+	}
+	r.servers[org] = list
+}
+
+// Servers returns an org's MCP servers.
+func (r *MemoryRegistry) Servers(org string) []Binding {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.servers[org])
+}
+
+// Server returns an org's MCP server named name.
+func (r *MemoryRegistry) Server(org, name string) (Binding, bool) {
+	for _, b := range r.Servers(org) {
+		if b.Manifest().Name == name {
+			return b, true
 		}
 	}
-	if !replaced {
-		list = append(list, b)
-		sort.Slice(list, func(i, j int) bool { return list[i].Manifest().Name < list[j].Manifest().Name })
+	return nil, false
+}
+
+// Named returns every binding of the org that has the name, the extension before the MCP server.
+func (r *MemoryRegistry) Named(org, name string) []Binding {
+	var out []Binding
+	for _, b := range r.All(org) {
+		if b.Manifest().Name == name {
+			out = append(out, b)
+		}
 	}
-	r.byOrg[org] = list
-	return nil
+	return out
 }
 
 func (r *MemoryRegistry) Unregister(org, name string) bool {
@@ -197,8 +250,15 @@ func (r *MemoryRegistry) Get(org, name string) (Binding, bool) {
 			}
 		}
 	}
-	b, ok := r.byGlob[name]
-	return b, ok
+	if b, ok := r.byGlob[name]; ok {
+		return b, true
+	}
+	for _, b := range r.servers[org] {
+		if b.Manifest().Name == name {
+			return b, true
+		}
+	}
+	return nil, false
 }
 
 func (r *MemoryRegistry) Global() []Binding {
@@ -214,6 +274,7 @@ func (r *MemoryRegistry) All(org string) []Binding {
 	out = append(out, r.global...)
 	if org != "" {
 		out = append(out, r.byOrg[org]...)
+		out = append(out, r.servers[org]...)
 	}
 	return out
 }
@@ -307,7 +368,7 @@ func (r *MemoryRegistry) ModTypes(org string) map[string]string {
 	for _, b := range r.All(org) {
 		m := b.Manifest()
 		if strings.TrimSpace(m.ModTypes) != "" {
-			out[m.Name] = m.ModTypes
+			out[m.Name] = strings.TrimPrefix(out[m.Name]+"\n"+m.ModTypes, "\n")
 		}
 	}
 	return out

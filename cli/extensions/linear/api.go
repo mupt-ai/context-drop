@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 )
@@ -160,42 +159,6 @@ func (c Client) Comment(ctx context.Context, issueID, body string) (Comment, err
 	}
 	cm := out.CommentCreate.Comment
 	return Comment{ID: cm.ID, Body: body, CreatedAt: cm.CreatedAt, URL: cm.URL}, nil
-}
-
-// Comments returns an issue's latest comments, oldest first.
-func (c Client) Comments(ctx context.Context, issueID string, limit int) ([]Comment, error) {
-	var out struct {
-		Issue *struct {
-			Comments struct {
-				Nodes []struct {
-					ID, Body, URL string
-					CreatedAt     time.Time
-					User          *struct{ Name, DisplayName string }
-				}
-			}
-		}
-	}
-	err := c.Do(ctx, `query($id: String!, $n: Int!) { issue(id: $id) { comments(last: $n) { nodes { id body url createdAt user { name displayName } } } } }`,
-		map[string]any{"id": issueID, "n": limit}, &out)
-	if err != nil {
-		return nil, err
-	}
-	if out.Issue == nil {
-		return nil, &Error{Message: "no issue " + issueID}
-	}
-	list := make([]Comment, 0, len(out.Issue.Comments.Nodes))
-	for _, n := range out.Issue.Comments.Nodes {
-		cm := Comment{ID: n.ID, Body: n.Body, CreatedAt: n.CreatedAt, URL: n.URL}
-		if n.User != nil {
-			cm.User = n.User.DisplayName
-			if cm.User == "" {
-				cm.User = n.User.Name
-			}
-		}
-		list = append(list, cm)
-	}
-	slices.SortStableFunc(list, func(a, b Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	return list, nil
 }
 
 // CreateWebhook asks Linear to send every comment in the workspace's public teams to url, signed with

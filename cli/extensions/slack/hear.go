@@ -2,7 +2,7 @@ package slack
 
 // Who hears what is said on Slack works like Slack's own notifications. An agent hears a DM to it, a
 // mention of it, and every reply in a thread it is in, from people and from the other agents there.
-// What nobody addressed to anyone in a channel stays there to be read, except that a persistent agent
+// What nobody addressed to anyone in a channel stays there to be read, except that a hire
 // hears it when a small model finds it is for the agent, a question or request it could take or its
 // business by what it was told to do: in a channel someone invited the agent's own bot to, or, through the
 // org's app in auto mode, in a channel it was given.
@@ -53,13 +53,13 @@ func (e *Ext) elsewhere(ctx context.Context, cl Client, org, text, self string) 
 	return fmt.Sprintf("It is addressed to %s, not to you: answer only if you have something they need.", strings.Join(names, ", "))
 }
 
-// ── channels: what a persistent agent overhears ────────────────────────────
+// ── channels: what a hire overhears ────────────────────────────
 
 // maxOverheard is how old a message may be when it is overheard: one Slack sends again much later, after
 // the server was away, is no longer news to interrupt an agent with.
 const maxOverheard = 10 * time.Minute
 
-// overhear hands a channel message nobody tagged anyone in to the persistent agents that may hear it, when
+// overhear hands a channel message nobody tagged anyone in to the hires that may hear it, when
 // the model finds it is for each (see classify.go). bot, when set, is the agent's own bot
 // whose event this is: the agent alone may hear it, the bot having been invited to the channel, and it
 // may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
@@ -154,7 +154,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev.User), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
@@ -276,7 +276,7 @@ func stale(ts string, d time.Duration) bool {
 	return err != nil || time.Since(time.Unix(n, 0)) > d
 }
 
-// overheardText is a channel message as a persistent agent that overheard it gets it: with what its
+// overheardText is a channel message as a hire that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
 func overheardText(m Member, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
@@ -323,7 +323,8 @@ func (e *Ext) echo(ctx context.Context, org, channel, thread, ts, sender, text, 
 		}
 	}
 	name := e.shost.AgentName(ctx, org, sender)
-	bg := context.WithoutCancel(ctx)
+	// The agent's post was its message; each copy handed on repeats it.
+	bg := extensionapi.WithRelay(context.WithoutCancel(ctx))
 	go func() {
 		dctx, cancel := context.WithTimeout(bg, time.Minute)
 		defer cancel()
@@ -335,7 +336,7 @@ func (e *Ext) echo(ctx context.Context, org, channel, thread, ts, sender, text, 
 	}()
 }
 
-// echoText is another agent's message in a thread, as an agent there gets it. A persistent agent answers
+// echoText is another agent's message in a thread, as an agent there gets it. A hire answers
 // with its own tools, so it is given what those take; any other agent, the command.
 func (e *Ext) echoText(ctx context.Context, org, to, from, name, channel, thread, ts, text, question string) string {
 	where := "a thread you are in, in <#" + channel + ">"
