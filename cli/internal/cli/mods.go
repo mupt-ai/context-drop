@@ -15,6 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
+	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 )
 
@@ -83,10 +84,10 @@ func newModsCommand() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tDESCRIPTION")
+			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tSTORED\tDESCRIPTION")
 			for _, s := range list {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
-					formatRequires(s.Requires), s.Author, ago(s.Deployed), truncateRunes(s.Description, 60))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
+					formatRequires(s.Requires), s.Author, ago(s.Deployed), humanize.IBytes(uint64(s.Stored)), truncateRunes(s.Description, 60))
 			}
 			return w.Flush()
 		},

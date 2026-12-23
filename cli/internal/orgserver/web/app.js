@@ -2041,6 +2041,12 @@ for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
   });
 }
 
+// storedText is how much of its space a mod has used.
+function storedText(n, limit) {
+  const mb = 1024 * 1024;
+  return (n < mb ? Math.ceil(n / 1024) + " KB" : (n / mb).toFixed(1) + " MB") + " of " + limit / mb + " MB stored";
+}
+
 // renderMod draws one mod's page: its source history and current input.
 function renderMod() {
   if (modEditing !== openMod()) modEditing = "";
@@ -2056,6 +2062,7 @@ function renderMod() {
   const facts = [
     canChips(m),
     el("span", {}, m.calls ? m.calls.toLocaleString() + (m.calls === 1 ? " call" : " calls") : "Never used", m.failed ? ", " + m.failed.toLocaleString() + " failed" : ""),
+    m.stored || m.can.includes("kv") ? el("span", {}, storedText(m.stored, modPage.store_limit)) : null,
     el("span", {}, "Deployed " + dayTime(m.deployed) + " by ", who(m.author)),
   ];
   $("mod-detail").replaceChildren(
