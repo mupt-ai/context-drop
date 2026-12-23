@@ -25,9 +25,14 @@ export type ContextDrop = {
   call(name: string, input?: Record<string, unknown>): Promise<unknown>
   kv: {
     get(key: string): Promise<unknown>
-    set(key: string, value: unknown): Promise<void>
+    // ttl is how many seconds the value lives, after which the key is absent; without one it is kept.
+    // Each write starts over: setting a key again without a ttl keeps it.
+    set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>
     // cas writes value only if the key still holds expected (undefined = absent); returns whether it wrote.
-    cas(key: string, expected: unknown, value: unknown): Promise<boolean>
+    cas(key: string, expected: unknown, value: unknown, options?: { ttl?: number }): Promise<boolean>
+    // list returns the entries whose key starts with prefix, in key order (reverse: last first), up to
+    // limit (100, at most 1000). For the next page, pass the last key as after.
+    list(prefix?: string, options?: { after?: string; limit?: number; reverse?: boolean }): Promise<{ key: string; value: unknown }[]>
   }
 }
 

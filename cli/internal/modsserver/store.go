@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -39,6 +38,12 @@ CREATE TABLE IF NOT EXISTS mod_kv (
 	value TEXT NOT NULL,
 	PRIMARY KEY (org, mod, key)
 );
+CREATE TABLE IF NOT EXISTS mod_kv_size (
+	org TEXT NOT NULL,
+	mod TEXT NOT NULL,
+	bytes BIGINT NOT NULL,
+	PRIMARY KEY (org, mod)
+);
 CREATE TABLE IF NOT EXISTS mod_versions (
 	org TEXT NOT NULL,
 	mod TEXT NOT NULL,
@@ -62,10 +67,31 @@ CREATE TABLE IF NOT EXISTS mod_migrations (
 
 // OpenStore initializes the mods tables in d.
 func OpenStore(d *db.DB) (*Store, error) {
-	if err := d.Migrate(schema); err != nil {
+	s := &Store{db: d}
+	err := d.Migrating(func(m db.Migration) error {
+		if err := m.Exec(schema); err != nil {
+			return err
+		}
+		// Unix milliseconds; 0 never expires.
+		if err := m.AddColumn("mod_kv", "expires_at", "BIGINT NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		return m.Exec(`CREATE INDEX IF NOT EXISTS mod_kv_expires ON mod_kv (expires_at) WHERE expires_at > 0;
+			CREATE INDEX IF NOT EXISTS mod_kv_order ON mod_kv (org, mod, ` + s.orderedKey() + `)`)
+	})
+	if err != nil {
 		return nil, err
 	}
-	return &Store{db: d}, nil
+	return s, nil
+}
+
+// orderedKey is the key column compared byte by byte, as SQLite does unasked: a Postgres database's own
+// order is its locale's, where "a/2" and "a-1" need not sort by prefix.
+func (s *Store) orderedKey() string {
+	if s.db.PG {
+		return `key COLLATE "C"`
+	}
+	return "key"
 }
 
 // DB returns the underlying database handle.
@@ -153,7 +179,7 @@ func (s *Store) Delete(org, name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return mods.ErrNotFound
 	}
-	for _, table := range []string{"mod_kv", "mod_calls", "mod_versions"} {
+	for _, table := range []string{"mod_kv", "mod_kv_size", "mod_calls", "mod_versions"} {
 		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE org = ? AND mod = ?`, org, name); err != nil {
 			return err
 		}
@@ -213,91 +239,17 @@ func (s *Store) Usage(org string) (map[string]mods.Usage, error) {
 	return out, rows.Err()
 }
 
-// kvLimit bounds one mod's key-value data.
-const kvLimit = 10 << 20
-
 // DeleteOrg removes every mod an org has, and their key-value data, versions, and call counts.
 // It is idempotent: deleting an org with no mods succeeds.
 func (s *Store) DeleteOrg(ctx context.Context, org string) error {
 	return s.db.InTx(ctx, func(tx *db.Tx) error {
-		for _, table := range []string{"mods", "mod_kv", "mod_calls", "mod_versions"} {
+		for _, table := range []string{"mods", "mod_kv_size", "mod_kv", "mod_calls", "mod_versions"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-}
-
-// KV runs one key-value operation on a mod's own store. For cas, expected nil means "absent".
-func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error) {
-	if key == "" || len(key) > 512 {
-		return nil, false, errors.New("key must be 1 to 512 characters")
-	}
-	var result json.RawMessage
-	var ok bool
-	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		var cur string
-		err := tx.QueryRow(`SELECT value FROM mod_kv WHERE org = ? AND mod = ? AND key = ?`+tx.ForUpdate(), org, name, key).Scan(&cur)
-		found := err == nil
-		if err != nil && !db.NoRows(err) {
-			return err
-		}
-		switch op {
-		case "get":
-			if found {
-				result = json.RawMessage(cur)
-			}
-			return nil
-		case "set":
-		case "cas":
-			same := (!found && isNull(expected)) || (found && !isNull(expected) && jsonEqual(json.RawMessage(cur), expected))
-			if !same {
-				if found {
-					result = json.RawMessage(cur)
-				}
-				return nil
-			}
-		default:
-			return fmt.Errorf("unknown kv op %q", op)
-		}
-		if isNull(value) {
-			if _, err := tx.Exec(`DELETE FROM mod_kv WHERE org = ? AND mod = ? AND key = ?`, org, name, key); err != nil {
-				return err
-			}
-			result, ok = value, true
-			return nil
-		}
-		var size int64
-		if err := tx.QueryRow(`SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM mod_kv WHERE org = ? AND mod = ? AND key <> ?`, org, name, key).Scan(&size); err != nil {
-			return err
-		}
-		if size+int64(len(key)+len(value)) > kvLimit {
-			return errors.New("a mod's key-value store is limited to 10 MB")
-		}
-		if op == "cas" && !found {
-			res, err := tx.Exec(`INSERT INTO mod_kv VALUES (?, ?, ?, ?) ON CONFLICT (org, mod, key) DO NOTHING`, org, name, key, string(value))
-			if err != nil {
-				return err
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				var now string
-				if err := tx.QueryRow(`SELECT value FROM mod_kv WHERE org = ? AND mod = ? AND key = ?`, org, name, key).Scan(&now); err != nil {
-					return err
-				}
-				result = json.RawMessage(now)
-				return nil
-			}
-		} else if _, err := tx.Exec(`INSERT INTO mod_kv VALUES (?, ?, ?, ?) ON CONFLICT (org, mod, key) DO UPDATE SET value = excluded.value`, org, name, key, string(value)); err != nil {
-			return err
-		}
-		result, ok = value, true
-		return nil
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	return result, ok, nil
 }
 
 const coreTablesMigration = "core_tables_v1"
@@ -338,7 +290,10 @@ func (s *Store) MigrateFrom(ctx context.Context, src *db.DB) (int, error) {
 	}
 
 	type modRow struct{ org, name, meta, source, author, deployed string }
-	type kvRow struct{ org, mod, key, value string }
+	type kvRow struct {
+		org, mod, key, value string
+		expires              int64
+	}
 	type verRow struct{ org, mod, deployed, author, source string }
 	type callRow struct {
 		org, mod, last string
@@ -367,13 +322,17 @@ func (s *Store) MigrateFrom(ctx context.Context, src *db.DB) (int, error) {
 
 	var kvRows []kvRow
 	if hasKV {
-		rows, err := src.QueryContext(ctx, `SELECT org, mod, key, value FROM mod_kv`)
+		expires := "expires_at"
+		if _, err := src.ExecContext(ctx, `SELECT expires_at FROM mod_kv LIMIT 1`); err != nil {
+			expires = "0" // from before values could expire
+		}
+		rows, err := src.QueryContext(ctx, `SELECT org, mod, key, value, `+expires+` FROM mod_kv`)
 		if err != nil {
 			return 0, err
 		}
 		for rows.Next() {
 			var r kvRow
-			if err := rows.Scan(&r.org, &r.mod, &r.key, &r.value); err != nil {
+			if err := rows.Scan(&r.org, &r.mod, &r.key, &r.value, &r.expires); err != nil {
 				rows.Close()
 				return 0, err
 			}
@@ -445,8 +404,8 @@ func (s *Store) MigrateFrom(ctx context.Context, src *db.DB) (int, error) {
 			}
 		}
 		for _, r := range kvRows {
-			res, err := tx.Exec(`INSERT INTO mod_kv VALUES (?, ?, ?, ?) ON CONFLICT (org, mod, key) DO NOTHING`,
-				r.org, r.mod, r.key, r.value)
+			res, err := tx.Exec(`INSERT INTO mod_kv (org, mod, key, value, expires_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, mod, key) DO NOTHING`,
+				r.org, r.mod, r.key, r.value, r.expires)
 			if err != nil {
 				return err
 			}
@@ -527,7 +486,7 @@ func (s *Store) ImportDir(dir string) (int, error) {
 				_ = json.Unmarshal(raw, &kv)
 			}
 			for k, v := range kv {
-				if _, err := s.db.Exec(`INSERT INTO mod_kv VALUES (?, ?, ?, ?) ON CONFLICT (org, mod, key) DO NOTHING`, o.Name(), m.Name, k, string(v)); err != nil {
+				if _, err := s.db.Exec(`INSERT INTO mod_kv (org, mod, key, value) VALUES (?, ?, ?, ?) ON CONFLICT (org, mod, key) DO NOTHING`, o.Name(), m.Name, k, string(v)); err != nil {
 					return n, err
 				}
 			}

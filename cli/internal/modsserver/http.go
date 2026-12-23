@@ -204,11 +204,30 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 		Key      string          `json:"key"`
 		Value    json.RawMessage `json:"value"`
 		Expected json.RawMessage `json:"expected"`
+		TTL      *float64        `json:"ttl"` // seconds
+		KVList
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	value, written, err := h.svc.KV(g, in.Op, in.Key, in.Value, in.Expected)
+	if in.Op == "list" {
+		entries, err := h.svc.ListKV(g, in.KVList)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+		return
+	}
+	var ttl time.Duration
+	if in.TTL != nil {
+		if *in.TTL < kvMinTTL.Seconds() || *in.TTL > kvMaxTTL.Seconds() {
+			writeError(w, http.StatusBadRequest, "bad_request", "ttl must be 1 second to 10 years, in seconds")
+			return
+		}
+		ttl = time.Duration(*in.TTL * float64(time.Second))
+	}
+	value, written, err := h.svc.KV(g, in.Op, in.Key, in.Value, in.Expected, ttl)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

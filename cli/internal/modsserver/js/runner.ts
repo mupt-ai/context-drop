@@ -49,8 +49,9 @@ function client(inv: Invocation): ContextDrop {
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
       get: async (key) => (await kvPost({ op: "get", key })).value,
-      set: async (key, value) => void (await kvPost({ op: "set", key, value })),
-      cas: async (key, expected, value) => (await kvPost({ op: "cas", key, expected, value })).written,
+      set: async (key, value, options = {}) => void (await kvPost({ op: "set", key, value, ttl: options.ttl })),
+      cas: async (key, expected, value, options = {}) => (await kvPost({ op: "cas", key, expected, value, ttl: options.ttl })).written,
+      list: async (prefix = "", options = {}) => (await kvPost({ op: "list", prefix, ...options })).entries,
     },
   }
 }

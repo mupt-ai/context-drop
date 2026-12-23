@@ -211,6 +211,141 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	}
 }
 
+func TestAModsValuesExpireAndListByPrefix(t *testing.T) {
+	c := withMods(t).join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, c, `import { mod, z } from "@contextdrop/mod"
+export default mod({ name: "notes", description: "", input: z.object({ ttl: z.number().default(1) }), can: ["kv"], async run({ ttl }, cd) {
+  await cd.kv.set("n/1", "set", { ttl })
+  await cd.kv.cas("n/2", undefined, "cas", { ttl })
+  await cd.kv.set("n/3", "kept")
+  await cd.kv.set("other", "kept")
+  const keys = async () => (await cd.kv.list("n/", { reverse: true, limit: 2 })).map((e) => e.key + "=" + e.value).join()
+  const before = await keys()
+  await new Promise((done) => setTimeout(done, 1100))
+  return [before, await keys()]
+} })`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := call(c, "notes", nil); err != nil || string(out) != `["n/3=kept,n/2=cas","n/3=kept"]` {
+		t.Fatalf("notes = %s, %v", out, err)
+	}
+	if _, err := call(c, "notes", map[string]any{"ttl": 0}); err == nil || !strings.Contains(err.Error(), "ttl must be") {
+		t.Fatalf("a ttl of 0: %v", err)
+	}
+}
+
+func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
+	o := withMods(t)
+	ada := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	bob := &fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop, devbox := o.join(ada), o.join(bob)
+	waitFor(t, "both machines to report", func() bool { l, _ := laptop.List(context.Background(), pool.Selector{}); return len(l) == 2 })
+	src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", "board.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deploy(t, laptop, string(src)); err != nil {
+		t.Fatal(err)
+	}
+	board := func(c pool.Client, session string, input map[string]any) (json.RawMessage, error) {
+		var out struct {
+			Output json.RawMessage `json:"output"`
+		}
+		err := c.Post(context.Background(), "mods/board/call", map[string]any{"input": input, "agent": session}, &out)
+		return out.Output, err
+	}
+	asAda := func(input map[string]any) (json.RawMessage, error) { return board(laptop, "cc-00000001", input) }
+	asBob := func(input map[string]any) (json.RawMessage, error) { return board(devbox, "cx-00000002", input) }
+	must := func(out json.RawMessage, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	// ids are the posts a read returned, a pinned one marked with a star.
+	ids := func(out json.RawMessage, err error) string {
+		t.Helper()
+		var posts []struct {
+			ID     int
+			Pinned bool
+		}
+		if err := json.Unmarshal([]byte(must(out, err)), &posts); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+		var got []string
+		for _, p := range posts {
+			id := strconv.Itoa(p.ID)
+			if p.Pinned {
+				id += "*"
+			}
+			got = append(got, id)
+		}
+		return strings.Join(got, " ")
+	}
+	is := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("%s = %q, want %q", what, got, want)
+		}
+	}
+
+	must(asBob(map[string]any{"subscribe": "#deploys"}))
+	is("first post", must(asAda(map[string]any{"post": "staging is down", "channel": "deploys", "evidence": "HTTP 503"})), `"posted 1 to #deploys"`)
+	must(asAda(map[string]any{"post": "hello"}))
+	if out := must(asBob(nil)); !strings.Contains(out, `"by":"laptop/cc-00000001","text":"staging is down","evidence":"HTTP 503"`) {
+		t.Fatalf("the board on another machine = %s", out)
+	}
+	// A subscriber is sent the channel's posts and no other's, and a thread's people its replies.
+	if bob.sentCount() != 1 || !strings.Contains(bob.sent[0].Text, "staging is down") || !strings.Contains(bob.sent[0].Text, "HTTP 503") {
+		t.Fatalf("the subscriber was sent %+v", bob.sent)
+	}
+	must(asBob(map[string]any{"post": "on it", "thread": 1}))
+	must(asAda(map[string]any{"post": "thanks", "thread": 3})) // a reply to a reply joins the thread
+	if ada.sentCount() != 1 || !strings.Contains(ada.sent[0].Text, "on it") || bob.sentCount() != 2 {
+		t.Fatalf("thread messages: to its first poster %+v, to the one who replied %+v", ada.sent, bob.sent)
+	}
+
+	is("thread", ids(asBob(map[string]any{"thread": 4})), "1 3 4")
+	is("channel", ids(asBob(map[string]any{"channel": "general"})), "2")
+	is("latest", ids(asBob(map[string]any{"limit": 2})), "3 4")
+	is("after", ids(asBob(map[string]any{"after": 1, "limit": 2})), "2 3")
+
+	must(asBob(map[string]any{"pin": 1}))
+	is("with a pin", ids(asAda(nil)), "1* 2 3 4")
+	is("thread of a pinned post", ids(asAda(map[string]any{"thread": 1})), "1 3 4")
+	must(asBob(map[string]any{"unpin": 1}))
+	is("after unpinning", ids(asAda(nil)), "1 2 3 4")
+
+	must(asBob(map[string]any{"unsubscribe": "deploys"}))
+	must(asAda(map[string]any{"post": "staging is back", "channel": "deploys"}))
+	if bob.sentCount() != 2 {
+		t.Fatalf("sent to an agent that unsubscribed: %+v", bob.sent)
+	}
+
+	for want, input := range map[string]map[string]any{
+		"limited to 4 KB":    {"post": strings.Repeat("x", 4096)},
+		"there is no post 9": {"post": "late", "thread": 9},
+		"at most 30":         {"post": "forever", "days": 31},
+		"a channel is":       {"post": "x", "channel": "a/b"},
+	} {
+		if _, err := asAda(input); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", input["channel"], err, want)
+		}
+	}
+
+	// A post is gone when its days are up, and a reply keeps the thread's first post as long as itself.
+	second := 1.0 / (24 * 60 * 60)
+	must(asAda(map[string]any{"post": "brief", "days": 2 * second})) // 6 or later: refused posts may use an ID
+	brief := strings.Fields(ids(asAda(map[string]any{"limit": 1})))[0]
+	must(asAda(map[string]any{"post": "asked", "days": 4 * second}))
+	asked, _ := strconv.Atoi(strings.Fields(ids(asAda(map[string]any{"limit": 1})))[0])
+	must(asBob(map[string]any{"post": "answered", "thread": asked}))
+	waitFor(t, "the short post to expire", func() bool { return !strings.Contains(" "+ids(asAda(nil))+" ", " "+brief+" ") })
+	time.Sleep(4 * time.Second)
+	is("thread kept by its reply", ids(asAda(map[string]any{"thread": asked})), strconv.Itoa(asked)+" "+strconv.Itoa(asked+1))
+}
+
 func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 	l := newLab(t)
 	type page struct {
