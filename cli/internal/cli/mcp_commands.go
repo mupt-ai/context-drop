@@ -57,10 +57,10 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		}
 		if strings.EqualFold(in.ID, "me") {
 			// An agent started for another ends itself this way once its work is done.
-			if s.agent == "" {
+			target = callerAgent(ctx)
+			if target == "" {
 				return "", fmt.Errorf("stop me: cannot tell which session this is; stop it by its ID")
 			}
-			target = s.agent
 		}
 		argv := []string{}
 		if in.Force {
@@ -68,13 +68,18 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		}
 		return runCommand(ctx, newStopCommand(), append(argv, "--", target)...)
 	case "upload":
-		var in struct{ Path, TTL string }
-		_ = json.Unmarshal(args, &in)
+		var in struct{ Path, TTL, Visibility string }
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", err
+		}
 		if in.Path == "" {
 			return "", fmt.Errorf("upload needs the path of the file")
 		}
 		// Never the clipboard: the link is the agent's to pass on, not its user's to paste.
 		argv := []string{"--json", "--no-clipboard"}
+		if in.Visibility != "" {
+			argv = append(argv, "--visibility="+in.Visibility)
+		}
 		if in.TTL != "" {
 			argv = append(argv, "--ttl="+in.TTL)
 		}

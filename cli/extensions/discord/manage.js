@@ -1,5 +1,12 @@
 // Mount in the native console or another same-origin frontend.
 // Only the host decides which grants a signed-in owner can make.
+
+// Whether people outside the org can be let reach a hire. One that hears only
+// its owner, uses its owner's machine permissions, or needs each sender's own
+// plan can't answer for a shared bot.
+const shareable = (a) =>
+  a.people === "org" && !a.delegate_creator && !a.sender_plan;
+
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -149,7 +156,7 @@ export async function mountAccess(root, api, options = {}) {
       requests = g.requests || [];
     const person = labels(g);
     const bots = new Map([["server", "Server access"]]);
-    const front = agents.find((a) => a.front && !a.personal);
+    const front = agents.find((a) => a.front && !a.creator_edits);
     const usesDedicatedBot = (a) =>
       view.bots?.some((b) => b.agent === a.agent) ||
       a.sources?.some((s) => s.kind === "discord" && s.ready);
@@ -158,7 +165,7 @@ export async function mountAccess(root, api, options = {}) {
     for (const a of agents) {
       const b = view.bots?.find((b) => b.agent === a.agent);
       if (b) bots.set(b.app, a.name + " · dedicated bot");
-      else if (!a.personal && a.people === "org" && !usesDedicatedBot(a))
+      else if (shareable(a) && !usesDedicatedBot(a))
         bots.set("agent:" + a.agent, a.name + " · shared bot");
     }
     for (const p of grants)
@@ -167,6 +174,14 @@ export async function mountAccess(root, api, options = {}) {
       "select",
       { "aria-label": "Access for" },
       Array.from(bots, ([k, v]) => option(k, v)),
+    );
+    // New hires hear only their owner. Say why one is missing from the list.
+    const closed = agents.filter(
+      (a) =>
+        a.people !== "org" &&
+        shareable({ ...a, people: "org" }) &&
+        !a.front &&
+        !usesDedicatedBot(a),
     );
     if (!bots.has(selection)) {
       body.replaceChildren(
@@ -217,6 +232,15 @@ export async function mountAccess(root, api, options = {}) {
     body.replaceChildren(
       ...lines,
       el("label", { class: "dc-target" }, "Manage access for", target),
+      ...(closed.length
+        ? [
+            help(
+              "Not listed: " +
+                closed.map((a) => a.name).join(", ") +
+                ". An agent can answer here once it takes messages from anyone in the org: cdrop hire edit NAME --people org",
+            ),
+          ]
+        : []),
       box,
     );
     function draw() {
@@ -307,8 +331,8 @@ export async function mountAccess(root, api, options = {}) {
       if (next) {
         const reason = !next.tools?.includes("message_discord")
           ? "Enable Discord posting for this agent before assigning it."
-          : next.people !== "org"
-            ? "Choose a team agent that accepts workspace requests."
+          : !shareable(next)
+            ? "Choose an agent that takes messages from anyone in the org."
             : next.channels?.some((ch) => ch === "*" || ch === "all")
               ? "Give this agent explicit channels in Context Drop before assigning it."
               : "";

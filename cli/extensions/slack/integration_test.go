@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -425,6 +425,7 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	laptop.Mu.Lock()
 	laptop.AgentList = nil
 	laptop.Mu.Unlock()
+	waitFor(t, "the laptop to report the last agent gone", func() bool { return len(o.Server.Agents("acme")) == 0 })
 	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000042.000000", "thread_ts": ts})
 	waitFor(t, "the notice that no agent is left", func() bool { return len(notices()) == 2 })
 	if got := notices()[1]; !strings.Contains(got, "laptop/cc-00000002") || !strings.Contains(got, "no agent") {
@@ -532,6 +533,48 @@ func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
 	m, ok := ext.Member("acme", "U0000ALX")
 	if !ok || m.Name != "Alex" || m.AddedBy != "laptop" {
 		t.Fatalf("member %+v %v, want Alex linked by laptop", m, ok)
+	}
+}
+
+// Slack reaches a person by the account they linked from one of their machines, else by their email, unless
+// the org lets only linked people reach its agents.
+func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
+	o, _, _, c, ext := slackOrgExt(t)
+	state := connectLink(t, c)
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state)); code != http.StatusOK {
+		t.Fatalf("callback %d: %s", code, page)
+	}
+	people := []extensionapi.PersonInfo{
+		{UserID: "u_alex", Email: "alex@acme.dev", Machines: []string{"devbox", "laptop"}},
+		{UserID: "u_sam", Email: "sam@acme.dev", Machines: []string{"sambox"}},
+		{UserID: "u_kim"},
+	}
+	contacts := func() string {
+		var out []string
+		for _, c := range ext.Contacts(context.Background(), "acme", people) {
+			out = append(out, fmt.Sprintf("%s %s %s %v", c.UserID, c.Target, c.Handle, c.Linked))
+		}
+		return strings.Join(out, "|")
+	}
+	if got, want := contacts(), "u_alex @U0000ALX Alex true|u_sam @sam@acme.dev sam@acme.dev false"; got != want {
+		t.Fatalf("contacts = %q, want %q", got, want)
+	}
+	for _, c := range ext.Contacts(context.Background(), "acme", people) {
+		if !ext.Owns(c.Target) {
+			t.Fatalf("%s is not a target Slack owns", c.Target)
+		}
+	}
+	restrict(t, c)
+	if got, want := contacts(), "u_alex @U0000ALX Alex true"; got != want {
+		t.Fatalf("restricted contacts = %q, want %q", got, want)
+	}
+	// Someone who links another account from their machines is reached at the one linked last.
+	time.Sleep(10 * time.Millisecond)
+	if err := c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000BOB"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
+		t.Fatalf("contacts after a second link = %q, want %q", got, want)
 	}
 }
 
@@ -1007,7 +1050,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 	o, _, _, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
 	for _, s := range o.Server.Extensions {
-		sum, ok := s.(extension.Summarizer)
+		sum, ok := s.(extensionapi.Summarizer)
 		if !ok {
 			continue
 		}
@@ -1016,7 +1059,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 				t.Fatalf("console says %q", f.Value)
 			}
 			if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Relevance Model Unavailable)" {
-				t.Fatalf("console says persistent agents' channels are %q", f.Value)
+				t.Fatalf("console says hires' channels are %q", f.Value)
 			}
 		}
 	}

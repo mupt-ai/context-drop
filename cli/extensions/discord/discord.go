@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 const (
@@ -22,9 +22,9 @@ const (
 	callback = "/v1/discord/oauth"
 )
 
-func init() { extension.Register(Name, Build) }
+func init() { extensionapi.Register(Name, Build) }
 
-func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, error) {
+func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Extension, error) {
 	e := &Ext{
 		app:     strings.TrimSpace(cfg.Env("CONTEXT_DROP_DISCORD_CLIENT_ID")),
 		secret:  strings.TrimSpace(cfg.Env("CONTEXT_DROP_DISCORD_CLIENT_SECRET")),
@@ -58,7 +58,7 @@ func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, 
 }
 
 type Ext struct {
-	host               extension.Host
+	host               extensionapi.Host
 	app, secret, token string
 	api, gateway       string
 	ownerMachine       string
@@ -78,7 +78,7 @@ func (*Ext) Name() string            { return Name }
 func (*Ext) Owns(target string) bool { return strings.HasPrefix(target, prefix) }
 func (*Ext) Capabilities() []string  { return []string{Name} }
 
-func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
+func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	e.host = h
 	registerManager(mux)
 	mux.HandleFunc("GET /api/discord/access", h.Web(e.access))
@@ -95,28 +95,28 @@ func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
 	return nil
 }
 
-func (e *Ext) Manifest() extension.Manifest {
-	return extension.Manifest{
-		Name: Name, APIVersion: extension.ManifestAPIVersion, Version: "1.0.0", Title: "Discord",
+func (e *Ext) Manifest() extensionapi.Manifest {
+	return extensionapi.Manifest{
+		Name: Name, APIVersion: extensionapi.ManifestAPIVersion, Version: "1.0.0", Title: "Discord",
 		Description: "Post to approved Discord channels and receive mentions and replies.",
-		Features:    append(extension.FeaturesOf(e), extension.FeatureSend),
-		Targets:     []extension.TargetSpec{{Prefix: prefix, Example: "discord:123456789012345678", Description: "Discord text channel ID, optionally followed by /MESSAGE_ID to reply"}},
-		SendWording: &extension.SendWording{
+		Features:    append(extensionapi.FeaturesOf(e), extensionapi.FeatureSend),
+		Targets:     []extensionapi.TargetSpec{{Prefix: prefix, Example: "discord:123456789012345678", Description: "Discord text channel ID, optionally followed by /MESSAGE_ID to reply"}},
+		SendWording: &extensionapi.SendWording{
 			Place: "Discord", Usage: "On Discord use discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID for a native reply",
 			TargetHint: "Discord: discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID",
 			ReplyHint:  "Direct Discord replies mentioning the bot", Format: "Discord Markdown (no pings)",
 		},
-		Tools: []extension.ToolSpec{{
-			Name: postTool, Label: "Post", Audience: []extension.ToolAudience{extension.AudiencePersistent},
-			DefaultDenied: true, Capability: Name,
+		Tools: []extensionapi.ToolSpec{{
+			Name: postTool, Label: "Post", Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
+			DefaultDenied: true, Sends: true, Capability: Name,
 			Description: "Post as your configured Discord bot. To answer a person, copy the full discord:CHANNEL_ID/MESSAGE_ID target from their message into to. Only tool calls are visible in Discord. Send short text or an expiring upload link.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["to","text"],"properties":{"to":{"type":"string","description":"discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID"},"text":{"type":"string","description":"Discord Markdown, without pings"}},"additionalProperties":false}`),
 		}},
-		Commands:     []extension.CommandSpec{{Name: "status", Short: "Show the connected Discord servers and available send targets"}},
-		Capabilities: []extension.CapabilitySpec{{Name: Name, Description: "Send messages to approved Discord channels"}},
-		Summary:      &extension.SummaryDescriptor{Title: "Discord"},
-		Connect:      &extension.ConnectDescriptor{Kind: "oauth", CallbackPath: callback},
-		Needs:        []extension.Need{extension.NeedDeliver, extension.NeedAddress, extension.NeedState, extension.NeedRouting, extension.NeedAgentName},
+		Commands:     []extensionapi.CommandSpec{{Name: "status", Short: "Show the connected Discord servers and available send targets"}},
+		Capabilities: []extensionapi.CapabilitySpec{{Name: Name, Description: "Send messages to approved Discord channels"}},
+		Summary:      &extensionapi.SummaryDescriptor{Title: "Discord"},
+		Connect:      &extensionapi.ConnectDescriptor{Kind: "oauth", CallbackPath: callback},
+		Needs:        []extensionapi.Need{extensionapi.NeedDeliver, extensionapi.NeedAddress, extensionapi.NeedState, extensionapi.NeedRouting, extensionapi.NeedAgentName},
 	}
 }
 
@@ -199,13 +199,13 @@ func (e *Ext) ownsGuild(org, guild string) bool {
 }
 
 // HandleCommand deliberately omits the inbound user list and reply routes.
-func (e *Ext) HandleCommand(_ context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
-	var out extension.CommandResponse
+func (e *Ext) HandleCommand(_ context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
+	var out extensionapi.CommandResponse
 	if req.Caller.Mod != "" {
-		return out, extension.Errorf("forbidden", "mods cannot run CLI commands")
+		return out, extensionapi.Errorf("forbidden", "mods cannot run CLI commands")
 	}
 	if len(req.Command) != 1 || req.Command[0] != "status" {
-		return out, extension.Errorf("bad_request", "use cdrop discord status")
+		return out, extensionapi.Errorf("bad_request", "use cdrop discord status")
 	}
 	st, err := e.get(req.Org)
 	if err != nil {
@@ -234,5 +234,5 @@ func (e *Ext) HandleCommand(_ context.Context, req extension.CommandRequest) (ex
 	if len(lines) > 0 {
 		text = strings.Join(lines, "\n")
 	}
-	return extension.CommandResponse{Steps: []extension.CommandStep{{Kind: extension.StepText, Text: text}}, Done: true}, nil
+	return extensionapi.CommandResponse{Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: text}}, Done: true}, nil
 }

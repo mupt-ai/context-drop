@@ -1,0 +1,111 @@
+---
+title: "Write a mod"
+sidebarTitle: "Write a mod"
+description: "The fields of a mod, its input schema, and the cd handle it works through."
+icon: "pen"
+---
+
+A mod is one TypeScript file whose default export is `mod({...})`. It can import `@contextdrop/mod` and extension type modules (`@contextdrop/ext/<name>`), and nothing else.
+
+## Fields
+
+`mod({...})` takes:
+
+| Field | What it is |
+|---|---|
+| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, `muse`, or `agy`: those start an agent. |
+| `description` | One line, shown in `cdrop mods` and to agents. |
+| `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
+| `can` | The capabilities it uses. Anything not listed fails. |
+| `requires` | Optional map of extension names to semver ranges (e.g. `{ slack: ">=1.0.0" }`) checked at deploy time. |
+| `run(input, cd)` | Does the work and returns the result: text prints as is, a list of objects as a table, anything else as JSON. |
+
+## Input
+
+`z` covers `z.string()`, `z.number()`, `z.boolean()`, `z.enum([...])`, `z.array(x)`, `z.object({...})`, and `z.any()`, each with `.optional()`, `.default(v)`, and `.describe("...")`.
+
+Each field of the input is a flag on the command and a parameter of the tool agents see, and `.describe()` is the line `cdrop <name> --help` prints for it:
+
+```bash
+cdrop stuck --machine devbox
+cdrop call stuck --json '{"machine": "devbox"}'
+```
+
+## The `cd` handle
+
+`cd` is the mod's handle on the org:
+
+| `cd.` | Does | Capability |
+|---|---|---|
+| `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. `send` routes to any connected extension that owns `target` (for example `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`) when its capability is in `can`. A message a mod sends names the mod as its sender. | `list`, `read`, `send`, or the target extension's capability |
+| `call(name, input)` | Call another mod (up to 4 deep) | `call` |
+| `kv.get(key)`, `kv.set(key, value, options)`, `kv.cas(key, expected, value, options)`, `kv.list(prefix, options)` | The mod's own [key-value store](#the-key-value-store) | `kv` |
+| `ext(name).call(method, input)` | Call a method on an extension the org has connected, such as `cd.ext("slack").call("read", { target })`. See [Use extensions from a mod](/mods/extensions). | Extension's capability |
+| `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
+
+## The key-value store
+
+Each mod has a store of its own in each org. Every agent and machine that calls the mod shares it, and no other mod can read it.
+
+```ts
+await cd.kv.set("post/0012", { text: "staging is down" }, { ttl: 86400 }) // gone after a day
+await cd.kv.get("post/0012")
+await cd.kv.set("post/0012", null) // deletes it
+const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key, value }, ...]
+```
+
+- `ttl` is how many seconds a value lives, from 1 second to 10 years. After that the key is absent and its space is free. Without one, a value is kept until it is deleted, and setting a key again without one keeps it.
+- `cas` writes only if the key still holds `expected` (`undefined` = absent), and returns whether it wrote: use it for locks and counters.
+- `list` returns the entries whose key starts with `prefix`, in the byte order of their keys, or the last first with `reverse`. It returns `limit` of them (100 unless you say, at most 1,000); for the next page, pass the last key as `after`. Pad numbers in keys (`0012`) so they sort.
+
+A value is limited to 1 MB, a mod to 50 MB, and an org's mods to 100 MB between them; a write past a limit fails. `cdrop mods` shows how much each mod stores.
+
+## A longer example
+
+[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/cli/internal/modsserver/examples/lock.ts), one of the reference mods, keeps an org-wide lock on a path. It uses `cd.kv.cas` so two agents claiming the same path cannot both win, `cd.list` to free locks whose agent has ended, and `cd.caller` to name who holds each one:
+
+```ts
+// cdrop lock: claims that hold across every machine in the org.
+//   cdrop lock --path src/parser --note "rewriting the tokenizer"
+//   cdrop lock --path src/parser --release
+//   cdrop lock            (lists every held lock)
+import { mod, z } from "@contextdrop/mod"
+
+type Lock = { path: string; by: string; note?: string; at: string }
+
+export default mod({
+  name: "lock",
+  description: "Claim a path or task across the whole org, release it, or list who holds what",
+  input: z.object({
+    path: z.string().optional().describe("the path or task to claim or release"),
+    note: z.string().optional().describe("why you are taking it"),
+    release: z.boolean().default(false).describe("release it instead"),
+    force: z.boolean().default(false).describe("take it even if someone else holds it"),
+  }),
+  can: ["kv", "list"],
+  async run({ path, note, release, force }, cd) {
+    const held = ((await cd.kv.get("locks")) ?? {}) as Record<string, Lock>
+    if (!path) return Object.values(held)
+    const me = cd.caller.kind === "agent" ? cd.caller.agent : cd.caller.kind === "machine" ? cd.caller.machine : `mod ${cd.caller.mod}`
+    // Locks held by agents that have ended are free.
+    const live = new Set((await cd.list()).map((a) => a.id))
+    for (;;) {
+      const before = ((await cd.kv.get("locks")) ?? null) as Record<string, Lock> | null
+      const locks = { ...(before ?? {}) }
+      for (const [p, l] of Object.entries(locks)) if (l.by.includes("/") && !live.has(l.by)) delete locks[p]
+      const cur = locks[path]
+      if (release) {
+        if (!cur) return `${path} is not locked`
+        if (cur.by !== me && !force) throw new Error(`${path} is held by ${cur.by}; pass --force to release it anyway`)
+        delete locks[path]
+      } else {
+        if (cur && cur.by !== me && !force) throw new Error(`${path} is held by ${cur.by} since ${cur.at}${cur.note ? `: ${cur.note}` : ""}`)
+        locks[path] = { path, by: me, note, at: new Date().toISOString() }
+      }
+      if (await cd.kv.cas("locks", before ?? undefined, locks)) return release ? `released ${path}` : `${me} holds ${path}`
+    }
+  },
+})
+```
+
+Deploy and call it as in [Managing mods](/mods#managing-mods).

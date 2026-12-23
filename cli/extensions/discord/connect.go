@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 func (e *Ext) redirect() string { return strings.TrimRight(e.host.PublicURL(), "/") + callback }
@@ -87,8 +87,8 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	return nil
 }
 
-func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
-	s := extension.Summary{Title: "Discord", Docs: "discord", FrontPicker: true}
+func (e *Ext) Summary(_ context.Context, org string) extensionapi.Summary {
+	s := extensionapi.Summary{Title: "Discord", Docs: "discord", FrontPicker: true}
 	st, err := e.get(org)
 	if err != nil {
 		s.Detail = "Could not read the Discord connection."
@@ -128,7 +128,7 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	s.FormTitle = "Discord access"
 	s.FormNote = "Set both lists for a server first. Then repeat with agent:FULL_ID, a bot ID or front and a subset of those lists. Saving replaces that policy. Use none for both lists to pause the server. Revoke removes the named bot grant or the entire server policy."
 	s.FormRefreshes = true
-	s.Form = []extension.Field{
+	s.Form = []extensionapi.Field{
 		{Name: "guild", Label: "Server ID"},
 		{Name: "bot", Label: "server, front, agent:FULL_ID or dedicated bot ID", Value: "server"},
 		{Name: "channels", Label: "Text channel or public thread IDs, comma-separated"},
@@ -146,7 +146,7 @@ func parseIDs(raw string) ([]string, error) {
 	for i, v := range ids {
 		ids[i] = strings.TrimSpace(v)
 		if !id(ids[i]) {
-			return nil, extension.Errorf("bad_request", "enter comma-separated numeric IDs")
+			return nil, extensionapi.Errorf("bad_request", "enter comma-separated numeric IDs")
 		}
 	}
 	slices.Sort(ids)
@@ -172,14 +172,14 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	}
 	g := st.guild(guild)
 	if g == nil || !e.ownsGuild(org, guild) {
-		return extension.Errorf("forbidden", "choose an installed Discord server")
+		return extensionapi.Errorf("forbidden", "choose an installed Discord server")
 	}
 	revoke := values["action"] == "revoke"
 	if values["action"] != "" && values["action"] != "save" && !revoke {
-		return extension.Errorf("bad_request", "use save or revoke")
+		return extensionapi.Errorf("bad_request", "use save or revoke")
 	}
 	if version := values["version"]; version != "" && version != g.version() {
-		return extension.Errorf("refused", "Discord access changed, refresh and try again")
+		return extensionapi.Errorf("refused", "Discord access changed, refresh and try again")
 	}
 	key := app
 	fixed, pin := strings.CutPrefix(app, "agent:")
@@ -187,7 +187,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	if front || pin {
 		app = e.app
 	} else if app != "" && (!id(app) || app == e.app) {
-		return extension.Errorf("bad_request", "choose a dedicated bot ID or front")
+		return extensionapi.Errorf("bad_request", "choose a dedicated bot ID or front")
 	}
 	var p grant
 	var link string
@@ -195,7 +195,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	case revoke:
 		// Revocation never depends on provider availability.
 		if app != "" && !slices.ContainsFunc(g.Grants, func(p grant) bool { return p.key(e.app) == key }) {
-			return extension.Errorf("bad_request", "that bot has no grant on this server")
+			return extensionapi.Errorf("bad_request", "that bot has no grant on this server")
 		}
 	case app == "":
 		if len(users) > 0 && !subset(channels, g.Channels) {
@@ -203,22 +203,22 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 				return err
 			}
 		} else if len(users) == 0 && !subset(channels, g.Channels) {
-			return extension.Errorf("bad_request", "set both lists to add channels")
+			return extensionapi.Errorf("bad_request", "set both lists to add channels")
 		}
 	default:
 		if len(channels) == 0 || len(users) == 0 || !subset(channels, g.Channels) || !subset(users, g.Users) {
-			return extension.Errorf("bad_request", "give the bot channels and users within the server policy")
+			return extensionapi.Errorf("bad_request", "give the bot channels and users within the server policy")
 		}
 		p = grant{App: app, Channels: channels, Users: users, Fixed: pin}
 		if pin || front {
 			p.Agent = fixed
 			if front {
-				p.Agent, _ = e.host.Front(org, extension.Sender{Channel: channels[0]})
+				p.Agent, _ = e.host.Front(org, extensionapi.Sender{Channel: channels[0]})
 				if expected := values["front_agent"]; expected != "" && expected != p.Agent {
-					return extension.Errorf("refused", "the org default changed, refresh and review who should answer")
+					return extensionapi.Errorf("refused", "the org default changed, refresh and review who should answer")
 				}
 				if p.Agent == "" {
-					return extension.Errorf("bad_request", "choose an org default before assigning it")
+					return extensionapi.Errorf("bad_request", "choose an org default before assigning it")
 				}
 			}
 			if err := e.checkSharedAgent(org, &st, p.Agent); err != nil {
@@ -227,11 +227,11 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 		} else {
 			b := st.byApp(app)
 			if b == nil {
-				return extension.Errorf("bad_request", "add the agent bot in Messaging first")
+				return extensionapi.Errorf("bad_request", "add the agent bot in Messaging first")
 			}
 			bot := e.bot(org, b.Agent)
 			if bot == nil || bot.app != app || !bot.current(b) {
-				return extension.Errorf("refused", "agent bot unavailable or personal owner not linked")
+				return extensionapi.Errorf("refused", "agent bot unavailable or personal owner not linked")
 			}
 			if b.Owner == "" {
 				machine, _, _ := strings.Cut(b.Agent, "/")
@@ -239,7 +239,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 					return err
 				}
 			} else if !slices.Contains(users, b.User) {
-				return extension.Errorf("bad_request", "include the linked owner in this grant")
+				return extensionapi.Errorf("bad_request", "include the linked owner in this grant")
 			}
 			if err := bot.checkChannels(ctx, guild, channels); err != nil {
 				return err
@@ -250,13 +250,13 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	if !revoke && (pin || front) {
 		for _, other := range g.Grants {
 			if other.App == app && other.key(e.app) != key && slices.ContainsFunc(channels, func(ch string) bool { return slices.Contains(other.Channels, ch) }) {
-				return extension.Errorf("bad_request", "a shared bot already answers in this channel, remove that channel from its grant first")
+				return extensionapi.Errorf("bad_request", "a shared bot already answers in this channel, remove that channel from its grant first")
 			}
 		}
 	}
 	err = e.changeBindings(ctx, org, "", func(cur *state) error {
 		now := cur.guild(guild)
-		changed := extension.Errorf("refused", "Discord access changed, refresh and try again")
+		changed := extensionapi.Errorf("refused", "Discord access changed, refresh and try again")
 		if now == nil || !now.Since.Equal(g.Since) || now.Revision != g.Revision {
 			return changed
 		}
@@ -325,7 +325,7 @@ func (e *Ext) checkChannels(ctx context.Context, guild string, channels []string
 			}
 		}
 		if !slices.ContainsFunc(threads, match) {
-			return extension.Errorf("bad_request", "%s is not a text channel or open public thread in this server", ch)
+			return extensionapi.Errorf("bad_request", "%s is not a text channel or open public thread in this server", ch)
 		}
 	}
 	return nil

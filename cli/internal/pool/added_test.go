@@ -69,7 +69,7 @@ func TestSharedFoldersAreKeptBesideTheAddedAgents(t *testing.T) {
 	}
 }
 
-// Whether a persistent agent may give the agents it starts arguments is kept per agent beside its
+// Whether a hire may give the agents it starts arguments is kept per agent beside its
 // folders, which saying so leaves alone, and read again at every start.
 func TestAnAgentsLetToGiveArgumentsIsKeptBesideItsFolders(t *testing.T) {
 	home := t.TempDir()

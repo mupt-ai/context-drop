@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // A grant either follows the approved org front, addresses a dedicated
@@ -20,7 +20,7 @@ func (e *Ext) sharedAgent(org string, g *install, ch string) string {
 			return p.Agent
 		}
 	}
-	agent, _ := e.host.Front(org, extension.Sender{Channel: ch})
+	agent, _ := e.host.Front(org, extensionapi.Sender{Channel: ch})
 	return agent
 }
 
@@ -37,11 +37,11 @@ func (p grant) key(app string) string {
 func (e *Ext) checkSharedAgent(org string, st *state, agent string) error {
 	machine, _, ok := strings.Cut(agent, "/")
 	if !ok || machine == "" || e.bot(org, agent) != nil || st.bound(agent) != nil {
-		return extension.Errorf("bad_request", "choose a persistent agent without a dedicated bot")
+		return extensionapi.Errorf("bad_request", "choose a hire without a dedicated bot")
 	}
 	full, _, err := e.identity(org, machine)
 	if err != nil || full != agent {
-		return extension.Errorf("bad_request", "refresh and choose a current persistent agent")
+		return extensionapi.Errorf("bad_request", "refresh and choose a current hire")
 	}
 	return e.checkOrgAudience(org, machine, "discord")
 }
@@ -144,28 +144,28 @@ type accessView struct {
 	Bots    []accessBot    `json:"bots"`
 }
 
-func (e *Ext) access(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
+func (e *Ext) access(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !c.Owner || c.UserID == "" {
-		extension.WriteError(w, 403, "forbidden", "only an org owner can manage Discord")
+		extensionapi.WriteError(w, 403, "forbidden", "only an org owner can manage Discord")
 		return
 	}
 	st, err := e.get(c.Org)
 	if err != nil {
-		extension.WriteError(w, 503, "unavailable", "Discord settings unavailable")
+		extensionapi.WriteError(w, 503, "unavailable", "Discord settings unavailable")
 		return
 	}
 	if guild := r.PathValue("guild"); guild != "" {
 		if !id(guild) || st.guild(guild) == nil || !e.ownsGuild(c.Org, guild) {
-			extension.WriteError(w, 404, "not_found", "server not connected")
+			extensionapi.WriteError(w, 404, "not_found", "server not connected")
 			return
 		}
 		list, err := e.places(r.Context(), guild, r.URL.Query().Get("threads") == "1")
 		if err != nil {
-			extension.WriteError(w, 502, "unavailable", "check the bot installation and channel permissions")
+			extensionapi.WriteError(w, 502, "unavailable", "check the bot installation and channel permissions")
 			return
 		}
-		extension.WriteJSON(w, 200, list)
+		extensionapi.WriteJSON(w, 200, list)
 		return
 	}
 	view := accessView{App: e.app}
@@ -187,5 +187,5 @@ func (e *Ext) access(w http.ResponseWriter, r *http.Request, c extension.WebCall
 	for _, b := range st.Bots {
 		view.Bots = append(view.Bots, accessBot{b.App, b.Agent, b.Owner != "", b.User != ""})
 	}
-	extension.WriteJSON(w, 200, view)
+	extensionapi.WriteJSON(w, 200, view)
 }

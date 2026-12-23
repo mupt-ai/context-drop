@@ -1,0 +1,49 @@
+---
+title: "MCP servers"
+description: "Add a remote MCP server by its URL, and hires, mods, agents and people can use its tools."
+icon: "blocks"
+---
+
+An owner adds a remote [MCP](https://modelcontextprotocol.io) server once for the org: Linear's, Notion's, Sentry's, or your own. Context Drop's server signs in to it and makes every call, so no hire, mod or machine ever holds its credential.
+
+```sh
+cdrop extension add https://mcp.linear.app/mcp
+```
+
+An owner approves it, and where the server has people sign in, connects it in the browser. In the console, it is **Connections → Add MCP Server**.
+
+| The server takes | Do this |
+| --- | --- |
+| A sign-in (OAuth) | Nothing more: the browser opens. Where it accepts only clients registered beforehand, give one with `--client-id` and `--client-secret`. |
+| A key | `--header 'Authorization: Bearer KEY'`, or whichever header it reads |
+| Nothing | Nothing more |
+
+It must be a remote server over Streamable HTTP, at an `https://` address on the internet. A self-hosted Context Drop can [allow private addresses](/server#server-environment).
+
+## Who can use its tools
+
+Adding a server gives its tools to nobody. Each tool is named after the server, as `linear_list_issues` is `ListIssues` of `linear`.
+
+- **Hires:** `cdrop hire edit ops --allow linear:read` grants the tools the server says only read, `--allow linear` every tool it has now, and `--allow linear_list_issues` one. In the console, it is **Hires → Permissions**.
+- **Mods:** with `"linear:read"` or `"linear:write"` in `can`, `cd.ext("linear").call("ListIssues", input)`, under the server's own name for the tool. See [Use extensions from a mod](/mods/extensions#mcp-servers).
+- **Coding agents and people:** none, until an owner runs `cdrop extension edit linear --machines`. Then every agent on the org's machines has the tools through `cdrop mcp`, and each is a command:
+
+```sh
+cdrop linear --help
+cdrop linear list-issues --input '{"view": {"type": "MyActivity"}}' --limit 5 --json
+cdrop linear create-issue --help
+```
+
+A tool's plain inputs are flags. Nested ones go in `--input`, and `--help` says which it needs.
+
+Calls are made as whoever connected the server, or as its key, whoever they are for. Activity lists each: the tool, who called it, and for whom.
+
+## When its tools change
+
+Context Drop asks a server for its tools again about every hour, or when you run `cdrop extension refresh linear`. A hire keeps a tool only while it is what the hire was given: one that is new, that goes away, or that used to only read and no longer does has to be granted again.
+
+When a sign-in ends or a key stops working, the server shows as not connected, and calls say so, until an owner connects it again.
+
+## Remove one
+
+`cdrop extension remove linear`, or **Remove** in the console, ends its sign-in where the server allows that, and takes its tools from everyone. Added again, it starts with no grants.

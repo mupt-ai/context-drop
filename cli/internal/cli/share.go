@@ -641,7 +641,7 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 		added[i] = it.was
 	}
 	p := &checkPage{
-		title:   "Which Agents Can " + n.member.Org + " Reach?",
+		title:   "Which of your agents can " + n.member.Org + " reach?",
 		details: []string{"Checked agents are on the org's network: it can list and read them, and message them if this machine accepts messages. A checked folder puts every agent working in it there. The rest stay invisible to the org."},
 		noun:    "Change", changes: true,
 		confirm: "save", leaves: "cancel",
@@ -720,10 +720,10 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 		}
 	}
 	if all := append(shared, picked...); len(all) > 0 {
-		t.step("shared", "Shared "+strings.Join(all, ", ")+" with "+n.member.Org)
+		t.step("shared", "Shared with "+n.member.Org, strings.Join(all, ", "))
 	}
 	if all := append(took, removed...); len(all) > 0 {
-		t.step("unshared", "Took "+strings.Join(all, ", ")+" off "+n.member.Org+"'s network")
+		t.step("unshared", "Took off "+n.member.Org+"'s network", strings.Join(all, ", "))
 	}
 	t.close()
 	warnDaemon(cmd, len(shared)+len(picked) > 0)

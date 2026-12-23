@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 )
 
 // integration is how the console shows a connection to someone in org.
-func integration(t *testing.T, b *browser, org, name string) extension.Summary {
+func integration(t *testing.T, b *browser, org, name string) extensionapi.Summary {
 	t.Helper()
 	var st webState
 	if code := b.call("GET", "state?org="+org, true, nil, &st); code != http.StatusOK {
@@ -24,7 +24,7 @@ func integration(t *testing.T, b *browser, org, name string) extension.Summary {
 		}
 	}
 	t.Fatalf("%s has no %s connection: %+v", org, name, st.Integrations)
-	return extension.Summary{}
+	return extensionapi.Summary{}
 }
 
 // clickConnect is an owner clicking Connect: it returns where the console sends the browser.

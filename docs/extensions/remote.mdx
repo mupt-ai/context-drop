@@ -1,0 +1,71 @@
+---
+title: "Remote extensions"
+sidebarTitle: "Remote service"
+description: "Host an extension as an HTTP service in any language and attach it to an org with cdrop extension add."
+icon: "cloud"
+---
+
+Run an extension as an independent HTTP service and attach it to any org — without touching or rebuilding the Context Drop server:
+
+```bash
+cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
+cdrop extension list
+cdrop extension remove pagerduty
+```
+
+When you run `cdrop extension add <url>`:
+
+1. The org server fetches `GET <url>/manifest` and validates it.
+2. If the org has an owner, the CLI prints a code and opens the console so an owner can review the extension's name, version, URL, and requested `needs` (Host API permissions) before approving. The approval is bound to the exact URL and manifest.
+3. Once approved, the server stores the extension for the org, registers it in the registry, and prints the generated signing secret (if `--secret` was omitted) and an org-scoped Host API token (`cdet_…`) for asynchronous callbacks.
+
+Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and hires **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
+
+Your service exposes a [manifest](/extensions/manifest) and answers the signed calls in the [HTTP protocol](/extensions/protocol). The Go SDK handles both for you.
+
+## Go SDK (`contextdrop.dev/context-drop/extensionapi/remote`)
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensionapi/remote"
+)
+
+func main() {
+	ext, err := remote.New(extensionapi.Manifest{
+		Name:       "pagerduty",
+		APIVersion: extensionapi.ManifestAPIVersion,
+		Version:    "1.0.0",
+		Title:      "PagerDuty",
+		Targets:    []extensionapi.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
+		Features:   []extensionapi.Feature{extensionapi.FeatureSend, extensionapi.FeatureTools, extensionapi.FeatureSummary, extensionapi.FeatureWebhooks},
+		Tools:      []extensionapi.ToolSpec{{Name: "pd_incidents", Description: "List open incidents", Method: "incidents", Safe: true}},
+		Webhooks:   []extensionapi.WebhookSpec{{Path: "/events", Public: true}},
+		Needs:      []extensionapi.Need{extensionapi.NeedDeliver, extensionapi.NeedState},
+	}, remote.WithSecret(os.Getenv("EXT_SECRET")))
+
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ext.OnSummary(func(ctx *remote.Context, org string) (extensionapi.Summary, error) {
+		return extensionapi.Summary{Title: "PagerDuty", Connected: true}, nil
+	}).OnSend(func(ctx *remote.Context, req extensionapi.RemoteSendRequest) (extensionapi.SendResult, *extensionapi.Error) {
+		return extensionapi.SendResult{ID: req.Target, Via: "pagerduty"}, nil
+	}).OnCall("incidents", func(ctx *remote.Context, c extensionapi.Caller, in json.RawMessage) (any, error) {
+		return []map[string]string{{"id": "INC-1", "title": "Elevated latency"}}, nil
+	}).OnWebhook("/events", func(ctx *remote.Context, req extensionapi.RemoteWebhookRequest) (extensionapi.RemoteWebhookResponse, error) {
+		_ = ctx.Host.Deliver(ctx, req.Org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
+		return extensionapi.RemoteWebhookResponse{Status: http.StatusOK}, nil
+	})
+
+	log.Fatal(http.ListenAndServe(":9090", ext))
+}
+```

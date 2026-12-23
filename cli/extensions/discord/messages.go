@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 type route struct {
@@ -26,16 +26,16 @@ const (
 
 func target(channel, message string) string { return prefix + channel + "/" + message }
 
-func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
 	if tool != postTool {
-		return "", extension.Errorf("not_found", "unknown Discord tool %q", tool)
+		return "", extensionapi.Errorf("not_found", "unknown Discord tool %q", tool)
 	}
 	if c.Mod != "" || c.ReplyTo == "" || !strings.HasPrefix(c.ReplyTo, c.Machine+"/") || !e.host.AsApp(c.Org, c.ReplyTo) {
-		return "", extension.Errorf("forbidden", "only a persistent agent can use %s", postTool)
+		return "", extensionapi.Errorf("forbidden", "only a hire can use %s", postTool)
 	}
 	var in struct{ To, Text string }
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", extension.Errorf("bad_request", "expected to and text")
+		return "", extensionapi.Errorf("bad_request", "expected to and text")
 	}
 	res, perr := e.Send(ctx, c, in.To, in.Text, e.host.AgentName(c.Org, c.ReplyTo), c.ReplyTo)
 	if perr != nil {
@@ -44,22 +44,22 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 	return "Posted to " + res.ID, nil
 }
 
-func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, replyTo string) (extension.SendResult, *extension.Error) {
-	var zero extension.SendResult
+func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, to, text, from, replyTo string) (extensionapi.SendResult, *extensionapi.Error) {
+	var zero extensionapi.SendResult
 	channel, parent, reply := strings.Cut(strings.TrimPrefix(to, prefix), "/")
 	if !e.Owns(to) || !id(channel) || (reply && !id(parent)) || strings.TrimSpace(text) == "" {
-		return zero, extension.Errorf("bad_request", "send text to discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID")
+		return zero, extensionapi.Errorf("bad_request", "send text to discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID")
 	}
 	if !c.May(Name) {
-		return zero, extension.Errorf("forbidden", "mod requires the discord capability")
+		return zero, extensionapi.Errorf("forbidden", "mod requires the discord capability")
 	}
 	st, err := e.get(c.Org)
 	if err != nil {
-		return zero, extension.Errorf("unavailable", "cannot read Discord settings")
+		return zero, extensionapi.Errorf("unavailable", "cannot read Discord settings")
 	}
 	g := st.channel(channel)
 	var bot *Ext
-	var denied *extension.Error
+	var denied *extensionapi.Error
 	if g != nil {
 		bot, denied = e.sender(&st, g, c, channel)
 	} else {
@@ -76,7 +76,7 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 	// Discord counts UTF-16 code units. Do not split one delivery across
 	// multiple posts with partial success and different reply addresses.
 	if len(utf16.Encode([]rune(content))) > 2000 {
-		return zero, extension.Errorf("bad_request", "Discord allows 2000 characters including the sender. Shorten the message or send an upload link.")
+		return zero, extensionapi.Errorf("bad_request", "Discord allows 2000 characters including the sender. Shorten the message or send an upload link.")
 	}
 	payload := map[string]any{
 		"content": content, "allowed_mentions": map[string]any{"parse": []string{}, "replied_user": false},
@@ -87,30 +87,30 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 	}
 	body, _ := json.Marshal(payload)
 	if err := bot.verify(ctx); err != nil {
-		return zero, extension.Errorf("unavailable", "%v", err)
+		return zero, extensionapi.Errorf("unavailable", "%v", err)
 	}
 	var posted struct{ ID string }
 	if err := bot.request(ctx, http.MethodPost, "/channels/"+channel+"/messages", bytes.NewReader(body), &posted); err != nil {
-		return zero, extension.Errorf("unavailable", "%v", err)
+		return zero, extensionapi.Errorf("unavailable", "%v", err)
 	}
 	if !id(posted.ID) {
-		return zero, extension.Errorf("unavailable", "Discord did not return a message ID")
+		return zero, extensionapi.Errorf("unavailable", "Discord did not return a message ID")
 	}
 	if replyTo != "" {
 		var cur state
 		err = e.host.Update(ctx, Name, c.Org, &cur, func() error {
 			now := cur.channel(channel)
 			if now == nil || !now.enabled() || now.Guild != g.Guild || !now.Since.Equal(g.Since) || now.Revision != g.Revision || (bot.agent != "" && !now.permits(bot.app, bot.agent, channel, "")) {
-				return extension.Errorf("refused", "Discord access changed")
+				return extensionapi.Errorf("refused", "Discord access changed")
 			}
 			now.Routes = remember(now.Routes, route{channel, posted.ID, replyTo, bot.app, time.Now().UTC()})
 			return nil
 		})
 		if err != nil {
-			return zero, extension.Errorf("refused", "Discord posted %s but could not save its reply address. Do not resend.", posted.ID)
+			return zero, extensionapi.Errorf("refused", "Discord posted %s but could not save its reply address. Do not resend.", posted.ID)
 		}
 	}
-	return extension.SendResult{ID: target(channel, posted.ID), Delivered: true, Via: Name, TS: posted.ID}, nil
+	return extensionapi.SendResult{ID: target(channel, posted.ID), Delivered: true, Via: Name, TS: posted.ID}, nil
 }
 
 func remember(routes []route, r route) []route {
@@ -122,10 +122,10 @@ func remember(routes []route, r route) []route {
 	return routes
 }
 
-// A mod inherits its initiating machine's constraints. A persistent agent
+// A mod inherits its initiating machine's constraints. A hire
 // never falls back to the org bot after losing its own grants.
-func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext, *extension.Error) {
-	denied := extension.Errorf("forbidden", "Discord channel is not enabled for this caller")
+func (e *Ext) sender(st *state, g *install, c extensionapi.Caller, ch string) (*Ext, *extensionapi.Error) {
+	denied := extensionapi.Errorf("forbidden", "Discord channel is not enabled for this caller")
 	if !g.enabled() || !e.ownsGuild(c.Org, g.Guild) {
 		return nil, denied
 	}
@@ -153,18 +153,18 @@ func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext
 	}
 	// Settings supplied by the CLI can retain the qualified Discord
 	// target, while the console stores the resolved numeric ID.
-	reach := extension.Reach{Kind: Name, Tool: postTool, Channel: ch}
+	reach := extensionapi.Reach{Kind: Name, Tool: postTool, Channel: ch}
 	if err := e.host.MayReach(c.Org, machine, reach); err != nil {
 		reach.Channel = prefix + ch
 		if agent == "" || e.host.MayReach(c.Org, machine, reach) != nil {
-			return nil, extension.Errorf("forbidden", "%v", err)
+			return nil, extensionapi.Errorf("forbidden", "%v", err)
 		}
 	}
 	return bot, nil
 }
 
-func (e *Ext) dmReply(st *state, c extension.Caller, ch, parent string) (*Ext, *extension.Error) {
-	denied := extension.Errorf("forbidden", "no active Discord reply address")
+func (e *Ext) dmReply(st *state, c extensionapi.Caller, ch, parent string) (*Ext, *extensionapi.Error) {
+	denied := extensionapi.Errorf("forbidden", "no active Discord reply address")
 	if c.Mod != "" || parent == "" || c.ReplyTo == "" {
 		return nil, denied
 	}
@@ -175,7 +175,7 @@ func (e *Ext) dmReply(st *state, c extension.Caller, ch, parent string) (*Ext, *
 		return nil, denied
 	}
 	for _, r := range b.DMs {
-		if r.Channel == ch && r.Message == parent && time.Since(r.At) <= routeTTL && e.host.MayReach(c.Org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: ch, Member: true}) == nil {
+		if r.Channel == ch && r.Message == parent && time.Since(r.At) <= routeTTL && e.host.MayReach(c.Org, machine, extensionapi.Reach{Kind: Name, Tool: postTool, Channel: ch, Member: true}) == nil {
 			return bot, nil
 		}
 	}
@@ -307,13 +307,13 @@ func (e *Ext) deliverDM(ctx context.Context, m message) {
 // A channel wildcard also makes the host's user reach check succeed
 // for owner-only agents. Refuse ambiguous grants at setup and delivery.
 func (e *Ext) checkOrgAudience(org, machine, user string) error {
-	r := extension.Reach{Kind: Name, Tool: postTool}
+	r := extensionapi.Reach{Kind: Name, Tool: postTool}
 	if e.host.MayReach(org, machine, r) == nil {
-		return extension.Errorf("forbidden", "use explicit channels instead of all for Discord messaging")
+		return extensionapi.Errorf("forbidden", "use explicit channels instead of all for Discord messaging")
 	}
 	r.User = user
 	if err := e.host.MayReach(org, machine, r); err != nil {
-		return extension.Errorf("forbidden", "enable message_discord and configure ownerMachine for an owner-only bot: %v", err)
+		return extensionapi.Errorf("forbidden", "enable message_discord and configure ownerMachine for an owner-only bot: %v", err)
 	}
 	return nil
 }
@@ -327,26 +327,28 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 	if !ok {
 		return
 	}
-	persistent := e.host.AsApp(org, agent)
-	if owner == "" && persistent {
+	hired := e.host.AsApp(org, agent)
+	if owner == "" && hired {
 		if e.checkOrgAudience(org, machine, m.Author.ID) != nil {
 			return
 		}
-	} else if e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, User: m.Author.ID, UserMachine: e.ownerMachine}) != nil {
+	} else if e.host.MayReach(org, machine, extensionapi.Reach{Kind: Name, Tool: postTool, User: m.Author.ID, UserMachine: e.ownerMachine}) != nil {
 		return
 	}
 	text := e.text(m)
 	if text == "" {
 		return
 	}
+	// Every bot a message mentions hears it. It is still one message.
+	ctx = extensionapi.WithMessage(ctx, target(m.Channel, m.ID))
 	tool := "send"
-	if persistent {
+	if hired {
 		tool = postTool
 	}
 	location := "in server " + m.Guild
 	identity := "unlinked"
 	if owner != "" {
-		ctx = extension.WithRequester(ctx, owner)
+		ctx = extensionapi.WithRequester(ctx, owner)
 		identity = "linked owner"
 	}
 	if m.Guild == "" {
@@ -355,7 +357,7 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 		if err := e.host.Update(ctx, Name, org, &cur, func() error {
 			b := cur.byApp(e.app)
 			if b == nil || !b.Active || b.Agent != agent || b.Owner != owner || b.User != m.Author.ID {
-				return extension.Errorf("refused", "Discord account changed")
+				return extensionapi.Errorf("refused", "Discord account changed")
 			}
 			// A replay must not extend an existing address's lifetime.
 			if slices.ContainsFunc(b.DMs, func(r route) bool { return r.Message == m.ID }) {
@@ -376,7 +378,7 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 		e.host.Reached(org, agent, m.Channel)
 	}
 	prompt := fmt.Sprintf("Discord user %s (%s) %s. Reply with %s using this target.\nchannel: %s\n\n%s", m.Author.ID, identity, location, tool, target(m.Channel, m.ID), text)
-	if perr := e.host.Deliver(ctx, org, agent, extension.WithStyle(prompt, e.host.Style(org)), "Discord user "+m.Author.ID); perr != nil {
+	if perr := e.host.Deliver(ctx, org, agent, extensionapi.WithStyle(prompt, e.host.Style(org)), "Discord user "+m.Author.ID); perr != nil {
 		e.host.Log().Warn("Discord delivery failed", "org", org, "code", perr.Code)
 	}
 }

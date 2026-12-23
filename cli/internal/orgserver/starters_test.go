@@ -251,7 +251,7 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 	list(c, "agent-ops", "/work", map[string]string{main: self, helper: exited, subsChild: sub})
 	list(c, old, "", nil)
 	if _, _, err := o.server.CallTool(t.Context(), c, "list_agents", json.RawMessage(`{"started_by":"me"}`)); err == nil {
-		t.Fatal("me accepted without a persistent caller")
+		t.Fatal("me accepted from a caller that is no hire")
 	}
 }
 
@@ -270,7 +270,7 @@ func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
 		{map[string]bool{working.ID: true, blocked.ID: true}, "2 subagents in acme (1 working, 1 blocked)."},
 		{nil, "1 agent in acme (0 working, 0 blocked)."},
 	} {
-		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members})
+		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, nil)
 		if !strings.HasPrefix(text, tc.header) {
 			t.Errorf("want header %q, got %q", tc.header, text)
 		}

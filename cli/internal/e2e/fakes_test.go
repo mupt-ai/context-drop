@@ -449,13 +449,15 @@ func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) (
 	return raw, hdr
 }
 
-// ── Fake Persistent Agents Worker ───────────────────────────────────────────
+// ── Fake Hires Worker ───────────────────────────────────────────
 
 type workerTurnRecord struct {
 	Org   string
 	Agent string
 	ID    string
 	Text  string
+	Tools []string // the tools the server offered the model
+	Said  string
 }
 
 type fakeAgentsWorker struct {
@@ -481,6 +483,7 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Org, Agent, ID, Text, API, Token string
+		Tools                            []struct{ Name string }
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 
@@ -492,13 +495,23 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/read":
 		_ = json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
 	case "/v1/turn":
-		f.mu.Lock()
-		f.turns = append(f.turns, workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text})
-		f.mu.Unlock()
-		// Commit user + assistant entries into the persistent agent's server-side log.
-		if in.API != "" && in.Token != "" {
-			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Text)
+		turn := workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text}
+		for _, t := range in.Tools {
+			turn.Tools = append(turn.Tools, t.Name)
 		}
+		turn.Said = "ack: " + in.Text
+		// Commit user + assistant entries into the hire's server-side log.
+		if in.API != "" && in.Token != "" {
+			// "call TOOL {…}" is the model deciding to call a tool, even one it was not offered.
+			if call, ok := strings.CutPrefix(in.Text[strings.LastIndex(in.Text, "\n")+1:], "call "); ok {
+				name, args, _ := strings.Cut(call, " ")
+				turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, name, json.RawMessage(args))
+			}
+			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Text, turn.Said)
+		}
+		f.mu.Lock()
+		f.turns = append(f.turns, turn)
+		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]string{"failed": ""})
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -506,7 +519,29 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text string) {
+// callTool calls one of the hire's tools on the server, as the worker does for the model.
+func (f *fakeAgentsWorker) callTool(apiURL, org, token, turn, name string, args json.RawMessage) string {
+	raw, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": turn})
+	req, _ := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/tool", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "failed: " + err.Error()
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Text  string
+		Error struct{ Message string }
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != http.StatusOK {
+		return "refused: " + out.Error.Message
+	}
+	return out.Text
+}
+
+func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text, said string) {
 	post := func(path string, body any, out any) error {
 		raw, _ := json.Marshal(body)
 		req, err := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/"+path, bytes.NewReader(raw))
@@ -547,7 +582,7 @@ func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text string)
 	if err := post("log/commit", map[string]any{"seq": last + 1, "id": fmt.Sprintf("u-%d", last+1), "data": string(userEntry)}, nil); err != nil {
 		return
 	}
-	asstEntry, _ := json.Marshal(map[string]any{"role": "assistant", "text": "ack: " + text})
+	asstEntry, _ := json.Marshal(map[string]any{"role": "assistant", "text": said})
 	_ = post("log/commit", map[string]any{"seq": last + 2, "id": fmt.Sprintf("a-%d", last+2), "data": string(asstEntry)}, nil)
 }
 

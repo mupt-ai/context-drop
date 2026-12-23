@@ -5,7 +5,7 @@ Thanks for contributing to Context Drop!
 ## Repository Layout
 
 - `cli/` — Go CLI (`cdrop`) and org/drop server (`context-drop-server`), plus embedded web UI (`cli/internal/orgserver/web/`)
-- `agents-worker/` — Node/TypeScript worker service for persistent agents
+- `hires-worker/` — Node/TypeScript worker service for hires
 - `docs/` — Mintlify documentation site
 - `mods/` — Reference TypeScript org mods
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
@@ -41,10 +41,10 @@ make e2e         # CONTEXT_DROP_E2E=1 go test ./internal/agents -run EndToEnd
 
 Each multiplexer gets a server of its own, started by the test with none of your environment, reached by its own socket, and killed when the test ends, so no session you have open is touched, also when you run it from inside one. A multiplexer that is not installed is skipped. T3 Code and Conductor have no such test: starting a thread there runs a real agent on a real account, and Conductor is started by a person in its window.
 
-### Persistent Agents Worker
+### Hires Worker
 
 ```sh
-cd agents-worker
+cd hires-worker
 npm ci --ignore-scripts
 npm run check
 npm test

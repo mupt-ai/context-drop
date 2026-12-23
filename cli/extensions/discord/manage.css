@@ -45,7 +45,7 @@
 .dc-manager button:hover {
   border-color: #909099;
 }
-.dc-manager .dc-primary {
+.dc-manager button.dc-primary {
   color: #11251c;
   font-weight: 550;
   background: var(--dc-accent);

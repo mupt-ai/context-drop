@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/extension/sdk"
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensionapi/remote"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -333,22 +333,22 @@ export default mod({
 
 	// 6. Mod with `requires` an unconnected extension fails with a clear message, then works once connected.
 	var metricsConnected atomic.Bool
-	metricsManifest := extension.Manifest{
+	metricsManifest := extensionapi.Manifest{
 		Name:         "metrics",
-		APIVersion:   extension.ManifestAPIVersion,
+		APIVersion:   extensionapi.ManifestAPIVersion,
 		Version:      "1.2.0",
 		Title:        "Metrics",
-		Features:     []extension.Feature{extension.FeatureCapabilities, extension.FeatureSummary},
-		Capabilities: []extension.CapabilitySpec{{Name: "metrics", Methods: []string{"status"}}},
+		Features:     []extensionapi.Feature{extensionapi.FeatureCapabilities, extensionapi.FeatureSummary},
+		Capabilities: []extensionapi.CapabilitySpec{{Name: "metrics", Methods: []string{"status"}}},
 		ModTypes:     `export type MetricStatus = { ok: boolean; service: string }; export function fmtMetric(m: MetricStatus): string { return m.service + "=" + (m.ok ? "healthy" : "down") }`,
 	}
-	metricsSDK, err := sdk.New(metricsManifest, sdk.WithSecret("metrics-secret"))
+	metricsSDK, err := remote.New(metricsManifest, remote.WithSecret("metrics-secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	metricsSDK.OnSummary(func(_ *sdk.Context, _ string) (extension.Summary, error) {
-		return extension.Summary{Title: "Metrics", Connected: metricsConnected.Load()}, nil
-	}).OnCall("status", func(_ *sdk.Context, _ extension.Caller, _ json.RawMessage) (any, error) {
+	metricsSDK.OnSummary(func(_ *remote.Context, _ string) (extensionapi.Summary, error) {
+		return extensionapi.Summary{Title: "Metrics", Connected: metricsConnected.Load()}, nil
+	}).OnCall("status", func(_ *remote.Context, _ extensionapi.Caller, _ json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "service": "checkout"}, nil
 	})
 	metricsSrv := httptest.NewServer(metricsSDK)

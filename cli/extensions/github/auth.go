@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // App credentials belong to the server. Only the installation ID is stored for each org.
@@ -119,16 +119,16 @@ func (e *Ext) callback(w http.ResponseWriter, r *http.Request) {
 	if e.host.HandOff(w, r) {
 		return
 	}
-	f, ok := extension.OpenState(e.host, r.URL.Query().Get("state"), 3)
+	f, ok := extensionapi.OpenState(e.host, r.URL.Query().Get("state"), 3)
 	if !ok || f[0] != "github.install" || !e.host.Once("github-install", r.URL.Query().Get("state")) {
-		extension.Page(w, 400, "GitHub connection expired", "Run cdrop github install again.")
+		extensionapi.Page(w, 400, "GitHub connection expired", "Run cdrop github install again.")
 		return
 	}
 	if err := e.FinishConnect(r, f[1], f[2], r.URL.Query().Get("code")); err != nil {
-		extension.Page(w, 403, "GitHub connection refused", "Check the installation and authorize it again.")
+		extensionapi.Page(w, 403, "GitHub connection refused", "Check the installation and authorize it again.")
 		return
 	}
-	extension.Page(w, 200, "GitHub connected", "You can close this tab.")
+	extensionapi.Page(w, 200, "GitHub connected", "You can close this tab.")
 }
 
 type cachedToken struct {
@@ -239,7 +239,7 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	return out.Token, nil
 }
 
-type Clone = extension.RepoClone
+type Clone = extensionapi.RepoClone
 
 func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]Clone, error) {
 	i, err := e.load(org)

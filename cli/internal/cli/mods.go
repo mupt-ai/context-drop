@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
+	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 )
 
@@ -36,7 +36,7 @@ func newDeployCommand() *cobra.Command {
 		Short: "Deploy a mod to the org",
 		Long: "Upload a mod and make it live for the whole org at once, replacing any mod of the same name. A mod is\n" +
 			"one TypeScript file that exports `mod({ name, description, input, can, run })` from \"@contextdrop/mod\";\n" +
-			"see https://docs.contextdrop.dev/mods. Once the org has an owner, an owner approves each deploy in the browser.",
+			"see https://docs.cdrop.dev/mods. Once the org has an owner, an owner approves each deploy in the browser.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()
@@ -82,13 +82,12 @@ func newModsCommand() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no mods yet. Write one and run `cdrop deploy FILE`.\n", m.Org)
 				return nil
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tDESCRIPTION")
+			t := newTable(cmd.OutOrStdout(), "MOD", "CAN", "REQUIRES", "AUTHOR", "DEPLOYED", "STORED", "DESCRIPTION")
 			for _, s := range list {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
-					formatRequires(s.Requires), s.Author, ago(s.Deployed), truncateRunes(s.Description, 60))
+				t.row(s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"), formatRequires(s.Requires), s.Author,
+					ago(s.Deployed), humanize.IBytes(uint64(s.Stored)), truncateRunes(s.Description, 60))
 			}
-			return w.Flush()
+			return t.flush()
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -340,16 +339,19 @@ func printOutput(w io.Writer, out json.RawMessage, raw bool) error {
 			sort.Strings(extra)
 			cols = append(cols, extra...)
 		}
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, strings.ToUpper(strings.Join(cols, "\t")))
+		names := make([]string, len(cols))
+		for i, c := range cols {
+			names[i] = strings.ToUpper(c)
+		}
+		t := newTable(w, names...)
 		for _, r := range rows {
 			cells := make([]string, len(cols))
 			for i, c := range cols {
 				cells[i] = cell(r[c])
 			}
-			fmt.Fprintln(tw, strings.Join(cells, "\t"))
+			t.row(cells...)
 		}
-		return tw.Flush()
+		return t.flush()
 	}
 	var v any
 	if err := json.Unmarshal(out, &v); err != nil {

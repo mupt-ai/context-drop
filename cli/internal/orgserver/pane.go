@@ -23,7 +23,7 @@ func paneCaller(w http.ResponseWriter, c caller) bool {
 		return false
 	}
 	if pool.IsAgentMachine(c.machine) {
-		writeError(w, http.StatusForbidden, "forbidden", "use the terminal tools granted to your persistent agent")
+		writeError(w, http.StatusForbidden, "forbidden", "use the terminal tools granted to your hire")
 		return false
 	}
 	return true

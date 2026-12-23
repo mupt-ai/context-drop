@@ -16,6 +16,16 @@ import (
 // Extension capabilities are supplied by the org server's extension registry at deploy time.
 var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
 
+const (
+	// StoreLimit is the most one mod may store in an org, in bytes of keys and values: one that runs away
+	// leaves room for the org's others.
+	StoreLimit = 50 << 20
+	// OrgStoreLimit is the most all of an org's mods may store together.
+	OrgStoreLimit = 100 << 20
+	// ValueLimit is the largest single value; anything bigger is a file, not a mod's data.
+	ValueLimit = 1 << 20
+)
+
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
 var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
@@ -54,6 +64,7 @@ type Summary struct {
 	Input       json.RawMessage   `json:"input"`
 	Author      string            `json:"author"`
 	Deployed    time.Time         `json:"deployed"`
+	Stored      int64             `json:"stored"` // bytes in its key-value store
 }
 
 // Version is one source a mod has run, and who deployed it when.
