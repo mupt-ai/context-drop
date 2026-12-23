@@ -1191,7 +1191,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		// A mention of the bot the edit put there: from here on, the mention it is.
 		ev = now
-		ev.Type, ev.Edited = "app_mention", nil
+		ev.Type = "app_mention"
 	}
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
 		return
@@ -1230,7 +1230,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
-	if editedMention(ev) && toldOfEdits(ctx, cl, ev.Channel) {
+	if editedMention(env.Event) && toldOfEdits(ctx, cl, ev.Channel) {
 		return // the event that says the message changed is the one acted on
 	}
 	if overheard {

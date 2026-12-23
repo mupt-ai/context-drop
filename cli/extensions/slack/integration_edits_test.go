@@ -332,6 +332,65 @@ func TestAnEditGoesToWhoWasGivenTheMessageNotToWhoIsThereNow(t *testing.T) {
 	}
 }
 
+// A message edited before its agent has it, while a model still reads it, is followed by its edit once it is
+// there: the agent is not left with the old wording.
+func TestAnEditMadeBeforeTheMessageArrivesFollowsIt(t *testing.T) {
+	o, _, laptop, c, ext := slackOrgExt(t)
+	ctx := context.Background()
+	reading, read := make(chan struct{}), make(chan struct{})
+	ext.Classify = func(context.Context, string) (bool, error) {
+		close(reading)
+		<-read
+		return false, nil
+	}
+	if err := c.Post(ctx, "slack/mode", map[string]string{"mode": slack.ModeAuto}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	ts := slackTS(1)
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": ts})
+	<-reading
+	o.slackEvent(t, "E2", edit("U0000ALX", "us-east", "us-west, sorry", "D0000ALX", "im", ts, ""))
+	time.Sleep(100 * time.Millisecond)
+	close(read)
+	waitFor(t, "the message and its edit", func() bool { return laptop.SentCount() == 2 })
+	time.Sleep(time.Second)
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if len(laptop.Sent) != 2 || strings.Contains(laptop.Sent[0].Text, "edited") || !strings.Contains(laptop.Sent[1].Text, "> us-east\nIt now says:\n\nus-west, sorry") {
+		t.Fatalf("agent got %+v, want the message, then its edit once", laptop.Sent)
+	}
+}
+
+// Of two hires a message is for, one has it before the other: an edit reaches each once the message has.
+func TestAnEditReachesAnAgentThatGetsTheMessageLate(t *testing.T) {
+	o := staffedOrg(t)
+	read := make(chan struct{})
+	o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, _ string) (bool, string, error) {
+		if l.Name == "slow" {
+			<-read
+		}
+		return true, "", nil
+	}
+	if err := o.c.Post(context.Background(), "slack/mode", map[string]string{"mode": slack.ModeAuto}, nil); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "You watch deploys."
+	quick := o.create(t, o.c, hires.Settings{Name: "quick", Channels: []string{hires.All}, Prompt: &prompt})
+	slow := o.create(t, o.c, hires.Settings{Name: "slow", Channels: []string{hires.All}, Prompt: &prompt})
+	ts := slackTS(1)
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "the deploy is failing", "channel": "C0000DEP", "channel_type": "channel", "ts": ts})
+	waitFor(t, "the first hire's answer", func() bool { return len(o.posts()) == 1 })
+	o.slackEvent(t, "E2", edit("U0000ALX", "the deploy is failing", "the deploy to prod is failing", "C0000DEP", "channel", ts, ""))
+	said(t, o.c, quick, "the deploy to prod is failing")
+	close(read)
+	if got := said(t, o.c, slow, "the deploy to prod is failing"); !strings.Contains(got, "already given (ts "+ts+")") {
+		t.Fatalf("the second hire was told %q, want the edit", got)
+	}
+}
+
 // A message that reached no agent has no edit to pass on: one whose agent had ended.
 func TestAnEditOfAMessageThatWasNotDeliveredIsIgnored(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
