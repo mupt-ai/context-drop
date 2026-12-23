@@ -269,6 +269,8 @@ type multiplexer interface {
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture requests recent screen text. Some multiplexers return additional history.
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
+	// screen returns what the pane shows now, with the escape sequences that style it.
+	screen(ctx context.Context, env *Env, at Location) (string, error)
 	// paste puts text into the pane as one bracketed paste, which the program in it takes whole
 	// rather than as a key press for every character. The text has no control characters (pasteLine).
 	paste(ctx context.Context, env *Env, at Location, text string) error
@@ -347,8 +349,9 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 // typeMessage pastes text into the pane s runs in, presses Enter, then presses
 // each key of after: the keys an agent's terminal UI needs to take a message
 // mid-turn rather than hold it until the turn ends. It pastes nothing while s
-// waits at a permission prompt, where the keys would answer the prompt.
-func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
+// waits at a permission prompt, where the keys would answer the prompt, once
+// s has ended, or while its input box holds a half-written prompt (holdForBox).
+func typeMessage(ctx context.Context, env *Env, s Session, text string, opts SendOptions, after ...string) error {
 	if s.Status == StatusBlocked {
 		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
 	}
@@ -356,6 +359,15 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err != nil {
 		return err
 	}
+	release, err := holdForBox(ctx, env, m, s, opts.Began)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// From here on, a sender that gives up must not leave the message in the box without its Enter, to be
+	// joined to whatever is typed next. A multiplexer that hangs still ends the send.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), typeFor)
+	defer cancel()
 	if line := pasteLine(text); line != "" {
 		if err := m.paste(ctx, env, *s.Location, line); err != nil {
 			return err
@@ -363,11 +375,7 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	}
 	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
 	// Enter in it and never submit, so the UI gets a moment to take the paste first.
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(submitPause):
-	}
+	time.Sleep(submitPause)
 	if err := m.press(ctx, env, *s.Location, "enter"); err != nil {
 		return err
 	}
@@ -375,15 +383,31 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	// fails leaves it queued for the end of the turn, and the send still succeeded. Reporting an error
 	// here would have the sender send it again.
 	for _, key := range after {
-		// Let the UI take the Enter before the next key.
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(submitPause):
-		}
+		time.Sleep(submitPause) // let the UI take the Enter before the next key
 		if m.press(ctx, env, *s.Location, key) != nil {
 			return nil
 		}
+	}
+	return nil
+}
+
+// stillRuns fails when s's process has ended since the scan that found s, which a send may reuse. Its pane
+// may be back at the shell the agent was started from, which would run the message as a command. A process
+// never moves to another pane, so while it runs, its pane is still the one the scan found.
+func stillRuns(ctx context.Context, env *Env, s Session) error {
+	if s.PID <= 0 {
+		return nil
+	}
+	found, _ := env.Procs(ctx)
+	procs, err := env.FreshProcs(ctx)
+	if err != nil {
+		return fmt.Errorf("could not check that %s still runs in %s, so nothing was typed: %w", s.ID, s.Location.describe(), err)
+	}
+	now, ok := procs[s.PID]
+	// The start time tells a PID given to another process. Linux works it out anew each time, to within a second.
+	was := found[s.PID].Start
+	if !ok || !was.IsZero() && now.Start.Sub(was).Abs() > 2*time.Second {
+		return fmt.Errorf("%s has ended and no longer runs in %s; nothing was typed", s.ID, s.Location.describe())
 	}
 	return nil
 }
@@ -407,6 +431,9 @@ func ancestorPane(ctx context.Context, env *Env, pid int, panes map[int]Location
 	}
 	return Location{}, false
 }
+
+// typeFor is how long pasting a message and pressing its keys may take in all.
+const typeFor = 20 * time.Second
 
 // submitPause is the time between pasting a message into a pane and pressing Enter.
 var submitPause = 300 * time.Millisecond

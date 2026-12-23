@@ -288,7 +288,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 
 			// A message typed into its pane reaches it as one line.
 			env, _ := newEnv()
-			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &first}, "hello  there\nagain"); err != nil {
+			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &first}, "hello  there\nagain", SendOptions{}); err != nil {
 				t.Fatalf("type a message: %v", err)
 			}
 			eventually(t, "the agent to get the message", func() bool { return strings.Contains(screen(first), "got:hello") })
@@ -300,7 +300,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			// in the message ends the paste early. This agent keeps every byte it reads.
 			record := filepath.Join(dir, "pasted")
 			pasting := filepath.Join(dir, "pasting-agent")
-			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho pasting\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
+			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho takes pastes\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			vars["CONTEXT_DROP_CLAUDE_BIN"] = pasting
@@ -309,10 +309,11 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("start the agent that pastes: %v", err)
 			}
-			eventually(t, "the pasting agent to start", func() bool { return strings.Contains(screen(paster), "pasting") })
+			// Not a word of its command, which herdr's shell shows before the agent has started.
+			eventually(t, "the pasting agent to start", func() bool { return strings.Contains(screen(paster), "takes pastes") })
 			sent, _ := bigMessage()
 			wantPaste := pasteStart + pasteLine(sent) + pasteEnd + "\r"
-			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &paster}, sent); err != nil {
+			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &paster}, sent, SendOptions{}); err != nil {
 				t.Fatalf("paste a %d-byte message: %v", len(sent), err)
 			}
 			var pasted []byte
@@ -329,6 +330,96 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			if err := mux.close(ctx, env, paster); err != nil {
 				t.Fatalf("close the pasting agent's pane: %v", err)
+			}
+
+			// A message waits while the agent's input box holds a half-written prompt, and is typed once the
+			// box is empty but for its hint. This agent draws a box, and keeps what it reads.
+			held, cleared := filepath.Join(dir, "held"), filepath.Join(dir, "cleared")
+			drawing := filepath.Join(dir, "drawing-agent")
+			rule := `\033[38;5;238m` + strings.Repeat("─", 40) + `\033[39m\r\n`
+			drawn := func(text string) string {
+				return "printf '\\033[2J\\033[H" + rule + `\033[38;5;111m>\033[39m ` + text + `\r\n` + rule + "takes text\\r\\n'\n"
+			}
+			if err := os.WriteFile(drawing, []byte("#!/bin/sh\nstty raw -echo\n"+drawn("half a prompt")+
+				"while [ ! -e "+shellJoin([]string{cleared})+" ]; do sleep 0.1; done\n"+drawn(`\033[38;5;109mAsk anything\033[39m`)+
+				"exec cat > "+shellJoin([]string{held})+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = drawing
+			drafted, err := launch("drafted", Placement{})
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = agent
+			if err != nil {
+				t.Fatalf("start the agent with a draft: %v", err)
+			}
+			eventually(t, "the agent with a draft to draw it", func() bool { return strings.Contains(screen(drafted), "takes text") })
+			sentTo := func(began time.Time) error {
+				return typeMessage(ctx, env, Session{ID: "e2e", Agent: Antigravity, Location: &drafted}, "160 µs/frame", SendOptions{Began: began})
+			}
+			if err := sentTo(time.Now().Add(-time.Hour)); err == nil || !strings.Contains(err.Error(), "unsent text in its input box") {
+				t.Errorf("a message with no time left to wait for a draft: %v, want it refused", err)
+			}
+			waited := make(chan error, 1)
+			go func() { waited <- sentTo(time.Time{}) }()
+			select {
+			case err := <-waited:
+				t.Errorf("a message to an agent with a draft did not wait: %v", err)
+			case <-time.After(2 * time.Second):
+			}
+			if err := os.WriteFile(cleared, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-waited; err != nil {
+				t.Errorf("a message to an agent whose draft cleared: %v", err)
+			}
+			var read []byte
+			eventually(t, "the agent whose draft cleared to get the message", func() bool {
+				read, _ = os.ReadFile(held)
+				return strings.HasSuffix(string(read), "\r")
+			})
+			if got := strings.NewReplacer(pasteStart, "", pasteEnd, "").Replace(string(read)); got != "160 µs/frame\r" {
+				t.Errorf("the agent whose draft cleared read %q, want the message once", read)
+			}
+			if err := mux.close(ctx, env, drafted); err != nil {
+				t.Fatalf("close the pane that had a draft: %v", err)
+			}
+
+			// An agent that ends between the scan and the send leaves its pane at a shell, which must not
+			// be given the message to run.
+			ran := filepath.Join(dir, "ran")
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = filepath.Join(dir, "wrapper")
+			if err := os.WriteFile(vars["CONTEXT_DROP_CLAUDE_BIN"], []byte("#!/bin/sh\n"+shellJoin([]string{agent})+"\nexec /bin/sh -i\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ending, err := launch("ending", Placement{})
+			vars["CONTEXT_DROP_CLAUDE_BIN"] = agent
+			if err != nil {
+				t.Fatalf("start the agent that ends: %v", err)
+			}
+			var ends []string
+			eventually(t, "the ending agent to say it is ready", func() bool { ends = readyRE.FindStringSubmatch(screen(ending)); return ends != nil })
+			endPID, _ := strconv.Atoi(ends[1])
+			scanned, _ := newEnv()
+			if _, err := scanned.Procs(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if p, err := os.FindProcess(endPID); err != nil || p.Kill() != nil {
+				t.Fatalf("end the agent %d: %v", endPID, err)
+			}
+			eventually(t, "the ending agent to end", func() bool {
+				procs, err := env.FreshProcs(ctx)
+				_, alive := procs[endPID]
+				return err == nil && !alive
+			})
+			err = typeMessage(ctx, scanned, Session{ID: "e2e", PID: endPID, Location: &ending}, "touch "+ran, SendOptions{})
+			if err == nil || !strings.Contains(err.Error(), "has ended") {
+				t.Errorf("a message to an agent that ended: %v, want it refused", err)
+			}
+			time.Sleep(time.Second) // for a shell that was given it to have run it
+			if fileExists(ran) {
+				t.Error("the shell the agent left behind ran the message")
+			}
+			if err := mux.close(ctx, env, ending); err != nil {
+				t.Fatalf("close the ended agent's pane: %v", err)
 			}
 
 			// The pane is found again from the agent's process alone.

@@ -72,6 +72,19 @@ func (h *fakeHost) env() *Env {
 	}
 }
 
+// typing is the commands run and their stdin, without the ones that read a pane's screen before typing.
+func (h *fakeHost) typing() (commands [][]string, stdin []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, cmd := range h.commands {
+		if line := strings.Join(cmd, " "); strings.Contains(line, " capture") || strings.Contains(line, " pane read ") {
+			continue
+		}
+		commands, stdin = append(commands, cmd), append(stdin, h.stdin[i])
+	}
+	return commands, stdin
+}
+
 func (h *fakeHost) write(rel string, content string) string {
 	h.t.Helper()
 	path := filepath.Join(h.home, rel)

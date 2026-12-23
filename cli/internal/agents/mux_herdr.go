@@ -235,6 +235,12 @@ func (herdrMux) capture(ctx context.Context, env *Env, at Location, lines int) (
 	return string(out), err
 }
 
+// screen reads the end of the pane's output rather than what is in view, which a person may have scrolled.
+func (herdrMux) screen(ctx context.Context, env *Env, at Location) (string, error) {
+	out, err := env.Run(ctx, nil, env.Bin("herdr"), "pane", "read", at.Pane, "--source", "recent", "--format", "ansi", "--lines", strconv.Itoa(screenRows))
+	return string(out), err
+}
+
 // paste writes text to the pane between the bracketed paste marks itself: herdr's send-text writes what
 // it is given as it is, and says nothing of whether the program in the pane turned bracketed paste on.
 // Every agent's UI does, and one that did not would still read the text, between two escape sequences

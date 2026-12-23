@@ -330,6 +330,11 @@ func (rexMux) capture(ctx context.Context, env *Env, at Location, lines int) (st
 	return string(out), err
 }
 
+func (rexMux) screen(ctx context.Context, env *Env, at Location) (string, error) {
+	out, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"capture"}, rexSessionOf(ctx, env, at)), "-b", at.Pane, "--format=vt")...)
+	return lastLines(string(out), screenRows), err
+}
+
 // paste sends text to the block as a paste event, read from stdin so no argument limit applies. Rex
 // adds the bracketed paste marks when the program in the block turned them on, as a terminal does for
 // a paste from the clipboard.
