@@ -79,7 +79,7 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 	os.WriteFile(f.path(".config/opencode/AGENTS.md"), []byte("Use tabs.\n\n"+block("An older note.")+"\nNever force-push.\n"), 0o600)
 
 	for range 2 { // the second run finds everything in place
-		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		if out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes"); err != nil {
 			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 		}
 	}
@@ -104,7 +104,7 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 
 func TestSetupAgentsTellsWhoeverRunsItThatCodexMustBeToldToTrustTheHook(t *testing.T) {
 	newFakeMachine(t, "darwin", "codex")
-	out, _, err := executeRoot(t, "setup", "agents", "--yes")
+	out, _, err := executeRoot(t, "setup", "agents", "--briefing", "--yes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	config := "model = \"gpt\"\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"say done\"\n"
 	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
 
-	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
 	if err == nil || !strings.Contains(out+stderr, "/opt/bin/cdrop briefing --hook") {
 		t.Errorf("want a failure that names the command to add; got %v:\n%s%s", err, out, stderr)
 	}
@@ -148,7 +148,7 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	// Once the person has added it there, setup finds it and has nothing left to do.
 	added := config + "\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/cdrop briefing --hook\"\n"
 	os.WriteFile(f.path(".codex/config.toml"), []byte(added), 0o600)
-	out, stderr, err = executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	out, stderr, err = executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
 		t.Errorf("setup after the hook was added inline: %v\n%s%s", err, out, stderr)
 	}
@@ -163,7 +163,7 @@ func TestSetupAddsTheCodexHookWhenConfigOnlyRecordsTrustedHooks(t *testing.T) {
 	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
 	os.WriteFile(f.path(".codex/hooks.json"), []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"}]}]}}`), 0o600)
 
-	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
 	if err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 	}
@@ -206,7 +206,7 @@ func TestTheNoteInARulesFileStartsAFileThatIsNotThereAndEndsOneThatIs(t *testing
 
 func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "muse", "agy")
-	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp"); err != nil {
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 	}
 	// Each harness is handed a folder to install, the way it installs any plugin.
@@ -233,7 +233,7 @@ func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *test
 	os.CopyFS(f.path(".gemini/config/plugins/context-drop"), os.DirFS(agy))
 	os.CopyFS(f.path(".local/share/muse/plugins/cache/local/context-drop/abc/package"), os.DirFS(muse))
 	os.WriteFile(f.path(".local/share/muse/plugins/installed.json"), []byte(`{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`), 0o644)
-	out, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp")
+	out, _, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
 		t.Errorf("setup agents with both plugins installed: %v\n%s", err, out)
 	}

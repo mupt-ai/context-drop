@@ -21,7 +21,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/mcpremote"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -46,15 +48,32 @@ type Server struct {
 	modsCacheMu    sync.Mutex
 	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
-	Extensions []extensions.Extension
+	Extensions []extensionapi.Extension
+	// ExtensionsOff is set where the server was built with extensions and runs none of them, for want of the
+	// key their tokens are sealed with (CONTEXT_DROP_TOKEN_KEY): the console says so where it would list them.
+	ExtensionsOff bool
+	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
+	Registry *extensionapi.MemoryRegistry
+	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
+	ExtSecret string
+	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
+	ExtHTTP *http.Client
+	// MCP calls the orgs' MCP servers (defaults to a client that reaches only public addresses).
+	MCP *mcpremote.Client
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
 	// PublicURL is the server's public origin, which extensions give out for OAuth and webhooks.
 	PublicURL string
+	// CallbackURL, when set, is the origin extensions give out for OAuth and webhooks in place of
+	// PublicURL: the one integrations were set up with, on a server whose public origin has changed since.
+	CallbackURL string
 	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's host then
 	// serves the home page. Empty serves the dashboard at the root of every host.
 	ConsoleURL string
+	// OldConsoleURL is an origin the dashboard was at before ConsoleURL. Its host serves the dashboard
+	// too, so the sessions people have there go on, and sends anyone signing in to ConsoleURL.
+	OldConsoleURL string
 
 	// ID names this server among the servers sharing the database.
 	ID string
@@ -82,19 +101,39 @@ type Server struct {
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
 	// Loopback is the address this server answers itself at, for the processes extensions run.
 	Loopback string
+	// BillingToken is the secret this server and the billing service share, for a server that bills orgs
+	// for what it pays for; empty, billing has no way in. BillingURL is the billing service, where the
+	// console sends an org's owners. OrgDeleting, set, runs in the transaction that deletes an org, with
+	// when the org was made, and OrgDeleted after it.
+	BillingToken string
+	BillingURL   string
+	OrgDeleting  func(tx *db.Tx, org string, created time.Time) error
+	OrgDeleted   func(org string)
+	// Tasks run beside the extensions while Run does, and Run waits for them to return once it is told
+	// to stop.
+	Tasks []func(ctx context.Context)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
 	// DefaultChatKept); zero or less keeps none.
 	ChatKept time.Duration
-	signups  limiter
-	devices  limiter
-	clients  limiter
+	// Telemetry takes product events and the console's errors; nil sends none.
+	Telemetry Telemetry
+	// HostedSignupAlerts marks production signups for an anonymous PostHog alert.
+	HostedSignupAlerts bool
+	signups            limiter
+	devices            limiter
+	clients            limiter
+	telemetry          limiter
 
-	mu       sync.Mutex
-	machines map[key]*machine // the connections this server holds, and the machines it hosts
-	seq      atomic.Uint64
-	relay    relay
+	mu         sync.Mutex
+	machines   map[key]*machine // the connections this server holds, and the machines it hosts
+	bgCtx      context.Context  // cancelled when Run stops, for background tasks started by HTTP handlers
+	bgStopping bool
+	bgWG       sync.WaitGroup
+	mcpAsked   map[key]time.Time // when each MCP server was last asked for its tools in the background
+	seq        atomic.Uint64
+	relay      relay
 }
 
 type key struct{ org, name string }
@@ -127,6 +166,10 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 // Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
 // for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.bgCtx = ctx
+	s.bgStopping = false
+	s.mu.Unlock()
 	if s.relay.dsn != "" {
 		go s.relay.listen(ctx)
 		go s.relay.pickUp(ctx)
@@ -142,13 +185,23 @@ func (s *Server) Run(ctx context.Context) {
 	if err := s.store.Beat(s.ID, s.Build); err != nil {
 		s.log.Warn("heartbeat", "err", err)
 	}
-	// Run returns once its extensions have stopped what they were doing.
+	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
+	stopBG := func() {
+		s.mu.Lock()
+		s.bgStopping = true
+		s.mu.Unlock()
+		s.bgWG.Wait()
+	}
+	defer stopBG()
 	for _, e := range s.Extensions {
-		if b, ok := e.(extensions.Background); ok {
+		if b, ok := e.(extensionapi.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
+	}
+	for _, task := range s.Tasks {
+		background.Go(func() { task(ctx) })
 	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
@@ -162,6 +215,7 @@ func (s *Server) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			stopBG()
 			if err := s.store.Stopped(s.ID); err != nil {
 				s.log.Warn("presence", "err", err)
 			}
@@ -245,7 +299,10 @@ func (s *Server) dropStale() {
 // Register adds the org routes, and every extension's, to mux. An extension whose saved state cannot
 // be read is left off, and logged.
 func (s *Server) Register(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/org/drop-policy", s.webAPI(person, s.setDropPolicy))
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
+	mux.HandleFunc("GET /v1/billing/orgs/{org}", s.handleBillingOrg)
+	mux.HandleFunc("POST /api/billing/assertion", s.webAPI(person, s.handleWebBillingAssertion))
 	mux.HandleFunc("POST /v1/orgs/{org}/join-token", s.handleRotateToken)
 	mux.HandleFunc("POST /v1/join", s.handleJoin)
 	mux.HandleFunc("POST /v1/signup", s.handleSignup)
@@ -256,6 +313,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
 	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
+	mux.HandleFunc("POST /v1/{org}/people", s.authed(s.handlePeople))
+	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
@@ -283,11 +342,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 		return
 	}
 	s.registerTailnet(mux)
-	for _, e := range s.Extensions {
-		if err := e.Register(mux, host{s: s, ext: e.Name()}); err != nil {
-			s.log.Error("extension is off", "extension", e.Name(), "err", err)
-		}
-	}
+	s.registerExtensions(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -410,6 +465,7 @@ func (c caller) may(capability string) bool { return c.mod == nil || c.mod.Can[c
 // authed admits a request carrying a credential for the org in the path: a machine's, or a running mod's.
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = untracked(r)
 		tok := bearer(r)
 		// A machine the server hosts is the server's own, so its credential is asked nothing more.
 		if k, ok := s.hostedCaller(tok); ok && k.org == r.PathValue("org") {
@@ -729,10 +785,12 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &sel) {
 		return
 	}
-	out := []pool.Agent{}
+	// Each agent says whose it is; a CLI from before people reads the agent alone.
+	out := []pool.Listed{}
+	owner := s.ownerOf(c.org)
 	for _, a := range s.agents(c.org) {
 		if sel.Matches(a) {
-			out = append(out, a)
+			out = append(out, pool.Listed{Agent: a, Owner: owner(a)})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -760,13 +818,14 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		storeError(w, err)
 		return
 	}
-	rows := pool.WithHere(snapshot, q.Selector, c.machine, q.Here)
+	rows := pool.WithHere(pool.Listing(snapshot), q.Selector, c.machine, q.Here)
+	owner := s.ownerOf(c.org)
 	kept := rows[:0]
 	for _, row := range rows {
 		if f.members != nil && !f.members[row.ID] {
 			continue
 		}
-		row.StartedBy = f.direct[row.ID]
+		row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
 		kept = append(kept, row)
 	}
 	page := q.Page(kept)
@@ -890,7 +949,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	// A mod reads as nobody in particular, which a personal persistent agent refuses.
+	// A mod reads as nobody in particular, which a personal hire refuses.
 	origin := &pool.Origin{}
 	if c.mod == nil {
 		origin = &pool.Origin{Machine: c.machine}
@@ -1002,7 +1061,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
 	in.From = sender(in.From, c.machine)
-	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, origin, in)
+	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", origin, in)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
@@ -1014,8 +1073,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 
 // startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
 // asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
-// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn.
-func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
+// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn:
+// requester when the server knows whose request it is (a hire's turn), else the person behind
+// the asking agent.
+func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.StartCall(asker, in.StartOptions)
 	var repos []string
@@ -1026,7 +1087,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin
 			}); ok {
 				scope, err := p.AgentRepos(org, asker)
 				if err != nil {
-					return nil, pool.Errorf("forbidden", "the persistent agent repository scope is unavailable")
+					return nil, pool.Errorf("forbidden", "the hire repository scope is unavailable")
 				}
 				if len(scope) > 0 && !slices.Contains(scope, "*") {
 					method = pool.CallStartWorktreeScoped
@@ -1045,13 +1106,13 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
-			s.noteStarter(org, asker, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+			s.noteStarter(org, asker, replyTo, requester, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
 		}
 		return nil, perr
 	}
 	var res pool.StartResult
 	if json.Unmarshal(out, &res) == nil {
-		s.noteStarter(org, asker, replyTo, in.Machine, began, res)
+		s.noteStarter(org, asker, replyTo, requester, in.Machine, began, res)
 	}
 	return out, nil
 }
@@ -1202,13 +1263,30 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	var ext extensions.Extension
+	addressed := to // what the sender named: a person, or a place an extension knows
+	var ext extensionapi.Binding
 	if to != "" {
-		if ext = s.extension(to); ext == nil {
+		if !pool.IsPeopleTarget(to) {
+			// Anything but an extension's own target names a person by their ID, who is reached over the first
+			// of the ways the org's extensions reach them. Looking an ID up says who is in the org, so a mod
+			// needs list for it, as it does to list people.
+			if !allowed(w, c, "list") {
+				return
+			}
+			target, perr := s.personTarget(r.Context(), c.org, c.machine, to)
+			if perr != nil {
+				writeError(w, statusFor(perr), perr.Code, perr.Message)
+				return
+			}
+			to = target
+		}
+		s.syncOrgExtensions(c.org)
+		var ok bool
+		if ext, ok = s.registry().Owns(c.org, to); !ok {
 			writeError(w, http.StatusBadRequest, "unsupported", fmt.Sprintf("no extension on this server sends to %q", to))
 			return
 		}
-		if !allowed(w, c, ext.Name()) {
+		if !allowed(w, c, ext.Manifest().Name) {
 			return
 		}
 	} else if !allowed(w, c, "send") {
@@ -1240,10 +1318,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		res, perr := ext.Send(r.Context(), c.ext(), to, in.Text, from, replyTo)
-		s.recordMessage(r, c.org, c.actor(replyTo), to, "send", perr)
+		s.recordMessage(r, c.org, c.actor(replyTo), addressed, "send", perr)
 		if perr != nil {
 			writeError(w, statusFor(perr), perr.Code, perr.Message)
 			return
+		}
+		s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyHuman, via: s.via(ext.Manifest().Name), reached: 1})
+		if addressed != to {
+			res.ID = addressed
+			res.Via = firstOf(res.Via, ext.Manifest().Name)
 		}
 		writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{res}})
 		return
@@ -1287,6 +1370,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			origin := &pool.Origin{}
 			if c.mod == nil {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+				if pool.IsAgentMachine(machine) {
+					// A hire binds the person behind the sending agent to the turn the message starts.
+					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
+				}
 			}
 			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "send", perr)
@@ -1300,6 +1387,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}()
 	}
 	wg.Wait()
+	reached := 0
+	for _, res := range results {
+		if res.Error == nil {
+			reached++
+		}
+	}
+	s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyAgent, via: viaCdrop, reached: reached})
 	// What one agent said to others is kept for the console; a group send is kept once for each of them.
 	if replyTo != "" && c.mod == nil && s.keepsChat() {
 		describe := s.chatAgents(c.org)
@@ -1327,6 +1421,7 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 		writeError(w, http.StatusNotImplemented, "unsupported", "this server does not run mods")
 		return false
 	}
+	s.wireModTypes()
 	return true
 }
 
@@ -1407,9 +1502,6 @@ func (s *Server) currentModCan(ctx context.Context, org, name string) (map[strin
 func normalizeModCan(can []string) map[string]bool {
 	out := make(map[string]bool, len(can))
 	for _, c := range can {
-		if c == "github" {
-			c = "github:read"
-		}
 		out[c] = true
 	}
 	return out
@@ -1487,34 +1579,34 @@ func (s *Server) invalidateModsCache(org string) {
 // modCapabilities returns the full set of capabilities a mod may request on this server:
 // core capabilities plus every capability supplied by the registered extensions.
 func (s *Server) modCapabilities() []string {
-	out := slices.Clone(mods.CoreCapabilities)
-	for _, e := range s.Extensions {
-		if cap, ok := e.(extensions.Capable); ok {
-			for _, c := range cap.Capabilities() {
-				if !slices.Contains(out, c) {
-					out = append(out, c)
-				}
-			}
-		}
-	}
-	return out
+	return s.modCapabilitiesFor("")
 }
 
 // handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
 func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
 	name := r.PathValue("name")
 	method := r.PathValue("method")
-	for _, e := range s.Extensions {
-		if e.Name() != name {
-			continue
-		}
-		if mh, ok := e.(extensions.MethodHandler); ok && mh.HandleMethod(w, r, c.ext(), method) {
-			return
-		}
-		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+	s.syncOrgExtensions(c.org)
+	named := s.registry().Named(c.org, name)
+	if len(named) == 0 {
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 		return
 	}
-	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
+	for _, b := range named {
+		if !mayCall(w, b, c) || b.CallMethod(w, r, c.ext(), method) {
+			return
+		}
+	}
+	msg := fmt.Sprintf("extension %q has no method %q", name, method)
+	for _, b := range named {
+		// Agents and commands know an MCP tool as list_issues, where the server may call it ListIssues.
+		if m, ok := b.(*mcpBinding); ok {
+			if t, ok := m.tool(func(t mcpTool) bool { return snake(t.Name) == snake(method) }); ok {
+				msg += fmt.Sprintf("; the server calls it %q", t.Name)
+			}
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", msg)
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
@@ -1540,13 +1632,18 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
+	meta, err := s.describeModForOrg(r.Context(), c.org, in.Source)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	if err := s.checkModRequires(r.Context(), c.org, meta.Requires); err != nil {
+		modError(w, err)
+		return
+	}
+	ownerCap, _ := s.capabilityRequiresOwner(c.org, meta.Can)
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, slices.Contains(meta.Can, "github:write")) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, ownerCap) {
 		return
 	}
 	author := c.machine
@@ -1585,7 +1682,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		who.OriginHost = c.mod.OriginHost
 		who.OriginMachine = c.mod.OriginMachine
-		who.BlockGitHubWrite = !c.mod.Can["github:write"]
+		for _, spec := range s.registry().Capabilities(c.org) {
+			if spec.RequiresOwner && !c.mod.Can[spec.Name] {
+				who.BlockedCaps = append(who.BlockedCaps, spec.Name)
+			}
+		}
 	} else if pool.IsAgentMachine(c.machine) {
 		who.OriginHost = c.host
 		who.OriginMachine = c.machine

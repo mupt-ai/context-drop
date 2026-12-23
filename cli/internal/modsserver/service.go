@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/mods"
@@ -56,6 +57,9 @@ type Service struct {
 	Secret string
 	// Timeout bounds one call (default mods.DefaultTimeout).
 	Timeout time.Duration
+	// ExtensionTypes optionally supplies per-org extension TypeScript declarations when Service
+	// is used directly in-process.
+	ExtensionTypes func(org string) map[string]string
 	// HTTP is used for outbound control notifications (e.g. token revocation and heartbeats).
 	HTTP *http.Client
 
@@ -66,6 +70,20 @@ type Service struct {
 
 	beatMu   sync.Mutex
 	lastBeat map[string]time.Time
+
+	lastSweep atomic.Int64 // unix milliseconds
+}
+
+// SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
+func (s *Service) SetExtensionTypesProvider(fn func(org string) map[string]string) {
+	s.ExtensionTypes = fn
+}
+
+func (s *Service) extTypesFor(org string) map[string]string {
+	if s.ExtensionTypes == nil {
+		return nil
+	}
+	return s.ExtensionTypes(org)
 }
 
 var _ mods.ModsClient = (*Service)(nil)
@@ -371,10 +389,16 @@ func (s *Service) CallTimeout() time.Duration {
 
 // Describe checks a mod's source against capabilities and returns its metadata.
 func (s *Service) Describe(ctx context.Context, source string, capabilities []string) (mods.Meta, error) {
+	return s.DescribeWithTypes(ctx, source, capabilities, s.extTypesFor(""))
+}
+
+// DescribeWithTypes checks a mod's source against capabilities with extension TypeScript declarations
+// exposed via "@contextdrop/ext/<name>" in the Deno import map.
+func (s *Service) DescribeWithTypes(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (mods.Meta, error) {
 	if len(source) > 1<<20 {
 		return mods.Meta{}, mods.Errorf("bad_request", "a mod is one file of at most 1 MB")
 	}
-	meta, err := s.rt.Describe(ctx, source)
+	meta, err := s.rt.Describe(ctx, source, extTypes)
 	if err != nil {
 		return mods.Meta{}, mods.Errorf("bad_request", "%v", err)
 	}
@@ -388,7 +412,8 @@ func (s *Service) Put(_ context.Context, org, author, source string, meta mods.M
 		return mods.Summary{}, err
 	}
 	s.log.Info("mod deployed", "org", org, "mod", meta.Name, "author", author)
-	return summaryOf(&m), nil
+	stored, err := s.store.Stored(org)
+	return summaryOf(&m, stored[meta.Name]), err
 }
 
 // Get returns a deployed mod and its source.
@@ -410,6 +435,10 @@ func (s *Service) History(ctx context.Context, org, name string) (mods.History, 
 	if err != nil {
 		return mods.History{}, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return mods.History{}, err
+	}
 	versions, err := s.store.Versions(org, name, 50)
 	if err != nil {
 		return mods.History{}, err
@@ -417,7 +446,7 @@ func (s *Service) History(ctx context.Context, org, name string) (mods.History, 
 	if len(versions) == 0 {
 		versions = []mods.Version{{Author: m.Author, Deployed: m.Deployed, Source: src}}
 	}
-	return mods.History{Detail: mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[name]}, Versions: versions}, nil
+	return mods.History{Detail: mods.Detail{Summary: summaryOf(m, stored[name]), Source: src, Usage: usage[name]}, Versions: versions}, nil
 }
 
 // Delete removes the org's mod of that name and its stored data.
@@ -442,19 +471,23 @@ func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) 
 	if err != nil {
 		return nil, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return nil, err
+	}
 	out := []mods.Detail{}
 	for _, m := range list {
 		_, src, err := s.store.Get(org, m.Name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[m.Name]})
+		out = append(out, mods.Detail{Summary: summaryOf(m, stored[m.Name]), Source: src, Usage: usage[m.Name]})
 	}
 	return out, nil
 }
 
-func summaryOf(m *mods.Mod) mods.Summary {
-	return mods.Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+func summaryOf(m *mods.Mod, stored int64) mods.Summary {
+	return mods.Summary{Stored: stored, Name: m.Name, Description: m.Description, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
 
 // DeleteOrg removes every mod an org has and all of their data. It is idempotent.
@@ -468,9 +501,13 @@ func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return nil, err
+	}
 	out := []mods.Summary{}
 	for _, m := range list {
-		out = append(out, summaryOf(m))
+		out = append(out, summaryOf(m, stored[m.Name]))
 	}
 	return out, nil
 }
@@ -481,7 +518,7 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 }
 
 // CallWithAPIBase runs a mod, resolving the org server callback URL from s.APIBase (if pinned) or apiBase.
-func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string) (json.RawMessage, error) {
+func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string, extTypes ...map[string]string) (json.RawMessage, error) {
 	if depth > 4 {
 		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
 	}
@@ -492,12 +529,13 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if err != nil {
 		return nil, err
 	}
+	blocked := map[string]bool{}
+	for _, b := range caller.BlockedCaps {
+		blocked[b] = true
+	}
 	can := map[string]bool{}
 	for _, c := range m.Can {
-		if c == "github" {
-			c = "github:read"
-		} // Grants stored before the split were read-only.
-		if c != "github:write" || !caller.BlockGitHubWrite {
+		if !blocked[c] {
 			can[c] = true
 		}
 	}
@@ -527,6 +565,12 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if u, err := url.Parse(kvBase); err == nil && u.Host != "" {
 		allowNet = append(allowNet, u.Host)
 	}
+	var types map[string]string
+	if len(extTypes) > 0 && len(extTypes[0]) > 0 {
+		types = extTypes[0]
+	} else {
+		types = s.extTypesFor(org)
+	}
 	if s.isShuttingDown() {
 		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
 	}
@@ -547,12 +591,13 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		s.wg.Done()
 	}()
 	go s.runCallHeartbeat(callCtx, base)
+	s.wg.Go(s.sweepKV)
 	out, err := s.rt.exec(callCtx, src, invocation{
 		Mode:   "run",
 		Input:  input,
 		Caller: caller,
 		API:    &API{Base: base, KVBase: kvBase, Org: org, Token: tok},
-	}, allowNet, timeout)
+	}, allowNet, timeout, types)
 	// Every run counts, however it ends; a count that cannot be kept never fails the call.
 	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
 		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)
@@ -565,6 +610,31 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 }
 
 // KV runs a key-value operation for the mod a verified token belongs to.
-func (s *Service) KV(g mods.Grant, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error) {
-	return s.store.KV(g.Org, g.Mod, op, key, value, expected)
+func (s *Service) KV(g mods.Grant, op, key string, value, expected json.RawMessage, ttl time.Duration) (json.RawMessage, bool, error) {
+	return s.store.KV(g.Org, g.Mod, op, key, value, expected, ttl)
+}
+
+// ListKV lists the key-value entries of the mod a verified token belongs to.
+func (s *Service) ListKV(g mods.Grant, in KVList) (KVPage, error) {
+	return s.store.ListKV(g.Org, g.Mod, in)
+}
+
+// sweepEvery is how often expired key-value entries are deleted.
+const sweepEvery = 10 * time.Minute
+
+// sweepKV deletes expired key-value entries if none were for sweepEvery. Calls run it, not a timer: a
+// server may only have a CPU while it is answering one.
+func (s *Service) sweepKV() {
+	now := time.Now().UnixMilli()
+	last := s.lastSweep.Load()
+	if now-last < sweepEvery.Milliseconds() || !s.lastSweep.CompareAndSwap(last, now) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if n, err := s.store.SweepKV(ctx); err != nil {
+		s.log.Warn("deleting expired mod data", "err", err)
+	} else if n > 0 {
+		s.log.Info("deleted expired mod data", "entries", n)
+	}
 }

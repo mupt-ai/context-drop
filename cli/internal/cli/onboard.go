@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/config"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/update"
@@ -22,7 +22,7 @@ import (
 )
 
 // Setting a machine up is one flow, whoever runs it: get into an org, run the daemon, and give the
-// agent harnesses Context Drop's tools. At a terminal it is pages that ask (onboard_tui.go); anywhere
+// agent harnesses the CLI skill. At a terminal it is pages that ask (onboard_tui.go); anywhere
 // else, and with --yes, every answer is a flag and nothing waits for a key. `setup` runs all of it;
 // `join`, `init`, and `setup agents` are the same flow with part of it already answered.
 
@@ -50,6 +50,7 @@ type machineFlags struct {
 	mustJoin, lenient bool
 	// agentsOnly is `setup agents`: only the harnesses.
 	agentsOnly bool
+	local      bool // harness-only setup for an unjoined machine; disable uploads
 }
 
 func (f *machineFlags) register(cmd *cobra.Command) {
@@ -66,6 +67,14 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 }
 
 func (f *machineFlags) check(cmd *cobra.Command) error {
+	if f.local {
+		for _, name := range []string{"join", "invite", "new-org", "admin-token", "server", "org", "name", "share", "share-all", "share-none", "accept", "read-only", "allow-start"} {
+			if cmd.Flags().Changed(name) {
+				return fmt.Errorf("--local cannot be combined with --%s", name)
+			}
+		}
+		f.agentsOnly, f.noDaemon = true, true
+	}
 	if err := f.share.check(); err != nil {
 		return err
 	}
@@ -118,10 +127,13 @@ func readMachineState(f *machineFlags) (machineState, error) {
 	if st.member, st.joined, err = joined(); err != nil {
 		return st, err
 	}
-	if st.joined && (f.mustJoin || f.join || f.invite != "" || f.newOrg != "") {
+	if st.joined && (f.local || f.mustJoin || f.join || f.invite != "" || f.newOrg != "") {
 		return st, fmt.Errorf("this machine is already in org %s as %s; run `cdrop leave` first", st.member.Org, st.member.Machine)
 	}
 	st.installed, st.service = installedShare()
+	if f.local && st.service {
+		return st, fmt.Errorf("an org service is installed; remove it before local setup")
+	}
 	st.args, _, _ = serviceArgs()
 	if argv, _, err := serviceArgv(); err == nil && len(argv) > 0 {
 		st.exe = argv[0]
@@ -222,7 +234,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 			p.kinds[k] = f.agents.wants(k)
 		}
 	}
-	p.tools, p.reply, p.briefing, p.deliver = !f.agents.noMCP, !f.agents.noReply, !f.agents.noBrief, p.deliverDefault()
+	p.tools, p.reply, p.briefing, p.deliver = f.agents.mcp, !f.agents.noReply, f.agents.briefing, p.deliverDefault()
 	if cfg, err := config.LoadCLIConfigFile(); err == nil {
 		p.launchIn, p.launchWas = cfg.LaunchIn, cfg.LaunchIn
 	}
@@ -314,7 +326,8 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 	}
 	var todo []harnessStep
 	for _, s := range p.state.steps {
-		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
+		localDelivery := s.localDelivery && p.flags.local && !p.flags.agents.noMCP
+		wanted := s.Part == partSkill || localDelivery || (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
 		if s.needsTools && !tools[s.Kind] {
 			wanted = false // nothing to change until the tools are there
 		}
@@ -328,6 +341,7 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 // setupResult is what setup did, as --json prints it.
 type setupResult struct {
 	Event   string `json:"event"` // "done"
+	Local   bool   `json:"local,omitempty"`
 	Org     string `json:"org,omitempty"`
 	Machine string `json:"machine,omitempty"`
 	Server  string `json:"server,omitempty"`
@@ -419,7 +433,7 @@ func (c setupChange) line() string {
 // each one as it is made, and keeps going past a failure.
 func (p *setupPlan) apply(report func(setupChange)) {
 	m := p.state.member
-	p.result = setupResult{Event: "done", Org: m.Org, Machine: m.Machine, Server: m.Server, Joined: p.connected, Agents: []agentResult{}}
+	p.result = setupResult{Event: "done", Local: p.flags.local, Org: m.Org, Machine: m.Machine, Server: m.Server, Joined: p.connected, Agents: []agentResult{}}
 	fail := func(c setupChange) {
 		p.result.Failed = append(p.result.Failed, c.Text)
 		report(c)
@@ -486,13 +500,17 @@ func (p *setupPlan) apply(report func(setupChange)) {
 	cfg, err := config.LoadCLIConfigFile()
 	if err != nil {
 		fail(setupChange{Text: "saving setup to ~/.context-drop/config.toml", Err: err})
-	} else if !cfg.SetupDone || p.launchChange() {
+		return
+	}
+	local := p.flags.local || (cfg.LocalOnly && !p.state.joined)
+	if !cfg.SetupDone || p.launchChange() || cfg.LocalOnly != local {
+		cfg.LocalOnly = local
 		cfg.SetupDone = true
 		if p.launchChange() {
 			cfg.LaunchIn = p.launchIn
 		}
-		if err := config.SaveCLIConfig(cfg); err != nil && p.launchChange() {
-			fail(setupChange{Text: "where new agents open", Err: err})
+		if err := config.SaveCLIConfig(cfg); err != nil {
+			fail(setupChange{Text: "saving setup to ~/.context-drop/config.toml", Err: err})
 		} else if p.launchChange() {
 			report(setupChange{Text: "New agents open: " + launchLabel(p.launchIn)})
 		}
@@ -550,6 +568,8 @@ func runMachineSetup(cmd *cobra.Command, f *machineFlags) error {
 	return runSetupLines(cmd, p)
 }
 
+const sessionHint = "Try your running sessions first. Restart a session only if it needs to load a new integration."
+
 // runSetupLines is setup with nobody to ask: it never waits for a key. What it was not told and cannot
 // default stops it before anything changes, with the command that says it.
 func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
@@ -576,7 +596,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	}
 	if !f.agentsOnly && !p.state.joined && p.how == "" {
 		return fmt.Errorf("this machine is not in an org yet, and setup has no terminal to ask how it gets into one. "+
-			"With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
+			"For this device only, run `cdrop setup --local --yes`. With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
 			"with an invite from `cdrop invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
 	}
 	// Changing a person's harness config takes their say-so: --yes, or naming the harnesses.
@@ -592,7 +612,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
 		}
 		p.kinds = map[string]bool{}
-		defer fmt.Fprintf(out, "To give this machine's agents Context Drop's tools, run `cdrop setup agents`.\n")
+		defer fmt.Fprintf(out, "To install the cdrop skill, run `cdrop setup agents`.\n")
 	}
 	if _, _, err := p.daemonArgs(); err != nil {
 		return err
@@ -620,9 +640,9 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 		fmt.Fprintln(out, "✓ Nothing to change: this machine is set up.")
 	}
 	if len(todo) > 0 && len(p.kinds) > 0 {
-		fmt.Fprintln(out, "Restart running agents to pick up the changes.")
+		fmt.Fprintln(out, sessionHint)
 	}
-	if p.connected || changed > 0 {
+	if f.local || p.connected || changed > 0 {
 		for _, line := range p.afterLines() {
 			fmt.Fprintln(out, line)
 		}
@@ -632,6 +652,9 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 
 // afterLines say what to do next, once a machine is set up.
 func (p *setupPlan) afterLines() []string {
+	if p.flags.local {
+		return []string{"Local only: no org, daemon, sharing or uploads.", `Run cdrop list --all, then cdrop read ID or cdrop send ID "hello".`}
+	}
 	if p.flags.agentsOnly || !p.state.joined {
 		return nil
 	}
@@ -650,7 +673,9 @@ func (p *setupPlan) afterLines() []string {
 func (p *setupPlan) command(join bool) string {
 	f := &p.flags
 	words := []string{"cdrop", "setup"}
-	if f.agentsOnly {
+	if f.local {
+		words = append(words, "--local")
+	} else if f.agentsOnly {
 		words = append(words, "agents")
 	}
 	add := func(set bool, flag ...string) {
@@ -672,6 +697,8 @@ func (p *setupPlan) command(join bool) string {
 	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
 	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), pool.StartNobody))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
+	add(f.agents.mcp, "--mcp")
+	add(f.agents.briefing, "--briefing")
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")
 	add(f.agents.noBrief, "--no-briefing")
@@ -682,7 +709,10 @@ func (p *setupPlan) command(join bool) string {
 	return strings.Join(append(words, "--yes"), " ")
 }
 
-const setupLong = "Set this machine up for Context Drop, or change how it is set up. It does three things:\n\n" +
+const setupLong = "For this device only, run `cdrop setup --local`. No account, server, sharing or daemon.\n" +
+	"Installs the CLI skill, permissions and Pi messaging extension. MCP and briefings stay optional.\n" +
+	"Local setup disables uploads and refuses machines already in an org.\n\n" +
+	"Without --local, setup does three things:\n\n" +
 	"  1. Puts the machine in an org: a person approves it in their browser (--join), or it uses an invite\n" +
 	"     (--invite cdi_…, from `cdrop invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
 	"  2. Runs the daemon in the background from login on, which keeps the machine connected. A connected\n" +
@@ -694,8 +724,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     (start --command), so it is any program run as you, and may stop the agents this machine shares\n" +
 	"     (`cdrop stop`).\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
-	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
-	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n" +
+	"     the cdrop CLI skill and allows Context Drop commands and tools without approval prompts.\n" +
+	"     MCP (--mcp) and session-start briefings (--briefing) are separate opt-ins, even with --yes.\n" +
 	"     On a machine that takes messages it also sets Claude Code to take them without asking, so they\n" +
 	"     reach sessions that run commands without asking; `setup agents --help` says what that lets in.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
@@ -762,12 +792,13 @@ func newSetupCommand() *cobra.Command {
 	var f machineFlags
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Set this machine up: join an org, run the daemon, give agents the tools",
+		Short: "Set up local messaging (--local) or join an org",
 		Long:  setupLong,
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
 	}
 	f.register(cmd)
+	cmd.Flags().BoolVar(&f.local, "local", false, "message agents on this device only, without joining an org")
 	cmd.Flags().BoolVar(&f.join, "join", false, "join an org by having a person approve this machine in their browser")
 	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which cdrop invite prints on a machine in the org")
 	cmd.Flags().StringVar(&f.newOrg, "new-org", "", "start an org with this name, with this machine in it")
@@ -780,19 +811,19 @@ func newSetupAgentsCommand() *cobra.Command {
 	f := machineFlags{agentsOnly: true, noDaemon: true}
 	cmd := &cobra.Command{
 		Use:   "agents",
-		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people, brief each session",
+		Short: "Install the cdrop CLI skill and permissions in agent harnesses",
 		Long: "The last step of `cdrop setup`, by itself. For each harness installed here it shows what it would\n" +
-			"change, and changes nothing until you confirm.\n\n" +
-			"Context Drop's tools: every harness gets the context-drop MCP server, which gives agents list, read, send,\n" +
-			"ask, and every mod the org has deployed. Pi also gets the Context Drop extension, which lets other agents\n" +
+			"change, and leaves existing skills, MCP servers and briefings in place.\n\n" +
+			"By default agents get a skill for the cdrop CLI, not MCP or a session-start briefing.\n" +
+			"--mcp adds the context-drop MCP server. Pi also gets the messaging extension, which lets other agents\n" +
 			"find its sessions and message them.\n\n" +
 			"No approval prompts: Context Drop is meant to run hands off, so its tools and the cdrop\n" +
 			"commands are allowed wherever a harness would ask, auto mode included. Claude Code gets rules in its\n" +
 			"settings' permissions.allow, Codex ~/.codex/rules/context-drop.rules and its MCP server's tools set to\n" +
 			"approve, and Antigravity rules in ~/.gemini/antigravity-cli/settings.json.\n" +
 			"OpenCode and Pi run commands without asking by default.\n\n" +
-			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
-			"~/.codex/hooks.json, and Pi a second extension. Each runs `cdrop briefing`, which tells the starting\n" +
+			"--briefing adds a briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
+			"~/.codex/hooks.json, and Pi a briefing extension. Each runs `cdrop briefing`, which tells the starting\n" +
 			"session when Context Drop is the tool to use, so nobody has to tell it. It names no other session: there\n" +
 			"may be thousands, and a session finds the ones it needs with `list`. Codex runs a hook only once you\n" +
 			"trust it: run /hooks in Codex after setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
@@ -897,7 +928,7 @@ func osName() string {
 }
 
 // openBrowser is a seam for tests.
-var openBrowser = extensions.OpenBrowser
+var openBrowser = clikit.OpenBrowser
 
 func newWebCommand() *cobra.Command {
 	var printOnly bool
@@ -905,7 +936,7 @@ func newWebCommand() *cobra.Command {
 		Use:   "web",
 		Short: "Open your org's dashboard in the browser",
 		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
-			"and Slack and Linear. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
+			"and its connected clikit. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
 			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
 			"Either way the link works once, and only for a few minutes. On a server in your tailnet, which knows who\n" +
 			"opens it, the link is the console's own address.",

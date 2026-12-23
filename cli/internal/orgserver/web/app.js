@@ -102,25 +102,21 @@ function agentLogo(kind) {
 const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
   el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
 
-const DOCS = "https://docs.contextdrop.dev/";
+const DOCS = "https://docs.cdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// Each connection's mark and docs, beside what the server says of its state. The page lists them in this
-// order.
-const CONNECTIONS = {
-  Slack: { logo: "slack", docs: DOCS + "slack" },
-  Linear: { logo: "linear", docs: DOCS + "linear" },
-  GitHub: { logo: "github", docs: DOCS + "github" },
-};
-
-const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
 const chatHooks = { render() {}, page() {}, reset() {} };
 
-// The Persistent Agents page lives in persistent.js, which fills these in the same way.
-const persistentHooks = { render() {}, reset() {} };
+// The Hires page lives in hires.js, which fills these in the same way.
+const hireHooks = { render() {}, reset() {} };
+
+// The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
+// session ends.
+const billingHooks = { page() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -129,6 +125,53 @@ const open = new Map(); // open agent ID → its messages row, kept across refre
 let me = null; // who is looking: a person or a machine's session, their orgs, and how people sign in
 let org = ""; // the org on screen
 let state = null;
+
+// ———— Telemetry: on a server that turned it on, the screen in view and the page's own script errors
+// go to this server alone, which keeps only what it allows. No other site is reached. ————
+
+const telemetry = (kind) => !!(me && me.telemetry && me.telemetry[kind]);
+const sendTelemetry = (body) => fetch("/api/telemetry", {
+  method: "POST",
+  headers: { "X-Context-Drop": "web", "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+  credentials: "same-origin",
+  keepalive: true,
+}).catch(() => {});
+
+let viewSent = "";
+function trackView(view) {
+  const on = org + "/" + view;
+  if (!telemetry("views") || !(me.user || me.machine) || on === viewSent) return;
+  if (navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
+  viewSent = on;
+  sendTelemetry({ view, org });
+}
+
+// errorFrames are the calls of a stack in this page's own scripts: a function, a file, and a line.
+function errorFrames(stack) {
+  const out = [];
+  for (const line of String(stack || "").split("\n")) {
+    const m = /^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/.exec(line) || /^(.*?)@(.+?):(\d+):(\d+)$/.exec(line);
+    if (!m) continue;
+    let url;
+    try { url = new URL(m[2]); } catch { continue; }
+    if (url.origin !== location.origin) continue;
+    out.push({ function: (m[1] || "").replace(/^async /, ""), file: url.pathname.slice(1), line: +m[3], col: +m[4] });
+    if (out.length === 30) break;
+  }
+  return out;
+}
+
+let errorsSent = 0;
+function reportError(err) {
+  // An error the server answered with, or a dropped connection, is not a fault in the page.
+  if (!(err instanceof Error) || err.status || /fetch|network|load failed/i.test(err.message)) return;
+  if (!telemetry("errors") || !(me.user || me.machine) || errorsSent >= 5) return;
+  errorsSent++;
+  sendTelemetry({ error: { type: err.name, message: String(err.message).slice(0, 300), frames: errorFrames(err.stack) } });
+}
+addEventListener("error", (e) => reportError(e.error));
+addEventListener("unhandledrejection", (e) => reportError(e.reason));
 
 // On a tailnet the connection is the sign-in: there is no session, and machines join by their device.
 // With grants_only, the tailnet's policy alone says who is in which org.
@@ -144,10 +187,12 @@ const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
 // solo shows one of the one-off screens: sign in, create, join, approve, or a message.
 function solo(id) {
+  endLoading();
   show("app", false);
   show("solo", true);
   for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
   show("solo-error", false);
+  trackView(id);
   show("solo-who", !!(me && me.user) && id !== "signin");
   if (me && me.user) $("solo-name").textContent = me.user.email + (onTailnet() ? " through Tailscale" : "");
   show("solo-signout", !onTailnet());
@@ -157,15 +202,20 @@ function solo(id) {
 // page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
+  if (!Object.hasOwn(PAGES, p)) return "agents";
+  if (!state) return p;
   if ((p === "people" || p === "settings") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
-  if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
+  if (p === "org-settings" && state.role !== "owner") return "agents";
+  if (p === "billing" && !state.billing) return "agents";
   if (p === "mods" && !me.user) return "agents";
-  return PAGES[p] ? p : "agents";
+  if ((p === "hires" || p === "credentials") && !state.keeps_agents) return "agents";
+  return p;
 }
 
 function showPage() {
   const p = page();
+  if (state) trackView(p);
   for (const id of Object.keys(PAGES)) show("v-" + id, id === p);
   for (const a of document.querySelectorAll(".nav-item[data-view]")) {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
@@ -177,6 +227,7 @@ function showPage() {
   // Messages fills the window and scrolls inside itself.
   $("content").classList.toggle("fill", p === "messages");
   if (state) chatHooks.page(p === "messages");
+  if (state) billingHooks.page(p === "billing");
 }
 
 function fail(message) {
@@ -248,11 +299,11 @@ const note = (text) => el("p", { class: "note" }, text);
 // ———— The org ————
 
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
-// A persistent agent runs on a machine of the server's own, agent-NAME. It has a page of its own under
-// Persistent Agents, so the Agents page, which is the machines people added, leaves it out. persistentOf
+// A hire runs on a machine of the server's own, agent-NAME. It has a page of its own under
+// Hires, so the Agents page, which is the machines people added, leaves it out. hireOf
 // is that agent's name, or "" for an agent on someone's machine.
-const persistentOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
-const machineAgents = () => state.agents.filter((a) => !persistentOf(a.id));
+const hireOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
+const machineAgents = () => state.agents.filter((a) => !hireOf(a.id));
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
 // An agent's person is whoever started it: the server knows who, for an agent started from another
@@ -262,8 +313,12 @@ const machineOwner = (name) => {
   return m && m.added_by_id ? { id: m.added_by_id, name: m.added_by } : null;
 };
 const startedBy = (id) => (state.started_by || {})[id];
-const agentPerson = (a) =>
-  (startedBy(a.id) || (a.root && startedBy(a.root)) || {}).person || (machineOwner(agentMachine(a)) || {}).id;
+// An agent started with `cdrop start` is its starter's, or nobody's when the start names nobody, as the
+// server has it (owners in people.go); any other is its machine's owner's.
+const agentPerson = (a) => {
+  const start = startedBy(a.id) || (a.root && startedBy(a.root));
+  return start ? start.person || "" : (machineOwner(agentMachine(a)) || {}).id;
+};
 // startedFrom is the agent (an org ID) or the machine (a bare name) that started this one with
 // `cdrop start`, and startedHere the agents this one started on other machines.
 const startedFrom = (a) => (startedBy(a.id) || {}).from || "";
@@ -419,7 +474,7 @@ function shownID(a) {
 function agentBrief(id) {
   const a = state.agents.find((x) => x.id === id);
   const shown = el("span", { class: "id" }, id);
-  const copy = el("button", { type: "button", class: "btn ghost sm", onclick: (e) => {
+  const copy = el("button", { type: "button", class: "btn outline sm", onclick: (e) => {
     e.stopPropagation();
     copyText(id, shown, (on) => { copy.textContent = on ? "Copied" : "Copy ID"; });
   } }, "Copy ID");
@@ -705,7 +760,7 @@ function askGroupName(title, value, done) {
   } },
   el("label", { class: "field left" }, el("span", {}, "Name"), input),
   el("div", { class: "actions" },
-    el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"),
+    el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"),
     el("button", { type: "submit", class: "btn primary" }, value ? "Save" : "Create Group")));
   openDialog(title, "", form);
   input.focus();
@@ -1287,8 +1342,8 @@ function renderAgentsEmpty() {
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
-  // A persistent agent's transcript is on its own page.
-  if (persistentOf(id)) return void (location.hash = "#persistent/" + encodeURIComponent(persistentOf(id)));
+  // A hire's transcript is on its own page.
+  if (hireOf(id)) return void (location.hash = "#hires/" + encodeURIComponent(hireOf(id)));
   if (!agentMatches()(agent)) clearAgentFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
@@ -1582,7 +1637,7 @@ function renderMachines() {
       el("td", { class: "muted wide" }, day(m.joined_at)),
       anyAddedBy ? el("td", { class: "muted wide" }, addedBy(m) || "–") : null,
       anyRemovable ? el("td", { class: "num" }, m.removable
-        ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
+        ? el("button", { type: "button", class: "btn outline sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
     )));
   renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
 }
@@ -1595,7 +1650,7 @@ function renderInvites(section, rows, kind) {
     el("tr", {},
       el("td", {}, i.by),
       el("td", { class: "muted" }, dayTime(i.expires)),
-      el("td", { class: "num" }, el("button", { type: "button", class: "btn ghost sm", onclick: (e) => revokeInvite(i, e.currentTarget) }, "Revoke")),
+      el("td", { class: "num" }, el("button", { type: "button", class: "btn outline sm", onclick: (e) => revokeInvite(i, e.currentTarget) }, "Revoke")),
     )));
 }
 
@@ -1611,29 +1666,87 @@ async function revokeInvite(invite, button) {
 }
 
 let peopleDrawn = ""; // the people rows on screen, as the state they were drawn from
+let factsDrawn = ""; // and the reach and agents shown in them
 function renderPeople() {
   show("nav-people", !!me.user);
   show("nav-mods", !!me.user);
   if (!me.user) return;
   show("invite-people", !grantsOnly());
-  // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
-  // pointer or the keyboard.
+  // The rows are rebuilt only when the people change, so a refresh doesn't take a button or an open role
+  // select out from under a pointer or the keyboard. Where a person is reached and their agents change
+  // more often, and are filled in place.
   const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people]);
   if (drawn !== peopleDrawn) {
     peopleDrawn = drawn;
+    factsDrawn = "";
     $("people-rows").replaceChildren(...state.people.map((p) =>
       el("tr", {},
         el("td", { class: "person-td" }, el("div", { class: "person-cell" },
           personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+            // Their ID is what send and reply take, so it copies with a press.
+            el("div", { class: "person-email" }, el("span", { class: "clip", title: p.email }, p.email), copyCell("person " + p.id, p.id, p.id, "person-id")),
+            el("div", { class: "person-facts", "data-person": p.id, hidden: "" })))),
         roleCell(p),
         el("td", { class: "num acts" }, personAction(p)),
       )));
   }
+  const facts = JSON.stringify([state.reach, state.people.map((p) => personAgents(p).length)]);
+  if (facts !== factsDrawn) {
+    factsDrawn = facts;
+    for (const div of $("people-rows").querySelectorAll(".person-facts")) {
+      const p = state.people.find((p) => p.id === div.dataset.person);
+      const parts = p ? personFacts(p) : [];
+      div.replaceChildren(...parts);
+      div.hidden = !parts.length;
+    }
+  }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
+}
+
+// A person's main agents on the org's machines, as the Agents page's people filter has them.
+const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
+
+// personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
+// Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
+function personFacts(p) {
+  const reach = (state.reach || {})[p.id] || [];
+  const ways = reach.map((r) => (r.title || r.via) + " " + (r.handle || r.target));
+  const n = personAgents(p).length;
+  const parts = [];
+  if (reach.length > 1 && (p.id === me.user.id || state.role === "owner")) {
+    const pick = el("select", { "aria-label": p.id === me.user.id ? "Reach You First By" : "Reach " + p.name + " First By", onchange: () => preferWay(p, pick) },
+      reach.map((r, i) => el("option", { value: r.via }, ways[i])));
+    pick.value = reach[0].via;
+    const box = el("div", { class: "select sm person-way" }, pick, icon("down"));
+    pageSelect(pick);
+    parts.push(box);
+  } else if (ways.length) {
+    parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
+  }
+  if (n) {
+    parts.push(el("button", { type: "button", class: "link-btn", onclick: () => {
+      clearAgentFilters();
+      location.hash = "#agents";
+      $("agents-person").value = p.id;
+      $("agents-person").dispatchEvent(new Event("change"));
+    } }, n + (n === 1 ? " Agent" : " Agents")));
+  }
+  return parts;
+}
+
+// preferWay makes the way pick shows the one a message to p goes first.
+async function preferWay(p, pick) {
+  const via = pick.value;
+  try {
+    await api("POST", inOrg("people/" + encodeURIComponent(p.id) + "/prefer"), { via });
+  } catch (e) {
+    pick.value = ((state.reach || {})[p.id] || [])[0]?.via || "";
+    return fail("Couldn't change how " + (p.id === me.user.id ? "you are" : p.name + " is") + " reached: " + e.message);
+  }
+  refresh();
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner
@@ -1674,12 +1787,15 @@ let activity = { events: [], next: "", older: false };
 
 async function loadActivity(before) {
   if (!before && activity.older) return;
+  if (!$("activity-rows").dataset.key) loadingTable("activity");
   let page;
   try {
     const after = before ? (me.user ? "&" : "?") + "before=" + encodeURIComponent(before) : "";
     page = await api("GET", inOrg("activity") + after);
   } catch (e) {
-    return fail("Couldn't load the activity: " + e.message);
+    if (!$("activity-rows").dataset.key) show("activity-panel", false);
+    if (!$("v-activity").hidden) fail("Couldn't load the activity: " + e.message);
+    return;
   }
   activity = before
     ? { events: activity.events.concat(page.events), next: page.next, older: true }
@@ -1711,7 +1827,12 @@ $("activity-more").addEventListener("click", (e) => working(e.currentTarget, () 
 let modList = null;
 let modPage = null; // the mod on screen, with every source it has run
 
-const openMod = () => decodeURIComponent(location.hash.slice(1).split("/")[1] || "");
+function routeParts() {
+  return location.hash.slice(1).split("/").slice(1).map(part => {
+    try { return decodeURIComponent(part); } catch { return part; }
+  });
+}
+const openMod = () => routeParts()[0] || "";
 
 let modLoads = 0; // only the latest load is drawn: an older answer must not put an old source back
 let modEditing = ""; // the mod whose editor is open; a refresh leaves its page alone
@@ -1725,8 +1846,12 @@ async function loadMods() {
     if (name) modPage = res;
     else modList = res;
   } catch (e) {
-    if (load !== modLoads) return;
+    if (load !== modLoads || page() !== "mods" || !state) return;
+    if (!name && !modList) show("mods-panel", false);
     if (name && e.status === 404) return void (location.hash = "#mods");
+    if (name && openMod() === name && !$("mod-detail").dataset.key) {
+      $("mod-detail").replaceChildren(el("a", { class: "back", href: "#mods" }, "Back to Mods"));
+    }
     return fail("Couldn't load the mods: " + e.message);
   }
   renderMods();
@@ -1792,11 +1917,76 @@ function params(schema) {
         el("td", {}, v.description || ""))))));
 }
 
-// sourceView shows code with its line numbers.
+// Show numbered text immediately. Only a source view loads Pierre, and a late worker
+// can only color the rows it was started for, never a different deploy.
 function sourceView(src) {
-  const lines = src.replace(/\n$/, "").split("\n");
-  return el("div", { class: "panel code" }, lines.map((t, n) =>
-    el("div", { class: "code-line" }, el("span", { class: "code-no" }, n + 1), el("span", { class: "diff-text" }, t || " "))));
+  const lines = src.replace(/\r?\n$/, "").split(/\r?\n/);
+  const rows = lines.map((line) => el("div", { class: "source-line" }, el("span", {}, line)));
+  const code = el("div", { class: "source-code", tabindex: "0", role: "region", "aria-label": "TypeScript source" }, rows);
+  let worker;
+  try {
+    worker = new Worker("/mod-highlight.js");
+  } catch {
+    return code;
+  }
+  worker.onmessage = ({ data }) => {
+    if (!code.isConnected) return;
+    rows.forEach((row, i) => {
+      const tokens = data[i];
+      if (!tokens || tokens.map((t) => t.content).join("") !== lines[i]) return;
+      const fragment = document.createDocumentFragment();
+      for (const token of tokens) {
+        const span = el("span", {}, token.content);
+        span.style.color = token.color;
+        fragment.append(span);
+      }
+      row.firstChild.replaceChildren(fragment);
+    });
+  };
+  worker.postMessage(lines.join("\n"));
+  return code;
+}
+
+// Deploys have a source but no filesystem path. Browse each snapshot or compare
+// it with its predecessor without building a diff for every deploy on page load.
+function modSource(m) {
+  const versions = m.versions?.length ? m.versions : [m];
+  const select = el("select", { "aria-label": "Deployment history", onchange: () => draw() }, versions.map((v, i) =>
+    el("option", { value: i }, (i ? "" : "Current · ") + dayTime(v.deployed) + " · " + v.author)));
+  const picker = el("div", { class: "select" }, select, icon("down"));
+  pageSelect(select);
+  const changes = el("button", { type: "button", class: "btn outline sm", onclick: () => draw(!comparing) });
+  const body = el("div", {});
+  const tools = el("div", { class: "source-tools" });
+  let comparing = false;
+  function draw(compare = false) {
+    const i = select.selectedIndex, older = versions[i + 1];
+    const src = i ? versions[i].source : m.source;
+    comparing = compare && !!older;
+    changes.hidden = !older;
+    changes.textContent = comparing ? "Show source" : "Changes";
+    changes.title = comparing ? "Show full source" : "Compare with previous deploy";
+    if (comparing) {
+      const diff = diffView(older.source, src);
+      tools.replaceChildren(el("span", { class: "add" }, "+" + diff.added), el("span", { class: "del" }, "−" + diff.removed));
+      body.replaceChildren(diff.node);
+    } else if (src) {
+      const code = sourceView(src);
+      const copy = el("button", { type: "button", class: "btn outline sm", onclick: () => copyText(src, code, (done) => {
+        copy.replaceChildren(icon(done ? "check" : "copy"), done ? "Copied" : "Copy");
+      }) }, icon("copy"), "Copy");
+      const n = code.childElementCount;
+      tools.replaceChildren(el("span", { class: "muted" }, n + (n === 1 ? " line" : " lines")), copy);
+      body.replaceChildren(code);
+    } else {
+      tools.replaceChildren();
+      body.replaceChildren(el("p", { class: "empty" }, "No source available for this deploy."));
+    }
+  }
+  draw();
+  return el("div", { class: "section panel mod-source" },
+    el("div", { class: "source-bar" }, el("h2", {}, icon("file"), "TypeScript"),
+      versions.length > 1 ? el("div", { class: "source-nav" }, picker, changes) : null, tools), body);
 }
 
 const usedCell = (m) => m.calls
@@ -1820,10 +2010,11 @@ function renderMods() {
   show("mods-list", !name);
   show("mod-detail", !!name);
   if (name) return renderMod();
-  const list = modList ? modList.mods : [];
-  const off = !!modList && !modList.enabled;
+  if (!modList) return loadingTable("mods");
+  const list = modList.mods;
+  const off = !modList.enabled;
   show("mods-off", off);
-  show("mods-empty", !!modList && !off && list.length === 0);
+  show("mods-empty", !off && list.length === 0);
   show("mods-panel", list.length > 0);
   $("n-mods").textContent = list.length || "";
   for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
@@ -1850,47 +2041,41 @@ for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
   });
 }
 
-// renderMod draws one mod's page: what it takes, then each deploy as the lines it changed.
+// storedText is how much of its space a mod has used.
+function storedText(n, limit) {
+  const mb = 1024 * 1024;
+  return (n < mb ? Math.ceil(n / 1024) + " KB" : (n / mb).toFixed(1) + " MB") + " of " + limit / mb + " MB stored";
+}
+
+// renderMod draws one mod's page: its source history and current input.
 function renderMod() {
   if (modEditing !== openMod()) modEditing = "";
   if (modEditing) return;
-  if (!modPage || modPage.mod.name !== openMod()) return $("mod-detail").replaceChildren();
+  if (!modPage || modPage.mod.name !== openMod()) {
+    delete $("mod-detail").dataset.key;
+    return loadingMod();
+  }
   const m = modPage.mod, canEdit = modPage.can_edit;
   const key = JSON.stringify(modPage);
   if ($("mod-detail").dataset.key === key) return;
   $("mod-detail").dataset.key = key;
-  const versions = m.versions;
-  // Each deploy is a row that opens to the lines it changed; the first one has nothing to compare with.
-  const history = versions.map((v, i) => {
-    const older = versions[i + 1];
-    const d = older ? diffView(older.source, v.source) : null;
-    const head = [
-      el("span", { class: "version-when" }, dayTime(v.deployed)),
-      el("span", { class: "version-by" }, who(v.author)),
-      i === 0 ? el("span", { class: "chip" }, "Current") : null,
-      el("span", { class: "version-stat" }, d ? [el("span", { class: "add" }, "+" + d.added), el("span", { class: "del" }, "−" + d.removed)] : el("span", { class: "muted" }, "First deploy")),
-    ];
-    return d
-      ? el("details", { class: "version" }, el("summary", {}, icon("chevron", "icon version-caret"), ...head), d.node)
-      : el("div", { class: "version" }, el("div", { class: "version-row" }, el("span", { class: "version-caret" }), ...head));
-  });
   const facts = [
     canChips(m),
     el("span", {}, m.calls ? m.calls.toLocaleString() + (m.calls === 1 ? " call" : " calls") : "Never used", m.failed ? ", " + m.failed.toLocaleString() + " failed" : ""),
+    m.stored || m.can.includes("kv") ? el("span", {}, storedText(m.stored, modPage.store_limit)) : null,
     el("span", {}, "Deployed " + dayTime(m.deployed) + " by ", who(m.author)),
   ];
   $("mod-detail").replaceChildren(
     el("div", { class: "page-head" },
       el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, m.name)),
       canEdit ? el("div", { class: "actions" },
-        el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit"),
-        el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
+        el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit current"),
+        el("button", { type: "button", class: "btn outline sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
     el("p", { class: "mod-lead" }, m.description),
     el("div", { class: "mod-facts" }, facts),
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Input")), params(m.input)),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Source")), sourceView(m.source)),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "History")), el("div", { class: "panel versions" }, history)));
+    modSource(m),
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current input")), params(m.input)));
 }
 
 // editMod opens a box with the source and the diff of what the owner changed, live. Saving redeploys
@@ -1919,7 +2104,7 @@ function editMod(m) {
   editor.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Edit")),
     el("p", { class: "muted" }, "Saving replaces " + m.name + " for the whole org at once. The name has to stay " + m.name + "."),
     box, el("h3", { class: "diff-title" }, "Your changes"), review, err,
-    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn ghost sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
+    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn outline sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
   modEditing = m.name;
   box.focus();
   editor.scrollIntoView({ block: "start" });
@@ -1935,22 +2120,33 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
-  "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
-  "github.connect": ["connect GitHub", " to "], "github.disconnect": ["disconnect GitHub", " from "],
-  "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
-  "agents.remove": ["remove a persistent agent", " from "],
+  "agents.rename": ["rename a hire", " for "],
+  "agents.create": ["make a hire", " for "], "agents.edit": ["change a hire", " for "],
+  "agents.remove": ["remove a hire", " from "], "agents.start": ["start an agent on ", " in "],
+  "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],
+  "extension.edit": ["change extension ", " in "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
 function change(action, subject, where) {
-  const [words, to] = CHANGES[action] || [action + " ", " in "];
+  let pair = CHANGES[action];
+  if (!pair && action.endsWith(".connect")) {
+    const ext = action.slice(0, -".connect".length);
+    const title = ((state && state.integrations) || []).find((i) => i.name === ext)?.title || (ext.charAt(0).toUpperCase() + ext.slice(1));
+    pair = ["connect " + title, " to "];
+  } else if (!pair && action.endsWith(".disconnect")) {
+    const ext = action.slice(0, -".disconnect".length);
+    const title = ((state && state.integrations) || []).find((i) => i.name === ext)?.title || (ext.charAt(0).toUpperCase() + ext.slice(1));
+    pair = ["disconnect " + title, " from "];
+  }
+  const [words, to] = pair || [action + " ", " in "];
   const what = action === "mod.deploy" ? el("code", {}, subject) : subject;
   return [words, subject ? what : null, where && to ? to + where : null];
 }
 
-const PERSISTENT = /^Persistent agent /;
+// What the log calls a hire, and what it called one made while they were persistent agents.
+const HIRE = /^(?:Hire|Persistent agent) /;
 
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
@@ -1981,16 +2177,18 @@ function describe(e) {
     }
     case "console.signin": return [a, " signed in to the console"];
     case "org.renamed": return e.detail ? [a, " renamed the org to ", e.detail] : [a, " reset the org's name"];
+    case "org.drop_policy": return [a, " changed file link access to ", e.detail];
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
     case "console.changed": return [a, " changed the ", t];
-    // A persistent agent is logged as it was when Connections listed them.
+    // A hire is logged as it was when Connections listed them.
     case "connection.added":
-      if (PERSISTENT.test(e.target)) return [a, " made the persistent agent ", e.target.replace(PERSISTENT, ""), e.detail ? " (" + e.detail + ")" : ""];
+      if (HIRE.test(e.target)) return [a, " made the hire ", e.target.replace(HIRE, ""), e.detail ? " (" + e.detail + ")" : ""];
       return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
+    case "tool.called": return [a, " used " + e.detail.split(" for ")[0] + " in ", t, e.detail.includes(" for ") ? " for " + e.detail.split(" for ").slice(1).join(" for ") : ""];
     case "connection.removed":
-      if (PERSISTENT.test(e.target)) return [a, " removed the persistent agent ", e.target.replace(PERSISTENT, "")];
+      if (HIRE.test(e.target)) return [a, " removed the hire ", e.target.replace(HIRE, "")];
       return [a, " disconnected ", t];
     case "message": {
       const [how, failed] = e.detail.split(": ");
@@ -2002,54 +2200,59 @@ function describe(e) {
   return [a, " ", e.event, " ", t];
 }
 
-// openConnection is the connection the address names (#connections/slack), else the first.
+// openConnection is the connection the address names (#connections/NAME), else the first.
 function openConnection(list) {
   const named = (location.hash.slice(1).split("/")[1] || "").split("=")[0];
-  return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
+  return list.find((i) => i.name === decodeURIComponent(named)) || list[0];
 }
 
 // Fetch the live catalog only while a screen using it is open. Bind it to the
 // installation and org so switching either immediately discards the old names.
-let githubCatalog;
+let repoCatalog;
 function repositories(connection) {
-  if (!connection?.connected) {
-    githubCatalog = undefined;
+  if (!connection?.connected || !connection?.repos_endpoint) {
+    repoCatalog = undefined;
     return { repos: [], connected: false };
   }
-  const key = JSON.stringify([state.org, org, connection.since, connection.detail]);
-  if (githubCatalog?.key !== key) githubCatalog = { key, at: 0 };
-  const current = githubCatalog;
+  const key = JSON.stringify([state.org, org, connection.name, connection.since, connection.detail]);
+  if (repoCatalog?.key !== key) repoCatalog = { key, at: 0 };
+  const current = repoCatalog;
   if (!current.loading && Date.now() - current.at > 30000) {
     current.loading = true;
-    api("GET", inOrg("github/repos")).then(out => {
+    api("GET", inOrg(connection.repos_endpoint)).then(out => {
       Object.assign(current, out, { error: "" });
     }).catch(err => {
       current.error = err.message;
     }).finally(() => {
       current.loading = false;
       current.at = Date.now();
-      if (current !== githubCatalog || !state) return;
+      if (current !== repoCatalog || !state) return;
       if (page() === "connections") renderIntegrations();
-      if (page() === "persistent") persistentHooks.redraw?.();
+      if (page() === "hires") hireHooks.redraw?.();
     });
   }
   return current;
 }
 
+// connections are the org's connections in the order each asks for, then the rest as the server listed them.
+const connections = () => [...((state && state.integrations) || [])].sort((a, b) => (a.order || 1e9) - (b.order || 1e9));
+
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
-  // In the order above, with any this page does not know after them, as the server listed them.
-  const place = (i) => (Object.keys(CONNECTIONS).indexOf(i.title) + 1) || Infinity;
-  const list = [...state.integrations].sort((a, b) => place(a) - place(b));
+  const list = connections();
+  show("add-server", canAddServer());
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
-  if (!list.length) return;
+  // A server with no extension built in has none until an org adds one; one that left its own off for want
+  // of the key their tokens are sealed with says which setting turns them on.
+  if (!list.length && state.extensions_off) return fillEmpty("conn-empty", "off", el("h3", {}, "Connections Are Off"), el("p", {}, "Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on."));
+  if (!list.length) return fillEmpty("conn-empty", "none", el("h3", {}, "No Connections Yet"), el("div", { class: "copies" }, copyRow("cdrop extension add URL")));
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const catalog = at.name === "github" && page() === "connections" ? repositories(at) : null;
-  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.error]);
+  const catalog = at.repos_endpoint && page() === "connections" ? repositories(at) : null;
+  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.repo_base_url, catalog?.error]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
@@ -2063,17 +2266,17 @@ function renderIntegrations() {
   box.replaceChildren(picks, connection(at, owner, catalog));
 }
 
-// connMark is a connection's mark: the product's logo.
+// connMark is a connection's mark: the icon named by the extension's summary, or an MCP server's plug.
 function connMark(i) {
-  const known = CONNECTIONS[i.title] || {};
-  return known.logo ? icon(known.logo, "conn-logo") : null;
+  if (i.server) return icon("plug");
+  return i.icon ? icon(i.icon, "conn-logo") : null;
 }
 
 const connState = (i) => (i.connected ? "Connected" : "Not Connected");
 
 // NAMED are the facts a connection's status line names: which workspace, and as which app or user. What
 // else the server lists is not a control here, so the page leaves it to `status` at a terminal and the docs.
-const NAMED = ["Workspace", "App", "Comments As"];
+const NAMED = ["Workspace", "App", "Comments As", "As"];
 
 // connLine is a connection's status: connected, to what; or not, with what is in the way where the
 // server says.
@@ -2084,8 +2287,8 @@ function connLine(i) {
   return ["Connected", ...named].join(" · ");
 }
 
-// answersPicker is where an owner picks which of the org's agents answers what people say to the org's own
-// Slack app, when no other agent is waiting on them: one agent, or nobody.
+// answersPicker is where an owner picks which of the org's agents answers what people say to the org's
+// messaging app, when no other agent is waiting on them: one agent, or nobody.
 function answersPicker(i) {
   const app = ((i.facts || []).find((f) => f.label === "App") || {}).value || i.title;
   const select = el("select", { "aria-label": "Who answers @" + app });
@@ -2100,12 +2303,12 @@ function answersPicker(i) {
   };
   (async () => {
     try {
-      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.personal);
+      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
       now = (org.find((a) => a.front) || {}).name || "";
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;
     } catch {
-      block.remove(); // a server without persistent agents has none to pick
+      block.remove(); // a server without hires has none to pick
     }
   })();
   select.addEventListener("change", () => working(select, async () => {
@@ -2124,21 +2327,64 @@ function answersPicker(i) {
   return block;
 }
 
+// Keep the catalog closed until requested. Search full names even when the
+// whole installation shares one owner, and bound the DOM for large catalogs.
+function repositoryList({ repos, repo_base_url: base, error }) {
+  if (error) return el("p", { role: "alert" }, error);
+  if (!repos?.length) return el("p", { role: "status" }, repos ? "No repositories" : "Loading repositories…");
+  const prefix = repos[0].split("/")[0] + "/";
+  const shared = repos.every(name => name.startsWith(prefix));
+  const search = el("input", { class: "input", type: "search", placeholder: "Search repositories", "aria-label": "Search repositories" });
+  const list = el("ul", { "aria-label": "Repositories" });
+  const count = el("span", { class: "conn-line", role: "status" });
+  const size = 50;
+  let matches, start;
+  const prev = el("button", { class: "btn outline sm", onclick: () => draw(start - size) }, "Previous");
+  const next = el("button", { class: "btn outline sm", onclick: () => draw(start + size) }, "Next");
+  function draw(offset) {
+    start = offset;
+    const page = matches.slice(start, start + size);
+    list.replaceChildren(...page.map(name => {
+      const label = shared ? name.slice(prefix.length) : name;
+      const href = /^https:\/\//.test(base) && base + name.split("/").map(encodeURIComponent).join("/");
+      return el("li", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": name }, label, icon("out")) : label);
+    }));
+    list.scrollTop = 0;
+    prev.hidden = next.hidden = matches.length <= size;
+    prev.disabled = !start;
+    next.disabled = start + size >= matches.length;
+    if (!matches.length) count.textContent = "No matches";
+    else if (matches.length > size) count.textContent = `${start + 1}–${start + page.length} of ${matches.length}`;
+    else count.textContent = matches === repos ? "" : `${matches.length} of ${repos.length}`;
+  }
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    matches = query ? repos.filter(name => name.toLowerCase().includes(query)) : repos;
+    draw(0);
+  }
+  search.addEventListener("input", filter);
+  const details = el("details", { class: "conn-repos" },
+    el("summary", {}, repos.length + (repos.length === 1 ? " repository" : " repositories"), shared ? " · " + prefix.slice(0, -1) : ""),
+    search, list, el("div", { class: "conn-acts" }, count, prev, next));
+  details.addEventListener("toggle", () => { if (details.open && !matches) filter(); });
+  return details;
+}
+
 // connection is one connection's controls: what the person looking can change or do there, and nothing
 // to read but its status.
 function connection(i, owner, catalog) {
-  const known = CONNECTIONS[i.title] || {};
+  const docsURL = i.docs ? (/^https?:\/\//.test(i.docs) ? i.docs : DOCS + i.docs) : "";
   const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   // An owner signed in changes the icon of the org's own app here; the page beside it is for the rest.
   const iconError = el("div", { class: "notice error icon-error", role: "alert", hidden: "" });
   const changeIcon = owner && me && me.user && i.icon_app ? iconButton(i.name, i.icon_app, i.link, i.title, iconError) : null;
-  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.name === "github" ? "Install GitHub App" : i.connected ? "Install App" : "Connect " + i.title) : null;
+  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connect_label || (i.connected ? "Install App" : "Connect " + i.title)) : null;
   const top = el("div", { class: "conn-top" },
     connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
     el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connLine(i))),
     el("div", { class: "conn-acts" },
-      known.docs ? out(known.docs, "Docs") : null,
+      docsURL ? out(docsURL, "Docs") : null,
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
@@ -2146,23 +2392,106 @@ function connection(i, owner, catalog) {
   const form = canSetUp(i) ? setupForm(i) : null;
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
   const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
-  if (!i.connected) {
-    const setup = form && i.name === "github" ? el("details", { class: "conn-block" }, el("summary", {}, "Use a Fine-Grained Token Instead"), form) : form;
+  if (!i.connected && !i.server) {
+    // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
+    const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
     return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
   const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
   return el("div", { class: "conn-open" }, top, iconError, next,
-    catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
-      : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
-      : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
-    i.name === "slack" && owner ? answersPicker(i) : null,
+    catalog ? block(catalog.error || !catalog.repos?.length ? "Repositories" : "", repositoryList(catalog)) : null,
+    i.front_picker && owner ? answersPicker(i) : null,
+    i.server && owner ? serverControls(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
-      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, (i.server ? "Remove " : "Disconnect ") + i.title)) : null);
 }
 
-// ICON_SIDES are how large an app's icon is sent: Slack takes 512 to 2000 pixels a side.
+// canAddServer is whether the person looking adds MCP servers here: an owner who is signed in.
+const canAddServer = () => !!state && state.role === "owner" && !!(me && me.user) && !state.extensions_off;
+
+// serverControls are an owner's for an MCP server: listing its tools again, and who else may call them.
+function serverControls(i) {
+  const at = "connections/" + encodeURIComponent(i.name);
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const change = (button, fn) => working(button, async () => {
+    error.hidden = true;
+    try {
+      await fn();
+      await refresh();
+    } catch (e) {
+      error.textContent = sentence(e.message) + ".";
+      error.hidden = false;
+      return false;
+    }
+    return true;
+  });
+  const relist = el("button", { type: "button", class: "btn outline sm" }, "Refresh Tools");
+  relist.addEventListener("click", () => change(relist, () => api("POST", inOrg(at + "/refresh"))));
+  const open = el("input", { type: "checkbox", class: "hire-box" });
+  open.checked = i.server.machines;
+  open.addEventListener("change", async () => {
+    if (!await change(open, () => api("PUT", inOrg(at + "/machines"), { machines: open.checked }))) open.checked = i.server.machines;
+  });
+  return el("div", { class: "conn-block" },
+    i.connected && el("div", { class: "conn-server" }, el("span", {}, i.server.tools + (i.server.tools === 1 ? " Tool" : " Tools")), relist),
+    el("label", { class: "conn-server" }, "Let Machines Use Its Tools", open), error);
+}
+
+// addServer adds an MCP server by its URL, and goes on to its sign-in where it has one. A key or a name is
+// asked for only when the server's answer says one is missing.
+function addServer() {
+  const input = (label, attrs) => {
+    const node = el("input", { class: "input", autocomplete: "off", autocapitalize: "none", spellcheck: "false", ...attrs });
+    return [node, el("label", { class: "field left" }, el("span", {}, label), node)];
+  };
+  const [url, urlField] = input("URL", { type: "url", required: "", placeholder: "https://mcp.linear.app/mcp" });
+  const [key, keyField] = input("Key", { type: "password" });
+  const [name, nameField] = input("Name", { placeholder: "linear" });
+  keyField.hidden = nameField.hidden = true;
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const go = el("button", { type: "submit", class: "btn primary" }, "Add");
+  const ask = (field, node) => {
+    const first = field.hidden;
+    field.hidden = false;
+    node.required = true;
+    node.focus();
+    return first;
+  };
+  openDialog("Add MCP Server", "", el("form", { class: "form", onsubmit: (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    working(go, async () => {
+      const body = { url: url.value.trim(), name: name.value.trim() };
+      // Most servers take a key as a bearer token; one that wants another header is given it whole.
+      if (key.value) body.header = /^[\w-]+:\s/.test(key.value) ? key.value : "Authorization: Bearer " + key.value.trim();
+      let out;
+      try {
+        out = await api("POST", inOrg("connections"), body);
+        if (out.connect_url) {
+          location.assign((await api("POST", inOrg("connections/" + encodeURIComponent(out.id) + "/connect"))).url);
+          return;
+        }
+      } catch (err) {
+        // Asked for the first time, the key needs no words: its field is there now.
+        if (err.code === "needs_key" && ask(keyField, key)) return;
+        if (err.code === "needs_name") ask(nameField, name);
+        error.textContent = sentence(err.message) + ".";
+        error.hidden = false;
+        if (out) refresh(); // added, though its sign-in could not start
+        return;
+      }
+      $("dialog").close();
+      location.hash = "#connections/" + encodeURIComponent(out.id);
+      await refresh();
+    });
+  } }, urlField, keyField, nameField, error, el("div", { class: "actions" }, go)));
+  url.focus();
+}
+$("add-server").addEventListener("click", addServer);
+
+// ICON_SIDES are how large an app's icon is sent.
 const ICON_SIDES = { min: 512, max: 1024 };
 
 // iconButton is an owner's Change Icon for one of the org's apps, by its ID, at the connection named kind
@@ -2182,7 +2511,7 @@ function iconButton(kind, app, link, where, error) {
 }
 
 // changeIcon has the person pick and crop a picture from button, and sends it as the app's icon; done is
-// given the picture once it is. Slack refusing shows in error, with a link to change it on the app's page
+// given the picture once it is. Provider refusals show in error, with a link to change it on the app's page
 // instead.
 function changeIcon(button, kind, app, link, where, error, done) {
   const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
@@ -2208,8 +2537,7 @@ function changeIcon(button, kind, app, link, where, error, done) {
 const canSetUp = (i) => !!(i.form && i.form.length) && !!state && state.role === "owner" && !!(me && me.user);
 
 // setupForm is the form an owner fills in to set a connection up from here, where the server asks for
-// more than a click: for Slack, a name for the org's app and its configuration token. Set up, it is
-// connected the way any is, so sending the form goes straight on to the provider's approval.
+// more than a click. Set up, it either refreshes or goes straight on to the provider's approval.
 function setupForm(i) {
   // Where what it asks for comes from is behind a "?" on the secret's label, with the page that makes it.
   const secret = i.form.find((f) => f.secret);
@@ -2240,7 +2568,7 @@ function setupForm(i) {
         error.hidden = false;
         return;
       }
-      if (i.name === "github") { form.reset(); await refresh(); }
+      if (i.form_refreshes) { form.reset(); await refresh(); }
       else await connectIntegration(i, go);
     });
   } },
@@ -2280,10 +2608,10 @@ const CONNECT_REFUSED = {
 // #connections/NAME=OUTCOME, and leaves #connections/NAME. It returns what to tell them once the org
 // is drawn, or null when it simply worked: then the page shows it connected.
 function connectReturned() {
-  const back = /^#connections\/(\w+)=(\w+)$/.exec(location.hash);
+  const back = /^#connections\/([^=/]+)=(\w+)$/.exec(location.hash);
   if (!back) return null;
-  const [, name, outcome] = back;
-  history.replaceState(null, "", location.pathname + location.search + "#connections/" + name);
+  const name = decodeURIComponent(back[1]), outcome = back[2];
+  history.replaceState(null, "", location.pathname + location.search + "#connections/" + encodeURIComponent(name));
   if (outcome === "connected") return null;
   return () => {
     const i = state.integrations.find((x) => x.name === name);
@@ -2295,6 +2623,7 @@ function connectReturned() {
 }
 
 function render() {
+  endLoading();
   show("solo", false);
   show("app", true);
   $("org-name").textContent = state.org_name || state.org;
@@ -2309,7 +2638,7 @@ function render() {
   myPhoto();
   showWho();
   chatHooks.render();
-  persistentHooks.render();
+  hireHooks.render();
   renderProfileSettings();
   renderOrgSettings();
   showPage();
@@ -2356,7 +2685,8 @@ function signedOut(why) {
   state = null;
   open.clear();
   chatHooks.reset();
-  persistentHooks.reset();
+  hireHooks.reset();
+  billingHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
@@ -2406,6 +2736,10 @@ async function refresh() {
   } catch (e) {
     if (e.status === 401) return signedOut();
     if (e.status === 403 && me.user) return location.replace("/");
+    if (!state) {
+      solo("message");
+      $("message-title").textContent = "Can't Reach the Server";
+    }
     fail("Couldn't reach the server: " + e.message);
   }
 }
@@ -2617,8 +2951,24 @@ async function approveView(code) {
     $("message-title").textContent = "Can't Find That Code";
     return fail(sentence(e.message) + ".");
   }
-  const owner = req.role === "owner";
+  const owner = req.can_decide;
+  // A hire's start is its machine's owner's to decide, from what it would start.
+  const start = req.action === "agents.start" ? req.start || {} : null;
   $("approve-text").replaceChildren(req.machine, " wants to ", ...change(req.action, req.subject || "", req.org).filter(Boolean), ".");
+  show("approve-note", !start);
+  show("approve-ip-row", !start);
+  show("approve-prompt", !!start);
+  if (start) {
+    const row = (label, value) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value));
+    const rows = [row("For", start.requester || "Nobody known"), row("Agent", start.harness + (start.name ? " · " + start.name : ""))];
+    if (start.cwd) rows.push(row("Folder", start.cwd));
+    if (start.session) rows.push(row("Session", start.session));
+    if (start.worktree) rows.push(row("Worktree", start.worktree.branch || start.worktree.detach || ""));
+    if (start.launcher) rows.push(row("Launcher", [start.launcher, ...(start.words || [])].join(" ")));
+    else if (start.words && start.words.length) rows.push(row("Arguments", start.words.join(" ")));
+    $("approve-rows").append(...rows);
+    $("approve-prompt").textContent = start.prompt || "";
+  }
   $("approve-code").textContent = code.toUpperCase();
   $("approve-machine").textContent = req.machine;
   $("approve-org").textContent = req.org;
@@ -2627,7 +2977,7 @@ async function approveView(code) {
   // Someone else may have started it, hoping an owner approves without checking.
   show("approve-warning", owner && !!req.other_network);
   show("approve-owners", !owner);
-  $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
+  $("approve-owners").textContent = "Only " + (start ? "the owner of " + req.subject : "an owner of " + req.org) + " can approve this: " + list(req.owners, "or") + ".";
   show("approve-yes", owner);
   show("approve-no", owner);
   document.title = "Approve a Change · context-drop";
@@ -2635,7 +2985,9 @@ async function approveView(code) {
   const decide = (button, approve) => working(button, async () => {
     try {
       await api("POST", "approval", { code, approve });
-      if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      if (start && approve) message("Start Approved", "Starting it on " + req.subject + " now. " + req.machine + " will be notified once it is up.", "Open " + req.org, dashboard(req.org));
+      else if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      else if (start) message("Request Turned Down", "Nothing was started. " + req.machine + " has been told.", "Open " + req.org, dashboard(req.org));
       else message("Request Turned Down", "Nothing was changed.", "Open " + req.org, dashboard(req.org));
     } catch (e) {
       if (e.status === 410) return gone();
@@ -2669,7 +3021,97 @@ function pickOrg() {
   history.replaceState(null, "", dashboard(org) + location.hash);
 }
 
+// Use the real shell and page controls while identity and capabilities are unknown.
+// Only fill empty data slots. Secondary reads keep their own placeholders until
+// their first answer; a poll never clears a page that already has data.
+function bone(width, height = 10) {
+  const bar = el("span", { class: "bone", "aria-hidden": "true" });
+  bar.style.width = typeof width === "number" ? width + "px" : width;
+  bar.style.height = height + "px";
+  return bar;
+}
+
+function pending(box, label, ...nodes) {
+  box.replaceChildren(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"), ...nodes.flat());
+}
+
+function tableBones(body) {
+  const cols = [...body.closest("table").tHead.rows[0].cells];
+  body.replaceChildren(...Array.from({ length: 6 }, (_, i) => el("tr", { "aria-hidden": "true" },
+    cols.map((th, j) => el("td", { class: th.className }, bone(["78%", "52%", "44%", "66%"][(i + j) % 4]))))));
+}
+
+function loadingTable(id) {
+  show(id + "-panel", true);
+  const body = $(id + "-rows");
+  if (body.querySelector(".bone")) return;
+  tableBones(body);
+  const label = id === "hire" ? "hires" : id;
+  body.firstChild.removeAttribute("aria-hidden");
+  body.firstChild.firstChild.append(el("span", { class: "sr-only", role: "status" }, "Loading " + label + "…"));
+}
+
+function loadingBilling() {
+  pending($("billing-body"), "billing", el("section", { class: "settings-card plan-card" },
+    bone(112, 16), bone("68%"), bone("46%"), bone(104, 36)));
+}
+
+function loadingMod() {
+  pending($("mod-detail"), "mod", el("div", { class: "page-head" },
+    el("div", { class: "heading" }, icon("chevron-left"), bone(144, 20)), bone(96, 32)),
+    el("div", { class: "mod-lead" }, bone("65%")), el("div", { class: "mod-facts" }, bone(116), bone(72)),
+    el("div", { class: "section settings-card" }, [52, 72, 65, 38, 54, 30].map(w => bone(w + "%"))));
+}
+
+function loadingPage() {
+  const p = page();
+  show("app", true);
+  $("app").inert = true;
+  $("app").setAttribute("aria-busy", "true");
+  $("loading").textContent = "Loading " + PAGES[p] + "…";
+  for (const id of ["hires", "credentials", "mods", "billing", "org-settings"]) show("nav-" + id, true);
+  showPage();
+  const view = $("v-" + p);
+  if (p === "hires" || p === "credentials") hireHooks.pending();
+  if (p === "messages") chatHooks.pending();
+  if (p === "billing") loadingBilling();
+  if (p === "mods") renderMods();
+  if (p === "activity") loadingTable("activity");
+  if (p === "machines" || p === "people") tableBones($(p + "-rows"));
+  if (p === "agents") {
+    show("agents-filters", true);
+    for (const tile of view.querySelectorAll(".tile")) {
+      tile.querySelector("dd").replaceChildren(bone(32, 20));
+      tile.querySelector(".detail").replaceChildren(bone(80));
+    }
+    const table = $("agents-table-template").content.firstElementChild.cloneNode(true);
+    table.querySelector(".agent-group-name").append(bone(100));
+    $("agents-panel").replaceChildren(el("div", { class: "panel scroll" }, table));
+    tableBones(table.tBodies[0]);
+  }
+  if (p === "connections") $("integrations").replaceChildren(
+    el("div", { class: "conn-list" }, [88, 64, 80].map(w => el("div", { class: "conn-pick" }, bone(w)))),
+    el("div", { class: "conn-open" }, el("div", { class: "conn-top" }, bone(100, 16), bone(92, 32)),
+      el("div", { class: "conn-block" }, bone("64%"), bone("42%"))));
+  if (p === "settings") $("settings-profile-name").replaceChildren(bone(120));
+  if (p === "org-settings") {
+    $("org-name-text").replaceChildren(bone(120));
+    $("org-id-text").replaceChildren(bone(80));
+  }
+}
+
+function endLoading() {
+  if (!$("app").inert) return;
+  $("app").inert = false;
+  $("app").removeAttribute("aria-busy");
+  $("loading").textContent = "";
+  $("agents-panel").replaceChildren();
+}
+
 async function start() {
+  // The deferred page scripts install their hooks after app.js.
+  await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  if (location.pathname === "/" && !/^#(login|signin)=/.test(location.hash)) loadingPage();
   bindAgentFilters();
   let why = await machineSignIn();
   const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
@@ -2680,6 +3122,7 @@ async function start() {
   // A sign-in link opened in a tab already on this page changes only the address.
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#login=")) return location.reload();
+    if ($("app").inert) return loadingPage();
     if (state) {
       const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();
@@ -2847,7 +3290,7 @@ function confirmRemoveMachine(m) {
   openDialog("Remove " + m.name + "?", "",
     el("p", { class: "dialog-text" }, "Its daemon disconnects now. To add it back, run ",
       el("code", {}, "cdrop leave --force"), " and then ", el("code", {}, "cdrop join"), " on it."),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
 function confirmRemove(p) {
@@ -2862,7 +3305,7 @@ function confirmRemove(p) {
   }) }, "Remove");
   openDialog("Remove " + p.name + "?", "",
     el("p", { class: "dialog-text" }, p.name + " will no longer see " + state.org + ". Machines they added stay in it."),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
 // confirmDo asks before a change to the org, and makes it on a yes. after runs once it is made; by
@@ -2880,7 +3323,7 @@ function confirmDo(title, text, label, kind, does, after) {
   }) }, label);
   openDialog(title, "",
     el("p", { class: "dialog-text" }, text),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), go));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
   return go;
 }
 
@@ -2910,8 +3353,9 @@ function confirmLeave(owners) {
 }
 
 function confirmDisconnect(i) {
-  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
-    "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
+  const word = i.server ? "Remove" : "Disconnect";
+  confirmDo(word + " " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
+    word, "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
 }
 
 // Deleting an org takes typing its name: nothing brings it back.
@@ -2938,15 +3382,14 @@ const CAPABILITIES = [
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: () => slackCommand() },
+  { icon: "hash", title: "Reach Your Team", command: () => teamCommand() },
   { icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE", mods: true },
 ];
 
-// slackCommand is how the org reaches its team on Slack: the command that connects it, as the server
-// says it, and once connected the one that posts.
-function slackCommand() {
-  const slack = (state.integrations || []).find((i) => i.name === "slack") || {};
-  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack setup";
+// teamCommand is how the org reaches its team through a connected extension.
+function teamCommand() {
+  const conn = (state.integrations || []).find((i) => i.front_picker) || (state.integrations || [])[0] || {};
+  return conn.connected ? "cdrop reply '#channel' \"…\"" : conn.setup || "cdrop extension list";
 }
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
@@ -2974,7 +3417,7 @@ function intro() {
     me.user ? (started || !machines ? "Add a Machine" : "Add Your Machine") : "Invite a Machine");
   const other = started && !grantsOnly()
     ? el("button", { type: "button", class: "btn outline", onclick: go("#people") }, "Invite People")
-    : el("button", { type: "button", class: "btn ghost", onclick: go("#agents") }, "See the Agents");
+    : el("button", { type: "button", class: "btn outline", onclick: go("#agents") }, "See the Agents");
   openDialog("Welcome to " + state.org, "",
     el("p", { class: "dialog-text" }, lead),
     el("ul", { class: "caps" }, caps),

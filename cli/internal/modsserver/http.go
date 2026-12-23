@@ -65,13 +65,14 @@ func (h *handler) authed(next http.HandlerFunc) http.HandlerFunc {
 
 func (h *handler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Source       string   `json:"source"`
-		Capabilities []string `json:"capabilities"`
+		Source         string            `json:"source"`
+		Capabilities   []string          `json:"capabilities"`
+		ExtensionTypes map[string]string `json:"extension_types"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := h.svc.Describe(r.Context(), in.Source, in.Capabilities)
+	meta, err := h.svc.DescribeWithTypes(r.Context(), in.Source, in.Capabilities, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -140,8 +141,8 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 	caller := in.Caller
 	caller.OriginHost = in.OriginHost
 	caller.OriginMachine = in.OriginMachine
-	caller.BlockGitHubWrite = in.BlockGitHubWrite
-	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase)
+	caller.BlockedCaps = in.BlockedCaps
+	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -203,11 +204,30 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 		Key      string          `json:"key"`
 		Value    json.RawMessage `json:"value"`
 		Expected json.RawMessage `json:"expected"`
+		TTL      *float64        `json:"ttl"` // seconds
+		KVList
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	value, written, err := h.svc.KV(g, in.Op, in.Key, in.Value, in.Expected)
+	if in.Op == "list" {
+		page, err := h.svc.ListKV(g, in.KVList)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+		return
+	}
+	var ttl time.Duration
+	if in.TTL != nil {
+		if *in.TTL < kvMinTTL.Seconds() || *in.TTL > kvMaxTTL.Seconds() {
+			writeError(w, http.StatusBadRequest, "bad_request", "ttl must be 1 second to 10 years, in seconds")
+			return
+		}
+		ttl = time.Duration(*in.TTL * float64(time.Second))
+	}
+	value, written, err := h.svc.KV(g, in.Op, in.Key, in.Value, in.Expected, ttl)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -219,7 +239,8 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+	// Room for the largest body: a cas of one value of mods.ValueLimit for another.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 3*mods.ValueLimit)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return false
 	}

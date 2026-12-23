@@ -10,18 +10,18 @@ import (
 	"net/http"
 	"net/url"
 
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A persistent agent's picture. Whoever may change the agent puts it up (the persistent extension says
+// A hire's picture. Whoever may change the agent puts it up (the hires extension says
 // who, through the host); everyone in the org sees it beside the agent in the console, and the agent's
 // own apps, such as its Slack bot, are given it when an owner of the org asks. It is kept as the other
 // photos are: drawn again here at most photoSide pixels a side, in the server's storage.
 //
 // A picture belongs to one agent, not to a name: each row names the agent's instance, a mark the
-// persistent extension gives it when it is made and never changes. Removing the agent drops its picture,
+// hires extension gives it when it is made and never changes. Removing the agent drops its picture,
 // and one made again under the name is another instance, so a change that was on its way to the first
 // one (an upload, a removal, a sync) neither reads nor changes the second's.
 
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS agent_photos (
 	PRIMARY KEY (org, agent, instance)
 )`
 
-// SetAgentPhoto puts up a persistent agent's picture, in place of any it had.
+// SetAgentPhoto puts up a hire's picture, in place of any it had.
 func (s *Store) SetAgentPhoto(org, agent, instance string, p photo) error {
 	ref, err := s.putPhoto(p)
 	if err != nil {
@@ -61,7 +61,7 @@ func (s *Store) SetAgentPhoto(org, agent, instance string, p photo) error {
 	return nil
 }
 
-// RemoveAgentPhoto takes a persistent agent's picture down; one with none is left as it is. It holds the
+// RemoveAgentPhoto takes a hire's picture down; one with none is left as it is. It holds the
 // org as SetAgentPhoto does, so the two take turns: what it drops is the picture it deletes the row of. An
 // org that is gone has no pictures left to take down.
 func (s *Store) RemoveAgentPhoto(org, agent, instance string) error {
@@ -83,7 +83,7 @@ func (s *Store) RemoveAgentPhoto(org, agent, instance string) error {
 	return err
 }
 
-// agentPhoto is a persistent agent's picture, if it has one.
+// agentPhoto is a hire's picture, if it has one.
 func (s *Store) agentPhoto(org, agent, instance string) (photo, bool, error) {
 	var typ, ref, version string
 	err := s.db.QueryRow(`SELECT type, ref, version FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance).
@@ -97,14 +97,14 @@ func (s *Store) agentPhoto(org, agent, instance string) (photo, bool, error) {
 	return s.loadPhoto(typ, ref, version)
 }
 
-// agentPhotoVersion is the version of a persistent agent's picture, or empty when it has none.
+// agentPhotoVersion is the version of a hire's picture, or empty when it has none.
 func (s *Store) agentPhotoVersion(org, agent, instance string) string {
 	var v string
 	_ = s.db.QueryRow(`SELECT version FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance).Scan(&v)
 	return v
 }
 
-// agentPhotoURL is where the console finds a persistent agent's picture. The version makes a changed
+// agentPhotoURL is where the console finds a hire's picture. The version makes a changed
 // picture a new address.
 func agentPhotoURL(org, agent, version string) string {
 	if version == "" {
@@ -113,7 +113,7 @@ func agentPhotoURL(org, agent, version string) string {
 	return "/api/photos/agents/" + url.PathEscape(agent) + "?org=" + url.QueryEscape(org) + "&v=" + url.QueryEscape(version)
 }
 
-// handleWebAgentPhoto serves the picture of a persistent agent's at its address to anyone in its org, for
+// handleWebAgentPhoto serves the picture of a hire's at its address to anyone in its org, for
 // as long as it is the one kept: the version names the instance's.
 func (s *Server) handleWebAgentPhoto(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
@@ -134,7 +134,7 @@ func (s *Server) handleWebAgentPhoto(w http.ResponseWriter, r *http.Request, c w
 	servePhoto(w, r, p, found, err)
 }
 
-// ———— What the host gives the persistent extension ————
+// ———— What the host gives the hires extension ————
 
 func (h host) AgentPhoto(org, name, instance string) string {
 	return agentPhotoURL(org, name, h.s.store.agentPhotoVersion(org, name, instance))
@@ -159,15 +159,15 @@ func (h host) RemoveAgentPhoto(org, name, instance string) error {
 	return h.s.store.RemoveAgentPhoto(org, name, instance)
 }
 
-// AgentPhotoTo gives one of a persistent agent's own apps at the source named kind its picture, through
-// the source (extensions.AgentIconer), which checks that the app is the agent's own when it asks the
+// AgentPhotoTo gives one of a hire's own apps at the source named kind its picture, through
+// the source (extensionapi.AgentIconer), which checks that the app is the agent's own when it asks the
 // provider: no other agent's bot, nor the org's own app, is changed this way.
 func (h host) AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error {
 	src, err := h.source(kind)
 	if err != nil {
 		return pool.Errorf("not_found", "%s", err.Error())
 	}
-	iconer, ok := src.(extensions.AgentIconer)
+	iconer, ok := src.(extensionapi.AgentIconer)
 	if !ok {
 		return pool.Errorf("not_found", "this server cannot change an app's icon on %s", kind)
 	}

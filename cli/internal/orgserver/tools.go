@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -60,28 +60,53 @@ type Caller struct {
 	// came from, for the activity log. Both may be empty.
 	Console, IP string
 	// Machines, when not nil, are the only machines whose agents it reads and messages, whatever its
-	// Access says: a persistent agent is given some of the org's machines.
+	// Access says: a hire is given some of the org's machines.
 	Machines []string
 	// Mine keeps it to its own machines, whatever its Access says.
 	Mine bool
 	// ReplyTo is the agent that replies to its messages go to, for a caller that is an agent itself.
 	ReplyTo string
 	// Starts lets it ask a machine to start an agent, or stop one (start_agent and stop_agent): a
-	// persistent agent, which has a machine of its own for the machines it asks to know it by. The
+	// hire, which has a machine of its own for the machines it asks to know it by. The
 	// machine still decides, by its list of who may start agents on it.
 	Starts bool
-	// ByName is set for a persistent agent made before each had a session of its own: a machine that lets its
+	// ByName is set for a hire made before each had a session of its own: a machine that lets its
 	// machine by name start agents lets it (pool.Origin.ByName).
 	ByName bool
+	// Requester is, for a hire, the person whose message it is working on, as the server bound
+	// them to the turn (pool.Origin.Requester); empty when it knows of nobody in particular. It starts agents
+	// on a machine someone else owns only with that owner's approval (see startApproval).
+	Requester string
 }
 
-// persistent returns the machine of the persistent agent a caller is, or "" for any other caller.
-func (c Caller) persistent() string {
+// requester is the person on whose behalf a caller acts: for a hire, whoever its turn is
+// for, falling back to its own person for a personal hire; for anyone else, the person it
+// speaks for.
+func (c Caller) requester() string {
+	if c.hire() != "" && c.Requester != "" {
+		return c.Requester
+	}
+	return c.UserID
+}
+
+// hire returns the machine of the hire a caller is, or "" for any other caller.
+func (c Caller) hire() string {
 	asker, _, _ := pool.SplitID(c.ReplyTo)
 	if !pool.IsAgentMachine(asker) {
 		return ""
 	}
 	return asker
+}
+
+// sent is a message the caller sent an agent, as message_sent counts it: a hire's or a
+// personal agent's is an agent's, though a personal agent speaks for a person, since the person did not
+// write it.
+func (c Caller) sent() sentMessage {
+	from := partyUnknown
+	if c.ReplyTo != "" || c.UserID != "" {
+		from = partyAgent
+	}
+	return sentMessage{org: c.Org, from: from, to: partyAgent, via: viaTools, reached: 1}
 }
 
 // from is the name the caller's messages arrive under, and its name in the activity log.
@@ -133,27 +158,27 @@ func (s *Server) given(c Caller) func(machine string) bool {
 	}
 }
 
-// startsInWait is how long a machine is given to say where a persistent agent starts agents on it.
+// startsInWait is how long a machine is given to say where a hire starts agents on it.
 const startsInWait = 5 * time.Second
 
-// AgentMachines are the org's machines, its persistent agents' own left out, as a persistent agent
+// AgentMachines are the org's machines, its hires' own left out, as a hire
 // reaches them: whether it was given each, whether each lets it start agents (from the list the
 // machine last gave the server), and where, which each machine that lets it and is connected is asked.
 // A machine that refuses when asked no longer lets it.
-func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.AgentMachine {
+func (s *Server) AgentMachines(ctx context.Context, c Caller) []corehost.AgentMachine {
 	return s.agentMachines(ctx, c, nil)
 }
 
 // agentMachines with a reads filter limits which machines are even asked. The Console passes nil:
 // it also shows whether a machine would let an agent in if it were given that machine.
-func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string) bool) []extensions.AgentMachine {
+func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string) bool) []corehost.AgentMachine {
 	asker, _, _ := pool.SplitID(c.ReplyTo)
 	machines, err := s.store.Machines(c.Org)
 	if asker == "" || err != nil {
-		return []extensions.AgentMachine{}
+		return []corehost.AgentMachine{}
 	}
 	// Room for every one from the start: the asks below write into the list as it grows.
-	out := make([]extensions.AgentMachine, 0, len(machines))
+	out := make([]corehost.AgentMachine, 0, len(machines))
 	given := s.given(c)
 	var wg sync.WaitGroup
 	for _, m := range machines {
@@ -161,7 +186,7 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 			continue
 		}
 		origin := s.startOrigin(c, asker, m.Name)
-		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, Online: m.Online, Given: reads != nil || given(m.Name),
+		out = append(out, corehost.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: reads != nil || given(m.Name),
 			Lets: (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)})
 		at := &out[len(out)-1]
 		if !at.Lets || !at.Online {
@@ -192,13 +217,18 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 // refuse: the caller's person, and whether they added that machine; the machine it speaks for; or
 // nobody in particular, which only a machine that takes messages from the whole org accepts.
 func (s *Server) originOf(c Caller, machine string) *pool.Origin {
+	o := &pool.Origin{}
 	switch {
 	case c.UserID != "":
-		return &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
+		o = &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
 	case c.Machine != "":
-		return &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
+		o = &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
 	}
-	return &pool.Origin{}
+	if pool.IsAgentMachine(machine) {
+		// A hire binds whoever the caller acts for to the turn the message starts.
+		o.Requester = c.requester()
+	}
+	return o
 }
 
 // starter is the machine a caller asks as when it starts or stops an agent on machine: its own, which
@@ -213,10 +243,10 @@ func (s *Server) starter(c Caller, machine string, given func(string) bool) (str
 	case !given(machine):
 		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
 	}
-	// A machine's daemon decides, by its list. A daemon from before persistent agents had sessions of their own
-	// reads a list entry agent-NAME as any agent of the name, so a persistent agent made since is not asked of a
+	// A machine's daemon decides, by its list. A daemon from before hires had sessions of their own
+	// reads a list entry agent-NAME as any agent of the name, so a hire made since is not asked of a
 	// machine whose list, as its daemon last gave it, does not let it in by its own ID.
-	if pool.IsPersistentID(c.ReplyTo) && !c.ByName {
+	if pool.IsHireID(c.ReplyTo) && !c.ByName {
 		if list, err := s.store.Machines(c.Org); err == nil {
 			for _, m := range list {
 				if m.Name == machine && len(m.AllowStart) > 0 && !pool.MayStart(m.AllowStart, machine, s.startOrigin(c, asker, machine)) {
@@ -238,7 +268,7 @@ func (s *Server) startOrigin(c Caller, asker, machine string) *pool.Origin {
 	} else {
 		o.Owner, o.SameOwner = s.store.Owner(c.Org, asker), s.store.SameOwner(c.Org, asker, machine)
 	}
-	if pool.IsPersistentID(c.ReplyTo) {
+	if pool.IsHireID(c.ReplyTo) {
 		o.Agent, o.ByName = c.ReplyTo, c.ByName
 	}
 	return o
@@ -250,7 +280,7 @@ func startRefused(perr *pool.Error, asker, machine string) error {
 		return perr
 	}
 	name := strings.TrimPrefix(asker, pool.AgentPrefix)
-	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop agent start-here %s` on it", perr.Message, machine, name)
+	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop hire start-here %s` on it", perr.Message, machine, name)
 }
 
 // logMessage records a caller's message or question in the activity log.
@@ -330,9 +360,9 @@ const agentID = "agent ID from list_agents, like laptop/cc-1a2b3c4d or agent-ops
 
 var orgTools = []map[string]any{
 	{"name": "list_agents", "title": "List Agents", "annotations": reads,
-		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, its folder, its name, and who started it when known. Start here.",
+		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, its folder, its name, the person who owns it, and who started it when known. Start here.",
 		"inputSchema": object(map[string]any{
-			"started_by": prop("string", "only descendants of this agent ID, current agent-NAME, or machine name (me for the calling persistent agent)"),
+			"started_by": prop("string", "only descendants of this agent ID, current agent-NAME, or machine name (me for the calling hire)"),
 			"machine":    prop("string", "only agents on this machine"),
 			"cwd":        prop("string", "only agents working in this folder or below it"),
 			"kind":       prop("string", "only this harness: claude, codex, pi, opencode, muse, or agy")})},
@@ -353,6 +383,10 @@ var orgTools = []map[string]any{
 			"id":           prop("string", agentID),
 			"text":         prop("string", "the whole message"),
 			"wait_seconds": prop("number", fmt.Sprintf("how long to wait for the reply (default %d, at most %d; 0 returns as soon as it is delivered)", int(sendWait.Seconds()), int(sendWaitMax.Seconds())))}, "id", "text")},
+	{"name": "list_people", "title": "List People", "annotations": reads,
+		"description": "List the people in the org: each one's ID, name, email, role, how a message reaches them (such as a Slack DM), and the agents they own. An agent belongs to whoever added its machine, whoever it was started for, or for a hire (an agent the org's server keeps running, agent-NAME), whoever made it.",
+		"inputSchema": object(map[string]any{
+			"person": prop("string", "only this person, by ID, name or email (me for whoever you work for)")})},
 	{"name": "agent_messages", "title": "Messages Between Agents", "annotations": reads,
 		"description": "What the org's agents said to each other: their latest messages and questions, oldest first, or the ones that match a search.",
 		"inputSchema": object(map[string]any{
@@ -408,8 +442,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		}
 		in.ID, in.All = "", false
 		if in.StartedBy == "me" {
-			if !pool.IsPersistentID(c.ReplyTo) {
-				return "", nil, fmt.Errorf("started_by 'me' requires a calling persistent agent")
+			if !pool.IsHireID(c.ReplyTo) {
+				return "", nil, fmt.Errorf("started_by 'me' requires a calling hire")
 			}
 			in.StartedBy = c.ReplyTo
 		}
@@ -418,11 +452,35 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err != nil {
 			return "", nil, err
 		}
-		text, shown := listAgents(c.Org, snapshot, in.Selector, reads, f)
+		text, shown := listAgents(c.Org, snapshot, in.Selector, reads, f, s.ownerOf(c.Org))
 		return text, map[string]any{"agents": shown}, nil
+	case "list_people":
+		var in pool.PeopleRequest
+		_ = json.Unmarshal(args, &in)
+		people, err := s.people(ctx, c.Org, c.Machine)
+		if err != nil {
+			return "", nil, err
+		}
+		// You is whoever the caller works for now, and for a machine's caller, whoever added it.
+		me := c.requester()
+		for i := range people {
+			if me != "" {
+				people[i].You = people[i].ID == me
+			}
+			// The agents a caller may not read are not told of, even as someone's.
+			people[i].Agents = slices.DeleteFunc(people[i].Agents, func(a pool.Owned) bool { return !reads(strings.Split(a.ID, "/")[0]) })
+		}
+		if in.Person != "" {
+			p, err := findPerson(c.Org, people, in.Person)
+			if err != nil {
+				return "", nil, err
+			}
+			people = []pool.Person{p}
+		}
+		return peopleText(c.Org, people), map[string]any{"people": people}, nil
 	case "list_machines":
-		if c.persistent() == "" {
-			return "", nil, fmt.Errorf("only a persistent agent can list its machines")
+		if c.hire() == "" {
+			return "", nil, fmt.Errorf("only a hire can list its machines")
 		}
 		return s.listMachines(ctx, c, reads), nil, nil
 	case "peek_pane":
@@ -430,8 +488,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", nil, err
 		}
-		if c.persistent() == "" {
-			return "", nil, fmt.Errorf("only a persistent agent may use peek_pane")
+		if c.hire() == "" {
+			return "", nil, fmt.Errorf("only a hire may use peek_pane")
 		}
 		machine, session, err := paneAgent(in.ID)
 		if err != nil {
@@ -450,8 +508,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", nil, err
 		}
-		if c.persistent() == "" {
-			return "", nil, fmt.Errorf("only a persistent agent may use send_keys")
+		if c.hire() == "" {
+			return "", nil, fmt.Errorf("only a hire may use send_keys")
 		}
 		if err := agents.ValidatePaneKey(in.Key); err != nil {
 			return "", nil, err
@@ -522,12 +580,12 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		}
 		_ = json.Unmarshal(args, &in)
 		machine, _, err := splitAgent(in.ID)
-		// A persistent agent's machine is nobody's, so one persistent agent messages another whatever
+		// A hire's machine is nobody's, so one hire messages another whatever
 		// people's machines it was given or kept to: those name the people's machines whose agents it reads
 		// and messages, and an agent-* machine can be none of them. The other decides whether it takes the
-		// message (persistent.runner.admits); nothing here lets it read the other one, which read_agent and
+		// message (hires.runner.admits); nothing here lets it read the other one, which read_agent and
 		// ask_agent still refuse by the machines it was given.
-		self := c.persistent()
+		self := c.hire()
 		peer := self != "" && pool.IsAgentMachine(machine)
 		switch {
 		case rank < accessRank[AccessSendMine]:
@@ -586,48 +644,15 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		// window, a launcher by name, and words for it and the agent, which the machine holds to its
 		// owner's say (pool.Shared.Start).
 		opts := pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
-		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
-			Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
-			StartOptions: opts})
-		s.logMessage(c, in.Machine, "start", perr)
-		if perr != nil {
-			if perr.Code == "unsupported" && in.Worktree != nil {
-				return "", nil, fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", in.Machine)
-			}
-			if perr.Code == "unsupported" && pool.StartCall(asker, opts) == pool.CallStartLaunch {
-				return "", nil, fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", in.Machine)
-			}
-			if perr.Pane != "" {
-				// Older daemons put the pane identifier in their failure message.
-				perr.Message = strings.ReplaceAll(perr.Message, perr.Pane, "[pane]")
-			}
-			return "", nil, startRefused(perr, asker, in.Machine)
+		req := pool.StartRequest{Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(), StartOptions: opts}
+		// On a machine someone else owns, its owner approves the start first.
+		restore, err := s.startApproval(ctx, c, asker, req)
+		if err != nil {
+			s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
+			return "", nil, err
 		}
-		var out pool.StartResult
-		_ = json.Unmarshal(res, &out)
-		if in.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
-			// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
-			return "", nil, fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", in.Machine, in.Harness, in.Launcher, firstOf(out.ID, "it had not shown up yet"))
-		}
-		if out.ID == "" {
-			text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
-			if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
-				if !out.Sent {
-					text += " Prompt delivery was not confirmed."
-				}
-				if out.Screen != "" {
-					text += "\n\nLast screen lines:\n" + out.Screen
-				}
-			}
-			return text, nil, nil
-		}
-		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + out.Description() + "."
-		if out.Sent {
-			text += " It has the prompt, and what it sends back comes to you as a message."
-		} else {
-			text += " The prompt was not delivered: send it with message_agent."
-		}
-		return text + " Stop it with stop_agent when its work is done.", nil, nil
+		text, err := s.finishStart(ctx, c, asker, req, restore)
+		return text, nil, err
 	case "list_sessions":
 		var in struct {
 			Machine string `json:"machine"`
@@ -693,7 +718,7 @@ func (s *Server) ToolWait() time.Duration {
 	return max(askToolWait+askToolGrace, sendWaitMax+s.callTimeout()) + time.Minute
 }
 
-// splitAgent splits an agent's full ID, or takes the machine of a persistent agent's name (agent-ops), with no
+// splitAgent splits an agent's full ID, or takes the machine of a hire's name (agent-ops), with no
 // session: resolveAgent finds the agent that has the name now.
 func splitAgent(id string) (machine, session string, err error) {
 	if pool.IsAgentAddress(id) {
@@ -707,7 +732,7 @@ func splitAgent(id string) (machine, session string, err error) {
 }
 
 // resolveAgent returns the full ID of the agent id names, and its machine and session. It fails with not_found
-// for a persistent agent that is gone, even when another has its name now.
+// for a hire that is gone, even when another has its name now.
 func (s *Server) resolveAgent(org, id string) (full, machine, session string, err error) {
 	if _, _, err := splitAgent(id); err != nil {
 		return "", "", "", err
@@ -784,7 +809,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		if count == 1 {
 			agents = "active agent"
 		}
-		fmt.Fprintf(&b, "%s: %s, %s, %d %s", m.Name, status, lets, count, agents)
+		fmt.Fprintf(&b, "%s: %s%s, %s, %d %s", m.Name, ownedBy(m, c.requester()), status, lets, count, agents)
 		if !m.Online || !m.Lets {
 			continue
 		}
@@ -804,6 +829,81 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		}
 	}
 	return b.String()
+}
+
+// finishStart executes a validated start_agent request on its target machine, logs it, restores any spent
+// approval if the machine refused before starting, and formats the result for the requesting agent.
+func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req pool.StartRequest, restore func()) (string, error) {
+	res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.requester(), s.startOrigin(c, asker, req.Machine), req)
+	s.logMessage(c, req.Machine, "start", perr)
+	if perr != nil {
+		if refusedBeforeStart(perr) && ctx.Err() == nil {
+			// The machine turned the start down before opening anything: an approval this start spent is the
+			// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
+			restore()
+		}
+		if perr.Code == "unsupported" && req.Worktree != nil {
+			return "", fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", req.Machine)
+		}
+		if perr.Code == "unsupported" && pool.StartCall(asker, req.StartOptions) == pool.CallStartLaunch {
+			return "", fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", req.Machine)
+		}
+		if perr.Pane != "" {
+			// Older daemons put the pane identifier in their failure message.
+			perr.Message = strings.ReplaceAll(perr.Message, perr.Pane, "[pane]")
+		}
+		return "", startRefused(perr, asker, req.Machine)
+	}
+	var out pool.StartResult
+	_ = json.Unmarshal(res, &out)
+	if req.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
+		// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
+		return "", fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", req.Machine, req.Kind, req.Launcher, firstOf(out.ID, "it had not shown up yet"))
+	}
+	if out.ID == "" {
+		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
+		if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
+			if !out.Sent {
+				text += " Prompt delivery was not confirmed."
+			}
+			if out.Screen != "" {
+				text += "\n\nLast screen lines:\n" + out.Screen
+			}
+		}
+		return text, nil
+	}
+	text := "Started " + out.ID + inPlace(out) + launchedBy(req.Kind, req.Launcher, req.LauncherArgs) + out.Description() + "."
+	if out.Sent {
+		text += " It has the prompt, and what it sends back comes to you as a message."
+	} else {
+		text += " The prompt was not delivered: send it with message_agent."
+	}
+	return text + " Stop it with stop_agent when its work is done, which closes its window.", nil
+}
+
+// refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:
+// one it was told nothing of, or turned down, as opposed to one cut off on the way, which may have begun.
+func refusedBeforeStart(perr *pool.Error) bool {
+	if perr.Pane != "" {
+		return false
+	}
+	switch perr.Code {
+	case "forbidden", "bad_request", "folder", "unsupported", "launcher_missing", "not_found":
+		return true
+	}
+	return false
+}
+
+// ownedBy says whose a machine is, for list_machines, and whether that is who the hire's turn
+// is for: a start there needs nobody's approval, where on another person's machine it needs theirs.
+func ownedBy(m corehost.AgentMachine, requester string) string {
+	switch {
+	case m.AddedByID == "":
+		return ""
+	case m.AddedByID == requester:
+		return "owned by " + firstOf(m.AddedBy, "someone") + ", who you are working for now, "
+	}
+	return "owned by " + firstOf(m.AddedBy, "someone") + ", "
 }
 
 func startFolderText(path string, details map[string]pool.FolderInfo) string {
@@ -831,7 +931,7 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 // listAgents says what is running in an org, a line for each agent, the most recently active first
 // and each main agent followed by the agents it started. Only agents on machines reads admits are
 // listed. It also returns the agents it listed.
-func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet) (string, []pool.Listed) {
+func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet, owner func(pool.Agent) *pool.Owner) (string, []pool.Listed) {
 	var lines []string
 	shown := []pool.Listed{}
 	type counts struct{ total, working, blocked int }
@@ -863,6 +963,12 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 			}
 		}
 		row := pool.Listed{Agent: a, StartedBy: f.direct[a.ID]}
+		if owner != nil {
+			row.Owner = owner(a)
+		}
+		if row.Owner != nil {
+			parts = append(parts, "owner "+row.Owner.Name+" ("+row.Owner.ID+")")
+		}
 		if label := row.StarterLabel(); label != "" {
 			parts = append(parts, "started by "+label)
 		}
@@ -886,7 +992,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 	if summary.total != 1 {
 		noun += "s"
 	}
-	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
+	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · owner (the person it belongs to, and their ID) · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
 }
 
 func firstOf(values ...string) string {
@@ -943,8 +1049,12 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("the message is empty")
 	}
-	if c.persistent() != "" && pool.IsAgentMachine(machine) {
-		// One persistent agent's message to another: it hears the answer as a message of its own, and reads
+	if self := c.hire(); self != "" && pool.IsAgentMachine(machine) {
+		// A short alias may have resolved to the sender's own machine.
+		if machine == self {
+			return "", fmt.Errorf("that is you")
+		}
+		// One hire's message to another: it hears the answer as a message of its own, and reads
 		// nothing of the other's transcript, not even where it ends.
 		_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: text, From: c.from(), ReplyTo: c.ReplyTo,
 			Origin: s.originOf(c, machine)})
@@ -952,10 +1062,11 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 		if perr != nil {
 			return "", perr
 		}
+		s.trackSent(ctx, c.sent())
 		return "Delivered to " + id + ".", nil
 	}
 	// Where the transcript ends now, so the reply is looked for only in what comes after. An agent the
-	// caller may not read, such as someone's personal persistent agent, still takes or refuses the message
+	// caller may not read, such as someone's personal hire, still takes or refuses the message
 	// by its own rules, and nothing of it is read.
 	before, err := s.readAgent(ctx, c, id, pool.ReadOptions{Last: 1})
 	var refused *pool.Error
@@ -968,6 +1079,7 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 	if perr != nil {
 		return "", perr
 	}
+	s.trackSent(ctx, c.sent())
 	if unread {
 		return "Delivered to " + id + ". It is not yours to read, so its answer is not shown here.", nil
 	}

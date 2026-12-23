@@ -45,35 +45,21 @@ function client(inv: Invocation): ContextDrop {
           ? { to: target, text }
           : { target: typeof target === "string" ? { id: target } : target, text },
       ),
-    ext,
-    slack: {
-      api: (method, args = {}) => ext("slack").call("api", { method, args }),
-      read: (target, options = {}) => ext("slack").call("read", { target, ...options }),
-    },
-    github: {
-      issue: input => ext("github").call("issue", input),
-      comment: input => ext("github").call("comment", input),
-      closePr: input => ext("github").call("close_pr", input),
-      deleteBranch: input => ext("github").call("delete_branch", input),
-      rebasePr: input => ext("github").call("rebase_pr", input),
-      rerunFailedCi: input => ext("github").call("rerun_failed_ci", input),
-      squashMergePr: input => ext("github").call("squash_merge_pr", input),
-      list: input => ext("github").call("list", input),
-      readPr: input => ext("github").call("read_pr", input),
-      readIssue: input => ext("github").call("read_issue", input),
-      readFile: input => ext("github").call("read_file", input),
-      listRuns: input => ext("github").call("list_runs", input),
-      readJobLog: input => ext("github").call("read_job_log", input),
-    },
-    linear: {
-      read: (target, options = {}) => ext("linear").call("read", { target, ...options }),
-      api: (query, variables = {}) => ext("linear").call("api", { query, variables }),
-    },
+    ext: ext as ContextDrop["ext"],
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
       get: async (key) => (await kvPost({ op: "get", key })).value,
-      set: async (key, value) => void (await kvPost({ op: "set", key, value })),
-      cas: async (key, expected, value) => (await kvPost({ op: "cas", key, expected, value })).written,
+      set: async (key, value, options = {}) => void (await kvPost({ op: "set", key, value, ttl: options.ttl })),
+      cas: async (key, expected, value, options = {}) => (await kvPost({ op: "cas", key, expected, value, ttl: options.ttl })).written,
+      list: async (prefix = "", { after, reverse, limit = 100 } = {}) => {
+        const entries: { key: string; value: unknown }[] = []
+        for (;;) {
+          const page = await kvPost({ op: "list", prefix, after, reverse, limit: limit - entries.length })
+          entries.push(...page.entries)
+          if (!page.more) return entries
+          after = entries[entries.length - 1].key
+        }
+      },
     },
   }
 }
@@ -92,6 +78,7 @@ export async function main(def: ModDefinition<unknown>) {
           description: def.description ?? "",
           input: def.input ? def.input.toJSON() : { type: "object", properties: {}, required: [] },
           can: def.can ?? [],
+          requires: def.requires ?? {},
         },
       })
       return

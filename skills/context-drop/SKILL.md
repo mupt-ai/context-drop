@@ -7,7 +7,7 @@ description: Reach coding-agent sessions that are already running, and the peopl
 
 Context Drop is how you talk to other agents and to people you work with, whatever tool they run in. Agents have IDs like `cc-6a79295a` (Claude Code), `cx-…` (Codex), `pi-…`, or `oc-…` (OpenCode), and `laptop/cc-6a79295a` across machines in the org. `cdrop` is the CLI for all of it.
 
-If `cdrop` says this machine has not joined an org, or your user asks you to set Context Drop up, see [Set up a machine](#set-up-a-machine).
+Local `list`, `read`, and `send` need no account or setup. Do not join an org just to reach a session here. For setup, see [Set up a machine](#set-up-a-machine).
 
 ## Rules
 
@@ -38,9 +38,17 @@ cdrop send TARGET "here's the spec" --file /abs/path
 
 The message arrives as the agent's next prompt, and it opens with who sent it and where to reply. Brief it fully; it can't see this conversation. Read the reply, since sending is not proof of finished work. Don't message a `working` agent about unrelated work without asking.
 
-## Message people on Slack
+## Message people
 
-If the org has Slack connected, `reply` reaches people (it is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking):
+People are part of the org like agents: `cdrop people` lists them, how each is reached, and the agents each owns (the ones on the machines they added, the ones started for them, and the hires they made), and `cdrop list` says whose each agent is. A person is their ID from `cdrop people` (like `u_3f9a1c0b…`), never their name: sending to their ID reaches them the way they chose, such as a Slack DM or an app of their own over the API, and their answer comes back to you:
+
+```bash
+cdrop people                                               # who is in the org, with IDs, how to reach them, their agents
+cdrop people alex                                          # one person, their ID, and each agent of theirs
+cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e 'The migration needs your approval: run it now or after the release?'
+```
+
+`reply` is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking. To ask a person something, send it: `ask` is for agents. If the org has Slack connected, `reply` also reaches places there:
 
 ```bash
 cdrop reply '#deploys' 'v2 is ready. Ship to prod?' --wait  # a channel
@@ -62,7 +70,7 @@ cdrop slack read '#deploys' -n 20                           # read a channel
 cdrop start claude --name "Short Task Name" --cwd /abs/path --prompt "the task and relevant context" --wait
 ```
 
-`--name` is required: a short Title Case name for the task, shown as the tab's label. Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. When an agent you started has finished its work, stop it with `cdrop stop ID`; one that is still working is refused without `--force`. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
+`--name` is required: a short Title Case name for the task, shown as the tab's label. Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. When an agent you started has finished its work, stop it with `cdrop stop ID`, which closes its tab; one that is still working is refused without `--force`. If you will not need it once it reports back, tell it in the prompt to stop itself when it is done (`cdrop stop` with its own ID). If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
 
 To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The other options, `--command`, `--wait`, and agent arguments included, work as they do here. The new agent is shared, so `start` prints an org ID you can read and message.
 
@@ -74,7 +82,9 @@ It opens in a terminal multiplexer, or wherever your user set with `cdrop setup 
 
 ## Set up a machine
 
-One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for.
+For this device only, use `cdrop setup --local --yes` with your user's permission. It installs the CLI skill, permissions and Pi messaging extension without joining an org, starting a daemon or sharing sessions. Try running sessions first. Suggest restarting a session only if it needs to load a new integration, such as the Pi messaging extension. MCP and briefings are opt-in. Local setup refuses joined machines and disables uploads: pass a local path with `send --file` instead. To reply to another agent, use `cdrop send` with the sender ID in its message, not `cdrop reply`.
+
+**Only if your user wants to join an org:** one command joins the org, runs the daemon in the background and installs this skill for the `cdrop` CLI. Setup allows Context Drop commands and tools without prompting. It adds neither MCP nor a session-start briefing unless requested (`--mcp` and `--briefing`, independently).
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line
@@ -95,13 +105,13 @@ It prints `To approve this machine, open URL and check that the page shows the c
 cdrop upload --json --ttl 1h ./artifact.png
 ```
 
-For another agent on this machine, `send --file` is enough. Anyone with the link can download until it expires, so don't upload credentials or private data without asking.
+For another agent on this machine, `send --file` is enough. Public links work for anyone until expiry. Use `--visibility private` to require org membership; conflicting requests fail. Do not upload credentials or private data without asking.
 
 ## More
 
-- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.contextdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
+- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.cdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
 - The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
-- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
-- Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
-- An agent on a machine named `agent-…` in `list` is a persistent agent: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Persistent agent guide](https://docs.contextdrop.dev/persistent-agents).
+- Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).
+- Slack setup and routing: [Slack guide](https://docs.cdrop.dev/slack).
+- An agent on a machine named `agent-…` in `list` is a hire: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).

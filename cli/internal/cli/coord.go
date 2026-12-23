@@ -24,6 +24,9 @@ func newStopCommand() *cobra.Command {
 			"SIGTERM, so a pane you opened yourself keeps its shell. A process that serves several sessions (a Codex\n" +
 			"app-server, `opencode serve`) is never signalled. Sessions that are working or blocked, and your own\n" +
 			"session, are refused unless --force is given. Subagents cannot be stopped on their own.\n\n" +
+			"An agent that another agent started may stop itself once its work is done (its own ID, or `me` from\n" +
+			"the MCP stop tool), which closes the tab opened for it. One whose starter on this machine has ended\n" +
+			"is stopped by the daemon once it has been idle a while.\n\n" +
 			"An org ID such as laptop/cc-1a2b3c4d stops an agent on another machine, and --all --machine NAME that\n" +
 			"machine's shared top-level agents (--agent narrows them). That machine stops them the same way, if it\n" +
 			"lets this one start agents on it (setup --allow-start): whoever may start an agent there may stop one.",
@@ -220,6 +223,17 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 
 // stopOne applies the guards and stops one session on this machine, returning what it did.
 func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf bool, o stopOptions) (agents.StopAction, error) {
+	if isSelf && !o.force && !o.removeWorktree {
+		// An agent started for another may end itself once its work is done: its pane was opened for it,
+		// and closing it takes nothing of anyone else's. It is at work while it asks, so that is no bar.
+		by, err := env.StartedFor(ctx, s)
+		if err != nil {
+			return agents.StopAction{}, err
+		}
+		if by != "" {
+			return agents.Stop(ctx, env, s, agents.StopOptions{})
+		}
+	}
 	if !o.force {
 		switch {
 		case isSelf:

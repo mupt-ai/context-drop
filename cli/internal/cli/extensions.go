@@ -3,20 +3,16 @@ package cli
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
-	"contextdrop.dev/context-drop/internal/extensions/linear"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// extensionCLI is what extensions' commands get from the CLI.
-func extensionCLI() extensions.CLI {
-	return extensions.CLI{
+// extensionCLI is what commands get from the CLI.
+func extensionCLI() clikit.CLI {
+	return clikit.CLI{
 		Org: orgMembership,
 		Server: func() string {
 			if m, ok, _ := joined(); ok {
@@ -54,21 +50,15 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 	}
 }
 
-// extensionCommands are `cdrop slack`, `cdrop linear`, and the like.
+// extensionCommands returns the extension management CLI command; individual extensions' own
+// commands come dynamically from the org server's extension manifests.
 func extensionCommands() []*cobra.Command {
-	env := extensionCLI()
-	return []*cobra.Command{slack.Command(env), linear.Command(env), github.Command(env)}
+	return []*cobra.Command{newExtensionCommand()}
 }
 
-// sendToPeople sends to a person-facing target through the extension that owns it.
-func sendToPeople(cmd *cobra.Command, target, text, from string, wait bool, timeout time.Duration) error {
+// sendToPeople sends to a person-facing target through the extension that owns it on the org server.
+func sendToPeople(cmd *cobra.Command, target, text, from string) error {
 	env := extensionCLI()
-	if slack.IsTarget(target) {
-		return slack.Send(cmd, env, target, text, from, wait, timeout)
-	}
-	if wait {
-		return fmt.Errorf("--wait works for Slack only; a reply on %s comes back to the sending agent as its next prompt", target)
-	}
 	c, _, err := env.Client(cmd)
 	if err != nil {
 		return err

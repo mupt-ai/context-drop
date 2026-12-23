@@ -3,16 +3,16 @@ package mods
 import "testing"
 
 func TestCheckAllowsOnlyNamedCapabilities(t *testing.T) {
-	allowed := append(append([]string{}, CoreCapabilities...), "slack", "linear", "github:read", "github:write")
-	for _, can := range [][]string{nil, {"list", "read", "send", "call", "kv", "github:read", "github:write"}} {
+	allowed := append(append([]string{}, CoreCapabilities...), "chat", "tracker", "repo:read", "repo:write")
+	for _, can := range [][]string{nil, {"list", "read", "send", "call", "kv", "repo:read", "repo:write"}} {
 		if err := Check(Meta{Name: "ok", Can: can}, allowed); err != nil {
 			t.Errorf("can %v: %v", can, err)
 		}
 	}
 	for _, bad := range []Meta{
 		{Name: "Bad Name"},
-		{Name: "m", Can: []string{"github"}},
-		{Name: "m", Can: []string{"net:api.github.com"}},
+		{Name: "m", Can: []string{"repo"}},
+		{Name: "m", Can: []string{"net:api.example.com"}},
 		{Name: "m", Can: []string{"secret:token"}},
 		{Name: "m", Can: []string{"ask"}},
 	} {
@@ -21,8 +21,8 @@ func TestCheckAllowsOnlyNamedCapabilities(t *testing.T) {
 		}
 	}
 	// With only CoreCapabilities (nil), extension capabilities are not allowed.
-	if err := Check(Meta{Name: "m", Can: []string{"slack"}}, nil); err == nil {
-		t.Error("slack was allowed without extension capabilities")
+	if err := Check(Meta{Name: "m", Can: []string{"chat"}}, nil); err == nil {
+		t.Error("chat was allowed without extension capabilities")
 	}
 }
 

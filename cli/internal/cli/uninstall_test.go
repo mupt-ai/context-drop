@@ -76,7 +76,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				os.MkdirAll(f.path(file[:strings.LastIndex(file, "/")]), 0o755)
 				os.WriteFile(f.path(file), []byte(content), 0o600)
 			}
-			if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+			if out, stderr, err := executeRoot(t, "setup", "agents", "--mcp", "--briefing", "--yes"); err != nil {
 				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 			}
 			harnessesRecordWhatSetupGaveThem(f)
@@ -222,7 +222,7 @@ func joinedMachine(t *testing.T) (f *fakeMachine, machines func() int, stopServe
 }
 
 // everythingOf are the places Context Drop lives on a machine set up by joinedMachine.
-var everythingOf = []string{".claude/settings.json", daemonPlist, ".context-drop", "bin/cdrop"}
+var everythingOf = []string{".claude/settings.json", ".claude/skills/context-drop/SKILL.md", daemonPlist, ".context-drop", "bin/cdrop"}
 
 func TestUninstallTakesTheMachineOutOfItsOrgAndContextDropOffIt(t *testing.T) {
 	f, machines, _ := joinedMachine(t)
@@ -278,7 +278,7 @@ func TestUninstallListsWhatWouldGoAndRemovesNothingUntilAPersonSaysYes(t *testin
 	if err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("with nobody to ask: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Claude Code   session-start hook in ~/.claude/settings.json\n", "This machine  its place in org acme, as laptop\n", "This machine  ~/bin/cdrop\n"} {
+	for _, want := range []string{"Claude Code   cdrop skill in ~/.claude/skills/context-drop/SKILL.md\n", "This machine  its place in org acme, as laptop\n", "This machine  ~/bin/cdrop\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("uninstall did not list %q:\n%s", want, out)
 		}

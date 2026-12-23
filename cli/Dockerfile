@@ -3,14 +3,17 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/context-drop-server ./cmd/context-drop-server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/context-drop-server ./cmd/context-drop-server \
+	&& CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/context-drop-managed ./cmd/context-drop-managed
 
-# Production: no Deno, so nothing that runs mod code shares a container with the server's credentials.
-# Mods run in the separate mods image (Dockerfile.mods); point CONTEXT_DROP_MODS_URL at it.
+# Production (managed service): compiles in Slack, Linear, and GitHub in-process, installed at
+# /context-drop-server so Cloud Run, Terraform, and env vars stay unchanged. No Deno, so nothing
+# that runs mod code shares a container with the server's credentials; point CONTEXT_DROP_MODS_URL
+# at the separate mods image (Dockerfile.mods).
 FROM alpine:3.21 AS server
 RUN apk add --no-cache ca-certificates \
 	&& adduser -D -H -u 65532 appuser && mkdir /data && chown appuser:appuser /data
-COPY --from=build /out/context-drop-server /context-drop-server
+COPY --from=build /out/context-drop-managed /context-drop-server
 USER appuser
 # With nothing else set, orgs live in /data/orgs.db and drops under /data: mount a volume there.
 ENV CONTEXT_DROP_DATA_DIR=/data
@@ -18,8 +21,8 @@ VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/context-drop-server"]
 
-# Self-host (the default target): the same server plus Deno, so mods run in-process on loopback with
-# nothing else to start. Deno needs glibc.
+# Self-host (the default target): the pure server (no first-party extensions compiled in) plus
+# Deno, so mods run in-process on loopback with nothing else to start. Deno needs glibc.
 FROM denoland/deno:bin-2.9.5 AS deno
 
 FROM debian:bookworm-slim AS selfhost

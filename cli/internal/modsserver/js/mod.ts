@@ -5,21 +5,16 @@
 
 export type Capability = "list" | "read" | "send" | "call" | "kv" | (string & {})
 
-export type ExtensionClient = {
-  call<T = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<T>
-}
+// ExtensionClient calls an extension's methods. T is the extension's tools, for one that lists them:
+//
+//   import type { LinearTools } from "@contextdrop/ext/linear"
+//   await cd.ext<LinearTools>("linear").call("list_issues", { team: "ENG" })
+export type ExtensionClient<T = never> = [T] extends [never]
+  ? { call<R = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<R> }
+  : { call<M extends keyof T & string>(method: M, ...input: MethodInput<T[M]>): Promise<MethodResult<T[M]>> }
 
-export type SlackMessage = {
-  ts: string
-  user?: string
-  name?: string
-  bot?: boolean
-  text: string
-  thread_ts?: string
-  replies?: number
-  // The message's thread as a send target, "slack:CHANNEL/TS".
-  ref: string
-}
+type MethodInput<F> = F extends (input: infer I) => unknown ? (Record<never, never> extends I ? [input?: I] : [input: I]) : never
+type MethodResult<F> = F extends (input: never) => infer R ? R : never
 
 export type Caller =
   | { kind: "machine"; machine: string }
@@ -30,50 +25,21 @@ export type ContextDrop = {
   caller: Caller
   list(selector?: Record<string, unknown>): Promise<Record<string, unknown>[]>
   read(id: string, options?: { last?: number; all?: boolean; after?: string }): Promise<Record<string, unknown>>
-  // "#channel", "@person", or "slack:CHANNEL/TS" posts to Slack (needs "slack" in can); "linear:ENG-123"
-  // comments on a Linear issue (needs "linear" in can).
+  // Send a message to an agent or an extension target (such as "#channel", "@person", or "<ext>:id").
   send(target: string | Record<string, unknown>, text: string): Promise<Record<string, unknown>>
   // Call any extension registered on the org server: POST /v1/{org}/ext/{name}/{method}.
-  ext(name: string): ExtensionClient
-  // Thin aliases over cd.ext("slack"), cd.ext("github"), and cd.ext("linear").
-  // The org's Slack workspace, with the app's bot token (needs "slack" in can).
-  slack: {
-    // Any allowed Web API method: chat.*, conversations.*, reactions.*, pins.*, bookmarks.*, users.info, ...
-    api(method: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>
-    // Messages in "#channel", "@person" (their DM with the app), or a "slack:CHANNEL/TS" thread, oldest first.
-    read(target: string, options?: { limit?: number; oldest?: string }): Promise<{ channel: string; messages: SlackMessage[] }>
-  }
-  github: {
-    issue(input: { repo: string; action: "create" | "update" | "close"; issue?: number; title?: string; body?: string }): Promise<{ number: number; state: string; html_url: string }>
-    comment(input: { repo: string; number: number; body: string }): Promise<{ id: number }>
-    closePr(input: { repo: string; pr: number }): Promise<{ number: number; state: string; html_url: string }>
-    deleteBranch(input: { repo: string; branch: string }): Promise<{ deleted: string }>
-    rebasePr(input: { repo: string; pr: number; head_sha?: string }): Promise<{ requested: boolean; previous_head_sha: string }>
-    rerunFailedCi(input: { repo: string; run_id: number }): Promise<{ run_id: number; requested: boolean }>
-    squashMergePr(input: { repo: string; pr: number; head_sha: string; subject?: string; body?: string }): Promise<{ merged: boolean; sha: string }>
-    list(input: {
-      repo: string; kind: "prs" | "issues" | "commits" | "branches"; state?: string; head?: string
-      base?: string; label?: string; ref?: string; prefix?: string; limit?: number
-    }): Promise<Record<string, unknown>[]>
-    readPr(input: { repo: string; pr: number; view?: string; cursor?: string }): Promise<Record<string, unknown> & { head_sha: string; cursor?: string }>
-    readIssue(input: { repo: string; issue: number }): Promise<Record<string, unknown>>
-    readFile(input: { repo: string; path: string; ref?: string }): Promise<{ path: string; sha: string; content: string } | Record<string, unknown>[]>
-    listRuns(input: { repo: string; ref?: string; run_id?: number; include_jobs?: boolean }): Promise<Record<string, unknown>[]>
-    readJobLog(input: { repo: string; job_id: number; tail?: number }): Promise<{ job_id: number; text: string; byte_truncated: boolean }>
-  }
-  // The org's Linear workspace (needs "linear" in can).
-  linear: {
-    // An issue ("linear:ENG-123") and its latest comments, oldest first.
-    read(target: string, options?: { limit?: number }): Promise<{ issue: Record<string, unknown>; comments: Record<string, unknown>[] }>
-    // Any GraphQL query or mutation on Linear's API (https://api.linear.app/graphql); returns its data.
-    api(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-  }
+  ext<T = never>(name: string): ExtensionClient<T>
   call(name: string, input?: Record<string, unknown>): Promise<unknown>
   kv: {
     get(key: string): Promise<unknown>
-    set(key: string, value: unknown): Promise<void>
+    // ttl is how many seconds the value lives, after which the key is absent; without one it is kept.
+    // Each write starts over: setting a key again without a ttl keeps it.
+    set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>
     // cas writes value only if the key still holds expected (undefined = absent); returns whether it wrote.
-    cas(key: string, expected: unknown, value: unknown): Promise<boolean>
+    cas(key: string, expected: unknown, value: unknown, options?: { ttl?: number }): Promise<boolean>
+    // list returns the entries whose key starts with prefix, in key order (reverse: last first), up to
+    // limit (100, at most 1000). For the next page, pass the last key as after.
+    list(prefix?: string, options?: { after?: string; limit?: number; reverse?: boolean }): Promise<{ key: string; value: unknown }[]>
   }
 }
 
@@ -82,6 +48,7 @@ export type ModDefinition<I> = {
   description: string
   input?: Schema<I>
   can?: Capability[]
+  requires?: Record<string, string>
   run(input: I, cd: ContextDrop): unknown | Promise<unknown>
 }
 

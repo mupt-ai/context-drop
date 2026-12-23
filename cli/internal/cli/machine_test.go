@@ -289,7 +289,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	os.Symlink(f.path("dotfiles/settings.json"), f.path(".claude/settings.json"))
 
 	server, token := orgToJoin(t)
-	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--yes", token)
+	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--mcp", "--yes", token)
 	if err != nil {
 		t.Fatalf("join: %v\n%s%s", err, out, stderr)
 	}

@@ -13,9 +13,18 @@ import (
 )
 
 // CoreCapabilities are the built-in capabilities any org server supports.
-// Extension capabilities (such as slack, linear, github:read, github:write) are supplied by the
-// org server's extension registry at deploy time.
+// Extension capabilities are supplied by the org server's extension registry at deploy time.
 var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
+
+const (
+	// StoreLimit is the most one mod may store in an org, in bytes of keys and values: one that runs away
+	// leaves room for the org's others.
+	StoreLimit = 50 << 20
+	// OrgStoreLimit is the most all of an org's mods may store together.
+	OrgStoreLimit = 100 << 20
+	// ValueLimit is the largest single value; anything bigger is a file, not a mod's data.
+	ValueLimit = 1 << 20
+)
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
@@ -32,10 +41,11 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 
 // Meta is what a mod says about itself.
 type Meta struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Input       json.RawMessage `json:"input"`
-	Can         []string        `json:"can"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Input       json.RawMessage   `json:"input"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
 }
 
 // Mod is a deployed mod. Deploying again replaces it.
@@ -47,12 +57,14 @@ type Mod struct {
 
 // Summary is one row of `cdrop mods`.
 type Summary struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Can         []string        `json:"can"`
-	Input       json.RawMessage `json:"input"`
-	Author      string          `json:"author"`
-	Deployed    time.Time       `json:"deployed"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
+	Input       json.RawMessage   `json:"input"`
+	Author      string            `json:"author"`
+	Deployed    time.Time         `json:"deployed"`
+	Stored      int64             `json:"stored"` // bytes in its key-value store
 }
 
 // Version is one source a mod has run, and who deployed it when.
@@ -84,13 +96,13 @@ type History struct {
 
 // Caller is who a mod call is for.
 type Caller struct {
-	OriginHost       string `json:"-"`
-	OriginMachine    string `json:"-"`
-	BlockGitHubWrite bool   `json:"-"`
-	Kind             string `json:"kind"` // "machine", "agent", or "mod"
-	Machine          string `json:"machine,omitempty"`
-	Agent            string `json:"agent,omitempty"`
-	Mod              string `json:"mod,omitempty"`
+	OriginHost    string   `json:"-"`
+	OriginMachine string   `json:"-"`
+	BlockedCaps   []string `json:"-"`
+	Kind          string   `json:"kind"` // "machine", "agent", or "mod"
+	Machine       string   `json:"machine,omitempty"`
+	Agent         string   `json:"agent,omitempty"`
+	Mod           string   `json:"mod,omitempty"`
 }
 
 // Grant is what a running mod's token allows.

@@ -3,13 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -68,7 +68,7 @@ func newListCommand() *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("started-by") && (strings.TrimSpace(startedBy) == "" || startedBy == "me") {
-				return fmt.Errorf("--started-by takes an explicit agent ID, persistent agent name, or machine name")
+				return fmt.Errorf("--started-by takes an explicit agent ID, hire name, or machine name")
 			}
 			view := pool.View{All: all, Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
@@ -153,24 +153,23 @@ func newListCommand() *cobra.Command {
 				sayHidden(cmd.ErrOrStderr(), hidden, "idle")
 				return nil
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+			columns := []string{"ID", "AGENT", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
 			if net != nil {
-				header += "\tNETWORK"
+				columns = append(columns, "NETWORK")
 			}
-			fmt.Fprintln(w, header)
+			t := newTable(cmd.OutOrStdout(), columns...)
 			for _, s := range sessions {
 				id := s.ID
 				if s.Subagent {
 					id = "└ " + id
 				}
-				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s))
+				row := []string{id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s)}
 				if net != nil {
-					row += "\t" + firstNonEmptyString(net.by(s), "-")
+					row = append(row, firstNonEmptyString(net.by(s), "-"))
 				}
-				fmt.Fprintln(w, row)
+				t.row(row...)
 			}
-			if err := w.Flush(); err != nil {
+			if err := t.flush(); err != nil {
 				return err
 			}
 			sayHidden(cmd.ErrOrStderr(), hidden, "idle")
@@ -178,7 +177,7 @@ func newListCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, persistent agent name, or machine in the org")
+	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, hire name, or machine in the org")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
 	filter.register(cmd, "only show")
@@ -275,19 +274,20 @@ func newReadCommand() *cobra.Command {
 }
 
 func newReplyCommand() *cobra.Command {
-	var wait bool
-	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "reply TARGET MESSAGE...",
-		Short: "Answer a person on Slack or Linear",
-		Long: "Post MESSAGE to people: #channel, @person (their DM with the org's Slack app), slack:CHANNEL/TS (a thread),\n" +
-			"or linear:ENG-123 (a comment on the issue). Use - as MESSAGE to read it from stdin. It is `send` for people\n" +
-			"only, never for agents, so a harness can let agents run it without asking: `cdrop setup agents`\n" +
-			"allows it. --wait prints the first replies on Slack.",
+		Short: "Answer a person through an org extension",
+		Long: "Post MESSAGE to a person, by their ID from `cdrop people` (like u_1a2b3c), or to people via an extension\n" +
+			"target (such as #channel, @person, or scheme:target).\n" +
+			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents, so a harness\n" +
+			"can let agents run it without asking: `cdrop setup agents` allows it.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `cdrop send` for %s", args[0])
+			if !pool.IsPeopleTarget(args[0]) && !pool.IsPersonID(args[0]) {
+				if pool.MayBePerson(args[0]) {
+					return fmt.Errorf("reply reaches a person by their ID, like u_1a2b3c, never by their name: `cdrop people` lists them")
+				}
+				return fmt.Errorf("reply is for people (a person's ID, #channel, @person, or scheme:target); use `cdrop send` for %s", args[0])
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {
@@ -297,11 +297,9 @@ func newReplyCommand() *cobra.Command {
 				}
 				text = string(data)
 			}
-			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "", wait, timeout)
+			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "")
 		},
 	}
-	cmd.Flags().BoolVar(&wait, "wait", false, "on Slack, wait for a reply and print it")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	return cmd
 }
 
@@ -314,7 +312,7 @@ func newSendCommand() *cobra.Command {
 	var org orgFlags
 	cmd := &cobra.Command{
 		Use:   "send TARGET MESSAGE... | send --all [filters] MESSAGE...",
-		Short: "Send a message to an agent or a group of agents",
+		Short: "Send a message to an agent, a group of agents, or a person",
 		Long: "Deliver MESSAGE into a live session as if it were the next prompt. Use - as MESSAGE to read it from stdin.\n\n" +
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
 			"except the session running this command. With --wait, it waits for every reply and prints them in turn.\n\n" +
@@ -323,6 +321,9 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
+			"TARGET can also be a person: their ID from `cdrop people` (like u_1a2b3c, never their name) reaches them\n" +
+			"over the first way the org's extensions reach them, when no agent here has that ID; an extension's own\n" +
+			"target (#channel, @person, scheme:target) reaches a place there.\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -346,10 +347,10 @@ func newSendCommand() *cobra.Command {
 			}
 			text = strings.TrimSpace(text)
 			if !all && pool.IsPeopleTarget(args[0]) {
-				if ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `cdrop upload` for a link)")
+				if wait || ask || len(files) > 0 || filter.set() || org.set() {
+					return fmt.Errorf("a person's target takes a message only, not --wait, --ask, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
 				}
-				return sendToPeople(cmd, args[0], text, from, wait, timeout)
+				return sendToPeople(cmd, args[0], text, from)
 			}
 			if ask {
 				if all || wait || len(files) > 0 || filter.set() || org.set() {
@@ -424,6 +425,18 @@ func newSendCommand() *cobra.Command {
 				}
 			} else {
 				target, err := idx.Resolve(args[0])
+				if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(args[0]) {
+					// A person's ID no agent here has is a person's, in an org; a name is never taken for one.
+					if _, isJoined, _ := joined(); isJoined {
+						if !pool.IsPersonID(args[0]) {
+							return notAPersonID(args[0], err)
+						}
+						if wait || len(files) > 0 {
+							return fmt.Errorf("no agent here is called %q, and a person takes a message only, not --wait or --file (their answer comes back to the sending agent; use `cdrop upload` for a link)", args[0])
+						}
+						return sendToPeople(cmd, args[0], text, from)
+					}
+				}
 				if err != nil {
 					return err
 				}
@@ -636,7 +649,7 @@ func newAskCommand() *cobra.Command {
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("ask is for agents; use `cdrop send --wait` to ask %s", args[0])
+				return fmt.Errorf("ask is for agents; `cdrop send PERSON-ID QUESTION` asks a person, and their answer comes back to the agent that sent it")
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {

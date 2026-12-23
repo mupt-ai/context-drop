@@ -150,7 +150,7 @@ func TestOnlyOneServerWinsAKeyThatWasAbsent(t *testing.T) {
 			if i%2 == 1 {
 				st = mb
 			}
-			if _, ok, err := st.KV("acme", "lock", "cas", "held", json.RawMessage(`"me"`), nil); err != nil {
+			if _, ok, err := st.KV("acme", "lock", "cas", "held", json.RawMessage(`"me"`), nil, 0); err != nil {
 				t.Error(err)
 			} else if ok {
 				wins.Add(1)

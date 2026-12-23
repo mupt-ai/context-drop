@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 )
 
 // screen is a terminal's output, kept so a test can wait for a page before it types.
@@ -42,14 +42,14 @@ func (s *screen) shows(t *testing.T, text string) {
 	}
 }
 
-// An extension's wizard is setup's own pages: a checklist is checked with space and sent with tab, work
-// runs under a spinner, and leaving a page is the one error extensions know.
+// An extension's wizard is setup's own pages: a checklist is checked with space and sent with enter,
+// work runs under a spinner, and leaving a page is the one error extensions know.
 func TestAnExtensionsWizardIsSetupsPages(t *testing.T) {
 	keys, keyboard := io.Pipe()
 	defer keyboard.Close()
 	term := &screen{}
 	ui := &tui{in: keys, out: term, cols: 80, rows: 24, wake: make(chan struct{}, 1)}
-	var w extensions.Wizard = wizard{ui}
+	var w clikit.Wizard = wizard{ui}
 	defer w.Close()
 
 	type picked struct {
@@ -67,7 +67,7 @@ func TestAnExtensionsWizardIsSetupsPages(t *testing.T) {
 	io.WriteString(keyboard, "\x1b[B")
 	io.WriteString(keyboard, "\x1b[B")
 	io.WriteString(keyboard, "x")
-	io.WriteString(keyboard, "\t")
+	io.WriteString(keyboard, "\r")
 	if p := <-got; p.err != nil || !reflect.DeepEqual(p.on, []bool{true, false, true}) {
 		t.Fatalf("picked %v, %v; want the first and third", p.on, p.err)
 	}
@@ -89,7 +89,7 @@ func TestAnExtensionsWizardIsSetupsPages(t *testing.T) {
 	}()
 	term.shows(t, "Which Model?")
 	io.WriteString(keyboard, "\x1b")
-	if err := <-left; !errors.Is(err, extensions.ErrAborted) {
-		t.Fatalf("leaving a page returned %v, want extensions.ErrAborted", err)
+	if err := <-left; !errors.Is(err, clikit.ErrAborted) {
+		t.Fatalf("leaving a page returned %v, want clikit.ErrAborted", err)
 	}
 }

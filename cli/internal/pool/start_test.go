@@ -220,14 +220,14 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 	mine := &Origin{Machine: "desk", SameOwner: true, Owner: "u_me"}
 	ada := &Origin{Machine: "ada-mbp", Owner: "u_ada"}
 	bob := &Origin{Machine: "bob-mbp", Owner: "u_bob"}
-	// A persistent agent made since agents had sessions of their own, and one its name made before.
+	// A hire made since agents had sessions of their own, and one its name made before.
 	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
 	named := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0f0f0f0f", ByName: true}
 	for _, tc := range []struct {
 		name   string
 		allow  []string
 		origin *Origin
-		want   string // error code, or "" for started; "folder" is a persistent agent let in, and given no folder
+		want   string // error code, or "" for started; "folder" is a hire let in, and given no folder
 	}{
 		{"nobody by default", nil, mine, "forbidden"},
 		{"the org", []string{StartOrg}, bob, ""},
@@ -243,10 +243,10 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 		{"my machines, a machine named mine", []string{StartMine}, &Origin{Machine: "mine"}, "forbidden"},
 		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
 		{"an old server", []string{StartOrg}, nil, "forbidden"},
-		{"a persistent agent, by its ID", []string{ops.Agent}, ops, "folder"},
-		{"a persistent agent, by the ID of another made under its name", []string{"agent-ops/pi-99999999"}, ops, "forbidden"},
-		{"a persistent agent, by its machine alone", []string{"agent-ops"}, ops, "forbidden"},
-		{"the persistent agent its name made, by its machine alone", []string{"agent-ops"}, named, "folder"},
+		{"a hire, by its ID", []string{ops.Agent}, ops, "folder"},
+		{"a hire, by the ID of another made under its name", []string{"agent-ops/pi-99999999"}, ops, "forbidden"},
+		{"a hire, by its machine alone", []string{"agent-ops"}, ops, "forbidden"},
+		{"the hire its name made, by its machine alone", []string{"agent-ops"}, named, "folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
@@ -449,11 +449,11 @@ func TestASessionHoldingSomethingFromBeforeItsLaunchWasResumed(t *testing.T) {
 	}
 }
 
-// A persistent agent starts agents only in the folders this machine's owner named for it, or with none
+// A hire starts agents only in the folders this machine's owner named for it, or with none
 // named the folders the machine shares, and nowhere when there are neither. The agent it starts asks
 // nobody for permission, since nobody is at its terminal. Another machine's start is neither kept to
 // folders nor started that way.
-func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *testing.T) {
+func TestAHireStartsAgentsInItsFoldersWithoutPermissionPrompts(t *testing.T) {
 	ctx, home, root := context.Background(), t.TempDir(), t.TempDir()
 	mk := func(parts ...string) string {
 		dir := filepath.Join(append([]string{root}, parts...)...)
@@ -516,7 +516,7 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 
 // A launcher is run by the machine from its own PATH, straight before the agent's kind and its flags, and
 // one the machine does not have refuses the start before any pane opens: the agent is never started
-// another way. A persistent agent's start through it still gets the flag that asks nobody.
+// another way. A hire's start through it still gets the flag that asks nobody.
 func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
 	ctx, dir, bin := context.Background(), t.TempDir(), t.TempDir()
 	dari := filepath.Join(bin, "dari")
@@ -565,11 +565,11 @@ func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
 	}
 }
 
-// What a persistent agent may give the agents it starts is the machine owner's say: a launcher and its
+// What a hire may give the agents it starts is the machine owner's say: a launcher and its
 // local-model flag always, other words only where the owner let it, a command line never, and nothing
 // beside a local-model flag whatever the owner said. The owner lets an agent by its full ID, or by its
 // machine's name only the agent its name made. Another machine's start is as it was.
-func TestAPersistentAgentsLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
+func TestAHiresLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
 	ops, desk := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}, &Origin{Machine: "desk"}
 	named := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0f0f0f0f", ByName: true}
@@ -611,7 +611,7 @@ func TestAPersistentAgentsLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 	}
 }
 
-// A start that names a launcher, or that a persistent agent gives arguments, goes in a call a machine
+// A start that names a launcher, or that a hire gives arguments, goes in a call a machine
 // from before launchers does not know, so it refuses it rather than start the agent its own way.
 func TestAStartAMachineCouldNotHoldToGoesInANewCall(t *testing.T) {
 	for _, tc := range []struct {

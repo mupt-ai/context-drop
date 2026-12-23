@@ -1,25 +1,5 @@
 package cli
 
-// dariLogo is Dari's bridge mark, the bridge alone without its circle, in Braille dots, as in the
-// dari CLI (its dariLogoSmall), less the blank cells at its left.
-var dariLogo = []string{
-	"       ⢀⣤⣶⣿⣿⣿⣿⣷⣦⣄⡀",
-	"      ⣴⣿⣿⠉⣿ ⣿ ⣭⠻⣿⣿⣦⡀",
-	"    ⢀⣾⣿⠁⣿ ⣿ ⣿ ⣿ ⠈⠻⣿⣿⣦⡀",
-	"   ⢠⣿⠋⣿ ⣿ ⣿ ⣿ ⣿   ⠙⣿⣿⣿⣦⣀⣀⣀⣤⣤⣤⣤",
-	"⢀⣀⣀⣿⣁⣤⣿⣤⣿⣤⣿⣶⣿⣶⣿⣿⣿⣿⣿⡌⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿",
-	"  ⡾⠁                ⠈⢿⣿⣿⣿⣆",
-	" ⠘⠁                  ⠈⢿⣿⣿⣿⣷⡀",
-}
-
-func markWidth(mark []string) int {
-	w := 0
-	for _, row := range mark {
-		w = max(w, visibleWidth(row))
-	}
-	return w
-}
-
 // harnessMarks are each harness's own mark and color, so a list of them reads at a glance.
 var harnessMarks = map[string]string{
 	"claude":   "\x1b[38;5;173m✻" + ansiReset,

@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// An app is a server-to-server caller of the agent API: it holds one persistent agent's key, and nothing else.
+// An app is a server-to-server caller of the agent API: it holds one hire's key, and nothing else.
 type app struct {
 	t          *testing.T
 	base, key  string
@@ -118,9 +118,9 @@ func replies(evs []apiEvent, message string) []string {
 	return out
 }
 
-func makeKey(t *testing.T, c pool.Client, agent, label string) persistent.KeyInfo {
+func makeKey(t *testing.T, c pool.Client, agent, label string) hires.KeyInfo {
 	t.Helper()
-	var k persistent.KeyInfo
+	var k hires.KeyInfo
 	if err := c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label}, &k); err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +130,9 @@ func makeKey(t *testing.T, c pool.Client, agent, label string) persistent.KeyInf
 	return k
 }
 
-// An app sends a persistent agent a message and reads its answer by place. A message sent again under its
+// An app sends a hire a message and reads its answer by place. A message sent again under its
 // request ID is the same message, answered once, however many copies arrive at once.
-func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
+func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
 	k := makeKey(t, o.c, "ops", "billing")
@@ -153,7 +153,7 @@ func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
 	}
 	// Changing the agent keeps its keys, and what it is working on.
 	prompt := "Be brief."
-	if err := o.c.Post(context.Background(), "agents/edit", persistent.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, s := a.send("cust-42", "req-0", "after the edit"); code != http.StatusAccepted || replies(a.done("cust-42", s.Message), s.Message) == nil {
@@ -238,13 +238,13 @@ func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
 }
 
 // A key is one app's: it reads only its own conversations, and the agent's answer to it reaches no other
-// app or conversation, whatever the message asks. While the agent answers an app, message_app is its only
-// tool, whatever the worker calls.
+// app or conversation, whatever the message asks. While the agent answers an app whose key was made before keys
+// had the agent's tools, message_app is its only tool, whatever the worker calls.
 func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
-	a := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-a").Key)
-	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b").Key)
+	a := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-a")).Key)
+	b := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-b")).Key)
 
 	_, sa := a.send("shared", "r1", "secret for a")
 	a.done("shared", sa.Message)
@@ -269,12 +269,12 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	a.done("tools", s.Message)
 	_, s = a.send("tools", "r4", "force list agents")
 	a.done("tools", s.Message)
-	_, s = a.send("tools", "r5", "force post in #general: from the app")
+	_, s = a.send("tools", "r5", "force tell laptop/cc-00000001: from the app")
 	a.done("tools", s.Message)
 	tr := agentSaid(t, o.c, agent)
 	if !strings.Contains(tr, "tool list_agents: no such tool") ||
 		!strings.Contains(tr, "refused: while you answer an app, message_app is your only tool, and list_agents is not it") ||
-		!strings.Contains(tr, "and message_slack is not it") || len(o.posts()) != 0 {
+		!strings.Contains(tr, "and message_agent is not it") || o.laptop.sentCount() != 0 {
 		t.Fatalf("an app's message used other tools:\n%s", tr)
 	}
 
@@ -326,7 +326,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada listing Bob's agent's keys: %v", err)
 	}
-	var list struct{ Keys []persistent.KeyInfo }
+	var list struct{ Keys []hires.KeyInfo }
 	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
 		t.Fatalf("Bob's keys: %+v %v", list, err)
 	}
@@ -334,7 +334,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	ask, done := asking(t, desk.Client, func(c pool.Client) error {
 		return c.Post(ctx, "agents/keys/create", map[string]any{"name": "ops", "label": "ops-app"}, nil)
 	})
-	if !strings.HasPrefix(ask.why, "making or revoking a persistent agent's API key needs approval") {
+	if !strings.HasPrefix(ask.why, "making a hire's API key, which has the agent's tools, or revoking one, needs approval") {
 		t.Fatalf("the CLI is shown %+v", ask)
 	}
 	decide(l.ada, ask, false)
@@ -343,9 +343,13 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	good := l.app(t, "lab", "bob", k.Key)
-	if code, _ := good.send("c", "r1", "hi"); code != http.StatusAccepted {
-		t.Fatalf("the key for its own agent: %d", code)
+	code1, first := good.send("c", "r1", "hi")
+	if code1 != http.StatusAccepted {
+		t.Fatalf("the key for its own agent: %d", code1)
 	}
+	// Finished before the key is revoked, so the revocation has a conversation to delete and no answer
+	// is still being written after it.
+	good.done("c", first.Message)
 	secret := strings.TrimPrefix(k.Key, "cdak_"+k.ID+"_")
 	for name, a := range map[string]app{
 		"another agent":    l.app(t, "lab", "ops", k.Key),
@@ -379,7 +383,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", persistent.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := l.app(t, "lab", "bob", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {
@@ -406,10 +410,10 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 	staff(t, c)
 	key := makeKey(t, c, "ops", "app").Key
 	hosts := func(o *org) bool {
-		server, found, err := o.server.store.Where("acme", persistent.Machine("ops"))
+		server, found, err := o.server.store.Where("acme", hires.Machine("ops"))
 		return err == nil && found && server == o.server.ID
 	}
-	waitFor(t, "one server to run the persistent agent", func() bool { return hosts(a) != hosts(b) })
+	waitFor(t, "one server to run the hire", func() bool { return hosts(a) != hosts(b) })
 	for _, via := range []*org{a, b} {
 		app := via.app(t, "acme", "ops", key)
 		code, s := app.send("c-"+via.server.ID, "r1", "hello")
@@ -453,8 +457,8 @@ func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
 		t.Fatalf("Ada making a key for ops: %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 	var keys struct {
-		Keys     []persistent.KeyInfo `json:"keys"`
-		Endpoint string               `json:"endpoint"`
+		Keys     []hires.KeyInfo `json:"keys"`
+		Endpoint string          `json:"endpoint"`
 	}
 	if code := l.ada.call("GET", "agents/ops/keys?org=lab", true, nil, &keys); code != http.StatusOK || len(keys.Keys) != 1 || keys.Keys[0].Key != "" ||
 		!strings.HasSuffix(keys.Endpoint, "/v1/lab/agents/ops/api") {

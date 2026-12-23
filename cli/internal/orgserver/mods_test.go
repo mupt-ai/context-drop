@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // withMods turns mods on for the org's server; mods need Deno.
-func withMods(t *testing.T, exts ...extensions.Extension) *org {
+func withMods(t *testing.T, exts ...extensionapi.Extension) *org {
 	t.Helper()
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
@@ -211,6 +211,209 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	}
 }
 
+func TestAModsValuesExpireAndListByPrefix(t *testing.T) {
+	c := withMods(t).join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, c, `import { mod, z } from "@contextdrop/mod"
+export default mod({ name: "notes", description: "", input: z.object({ ttl: z.number().default(1) }), can: ["kv"], async run({ ttl }, cd) {
+  await cd.kv.set("n/1", "set", { ttl })
+  await cd.kv.cas("n/2", undefined, "cas", { ttl })
+  await cd.kv.set("n/3", "kept")
+  await cd.kv.set("other", "kept")
+  const keys = async () => (await cd.kv.list("n/", { reverse: true, limit: 2 })).map((e) => e.key + "=" + e.value).join()
+  const before = await keys()
+  await new Promise((done) => setTimeout(done, 1100))
+  return [before, await keys()]
+} })`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := call(c, "notes", nil); err != nil || string(out) != `["n/3=kept,n/2=cas","n/3=kept"]` {
+		t.Fatalf("notes = %s, %v", out, err)
+	}
+	// A list too big for one response still comes whole.
+	if _, err := deploy(t, c, `import { mod } from "@contextdrop/mod"
+export default mod({ name: "big", description: "", can: ["kv"], async run(_, cd) {
+  for (let i = 0; i < 6; i++) await cd.kv.set("b/" + i, "x".repeat(1024 * 1024 - 2))
+  return (await cd.kv.list("b/", { limit: 5 })).map((e) => e.key).join()
+} })`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := call(c, "big", nil); err != nil || string(out) != `"b/0,b/1,b/2,b/3,b/4"` {
+		t.Fatalf("big = %s, %v", out, err)
+	}
+	if _, err := call(c, "notes", map[string]any{"ttl": 0}); err == nil || !strings.Contains(err.Error(), "ttl must be") {
+		t.Fatalf("a ttl of 0: %v", err)
+	}
+}
+
+func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
+	o := withMods(t)
+	ada := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	bob := &fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop, devbox := o.join(ada), o.join(bob)
+	waitFor(t, "both machines to report", func() bool { l, _ := laptop.List(context.Background(), pool.Selector{}); return len(l) == 2 })
+	src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", "board.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deploy(t, laptop, string(src)); err != nil {
+		t.Fatal(err)
+	}
+	board := func(c pool.Client, session string, input map[string]any) (json.RawMessage, error) {
+		var out struct {
+			Output json.RawMessage `json:"output"`
+		}
+		err := c.Post(context.Background(), "mods/board/call", map[string]any{"input": input, "agent": session}, &out)
+		return out.Output, err
+	}
+	asAda := func(input map[string]any) (json.RawMessage, error) { return board(laptop, "cc-00000001", input) }
+	asBob := func(input map[string]any) (json.RawMessage, error) { return board(devbox, "cx-00000002", input) }
+	must := func(out json.RawMessage, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	// ids are the posts a read returned, a pinned one marked with a star.
+	ids := func(out json.RawMessage, err error) string {
+		t.Helper()
+		var posts []struct {
+			ID     int
+			Pinned bool
+		}
+		if err := json.Unmarshal([]byte(must(out, err)), &posts); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+		var got []string
+		for _, p := range posts {
+			id := strconv.Itoa(p.ID)
+			if p.Pinned {
+				id += "*"
+			}
+			got = append(got, id)
+		}
+		return strings.Join(got, " ")
+	}
+	is := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("%s = %q, want %q", what, got, want)
+		}
+	}
+
+	must(asBob(map[string]any{"subscribe": "#deploys"}))
+	is("first post", must(asAda(map[string]any{"post": "staging is down", "channel": "deploys", "evidence": "HTTP 503"})), `"posted 1 to #deploys"`)
+	must(asAda(map[string]any{"post": "hello"}))
+	if out := must(asBob(nil)); !strings.Contains(out, `"by":"laptop/cc-00000001","text":"staging is down","evidence":"HTTP 503"`) {
+		t.Fatalf("the board on another machine = %s", out)
+	}
+	// A subscriber is sent the channel's posts and no other's, and a thread's people its replies.
+	if bob.sentCount() != 1 || !strings.Contains(bob.sent[0].Text, "staging is down") || !strings.Contains(bob.sent[0].Text, "HTTP 503") {
+		t.Fatalf("the subscriber was sent %+v", bob.sent)
+	}
+	must(asBob(map[string]any{"post": "on it", "thread": 1}))
+	must(asAda(map[string]any{"post": "thanks", "thread": 3})) // a reply to a reply joins the thread
+	if ada.sentCount() != 1 || !strings.Contains(ada.sent[0].Text, "on it") || bob.sentCount() != 2 {
+		t.Fatalf("thread messages: to its first poster %+v, to the one who replied %+v", ada.sent, bob.sent)
+	}
+
+	is("thread", ids(asBob(map[string]any{"thread": 4})), "1 3 4")
+	is("channel", ids(asBob(map[string]any{"channel": "general"})), "2")
+	is("latest", ids(asBob(map[string]any{"limit": 2})), "3 4")
+	is("after", ids(asBob(map[string]any{"after": 1, "limit": 2})), "2 3")
+
+	must(asBob(map[string]any{"pin": 1}))
+	is("with a pin", ids(asAda(nil)), "1* 2 3 4")
+	is("after, with a pin", ids(asAda(map[string]any{"after": 0, "limit": 3})), "1* 2 3")
+	is("thread of a pinned post", ids(asAda(map[string]any{"thread": 1})), "1 3 4")
+	must(asBob(map[string]any{"unpin": 1}))
+	is("after unpinning", ids(asAda(nil)), "1 2 3 4")
+	// A pinned reply keeps the thread's first post.
+	is("pinning a reply", must(asBob(map[string]any{"pin": 3})), `"pinned post 1 and 3"`)
+	if _, err := asBob(map[string]any{"unpin": 1}); err == nil || !strings.Contains(err.Error(), "unpin 3 first") {
+		t.Fatalf("unpinning the first post of a pinned reply: %v", err)
+	}
+	must(asBob(map[string]any{"unpin": 3}))
+	must(asBob(map[string]any{"unpin": 1}))
+
+	must(asBob(map[string]any{"unsubscribe": "deploys"}))
+	must(asAda(map[string]any{"post": "staging is back", "channel": "deploys"}))
+	if bob.sentCount() != 2 {
+		t.Fatalf("sent to an agent that unsubscribed: %+v", bob.sent)
+	}
+
+	for want, input := range map[string]map[string]any{
+		"limited to 4 KB":    {"post": strings.Repeat("x", 4096)},
+		"there is no post 9": {"post": "late", "thread": 9},
+		"at most 30":         {"post": "forever", "days": 31},
+		"a channel is":       {"post": "x", "channel": "a/b"},
+	} {
+		if _, err := asAda(input); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", input["channel"], err, want)
+		}
+	}
+
+	// A post is gone when its days are up, and a reply keeps the thread's first post as long as itself.
+	second := 1.0 / (24 * 60 * 60)
+	must(asAda(map[string]any{"post": "brief", "days": 2 * second})) // 6 or later: refused posts may use an ID
+	brief := strings.Fields(ids(asAda(map[string]any{"limit": 1})))[0]
+	must(asAda(map[string]any{"post": "asked", "days": 4 * second}))
+	asked, _ := strconv.Atoi(strings.Fields(ids(asAda(map[string]any{"limit": 1})))[0])
+	must(asBob(map[string]any{"post": "answered", "thread": asked}))
+	waitFor(t, "the short post to expire", func() bool { return !strings.Contains(" "+ids(asAda(nil))+" ", " "+brief+" ") })
+	time.Sleep(4 * time.Second)
+	is("thread kept by its reply", ids(asAda(map[string]any{"thread": asked})), strconv.Itoa(asked)+" "+strconv.Itoa(asked+1))
+}
+
+func TestAFullBoardDropsItsOldestPostsButNotALiveThread(t *testing.T) {
+	c := withMods(t).join(&fakeMachine{name: "laptop"})
+	src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", "board.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = "MAX_POSTS = 2000"
+	if !strings.Contains(string(src), size) {
+		t.Fatalf("board.ts has no %q to make smaller", size)
+	}
+	if _, err := deploy(t, c, strings.Replace(string(src), size, "MAX_POSTS = 3", 1)); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		out, err := call(c, "board", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var posts []struct{ Text string }
+		_ = json.Unmarshal(out, &posts)
+		var texts []string
+		for _, p := range posts {
+			texts = append(texts, p.Text)
+		}
+		return strings.Join(texts, " ")
+	}
+	post := func(input map[string]any) {
+		t.Helper()
+		if _, err := call(c, "board", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, text := range []string{"a", "b", "c"} {
+		post(map[string]any{"post": text})
+	}
+	post(map[string]any{"post": "re-a", "thread": 1, "days": 1.0 / (24 * 60 * 60)}) // a second, less than a's day
+	post(map[string]any{"post": "d"})
+	if got := read(); got != "a c re-a d" && got != "a c d" {
+		t.Fatalf("a full board = %q", got)
+	}
+	for _, text := range []string{"e", "f"} {
+		post(map[string]any{"post": text})
+	}
+	if got := read(); got != "d e f" {
+		t.Fatalf("after the thread went quiet = %q", got)
+	}
+}
+
 func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 	l := newLab(t)
 	type page struct {
@@ -318,26 +521,26 @@ type echoExt struct{}
 func (e *echoExt) Name() string           { return "echo" }
 func (e *echoExt) Capabilities() []string { return []string{"echo:run"} }
 func (e *echoExt) Owns(string) bool       { return false }
-func (e *echoExt) Register(*http.ServeMux, extensions.Host) error {
+func (e *echoExt) Register(*http.ServeMux, extensionapi.Host) error {
 	return nil
 }
-func (e *echoExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (e *echoExt) Send(context.Context, extensionapi.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
 }
-func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
 	if method != "ping" {
 		return false
 	}
-	if !extensions.Allowed(w, c, "echo:run") {
+	if !extensionapi.Allowed(w, c, "echo:run") {
 		return true
 	}
 	var in struct {
 		Msg string `json:"msg"`
 	}
-	if !extensions.Decode(w, r, &in) {
+	if !extensionapi.Decode(w, r, &in) {
 		return true
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
 	return true
 }
 
@@ -513,17 +716,17 @@ type gateExt struct {
 func (g *gateExt) Name() string           { return "gate" }
 func (g *gateExt) Capabilities() []string { return []string{"gate"} }
 func (g *gateExt) Owns(string) bool       { return false }
-func (g *gateExt) Register(*http.ServeMux, extensions.Host) error {
+func (g *gateExt) Register(*http.ServeMux, extensionapi.Host) error {
 	return nil
 }
-func (g *gateExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (g *gateExt) Send(context.Context, extensionapi.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
 }
-func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
 	if method != "wait" {
 		return false
 	}
-	if !extensions.Allowed(w, c, "gate") {
+	if !extensionapi.Allowed(w, c, "gate") {
 		return true
 	}
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -535,7 +738,7 @@ func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensi
 	case <-g.release:
 	case <-r.Context().Done():
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	return true
 }
 

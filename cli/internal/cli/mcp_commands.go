@@ -55,19 +55,31 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		if session, here := onThisMachine(s.client.Membership, in.ID); here {
 			target = session
 		}
+		if strings.EqualFold(in.ID, "me") {
+			// An agent started for another ends itself this way once its work is done.
+			target = callerAgent(ctx)
+			if target == "" {
+				return "", fmt.Errorf("stop me: cannot tell which session this is; stop it by its ID")
+			}
+		}
 		argv := []string{}
 		if in.Force {
 			argv = append(argv, "--force")
 		}
 		return runCommand(ctx, newStopCommand(), append(argv, "--", target)...)
 	case "upload":
-		var in struct{ Path, TTL string }
-		_ = json.Unmarshal(args, &in)
+		var in struct{ Path, TTL, Visibility string }
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", err
+		}
 		if in.Path == "" {
 			return "", fmt.Errorf("upload needs the path of the file")
 		}
 		// Never the clipboard: the link is the agent's to pass on, not its user's to paste.
 		argv := []string{"--json", "--no-clipboard"}
+		if in.Visibility != "" {
+			argv = append(argv, "--visibility="+in.Visibility)
+		}
 		if in.TTL != "" {
 			argv = append(argv, "--ttl="+in.TTL)
 		}
@@ -108,16 +120,21 @@ func machineRows(self string, list []pool.MachineInfo) []map[string]any {
 	return rows
 }
 
-// callable is the mods an agent can call as tools: all but one named like a built-in tool, which wins.
-func callable(list []mods.Summary) []mods.Summary {
-	return slices.DeleteFunc(slices.Clone(list), func(m mods.Summary) bool { return slices.Contains(builtinNames(), m.Name) })
+// callable is the mods an agent can call as tools: all but one named like a built-in or extension tool, which wins.
+func callable(list []mods.Summary, extraTaken []string) []mods.Summary {
+	taken := append(builtinNames(), extraTaken...)
+	return slices.DeleteFunc(slices.Clone(list), func(m mods.Summary) bool { return slices.Contains(taken, m.Name) })
 }
 
 // modRows is the org's mods as the mods tool gives them.
 func modRows(list []mods.Summary) []map[string]any {
 	rows := make([]map[string]any, len(list))
 	for i, m := range list {
-		rows[i] = map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		row := map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		if len(m.Requires) > 0 {
+			row["requires"] = m.Requires
+		}
+		rows[i] = row
 	}
 	return rows
 }
@@ -144,7 +161,7 @@ func modFacts(m mods.Summary) string {
 func (s *mcpServer) sawMods(list []mods.Summary) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
-	s.modsNow = callable(list)
+	s.modsNow = callable(list, nil)
 }
 
 // listedMods records the mods a tools/list answer gave the harness (none, when they could not be
@@ -156,9 +173,9 @@ func (s *mcpServer) listedMods(list []mods.Summary, err error) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
 	if s.modsTold == nil {
-		s.modsTold = modsByName(callable(list))
+		s.modsTold = modsByName(callable(list, nil))
 		if err == nil {
-			s.modsNow = callable(list)
+			s.modsNow = callable(list, nil)
 		}
 	}
 }
