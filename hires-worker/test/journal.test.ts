@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { describe, test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { type ConversationId, MemoryStorage, SessionFailed, type Storage } from "@earendil-works/pi-durable";
@@ -340,6 +341,19 @@ test("a long conversation's checkpoint is in parts, a commit longer than one goi
 	await storage.commit([writes], () => {}, ctx);
 	const from = await assertCheckpoint(log, copy);
 	assert.ok(from.checkpoint!.parts.length >= 5, `${from.checkpoint!.parts.length} parts`);
+});
+
+test("a commit about as large as the log takes, of text that does not compress, is a part the server takes", async () => {
+	const { log, copy } = await seeded();
+	const text = Buffer.from(randomBytes(8_300_000).map((b) => 35 + (b % 57))).toString();
+	const storage = new JournalStorage(copy, log);
+	const conversationId = (await storage.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	await storage.commit([[{ type: "entry", value: { id: await storage.mintId(), conversationId, kind: "big", data: { text } } as never }]], () => {}, ctx);
+	const from = await assertCheckpoint(log, copy);
+	const sizes = from.checkpoint!.parts.map((p) => JSON.stringify(p).length);
+	// maxLogEntry and maxCheckpointPart in cli/internal/hires/log.go.
+	assert.ok(JSON.stringify(log.entries.at(-1)).length <= 8 << 20);
+	assert.ok(Math.max(...sizes) <= 10 << 20, `a part of ${Math.max(...sizes)} bytes`);
 });
 
 test("a checkpoint is made again only once the log has grown enough, and the older one is then deleted", async () => {

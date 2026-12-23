@@ -35,6 +35,11 @@ var (
 // (see the worker's session.ts), with room for the rest of the transaction.
 const maxLogEntry = 8 << 20
 
+// maxCheckpointPart is how large one part of a checkpoint may be. A part holds at most one write that is large, which was
+// in an entry of the log, and the worker compresses it to base64: text that does not compress grows by up to a tenth
+// (images' base64 by a hundredth). So there is room for whatever the log took.
+const maxCheckpointPart = maxLogEntry + maxLogEntry/4
+
 // logEntry is one entry as the worker sends and reads it.
 type logEntry struct {
 	Seq  int64  `json:"seq"`
@@ -225,7 +230,7 @@ func (e *Ext) handleCheckpointCommit(w http.ResponseWriter, r *http.Request, c e
 		return
 	}
 	var in logEntry
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCheckpointPart)).Decode(&in); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large a part: "+err.Error())
 		return
 	}

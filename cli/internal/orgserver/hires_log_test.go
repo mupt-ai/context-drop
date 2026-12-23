@@ -355,6 +355,15 @@ func TestAHiresCheckpointIsKeptApartFromItsCommits(t *testing.T) {
 		t.Fatalf("the checkpoints after the cut: %v", places(got))
 	}
 
+	// A write as large as the log takes fits in a part, though compressing it to base64 made it a tenth larger.
+	largest := strings.Repeat("d", 8<<20-100)
+	if err := commit(9220, "d/1", largest+strings.Repeat("d", len(largest)/10)); err != nil {
+		t.Fatalf("a part of the largest write the log takes: %v", err)
+	}
+	if err := commit(9221, "d/2", strings.Repeat("d", 10<<20)); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("a part larger than that: %v", err)
+	}
+
 	// The commits are as they were, however they are read, and the log goes on where it did.
 	for what, c := range map[string]struct {
 		in   map[string]any
