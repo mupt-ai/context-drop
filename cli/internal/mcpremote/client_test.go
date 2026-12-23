@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -152,5 +153,21 @@ func TestAServerOnAPrivateNetworkRegistersAClient(t *testing.T) {
 	in.Last = mcpremote.OAuth{Issuer: s.Server.URL, Redirect: in.Redirect, ClientID: private}
 	if o, err := c.StartOAuth(ctx, in); err != nil || o.ClientID == "" || o.ClientID == private {
 		t.Fatalf("signs in as %q, %v; want a client it registered", o.ClientID, err)
+	}
+}
+
+func TestSigningInFollowsNoRedirect(t *testing.T) {
+	var took bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		took = true
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"a","token_type":"Bearer"}`))
+	}))
+	defer elsewhere.Close()
+	at := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusTemporaryRedirect))
+	defer at.Close()
+	o := mcpremote.OAuth{ClientID: "c", ClientSecret: "s", TokenURL: at.URL}
+	if _, err := mcpremote.NewClient(true).Finish(context.Background(), o, "code", "verifier", ""); err == nil || took {
+		t.Fatalf("err %v, code sent on: %v", err, took)
 	}
 }

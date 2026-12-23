@@ -38,11 +38,11 @@ import type { LinearTools } from "@contextdrop/ext/linear"
 
 export default mod({
   name: "my-issues",
-  description: "List a team's issues",
-  input: z.object({ team: z.string() }),
+  description: "List the issues you are active on",
+  input: z.object({}),
   can: ["linear:read"],
-  async run({ team }, cd) {
-    return cd.ext<LinearTools>("linear").call("list_issues", { team })
+  async run(_, cd) {
+    return cd.ext<LinearTools>("linear").call("ListIssues", { view: { type: "MyActivity" } })
   },
 })
 ```

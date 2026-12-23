@@ -102,6 +102,21 @@ func TestACommandsFlagsMakeTheToolsInput(t *testing.T) {
 	}
 }
 
+func TestACommandSaysWhatOnlyInputCanGive(t *testing.T) {
+	tool := mcpTools("x", []mcpremote.Tool{{Name: "ListIssues", Input: json.RawMessage(`{"type":"object","required":["view"],"properties":{
+		"view":{"oneOf":[{"type":"object","properties":{"type":{"const":"All"}}},{"type":"object","properties":{"type":{"const":"Mine"}}}]},
+		"limit":{"type":"integer"}}}`)}}, nil)[0]
+	if _, err := tool.mcpInput(nil, map[string]any{"limit": 3}); err == nil || !strings.HasSuffix(err.Error(), `missing "view" in --input`) {
+		t.Errorf("without a view: %v", err)
+	}
+	if out, err := tool.mcpInput(nil, map[string]any{"input": `{"view":{"type":"All"}}`}); err != nil || string(out) != `{"view":{"type":"All"}}` {
+		t.Errorf("with one: %s, %v", out, err)
+	}
+	if long := tool.spec().Long; !strings.Contains(long, `{"const":"All"}`) {
+		t.Errorf("help does not say what a view is: %s", long)
+	}
+}
+
 // What a server writes goes into a module that runs in every mod that imports it: none of it may be code.
 func TestAServersWordsStayInTheTypes(t *testing.T) {
 	got := mcpModTypes("my-app", []mcpTool{{Tool: mcpremote.Tool{Name: "a\"(): void }; evil(); type X = { \"b", Description: "done */ evil() /*",

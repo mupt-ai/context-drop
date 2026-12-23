@@ -210,7 +210,7 @@ func (c *Client) Finish(ctx context.Context, o OAuth, code, verifier, iss string
 	if (iss != "" || o.IssRequired) && iss != o.Issuer {
 		return Token{}, fmt.Errorf("the answer came from %q, not %q", iss, o.Issuer)
 	}
-	tok, err := o.config().Exchange(context.WithValue(ctx, oauth2.HTTPClient, c.HTTP), code,
+	tok, err := o.config().Exchange(context.WithValue(ctx, oauth2.HTTPClient, c.direct()), code,
 		oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", o.Resource))
 	if err != nil {
 		return Token{}, tokenError(err)
@@ -266,6 +266,13 @@ func (c *Client) RevokeToken(ctx context.Context, o OAuth, t Token) error {
 	return err
 }
 
+// direct follows no redirects, which would take a code, a token or a client's secret somewhere else.
+func (c *Client) direct() *http.Client {
+	hc := *c.HTTP
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &hc
+}
+
 func (c *Client) post(ctx context.Context, o OAuth, to string, form url.Values, out any) (int, error) {
 	basic := o.Basic && o.ClientSecret != ""
 	if !basic {
@@ -283,9 +290,7 @@ func (c *Client) post(ctx context.Context, o OAuth, to string, form url.Values, 
 	if basic {
 		req.SetBasicAuth(url.QueryEscape(o.ClientID), url.QueryEscape(o.ClientSecret))
 	}
-	hc := *c.HTTP
-	// These requests carry secrets, which go nowhere but the address asked.
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	hc := c.direct()
 	res, err := hc.Do(req)
 	if err != nil {
 		return 0, err

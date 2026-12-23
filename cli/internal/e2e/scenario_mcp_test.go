@@ -195,6 +195,10 @@ export default mod({ name: "` + name + `", description: "Issues", input: z.objec
 	if out, stderr, err := laptop.run("issue-ids", "--print-json"); err != nil || !strings.Contains(out, "MOD-42") {
 		t.Fatalf("the mod: %v\n%s\n%s", err, out, stderr)
 	}
+	mod("issue-misnamed", `return await cd.ext("linear").call("ListIssues", {})`)
+	if out, stderr, err := laptop.run("issue-misnamed"); err == nil || !strings.Contains(out+stderr, `the server calls it "list_issues"`) {
+		t.Fatalf("a method under another spelling: %v\n%s\n%s", err, out, stderr)
+	}
 	mod("issue-maker", `return await cd.ext<LinearTools>("linear").call("save_issue", { title: "no" })`)
 	if out, stderr, err := laptop.run("issue-maker"); err == nil || !strings.Contains(out+stderr, "linear:write") {
 		t.Fatalf("a mod with only linear:read wrote: %v\n%s\n%s", err, out, stderr)

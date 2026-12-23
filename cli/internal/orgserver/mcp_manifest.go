@@ -274,6 +274,23 @@ func mcpFlags(input json.RawMessage) (flags []mcpFlag, arg string) {
 	return flags, arg
 }
 
+// nested are the properties the tool requires that no flag can say, each with its schema.
+func (t mcpTool) nested() (names []string, schemas map[string]json.RawMessage) {
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	if len(t.Input) == 0 || json.Unmarshal(t.Input, &s) != nil {
+		return nil, nil
+	}
+	for _, name := range s.Required {
+		if !slices.ContainsFunc(t.flags, func(f mcpFlag) bool { return f.prop == name }) {
+			names = append(names, name)
+		}
+	}
+	return names, s.Properties
+}
+
 // mcpInput makes a tool's arguments from its command's: --input, then flags and the positional argument
 // over it, then the defaults of what is required and was left out.
 func (t mcpTool) mcpInput(args []string, flags map[string]any) (json.RawMessage, error) {
@@ -315,6 +332,12 @@ func (t mcpTool) mcpInput(args []string, flags map[string]any) (json.RawMessage,
 			in[f.prop] = f.fallback
 		}
 	}
+	nested, _ := t.nested()
+	for _, name := range nested {
+		if _, ok := in[name]; !ok {
+			missing = append(missing, fmt.Sprintf("%q in --input", name))
+		}
+	}
 	if len(missing) > 0 {
 		return nil, pool.Errorf("bad_request", "missing %s", strings.Join(missing, ", "))
 	}
@@ -335,6 +358,9 @@ func words(v any) []string {
 	}
 }
 
+// maxHelpSchema is the longest schema a command's help prints.
+const maxHelpSchema = 4000
+
 func (t mcpTool) spec() extensionapi.CommandSpec {
 	about := strings.Join(strings.Fields(t.Description), " ")
 	short, _, _ := strings.Cut(about, ". ")
@@ -345,6 +371,16 @@ func (t mcpTool) spec() extensionapi.CommandSpec {
 		short = t.label()
 	}
 	c := extensionapi.CommandSpec{Name: t.command[len(t.command)-1], Short: short, Long: t.Description}
+	about = "the tool's input as a JSON object; flags win over it"
+	if names, schemas := t.nested(); len(names) > 0 {
+		about += " (required, with " + strings.Join(names, ", ") + ")"
+		for _, name := range names {
+			var one bytes.Buffer
+			if json.Compact(&one, schemas[name]) == nil && one.Len() <= maxHelpSchema {
+				c.Long += fmt.Sprintf("\n\n%q in --input: %s", name, one.String())
+			}
+		}
+	}
 	if t.arg != "" {
 		// Not marked required: --input or the flag may give it.
 		c.Args = []extensionapi.ArgSpec{{Name: t.arg}}
@@ -353,7 +389,7 @@ func (t mcpTool) spec() extensionapi.CommandSpec {
 		c.Flags = append(c.Flags, f.FlagSpec)
 	}
 	c.Flags = append(c.Flags,
-		extensionapi.FlagSpec{Name: "input", Type: "string", Description: "the tool's input as a JSON object; flags win over it"},
+		extensionapi.FlagSpec{Name: "input", Type: "string", Description: about},
 		extensionapi.FlagSpec{Name: "json", Type: "bool", Description: "print the result as JSON"})
 	return c
 }

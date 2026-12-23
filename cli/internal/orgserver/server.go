@@ -1597,7 +1597,16 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
-	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+	msg := fmt.Sprintf("extension %q has no method %q", name, method)
+	for _, b := range named {
+		// Agents and commands know an MCP tool as list_issues, where the server may call it ListIssues.
+		if m, ok := b.(*mcpBinding); ok {
+			if t, ok := m.tool(func(t mcpTool) bool { return snake(t.Name) == snake(method) }); ok {
+				msg += fmt.Sprintf("; the server calls it %q", t.Name)
+			}
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", msg)
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {

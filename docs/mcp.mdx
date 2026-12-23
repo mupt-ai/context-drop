@@ -22,17 +22,19 @@ It must be a remote server over Streamable HTTP, at an `https://` address on the
 
 ## Who can use its tools
 
-Adding a server gives its tools to nobody. Each tool is named after the server, as `linear_list_issues` is `list_issues` of `linear`.
+Adding a server gives its tools to nobody. Each tool is named after the server, as `linear_list_issues` is `ListIssues` of `linear`.
 
 - **Hires:** `cdrop hire edit ops --allow linear:read` grants the tools the server says only read, `--allow linear` every tool it has now, and `--allow linear_list_issues` one. In the console, it is **Hires → Permissions**.
-- **Mods:** with `"linear:read"` or `"linear:write"` in `can`, `cd.ext("linear").call("list_issues", input)`. See [Use extensions from a mod](/mods/extensions#mcp-servers).
+- **Mods:** with `"linear:read"` or `"linear:write"` in `can`, `cd.ext("linear").call("ListIssues", input)`, under the server's own name for the tool. See [Use extensions from a mod](/mods/extensions#mcp-servers).
 - **Coding agents and people:** none, until an owner runs `cdrop extension edit linear --machines`. Then every agent on the org's machines has the tools through `cdrop mcp`, and each is a command:
 
 ```sh
 cdrop linear --help
-cdrop linear list-issues --team ENG --json
-cdrop linear save-issue --input '{"title": "Fix deploy", "team": "ENG"}'
+cdrop linear list-issues --input '{"view": {"type": "MyActivity"}}' --limit 5 --json
+cdrop linear create-issue --help
 ```
+
+A tool's plain inputs are flags. Nested ones go in `--input`, and `--help` says which it needs.
 
 Calls are made as whoever connected the server, or as its key, whoever they are for. Activity lists each: the tool, who called it, and for whom.
 
