@@ -109,7 +109,7 @@ func (c *Client) StartOAuth(ctx context.Context, in SignIn) (OAuth, error) {
 func (c *Client) register(ctx context.Context, in SignIn, meta *oauthex.AuthServerMeta, out OAuth) (OAuth, error) {
 	methods := meta.TokenEndpointAuthMethodsSupported
 	out.Basic = !slices.Contains(methods, "client_secret_post") && (len(methods) == 0 || slices.Contains(methods, "client_secret_basic"))
-	last := in.Last
+	last, registers := in.Last, meta.RegistrationEndpoint != "" && CheckURL(meta.RegistrationEndpoint) == nil
 	switch {
 	case last.Given:
 		// A client an owner gave belongs to one authorization server; its secret goes to no other.
@@ -118,13 +118,13 @@ func (c *Client) register(ctx context.Context, in SignIn, meta *oauthex.AuthServ
 		}
 		out.ClientID, out.ClientSecret, out.Given = last.ClientID, last.ClientSecret, true
 		return out, nil
-	case meta.ClientIDMetadataDocumentSupported && in.Metadata != "" && (meta.RegistrationEndpoint == "" || publicURL(ctx, in.Metadata)):
+	case meta.ClientIDMetadataDocumentSupported && in.Metadata != "" && (!registers || publicURL(ctx, in.Metadata)):
 		out.ClientID = in.Metadata
 		return out, nil
 	case last.ClientID != "" && last.ClientID != in.Metadata && last.Issuer == out.Issuer && last.Redirect == out.Redirect:
 		out.ClientID, out.ClientSecret, out.Basic = last.ClientID, last.ClientSecret, last.Basic
 		return out, nil
-	case meta.RegistrationEndpoint == "" || CheckURL(meta.RegistrationEndpoint) != nil:
+	case !registers:
 		return OAuth{}, errors.New("the server takes only OAuth clients registered beforehand; add it with --client-id and --client-secret, or with --header")
 	}
 	method := "none"
