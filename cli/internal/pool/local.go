@@ -139,13 +139,14 @@ func (m Machine) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 
 // Send delivers a message to a local session.
 func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
+	began := time.Now()
 	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
 		return SendResult{}, err
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
 	at := time.Now() // before it is sent: a harness may record it before Send returns
-	got, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
+	got, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo, Began: began})
 	if err != nil {
 		return SendResult{}, err
 	}

@@ -410,7 +410,8 @@ func newSendCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := agents.SendOptions{From: from}
+			// One start for them all, so that --all waits once for input boxes to clear, not once for each.
+			opts := agents.SendOptions{From: from, Began: time.Now()}
 			// report tells the org's console what an agent here said to other agents here.
 			report := func([]sentTo) {}
 			if me, err := agents.Self(cmd.Context(), env, idx, selfPID()); err == nil {

@@ -269,6 +269,8 @@ type multiplexer interface {
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture requests recent screen text. Some multiplexers return additional history.
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
+	// screen returns what the pane shows now, with the escape sequences that style it.
+	screen(ctx context.Context, env *Env, at Location) (string, error)
 	// paste puts text into the pane as one bracketed paste, which the program in it takes whole
 	// rather than as a key press for every character. The text has no control characters (pasteLine).
 	paste(ctx context.Context, env *Env, at Location, text string) error
@@ -347,9 +349,9 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 // typeMessage pastes text into the pane s runs in, presses Enter, then presses
 // each key of after: the keys an agent's terminal UI needs to take a message
 // mid-turn rather than hold it until the turn ends. It pastes nothing while s
-// waits at a permission prompt, where the keys would answer the prompt, or once
-// s has ended.
-func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
+// waits at a permission prompt, where the keys would answer the prompt, once
+// s has ended, or while its input box holds a half-written prompt (holdForBox).
+func typeMessage(ctx context.Context, env *Env, s Session, text string, opts SendOptions, after ...string) error {
 	if s.Status == StatusBlocked {
 		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
 	}
@@ -357,21 +359,22 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err != nil {
 		return err
 	}
-	if err := stillRuns(ctx, env, s); err != nil {
+	release, err := holdForBox(ctx, env, m, s, opts.Began)
+	if err != nil {
 		return err
 	}
+	defer release()
 	if line := pasteLine(text); line != "" {
 		if err := m.paste(ctx, env, *s.Location, line); err != nil {
 			return err
 		}
 	}
+	// The message is in the box now, and a sender that gives up must not leave it there without its Enter,
+	// to be joined to whatever is typed next.
+	ctx = context.WithoutCancel(ctx)
 	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
 	// Enter in it and never submit, so the UI gets a moment to take the paste first.
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(submitPause):
-	}
+	time.Sleep(submitPause)
 	if err := m.press(ctx, env, *s.Location, "enter"); err != nil {
 		return err
 	}
@@ -379,12 +382,7 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	// fails leaves it queued for the end of the turn, and the send still succeeded. Reporting an error
 	// here would have the sender send it again.
 	for _, key := range after {
-		// Let the UI take the Enter before the next key.
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(submitPause):
-		}
+		time.Sleep(submitPause) // let the UI take the Enter before the next key
 		if m.press(ctx, env, *s.Location, key) != nil {
 			return nil
 		}

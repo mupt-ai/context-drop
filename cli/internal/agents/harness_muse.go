@@ -265,9 +265,9 @@ func museToolOutput(text string) (string, bool) {
 	return *res.Output, res.ExitCode != nil && *res.ExitCode != 0
 }
 
-func (museProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (museProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
 	if s.Location == nil {
 		return fmt.Errorf("muse session %s is not in a tmux, herdr, or rex pane; Muse takes messages only from its own terminal", s.ID)
 	}
-	return typeMessage(ctx, env, s, text)
+	return typeMessage(ctx, env, s, text, opts)
 }

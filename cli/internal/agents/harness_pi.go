@@ -240,11 +240,11 @@ func (piProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, e
 	return msgs, nil
 }
 
-func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
 	if s.socket == "" {
 		if s.Location != nil {
 			// Enter while Pi works queues a steer, taken after the running tool calls.
-			return typeMessage(ctx, env, s, text)
+			return typeMessage(ctx, env, s, text, opts)
 		}
 		return fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `cdrop setup pi` and restart pi", s.ID)
 	}

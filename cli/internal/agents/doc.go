@@ -12,7 +12,8 @@
 //     Provider, which finds its sessions, reads their transcripts and sends to them. A harness's part of
 //     a feature every harness has sits in that feature's file: ask.go, lineage.go and lineage_forks.go.
 //   - mux_*.go: the terminal multiplexers agents run in (tmux, herdr, rex), behind the one interface in
-//     mux.go, and what is read from and typed into a pane (mux_pane.go).
+//     mux.go, what is read from and typed into a pane (mux_pane.go), and how a message waits for the
+//     agent's input box to be empty (mux_draft.go).
 //   - app_*.go: desktop apps that run agents with no terminal: the agents' own (app_desktop.go), T3 Code
 //     (app_t3.go), and telling which app hosts a session (app_host.go).
 //   - agents.go: discovery across every provider, sending, and waiting for a reply.

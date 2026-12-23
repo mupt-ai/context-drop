@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // SendOptions control message delivery.
@@ -13,6 +14,9 @@ type SendOptions struct {
 	// ReplyTo is the ID of the agent that sent the message, where the
 	// recipient sends its answer.
 	ReplyTo string
+	// Began is when the send reached this machine, if not now: a message that waits for an input box to
+	// clear (holdForBox) waits until a set time after it.
+	Began time.Time
 }
 
 func (opts SendOptions) withSender(text string) string {

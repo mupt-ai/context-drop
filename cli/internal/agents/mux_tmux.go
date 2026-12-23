@@ -131,6 +131,11 @@ func (tmuxMux) capture(ctx context.Context, env *Env, at Location, lines int) (s
 	return string(out), err
 }
 
+func (tmuxMux) screen(ctx context.Context, env *Env, at Location) (string, error) {
+	out, err := env.Run(ctx, nil, env.Bin("tmux"), "capture-pane", "-p", "-e", "-t", at.Pane)
+	return string(out), err
+}
+
 // paste loads text into a tmux buffer of its own from stdin, so no argument limit applies, and pastes it
 // with the bracketed paste marks when the program in the pane turned them on (-p). The buffer is deleted
 // once pasted (-d).

@@ -358,7 +358,10 @@ Delivery per agent:
 - **Codex**: `codex queue --thread ID`. Threads served by a private `codex app-server --listen ws://…` (for example a wrapper-launched Codex) are queued against that server using its token file. For a thread in the Codex desktop app, `send` then opens `codex://threads/wake/ID` in the background so the app picks the message up. On a machine with no `codex` on `PATH`, the message is queued with the program that runs the thread, which is how a thread in an app that brings its own Codex (Conductor) is reached.
 - **Pi**: the socket opened by the Context Drop Pi extension (`cdrop setup pi`). Without the extension, the text is typed into the tmux, herdr, or Rex pane the Pi process runs in. A Pi session without the extension is identified by its process until it writes a session file, then by that file, so its ID changes after its first message; `send --wait` and `start --wait` follow it.
 - **OpenCode**: `opencode api POST /api/session/ID/prompt` on the background service. Child sessions (subagents) accept messages directly.
+- **Muse Code and Antigravity**: the text is typed into the tmux, herdr, or Rex pane the session runs in.
 - **A T3 Code thread whose agent is not running** (one `start --in t3` opened): `t3 thread send THREAD -`, with the message on stdin. T3 Code resumes the same session, so the ID does not change and `--wait` works. While the agent runs, the message goes to it directly, as for any other session.
+
+A message that is typed into a pane waits until the agent's input box is empty, so that it does not join a prompt someone is writing there and submit it. Messages for one pane go in one at a time, in the order they were sent. If the box still has unsent text after 20 seconds, or the agent has ended, `send` fails and says why, and nothing is typed.
 
 ### `cdrop stop [TARGET...] [--all [filters]] [--machine NAME] [--force] [--timeout D]`
 
