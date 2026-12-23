@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -154,24 +153,23 @@ func newListCommand() *cobra.Command {
 				sayHidden(cmd.ErrOrStderr(), hidden, "idle")
 				return nil
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+			columns := []string{"ID", "AGENT", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
 			if net != nil {
-				header += "\tNETWORK"
+				columns = append(columns, "NETWORK")
 			}
-			fmt.Fprintln(w, header)
+			t := newTable(cmd.OutOrStdout(), columns...)
 			for _, s := range sessions {
 				id := s.ID
 				if s.Subagent {
 					id = "└ " + id
 				}
-				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s))
+				row := []string{id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s)}
 				if net != nil {
-					row += "\t" + firstNonEmptyString(net.by(s), "-")
+					row = append(row, firstNonEmptyString(net.by(s), "-"))
 				}
-				fmt.Fprintln(w, row)
+				t.row(row...)
 			}
-			if err := w.Flush(); err != nil {
+			if err := t.flush(); err != nil {
 				return err
 			}
 			sayHidden(cmd.ErrOrStderr(), hidden, "idle")
