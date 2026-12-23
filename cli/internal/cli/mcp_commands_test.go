@@ -207,3 +207,34 @@ func TestBriefingsStayAtThreeSentences(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinedUploadCommandAndTool(t *testing.T) {
+	useTempCLIConfig(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/demo/drops" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Visibility") != "private" {
+			t.Error("unscoped upload")
+			w.WriteHeader(403)
+			return
+		}
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{"visibility":"private","url":"https://example.invalid/file"}`)
+	}))
+	defer server.Close()
+	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Org: "demo", Machine: "desk", Credential: "test", Server: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "demo.txt")
+	if err := os.WriteFile(file, []byte("demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := runCommand(ctx, newUploadCommand(), "--visibility=private", file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCommand(ctx, newUploadCommand(), "--endpoint=https://example.invalid", file); err == nil {
+		t.Fatal("accepted override")
+	}
+	if _, err := (&mcpServer{}).call(ctx, "upload", toolArgs(t, map[string]any{"path": file, "visibility": "private"})); err != nil {
+		t.Fatal(err)
+	}
+}

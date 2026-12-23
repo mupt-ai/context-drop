@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/orgserver"
 
 	"contextdrop.dev/context-drop/internal/pool"
@@ -46,7 +47,7 @@ func foldersIn(t *testing.T, f *fakeMachine) []string {
 func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
 	server, token := orgToJoin(t)
-	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes")
+	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--mcp", "--yes")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
 	}
@@ -95,7 +96,7 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 		ran, wrote []string
 	}{
 		"every agent, from my machines only, into Claude Code alone, with nothing but the tools": {
-			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing", "--no-deliver"},
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--mcp", "--no-reply", "--no-briefing", "--no-deliver"},
 			daemon: "--share-all --accept mine",
 			ran:    []string{"claude mcp add", "!codex mcp add"},
 			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
@@ -236,7 +237,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
 		t.Errorf("daemon = %s", lines[1])
 	}
-	if len(done.Agents) != 4 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+	if len(done.Agents) != 3 || !strings.Contains(done.Agents[0].Change, "cdrop skill") || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.
@@ -449,5 +450,69 @@ func TestClaudeInboundReadsWhatTheSettingsSay(t *testing.T) {
 	}
 	if got := claudeInbound(f.path("missing.json")); got != "" {
 		t.Errorf("claudeInbound of a missing file = %q", got)
+	}
+}
+
+func TestLocalSetupAndReplies(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi", "codex")
+	out, _, err := executeRoot(t, "setup", "--local", "--yes")
+	if err != nil || !strings.Contains(out, "cdrop list") || !strings.Contains(out, "Pi: extension") || strings.Contains(out, "MCP server") || strings.Contains(out, "briefing") || f.commands() != "" {
+		t.Fatalf("setup: %v\n%s\n%s", err, out, f.commands())
+	}
+	if _, ok, err := joined(); ok || err != nil {
+		t.Fatalf("joined=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(f.path(daemonPlist)); !os.IsNotExist(err) {
+		t.Fatal("unexpected daemon")
+	}
+	if out, _, err := executeRoot(t, "setup", "--local", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+		t.Fatalf("rerun: %v %s", err, out)
+	}
+	if _, _, err := executeRoot(t, "upload", "missing"); err == nil || !strings.Contains(err.Error(), "disabled in local mode") {
+		t.Fatalf("upload: %v", err)
+	}
+	a, b := f.agent(42, "/work/app"), f.agent(43, "/work/tests")
+	for _, step := range []struct {
+		pid      int
+		from, to string
+	}{{42, a, b}, {43, b, a}} {
+		f.inside(step.pid)
+		if _, _, err := executeRoot(t, "send", step.to, "hello"); err != nil || !strings.Contains(f.commands(), "cdrop send "+step.from) {
+			t.Fatalf("message: %v %s", err, f.commands())
+		}
+	}
+}
+
+func TestLocalSetupRefusesOrgOptionsAndJoinedMachines(t *testing.T) {
+	f, machines, closeServer := joinedMachine(t)
+	defer closeServer()
+	before := f.commands()
+	for _, flag := range []string{"--join", "--share-all", "--server=example.com", "--invite=token", "--accept=mine"} {
+		if _, _, err := executeRoot(t, "setup", "--local", flag, "--yes"); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("%s: %v", flag, err)
+		}
+	}
+	if _, _, err := executeRoot(t, "setup", "--local", "--yes"); err == nil || !strings.Contains(err.Error(), "already in org") {
+		t.Fatalf("joined: %v", err)
+	}
+	if f.commands() != before || machines() != 1 {
+		t.Fatal("changed joined machine")
+	}
+}
+
+func TestLocalSetupInterruptedAfterJoining(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	if _, _, err := executeRoot(t, "setup", "--local", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	server, token := orgToJoin(t)
+	p := setupPlan{how: howInvite, server: server, invite: token, name: "laptop"}
+	if err := p.connect(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate quitting before apply rewrites config.toml.
+	cfg, err := config.LoadCLIConfigFile()
+	if err != nil || !cfg.LocalOnly || localUploadsDisabled(cfg) {
+		t.Fatalf("stale local flag should not block joined machine: %v", err)
 	}
 }

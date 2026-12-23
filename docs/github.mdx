@@ -1,20 +1,26 @@
 ---
 title: "GitHub"
-description: "Give a persistent agent scoped GitHub tools for selected repositories."
+description: "Give a hire scoped GitHub tools for selected repositories."
 icon: "github"
 ---
 
-An org owner connects GitHub once. In **Connections → GitHub**, choose **Install GitHub App** or expand **Use a Fine-Grained Token Instead**. From a terminal run `cdrop github install`. Use `cdrop github install --token` to choose a fine-grained PAT on any server. The CLI reads it from a hidden prompt, standard input, or `CDROP_GITHUB_PAT`. The server seals the PAT before saving it.
+An org owner chooses **Connections → GitHub → Connect GitHub**, or runs `cdrop github install`. Install and authorize the GitHub App on GitHub, choosing **Only select repositories** for the repositories you want to share. Back in Connections, check the repository list. Each agent still needs its own grant below.
+
+Existing token connections keep working. Choose **Switch to GitHub App** to replace one after successful authorization. If the App is unavailable, ask the server administrator to configure it. The console and default install command never prompt for a token.
 
 ### Attach repositories
 
 ```sh
-cdrop agent create reviewer --repos octo/docs,octo/site
-cdrop agent edit reviewer --repos all
-cdrop agent edit reviewer --repos none
+cdrop hire create reviewer --repos octo/docs,octo/site
+cdrop hire edit reviewer --repos all
+cdrop hire edit reviewer --repos none
 ```
 
-In the Console, open **Persistent Agents → Permissions → GitHub Repositories**. Choose **Picked** for individual repositories. **Every Repository** follows the connected catalog, including repositories added later. Org owners manage org agents. Members manage their own personal agents.
+In the Console, open **Hires → Permissions → GitHub Repositories**. Choose **Picked** for individual repositories. **Every Repository** follows the connected catalog, including repositories added later. Only authorized editors can change repository grants.
+
+New hires can list items, read issues and PRs (including patches), list runs and watch PRs in attached repositories. Reading arbitrary files or job logs through direct tools requires an explicit grant, for example `cdrop hire edit reviewer --allow github_read_file,github_read_job_log`. Existing hires keep their settings, including implicit access.
+
+Turning off a direct tool doesn't revoke repository access. The [computer](#copies-on-an-e2b-computer) can still get repository copies with a GitHub App installation. A hire with `call_mod` can also use mods with their own GitHub capabilities within the attached repositories.
 
 | Tool | What it reads |
 | --- | --- |
@@ -29,7 +35,7 @@ For PR details, request a `view` and pass the returned `cursor` to continue that
 
 ### Follow a ready PR
 
-When reporting a PR ready, a persistent agent can call `github_watch_pr` with `repo` and `pr`. Reading a PR never subscribes anyone. The GitHub extension checks active watches about every two minutes. It tries **one** private message to the subscribing session on the first observed merge, merge conflict, behind-base status or failed head check rollup. Subscribe again after fixing the issue.
+When reporting a PR ready, a hire can call `github_watch_pr` with `repo` and `pr`. Reading a PR never subscribes anyone. The GitHub extension checks active watches about every two minutes. It tries **one** private message to the subscribing session on the first observed merge, merge conflict, behind-base status or failed head check rollup. Subscribe again after fixing the issue.
 
 Watches are stored per org (limit 32) and survive worker rotation and server restarts with the same store and token key. Only GitHub’s `MERGED` state reports a merge. Closing without merging ends the watch silently, as do a connection change, polling error, agent replacement or loss of watch, PR read or repository access. Servers may poll concurrently but only one consumes a subscription before attempting delivery. A crash after that point can lose the alert; there is no retry. Missing check visibility and changes between polls can hide failures. A watch is not a merge gate.
 
@@ -38,8 +44,8 @@ Watches are stored per org (limit 32) and survive worker rotation and server res
 Attaching repositories gives an agent read access. All seven direct write tools start off, including for existing agents. Turn on individual tools in the Console's GitHub group or with the CLI.
 
 ```sh
-cdrop agent edit triage --allow github_issue,github_comment
-cdrop agent edit triage --deny github_comment
+cdrop hire edit triage --allow github_issue,github_comment
+cdrop hire edit triage --deny github_comment
 ```
 
 | Tool | Mod method (`cd.ext("github").call(method, args)`) | Arguments after `repo` |
@@ -58,7 +64,7 @@ Squash requires an open, non-draft PR, complete passing head checks and commit s
 
 A mod [calls GitHub](/mods/extensions) through the extension. Declare `can: ["github:read"]` for `list`, `read_pr`, `read_issue`, `read_file`, `list_runs`, and `read_job_log`, calling them with `cd.ext("github").call(method, input)`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
 
-An org owner approves the source of a write-capable Mod. Its methods can write even when the persistent agent's direct write chips are off. This lets a merge queue enforce its own caller and queue policy. The server enforces the originating persistent agent's current repository grant and the connected catalog on each call. A machine-initiated Mod can use the connected catalog. Each Mod in a nested write call needs `github:write`.
+An org owner approves the source of a write-capable Mod. Its methods can write even when the hire's direct write chips are off. This lets a merge queue enforce its own caller and queue policy. The server enforces the originating hire's current repository grant and the connected catalog on each call. A machine-initiated Mod can use the connected catalog. Each Mod in a nested write call needs `github:write`.
 
 ### Copies on an E2B computer
 
@@ -68,7 +74,7 @@ GitHub accepts up to 500 named repositories per installation token. The server s
 
 Removing a grant stops future authenticated fetches. Files already copied into the sandbox remain there. The worker bounds checkout preparation so a slow or unavailable repository can be retried next turn.
 
-When a persistent agent with **Picked** repositories starts a local worktree, the target machine verifies the granted folder's live `github.com` origin. Update an older daemon with `cdrop update` to support this check. Selecting **None** clears the GitHub grant and returns local worktree starts to the machine's existing folder grants.
+When a hire with **Picked** repositories starts a local worktree, the target machine verifies the granted folder's live `github.com` origin. Update an older daemon with `cdrop update` to support this check. Selecting **None** clears the GitHub grant and returns local worktree starts to the machine's existing folder grants.
 
 ### GitHub write permissions
 
@@ -89,4 +95,4 @@ Provide the server's token-sealing key and these server environment variables:
 
 The App credentials are separate from the server's GitHub sign-in settings. An installation for a personal account requires that account's owner. An organization installation requires an active GitHub organization owner. The callback verifies the installation and discards the temporary user authorization token.
 
-For a PAT connection, select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. For writes, grant only the permissions the enabled operations need. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.
+For an explicit token connection (for example, on a self-hosted server without an App), run `cdrop github install --token`. The server seals the token before saving it. Select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. For writes, grant only the permissions the enabled operations need. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.

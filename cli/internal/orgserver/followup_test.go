@@ -11,7 +11,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensionapi/remote"
-	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/hires"
 )
 
 type followExt struct{ *fakeExt }
@@ -21,7 +21,7 @@ func (e *followExt) Manifest() extensionapi.Manifest {
 	m.APIVersion = extensionapi.ManifestAPIVersion
 	m.Needs = []extensionapi.Need{extensionapi.NeedFollowUp}
 	m.Features = []extensionapi.Feature{extensionapi.FeatureTools}
-	audience := []extensionapi.ToolAudience{extensionapi.AudiencePersistent}
+	audience := []extensionapi.ToolAudience{extensionapi.AudienceHires}
 	m.Tools = []extensionapi.ToolSpec{{Name: "demo_watch", Description: "Watch", Audience: audience, RequiresRepos: true, FollowUpRead: "demo_read"}, {Name: "demo_read", Description: "Read", Audience: audience, RequiresRepos: true, Safe: true}}
 	return m
 }
@@ -75,12 +75,15 @@ func TestFollowUp(t *testing.T) {
 			o, h := start()
 			c := o.join(&fakeMachine{name: "laptop"})
 			id := staff(t, c)
+			if err := c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"demo_watch", "demo_read"}}, nil); err != nil {
+				t.Fatal(err)
+			}
 			grants := func(repos, denied []string) {
 				t.Helper()
 				var st struct {
 					Agents map[string]map[string]any `json:"agents"`
 				}
-				if err := store.UpdateExtension(ctx, persistent.Name, "acme", &st, func() error {
+				if err := store.UpdateExtension(ctx, hires.Name, "acme", &st, func() error {
 					st.Agents["ops"]["repos"] = repos
 					st.Agents["ops"]["denied"] = denied
 					return nil
@@ -93,7 +96,7 @@ func TestFollowUp(t *testing.T) {
 				var st struct {
 					Agents map[string]struct{ Host string }
 				}
-				_, _ = store.GetExtension(persistent.Name, "acme", &st)
+				_, _ = store.GetExtension(hires.Name, "acme", &st)
 				return st.Agents["ops"].Host
 			}
 			waitFor(t, "worker", func() bool { return fingerprint() != "" })

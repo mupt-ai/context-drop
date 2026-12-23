@@ -19,8 +19,8 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/llm"
-	"contextdrop.dev/context-drop/internal/persistent"
 )
 
 // 100 ms of silent mono AAC, made with ffmpeg -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 silence.m4a
@@ -28,7 +28,7 @@ import (
 //go:embed testdata/silence.m4a
 var clip []byte
 
-func voice(t *testing.T, agents *persistent.Ext, status int) *atomic.Int32 {
+func voice(t *testing.T, agents *hires.Ext, status int) *atomic.Int32 {
 	t.Helper()
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +269,7 @@ func TestNoFilesFromOtherWorkspacesOverhearingOrUnlinkedPeople(t *testing.T) {
 	calls := voice(t, agents, http.StatusOK)
 	o := staffedOrg(t, agents)
 	prompt := "Watch builds"
-	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	o.ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
 	w := fakeWorkerOf(t, agents)

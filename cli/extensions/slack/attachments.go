@@ -41,8 +41,9 @@ type file struct {
 // maxNamedFiles is how many of a message's files an agent is told the names of; the rest are counted.
 const maxNamedFiles = 10
 
-// Limits apply to audio and images together. The runner also checks the actual
-// byte totals before sending images to the worker or audio for transcription.
+// A hire is given the images and voice messages of a message it may open files from (give), no more than
+// maxGiven of them. Limits apply to audio and images together. The runner also checks the actual byte totals
+// before sending images to the worker or audio for transcription.
 const (
 	maxGiven     = 4
 	maxFileBytes = 5 << 20
@@ -202,7 +203,7 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 			b.Asks = nil
 			return nil
 		})
-		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack %s` gives the link", persistentName(agent))
+		return extensionapi.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop hire app %s` gives the link", hireName(agent))
 	case errors.As(err, &se) && se.Code == "missing_scope":
 		return extensionapi.File{}, errNoFilesScope
 	case err != nil:
@@ -245,8 +246,8 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	return e.download(ctx, tok, cmp.Or(f.Download, f.Private), a.Type)
 }
 
-// persistentName is a persistent agent's name, from its agent ID.
-func persistentName(agent string) string {
+// hireName is a hire's name, from its agent ID.
+func hireName(agent string) string {
 	machine, _, _ := pool.SplitID(agent)
 	return strings.TrimPrefix(machine, pool.AgentPrefix)
 }

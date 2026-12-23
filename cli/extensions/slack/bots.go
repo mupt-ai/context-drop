@@ -86,10 +86,9 @@ type BotsRequest struct {
 	Op      string `json:"op"` // create, list, install, rename, restart, archive, delete
 	Name    string `json:"name,omitempty"`
 	NewName string `json:"new_name,omitempty"`
-	// Agent is machine/session, or a session on the calling machine.
+	// Agent is machine/session, a session on the calling machine, or a hire by its machine (agent-NAME): a
+	// hire's ID never changes, so its bot never needs restarting.
 	Agent string `json:"agent,omitempty"`
-	// Persistent agent names a persistent agent instead: its ID never changes, so the bot never needs restarting.
-	Persistent string `json:"persistent,omitempty"`
 	// App, with its credentials, is an app the org already has, for create to use instead of making one.
 	App           string `json:"app_id,omitempty"`
 	ClientID      string `json:"client_id,omitempty"`
@@ -97,6 +96,29 @@ type BotsRequest struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// DeleteApp has delete remove a brought app from Slack too.
 	DeleteApp bool `json:"delete_app,omitempty"`
+	// oldHire is a hire named the way machines did before `cdrop hire app`. It is refused: taken without it,
+	// the bot would speak for nothing.
+	oldHire string
+}
+
+// UnmarshalJSON keeps a hire named under "hire" or "persistent", as older machines send it, to refuse it by.
+func (b *BotsRequest) UnmarshalJSON(data []byte) error {
+	type plain BotsRequest
+	in := struct {
+		*plain
+		Hire       string `json:"hire"`
+		Persistent string `json:"persistent"`
+	}{plain: (*plain)(b)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	b.oldHire = firstNonEmpty(strings.TrimSpace(in.Hire), strings.TrimSpace(in.Persistent))
+	return nil
+}
+
+// errOldHire tells a machine that named a bot's hire the old way how it is named now.
+func errOldHire(name string) error {
+	return pool.Errorf("bad_request", "a bot's hire is named as its agent now: `--agent agent-%s`, or `cdrop hire app %s` to give the hire its own bot; update cdrop (`cdrop update`)", name, name)
 }
 
 // BotsResult is what an operation returns.
@@ -107,7 +129,7 @@ type BotsResult struct {
 }
 
 // botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post, and to open the
-// files people send its persistent agent (files:read).
+// files people send its hire (files:read).
 var botScopes = []string{
 	"app_mentions:read",
 	"channels:history", "channels:read", "channels:join",
@@ -301,6 +323,10 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensionapi.
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
 	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
+	if in.oldHire != "" && (in.Op == "create" || in.Op == "restart") {
+		fail(errOldHire(in.oldHire))
+		return
+	}
 	var err error
 	var views []BotView
 	switch in.Op {
@@ -385,7 +411,7 @@ func (e *Ext) Apps(ctx context.Context, org, agent string) extensionapi.AgentSou
 	return out
 }
 
-// overhearing says whether a persistent agent hears what nobody addressed to anyone in its channels, as
+// overhearing says whether a hire hears what nobody addressed to anyone in its channels, as
 // overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
 // bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
 // invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
@@ -408,10 +434,24 @@ func appOf(v BotView) extensionapi.App {
 	return extensionapi.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
-// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does.
+// AddApp implements extensionapi.Source: it makes the agent a bot, as `slack bots create` does. A bot of that
+// name the agent had, archived, is brought back instead, as `slack bots restart` does: the name is still its.
 func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensionapi.App, error) {
+	st, err := e.get(org)
+	if err != nil {
+		return extensionapi.App{}, err
+	}
+	for _, b := range st.Bots {
+		if b.Agent == agent && b.Archived && strings.EqualFold(b.Name, name) {
+			if err := e.withBot(org, b.AppID, func(b *Bot) error { b.Archived, b.EndedSaid = false, nil; return nil }); err != nil {
+				return extensionapi.App{}, err
+			}
+			b.Archived = false
+			return appOf(e.view(org, b, false)), nil
+		}
+	}
 	var v BotView
-	err := e.renewing(ctx, org, func() (err error) {
+	err = e.renewing(ctx, org, func() (err error) {
 		v, err = e.createBot(ctx, extensionapi.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
 		return err
 	})
@@ -449,6 +489,76 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
+// RenameApps implements extensionapi.AppRenamer: the agent's bots named for it, by one of the names in from,
+// take its new name, at Slack first and then here, as `slack bots rename` does. Each is asked again just
+// before Slack is: a bot given to another agent, archived, or renamed meanwhile is left alone. A bot someone
+// named otherwise keeps the name they chose, and an app the org brought is the org's to rename.
+func (e *Ext) RenameApps(ctx context.Context, org, agent string, from []string, to string) error {
+	renamingBots.Lock()
+	defer renamingBots.Unlock()
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, b := range st.Bots {
+		if !b.namedFor(agent, from, to) {
+			continue
+		}
+		if b.Brought {
+			errs = append(errs, fmt.Errorf("its Slack app %s is one the org brought, so it keeps its name; `cdrop slack bots rename %s %s` renames it", b.Name, b.AppID, to))
+			continue
+		}
+		if err := e.renameAgentBot(ctx, org, agent, b.AppID, from, to); err != nil {
+			errs = append(errs, fmt.Errorf("its Slack bot is still called %s (%w)", b.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// renamingBots takes renames that follow agents' one at a time, so one that started first never writes its
+// name over a later one's.
+var renamingBots sync.Mutex
+
+// namedFor reports whether b is agent's own active bot, called one of the names in from and not to already.
+func (b Bot) namedFor(agent string, from []string, to string) bool {
+	return b.Agent == agent && !b.Archived && !strings.EqualFold(b.Name, to) &&
+		slices.ContainsFunc(from, func(n string) bool { return strings.EqualFold(b.Name, n) })
+}
+
+// renameAgentBot renames the bot app to to, while it is still agent's and named for it (namedFor).
+func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from []string, to string) error {
+	to, err := validBotName(to)
+	if err != nil {
+		return err
+	}
+	return e.renewing(ctx, org, func() error {
+		st, err := e.get(org)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
+		if i < 0 || !st.Bots[i].namedFor(agent, from, to) {
+			return nil
+		}
+		if slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID != app && strings.EqualFold(b.Name, to) }) {
+			return fmt.Errorf("the org already has a bot named %q", to)
+		}
+		if err := e.writeManifest(ctx, org, st.Bots[i], to); err != nil {
+			return err
+		}
+		e.log().Info("slack bot renamed with its agent", "org", org, "app", app, "agent", agent, "name", to)
+		return e.update(org, func(st *state) error {
+			for i := range st.Bots {
+				if st.Bots[i].AppID == app {
+					st.Bots[i].Name = to
+				}
+			}
+			return nil
+		})
+	})
+}
+
 // Places implements extensionapi.Source: the places an agent is given on Slack are channels, named as
 // "#deploys" or by ID.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
@@ -484,11 +594,8 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 }
 
 // agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
-// or a persistent agent, by its name, as the one that has the name now.
-func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, persistentName string) (string, error) {
-	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
-		a = pool.AgentPrefix + persistentName
-	}
+// or a hire by its machine (agent-NAME), as the one that has the name now.
+func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a string) (string, error) {
 	a = strings.TrimSpace(a)
 	if a == "" {
 		return "", nil
@@ -500,9 +607,7 @@ func (e *Ext) agentID(ctx context.Context, c extensionapi.Caller, a, persistentN
 	if perr != nil {
 		return "", perr
 	}
-	if _, _, ok := pool.SplitID(id); !ok && persistentName != "" {
-		return "", fmt.Errorf("the org has no persistent agent named %s", persistentName)
-	} else if !ok {
+	if _, _, ok := pool.SplitID(id); !ok {
 		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
 	}
 	return id, nil
@@ -533,7 +638,7 @@ func (e *Ext) createBot(ctx context.Context, c extensionapi.Caller, in BotsReque
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -651,7 +756,7 @@ func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 // addedBotScopes are the scopes bots ask for that bots made earlier were not given: files:read, to open the images
-// people send a persistent agent.
+// people send a hire.
 var addedBotScopes = []string{"files:read"}
 
 // lacks says the scopes s leave out one bots were later given (addedBotScopes).
@@ -743,7 +848,7 @@ func (e *Ext) botView(org, name string) (BotView, error) {
 }
 
 func (e *Ext) restartBot(ctx context.Context, c extensionapi.Caller, in BotsRequest) error {
-	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
+	agent, err := e.agentID(ctx, c, in.Agent)
 	if err != nil {
 		return err
 	}
@@ -872,7 +977,7 @@ func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
 	return Bot{}, "", false
 }
 
-// botOfMachine is the installed bot of the persistent agent that machine is, with its token.
+// botOfMachine is the installed bot of the hire that machine is, with its token.
 func (e *Ext) botOfMachine(org, machine string) (Bot, string, bool) {
 	if machine == "" {
 		return Bot{}, "", false
@@ -934,7 +1039,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	// A persistent agent posts only where it was given or its bot was invited, through its bot as through
+	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := e.reachOf(org, conv, false)
@@ -1091,7 +1196,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	mentioned := slices.Contains(mentions(ev.Text), b.BotUserID)
 	overheard := false
 	if ev.Type == "message" && !dm {
-		// A channel message reaches the bot as a reply in a thread it is in, or one its persistent agent
+		// A channel message reaches the bot as a reply in a thread it is in, or one its hire
 		// overhears; a mention comes as app_mention.
 		switch {
 		case mentioned:
@@ -1186,7 +1291,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	var msg string
 	var files []pool.Attachment
 	if e.shost.AsApp(ctx, org, b.Agent) {
-		// A persistent agent answers with its own tools, not a command: it is given what they take, as
+		// A hire answers with its own tools, not a command: it is given what they take, as
 		// through the org's app, so a DM at the top comes with no thread to answer in.
 		team := cmp.Or(b.TeamID, env.TeamID)
 		files = e.give(&shown, org, b.Agent, fileRef{Team: team, App: appID}, env.ExtShared || env.TeamID != team, dm || mentioned)
@@ -1198,7 +1303,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
 			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
-		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		// A hire has its own instructions for how to write; any other agent is told the org's.
 		msg = pool.WithStyle(msg, e.shost.Style(ctx, org))
 	}
 	if !dm {
@@ -1214,14 +1319,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		thread = "" // a notice in a DM is not threaded, as above
 	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
-	// A persistent agent may answer where it was asked. That is so before the message is handed over: it can
+	// A hire may answer where it was asked. That is so before the message is handed over: it can
 	// be answering before the hand-over returns, and its answer must not be refused. A reply in a thread it
 	// is in only because it overheard the top asks it nothing: it may answer in that thread, as it could
 	// already, and is not given the channel.
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.shost.Reached(ctx, org, b.Agent, ev.Channel)
 	}
-	if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev.User), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

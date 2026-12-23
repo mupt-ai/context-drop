@@ -115,8 +115,8 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /select.css", s.webFile("web/select.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /avatar.js", s.webFile("web/avatar.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /avatar.css", s.webFile("web/avatar.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /persistent.js", s.webFile("web/persistent.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /persistent.css", s.webFile("web/persistent.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /hires.js", s.webFile("web/hires.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /hires.css", s.webFile("web/hires.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /billing.js", s.webFile("web/billing.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /billing.css", s.webFile("web/billing.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
@@ -136,6 +136,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
 	mux.HandleFunc("POST /api/people/{id}/role", s.webAPI(person, s.handleWebSetRole))
+	mux.HandleFunc("POST /api/people/{id}/prefer", s.webAPI(person, s.handleWebPrefer))
 	mux.HandleFunc("POST /api/leave", s.webAPI(person, s.handleWebLeave))
 	mux.HandleFunc("DELETE /api/org", s.webAPI(person, s.handleWebDeleteOrg))
 	mux.HandleFunc("DELETE /api/connections/{name}", s.webAPI(person, s.handleWebDisconnect))
@@ -156,13 +157,20 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	s.registerPhotos(mux)
 }
 
-// onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
-// any host.
+// onConsole reports whether a request is for a host the dashboard is on: its own host when it has
+// one (and the one it had before, on a server that moved it), else any host.
 func (s *Server) onConsole(r *http.Request) bool {
-	if s.ConsoleURL == "" {
-		return true
-	}
-	u, err := url.Parse(s.ConsoleURL)
+	return s.ConsoleURL == "" || sameHost(r, s.ConsoleURL) || s.onOldConsole(r)
+}
+
+// onOldConsole reports whether a request is for the host the dashboard was on before it moved.
+func (s *Server) onOldConsole(r *http.Request) bool {
+	return s.ConsoleURL != "" && s.OldConsoleURL != "" && sameHost(r, s.OldConsoleURL)
+}
+
+// sameHost reports whether a request came to origin's host.
+func sameHost(r *http.Request, origin string) bool {
+	u, err := url.Parse(origin)
 	return err == nil && strings.EqualFold(r.Host, u.Host)
 }
 
@@ -314,6 +322,7 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 			return
 		}
 		webHeaders(w)
+		r = untracked(r)
 		if r.Header.Get(webHeader) != "web" {
 			writeError(w, http.StatusForbidden, "forbidden", "dashboard calls need the "+webHeader+" header")
 			return
@@ -641,7 +650,7 @@ func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCalle
 		modError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h})
+	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h, "store_limit": mods.StoreLimit})
 }
 
 // handleWebEditMod replaces a mod's source with what an owner wrote: the owner's say is the approval.
@@ -728,6 +737,28 @@ func (s *Server) handleWebSetRole(w http.ResponseWriter, r *http.Request, c webC
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleWebPrefer chooses the extension a message to someone goes through first: their own, for anyone in the
+// org, and anyone's, for an owner.
+func (s *Server) handleWebPrefer(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Via string `json:"via"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p, perr := s.prefer(r.Context(), org, c.user.ID, r.PathValue("id"), in.Via)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	p.You = p.ID == c.user.ID
+	writeJSON(w, http.StatusOK, p)
+}
+
 // handleWebLeave takes the person signed in out of the org.
 func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
@@ -777,7 +808,7 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 		if _, err := b.Disconnect(r.Context(), org); err != nil {
 			s.log.Warn("org deletion: not disconnected", "org", org, "extension", b.Manifest().Name, "err", err)
 		}
-		if b.Remote() {
+		if _, server := b.(*mcpBinding); b.Remote() && !server {
 			s.registry().Unregister(org, b.Manifest().Name)
 		}
 	}
@@ -842,7 +873,7 @@ func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c w
 	}
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
-	b, found := s.registry().Get(org, name)
+	b, _, found := s.connection(org, name)
 	if !found || !b.Manifest().HasFeature(extensionapi.FeatureDisconnect) {
 		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
 		return
@@ -906,6 +937,7 @@ type webState struct {
 	// Style is how the org's owners said agents write to people, and StyleDefault what agents are told
 	// where they haven't.
 	Style        string `json:"style"`
+	DropPolicy   string `json:"drop_policy,omitempty"`
 	StyleDefault string `json:"style_default"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
@@ -913,8 +945,26 @@ type webState struct {
 	Trend []TrendPoint `json:"trend"`
 	// StartedBy maps each agent started from another machine to who started it (starters.go).
 	StartedBy map[string]Started `json:"started_by,omitempty"`
+	// Reach is how the org's extensions reach each person, by user ID (people.go).
+	Reach map[string][]pool.Reach `json:"reach,omitempty"`
 	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
 	Billing bool `json:"billing,omitempty"`
+	// KeepsAgents is whether the server keeps agents of its own, hires, which have a page in
+	// the console: the page's place in the sidebar is drawn from this, with everything else there.
+	KeepsAgents bool `json:"keeps_agents,omitempty"`
+}
+
+// keepsAgents reports whether one of the server's extensions that keeps agents of its own is on.
+func (s *Server) keepsAgents() bool {
+	for _, e := range s.Extensions {
+		if _, ok := e.(extensionapi.Keeper); !ok {
+			continue
+		}
+		if _, on := s.registry().Get("", e.Name()); on {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -943,7 +993,13 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != ""}
+		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
+	if role == roleOwner {
+		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
 		storeError(w, err)
 		return
@@ -959,10 +1015,13 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 			return
 		}
 	}
+	if owned, err := s.store.MachineOwners(org); err == nil && len(people) > 0 {
+		out.Reach = s.reach(r.Context(), org, infos(people, owned))
+	}
 	s.syncOrgExtensions(org)
 	for _, b := range s.registry().All(org) {
 		if sum, ok := b.Summary(r.Context(), org); ok {
-			sum.Name = b.Manifest().Name
+			sum.Name = connectionID(b)
 			out.Integrations = append(out.Integrations, sum)
 		}
 	}

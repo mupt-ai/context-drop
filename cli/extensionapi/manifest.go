@@ -21,7 +21,7 @@ type Feature string
 const (
 	// FeatureSend maps to Extension.Send and Extension.Owns.
 	FeatureSend Feature = "send"
-	// FeatureTools declares agent and/or persistent-agent tools in Manifest.Tools.
+	// FeatureTools declares agent and/or hire tools in Manifest.Tools.
 	FeatureTools Feature = "tools"
 	// FeatureCapabilities maps to Capable and MethodHandler (mod capabilities and generic methods).
 	FeatureCapabilities Feature = "capabilities"
@@ -39,7 +39,7 @@ const (
 	FeatureWebhooks Feature = "webhooks"
 	// FeatureBackground maps to Background (long-running background loop).
 	FeatureBackground Feature = "background"
-	// FeatureSource maps to Source (persistent-agent apps and named places).
+	// FeatureSource maps to Source (hire apps and named places).
 	FeatureSource Feature = "source"
 	// FeatureFront maps to Fronter (front-agent routing for org app messages).
 	FeatureFront Feature = "front"
@@ -55,7 +55,7 @@ const (
 	FeatureWatch Feature = "watch"
 	// FeatureIcons maps to Iconer (changing app icons from the console).
 	FeatureIcons Feature = "icons"
-	// FeatureAgentIcons maps to AgentIconer (changing a single persistent agent's app icon).
+	// FeatureAgentIcons maps to AgentIconer (changing a single hire's app icon).
 	FeatureAgentIcons Feature = "agent_icons"
 	// FeatureCommands declares declarative CLI commands executed on the server.
 	FeatureCommands Feature = "commands"
@@ -97,7 +97,7 @@ const (
 	NeedDeliver Need = "deliver"
 	// NeedAsk permits asking a copy of an agent a question without interrupting it.
 	NeedAsk Need = "ask"
-	// NeedAddress permits resolving agent addresses (such as persistent agent names) to full IDs.
+	// NeedAddress permits resolving agent addresses (such as hire names) to full IDs.
 	NeedAddress Need = "address"
 	// NeedAgentName permits reading agent display names and machine photo URLs.
 	NeedAgentName Need = "agent_name"
@@ -131,7 +131,7 @@ func KnownNeed(n Need) bool { return slices.Contains(AllNeeds, n) }
 func NeedDescription(n Need) string {
 	switch n {
 	case NeedFollowUp:
-		return "follow up only with the persistent agent that requested it"
+		return "follow up only with the hire that requested it"
 	case NeedDeliver:
 		return "deliver messages into agents' sessions"
 	case NeedAsk:
@@ -159,9 +159,23 @@ type ToolAudience string
 const (
 	// AudienceAgents exposes a tool to coding-agent sessions over `cdrop mcp`.
 	AudienceAgents ToolAudience = "agents"
-	// AudiencePersistent exposes a tool to server-hosted persistent agents.
-	AudiencePersistent ToolAudience = "persistent"
+	// AudienceHires exposes a tool to server-hosted hires.
+	AudienceHires ToolAudience = "hires"
 )
+
+// UnmarshalJSON reads "persistent", what hires were called when older manifests were written, as
+// AudienceHires.
+func (a *ToolAudience) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	if s == "persistent" {
+		s = string(AudienceHires)
+	}
+	*a = ToolAudience(s)
+	return nil
+}
 
 // TargetSpec describes a send target pattern an extension owns.
 type TargetSpec struct {
@@ -206,27 +220,33 @@ type SendWording struct {
 	Format string `json:"format,omitempty"`
 }
 
-// ToolSpec declares an MCP and/or persistent-agent tool provided by an extension.
+// ToolSpec declares an MCP and/or hire tool provided by an extension.
 type ToolSpec struct {
 	Name        string          `json:"name"`
 	Label       string          `json:"label,omitempty"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
-	// Audience is who sees this tool: "agents", "persistent", or both. Empty defaults to ["agents"].
+	// Audience is who sees this tool: "agents", "hires", or both. Empty defaults to ["agents"].
 	Audience []ToolAudience `json:"audience,omitempty"`
 	// Method is the extension method invoked for this tool via POST /v1/{org}/ext/{ext}/{method}.
 	// Empty defaults to Name.
 	Method string `json:"method,omitempty"`
-	// Safe reports whether the tool is read-only / idempotent (persistent agents may retry it after a restart).
+	// Safe reports whether the tool is read-only / idempotent (hires may retry it after a restart).
 	Safe bool `json:"safe,omitempty"`
-	// DefaultDenied marks high-privilege tools (such as writes) that persistent agents must opt into explicitly.
+	// HireDefault includes this tool in a new hire’s initial permissions. Only compiled
+	// extensions can set it; remote manifests cannot grant their own tools.
+	HireDefault bool `json:"-"`
+	// DefaultDenied marks high-privilege tools (such as writes) that hires must opt into explicitly.
 	DefaultDenied bool `json:"default_denied,omitempty"`
 	// Capability is an optional capability guard required to invoke the tool (e.g. "github:write").
 	Capability string `json:"capability,omitempty"`
-	// RequiresRepos means a persistent agent only sees this tool when granted repositories.
+	// RequiresRepos means a hire only sees this tool when granted repositories.
 	RequiresRepos bool `json:"requires_repos,omitempty"`
 	// FollowUpRead opts into follow-ups and names the safe tool to reauthorize before reading.
 	FollowUpRead string `json:"follow_up_read,omitempty"`
+	// Sends says that a call that succeeds sent people one message, so the server counts it as one where
+	// it counts messages (see the server guide's telemetry). A tool that only reads leaves it unset.
+	Sends bool `json:"sends,omitempty"`
 }
 
 // HasAudience reports whether t targets audience. An empty Audience defaults to AudienceAgents.
@@ -424,7 +444,7 @@ func ValidExtensionName(name string) bool { return extNameRE.MatchString(name) }
 
 // coreNames are the names the server's own approvals, commands and state go by. An extension an org adds
 // asks approval for "<its name>.<action>", so one named "mod" could ask an owner to approve "mod.deploy".
-var coreNames = []string{"mod", "mods", "machine", "machines", "agent", "agents", "extension", "extensions", "ext", "org", "orgs"}
+var coreNames = []string{"mod", "mods", "machine", "machines", "agent", "agents", "hire", "hires", "extension", "extensions", "ext", "org", "orgs", "api"}
 
 // CoreName reports whether name is one of the server's own, which no extension an org adds may take.
 func CoreName(name string) bool { return slices.Contains(coreNames, name) }
@@ -509,7 +529,7 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("tool %q: input_schema is not valid JSON", tool.Name)
 		}
 		for _, a := range tool.Audience {
-			if a != AudienceAgents && a != AudiencePersistent {
+			if a != AudienceAgents && a != AudienceHires {
 				return fmt.Errorf("tool %q: unknown audience %q", tool.Name, a)
 			}
 		}

@@ -458,6 +458,16 @@
       drawLive();
     } catch (e) {
       if (e.status === 401 || e.status === 403) return; // the page's own refresh deals with a session that ended
+      if (chat.on && !chat.list) {
+        $("chat-rows").replaceChildren();
+        $("chat-thread").replaceChildren();
+        // Before we have a list, the thread (including chat-error) may be
+        // hidden on phones. Use the page's empty view until drawFrame recovers.
+        $("v-messages").classList.add("none");
+        show("chat-none", true);
+        return fillEmpty("chat-empty", "error:" + e.message,
+          el("p", { role: "alert" }, "Couldn't load messages: " + e.message));
+      }
       if (chat.on) chatFail("Couldn't load messages: " + e.message);
     } finally {
       polling = false;
@@ -587,7 +597,7 @@
     chat.fresh = 0;
     chat.firstNew = "";
     chat.nodes.clear();
-    $("chat-thread").replaceChildren(el("p", { class: "chat-note" }, "Loading…"));
+    loadingThread();
     drawDay();
     drawHead();
     drawSide();
@@ -1356,9 +1366,8 @@
   // drawFrame chooses between the page and what it says when there is nothing to show.
   function drawFrame() {
     const days = state.chat_days;
-    const tip = "What the org's agents said to each other through context-drop: messages and questions"
-      + (days ? ", kept for " + days + (days === 1 ? " day" : " days") : "") + ". What agents and people say to each other stays in their connected extensions.";
-    for (const t of document.querySelectorAll(".tip-messages")) t.textContent = tip;
+    $("messages-sub").textContent = "What the org's agents said to each other"
+      + (days ? ", kept for " + days + (days === 1 ? " day." : " days.") : ".");
     if (!chat.list) return;
     const none = chat.list.length === 0;
     $("v-messages").classList.toggle("none", none);
@@ -1446,6 +1455,18 @@
 
   // ———— Wiring ————
 
+  function loadingThread() {
+    pending($("chat-thread"), "conversation", [58, 76, 42, 64].map(w =>
+      el("div", { class: "chat-row" }, bone(30, 30), el("div", { class: "chat-row-text" }, bone(92), bone(w + "%")))));
+  }
+
+  chatHooks.pending = () => {
+    $("v-messages").classList.toggle("reading", !!chatRoute().at);
+    pending($("chat-rows"), "conversations", [120, 104, 136, 86, 96, 108].map(w =>
+      el("div", { class: "chat-row" }, bone(32, 32), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
+    loadingThread();
+  };
+
   chatHooks.page = (on) => {
     const was = chat.on;
     chat.on = on;
@@ -1453,6 +1474,7 @@
       chat.gen++; // what is still being read for the page is dropped: it must not draw or move the address now
       return drawBadge();
     }
+    if (!chat.list && $("chat-none").hidden) chatHooks.pending();
     if (!was) {
       // Coming back to the page reads the open conversation again.
       chat.shown = "";

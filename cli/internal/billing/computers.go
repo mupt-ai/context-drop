@@ -27,14 +27,14 @@ const (
 // Why a message's computer is refused, as the agent's model is told.
 var (
 	ErrNotPaid = errors.New("the org is not on the Team plan, which runs agents' computers on Context Drop's account: " +
-		"an owner subscribes on the console's Billing page, or gives the agent the org's own E2B key with `cdrop agent edit NAME --e2b-key`")
+		"an owner subscribes on the console's Billing page, or gives the agent the org's own E2B key with `cdrop hire edit NAME --e2b-key`")
 	ErrUsedUp = errors.New("the org's computer time for this month is used up: an owner can raise its spending limit in the console")
 	ErrBusy   = fmt.Errorf("the org has %d computers running, as many as it may at once", MaxComputers)
 	ErrNoOrg  = errors.New("the server has no such org")
 )
 
-// Computers holds, settles and bills the time persistent agents' computers on the server's E2B account
-// run. It is what persistent.Ext's Computers is, on a server that bills orgs for them. Make one with New.
+// Computers holds, settles and bills the time hires' computers on the server's E2B account
+// run. It is what hires.Ext's Computers is, on a server that bills orgs for them. Make one with New.
 type Computers struct {
 	Billing *Client
 	Ledger  *managed.Store

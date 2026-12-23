@@ -275,7 +275,7 @@ func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
 	}
 
 	for range 2 { // the second run finds everything in place
-		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-briefing"); err != nil {
+		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--mcp", "--no-briefing"); err != nil {
 			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 		}
 	}

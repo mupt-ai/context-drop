@@ -33,7 +33,7 @@ Every extension — compiled-in or remote — is described by a `Manifest` JSON 
         "type": "object",
         "properties": { "status": { "type": "string" } }
       },
-      "audience": ["agents", "persistent"],
+      "audience": ["agents", "hires"],
       "method": "incidents",
       "safe": true
     }
@@ -65,7 +65,7 @@ Every extension — compiled-in or remote — is described by a `Manifest` JSON 
 - **`version`**: semantic version (`MAJOR.MINOR.PATCH`) checked against mods' `requires` ranges.
 - **`targets`** and **`send_wording`**: target patterns (`prefix` or `regex`) owned by this extension. While connected, `send_wording` is woven automatically into the MCP `send` tool description.
 - **`features`**: declares which extension surfaces this extension implements.
-- **`tools`**: tools exposed to coding agents (`"agents"`) and/or persistent agents (`"persistent"`). Set `safe: true` on read-only/idempotent tools so persistent agents can retry them safely across restarts, and `default_denied: true` on high-privilege write tools that must be opted into per agent.
+- **`tools`**: tools exposed to coding agents (`"agents"`) and/or hires (`"hires"`; `"persistent"`, the older name, is read the same). Set `safe: true` on read-only/idempotent tools so hires can retry them safely across restarts, and `default_denied: true` on high-privilege write tools that must be opted into per agent.
 - **`capabilities`**: [mod capabilities](/mods/extensions) (`can` list) supplied by the extension. Setting `requires_owner: true` requires the org to have an owner before deploying a mod with that capability.
 - **`commands`**: declarative CLI command trees (subcommands, positional `args`, typed `flags`: `string`, `int`, `bool`, `string_slice`).
 - **`webhooks`**: inbound webhook paths. On servers running inside a Tailscale tailnet with Funnel enabled, **only webhooks with `"public": true` are exposed on Funnel** (`PublicHandler`). Private webhooks (`"public": false`) remain reachable only on the tailnet/main listener.
@@ -73,11 +73,13 @@ Every extension — compiled-in or remote — is described by a `Manifest` JSON 
 - **`needs`**: [Host API](/extensions/protocol#extension-to-core-host-api) permissions an org owner approves when installing a [remote extension](/extensions/remote).
 - **`mod_types`**: optional TypeScript declarations (or helper module) exposed to mods via the Deno import map as `@contextdrop/ext/<name>`.
 
+New hires need an explicit grant for remote tools. Compiled extensions can opt a tool into the initial set with `ToolSpec.HireDefault` (not a JSON field). `default_denied` always takes precedence. `safe` controls retries, not permission.
+
 ## Following up with the requesting agent
 
-Set `follow_up_read` on a persistent tool to the name of a `safe` persistent read tool from the same extension. Both tools must agree on `requires_repos`. For repository tools the scope is the normalized `repo` argument; otherwise pass a concrete `resource` string. [Remote extensions](/extensions/remote) request the `follow_up` need, not general delivery access.
+Set `follow_up_read` on a hire's tool to the name of a `safe` read tool for hires from the same extension. Both tools must agree on `requires_repos`. For repository tools the scope is the normalized `repo` argument; otherwise pass a concrete `resource` string. [Remote extensions](/extensions/remote) request the `follow_up` need, not general delivery access.
 
-On an authenticated persistent call, save `Caller.FollowUpRef` (signed HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials. The host seals the org, extension, session, originating tool, read action and resource using the server token key. Keep that key and the store across restarts. A worker can rotate; a new agent with the same name cannot inherit the reference.
+On an authenticated call from a hire, save `Caller.FollowUpRef` (signed HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials. The host seals the org, extension, session, originating tool, read action and resource using the server token key. Keep that key and the store across restarts. A worker can rotate; a new agent with the same name cannot inherit the reference.
 
 Use `host.(extensionapi.FollowUps)` with a checked type assertion, or `remote.HostClient.FollowUp` from `extensionapi/remote`. Over [HTTP](/extensions/protocol#extension-to-core-host-api), POST to `/v1/ext-host/follow-up` with a current Host API token (use the install token for later work):
 

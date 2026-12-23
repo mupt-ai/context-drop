@@ -150,32 +150,8 @@ func (e *Ext) Capabilities() []string { return []string{Name} }
 // HandleMethod implements extensionapi.MethodHandler.
 func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
 	switch method {
-	case "read":
-		e.handleRead(w, r, c)
-		return true
-	case "api":
-		e.handleAPI(w, r, c)
-		return true
-	case "issues":
-		tool(e, func(ctx context.Context, cl Client, f IssueFilter) (any, error) { return cl.ListIssues(ctx, f) })(w, r, c)
-		return true
-	case "issue":
-		tool(e, func(ctx context.Context, cl Client, in IDRequest) (any, error) { return cl.Details(ctx, in.ID) })(w, r, c)
-		return true
-	case "create_issue", "issues_create":
-		tool(e, func(ctx context.Context, cl Client, in IssueInput) (any, error) { return cl.CreateIssue(ctx, in) })(w, r, c)
-		return true
-	case "update_issue", "issues_update":
-		tool(e, func(ctx context.Context, cl Client, in UpdateRequest) (any, error) { return cl.UpdateIssue(ctx, in) })(w, r, c)
-		return true
-	case "teams":
-		tool(e, func(ctx context.Context, cl Client, _ struct{}) (any, error) { return cl.Teams(ctx) })(w, r, c)
-		return true
 	case "message_linear":
 		e.handleToolMethod(w, r, c, "message_linear")
-		return true
-	case "read_linear":
-		e.handleToolMethod(w, r, c, "read_linear")
 		return true
 	case "install":
 		e.handleInstall(w, r, c)
@@ -243,13 +219,6 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/linear/install", h.Authed(e.handleInstall))
 	mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
 	mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
-	mux.HandleFunc("POST /v1/{org}/linear/read", h.Authed(e.handleRead))
-	mux.HandleFunc("POST /v1/{org}/linear/api", h.Authed(e.handleAPI))
-	mux.HandleFunc("POST /v1/{org}/linear/issues", h.Authed(tool(e, func(ctx context.Context, cl Client, f IssueFilter) (any, error) { return cl.ListIssues(ctx, f) })))
-	mux.HandleFunc("POST /v1/{org}/linear/issue", h.Authed(tool(e, func(ctx context.Context, cl Client, in IDRequest) (any, error) { return cl.Details(ctx, in.ID) })))
-	mux.HandleFunc("POST /v1/{org}/linear/issues/create", h.Authed(tool(e, func(ctx context.Context, cl Client, in IssueInput) (any, error) { return cl.CreateIssue(ctx, in) })))
-	mux.HandleFunc("POST /v1/{org}/linear/issues/update", h.Authed(tool(e, func(ctx context.Context, cl Client, in UpdateRequest) (any, error) { return cl.UpdateIssue(ctx, in) })))
-	mux.HandleFunc("POST /v1/{org}/linear/teams", h.Authed(tool(e, func(ctx context.Context, cl Client, _ struct{}) (any, error) { return cl.Teams(ctx) })))
 	return nil
 }
 
@@ -623,123 +592,6 @@ func (e *Ext) routed(org, issueID string) (Route, bool) {
 	return Route{}, false
 }
 
-// ReadRequest reads an issue's comments.
-type ReadRequest struct {
-	Target string `json:"target"` // "linear:ENG-123"
-	Limit  int    `json:"limit,omitempty"`
-}
-
-// ReadResult is an issue and its latest comments, oldest first.
-type ReadResult struct {
-	Issue    Issue     `json:"issue"`
-	Comments []Comment `json:"comments"`
-}
-
-func (e *Ext) doRead(ctx context.Context, org, target string, limit int) (ReadResult, *pool.Error) {
-	cl, perr := e.client(ctx, org)
-	if perr != nil {
-		return ReadResult{}, perr
-	}
-	issue, err := cl.Issue(ctx, strings.TrimPrefix(target, Prefix))
-	if err != nil {
-		return ReadResult{}, asPoolError(err)
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
-	list, err := cl.Comments(ctx, issue.ID, limit)
-	if err != nil {
-		return ReadResult{}, asPoolError(err)
-	}
-	return ReadResult{Issue: issue, Comments: list}, nil
-}
-
-func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.Allowed(w, c, Name) {
-		return
-	}
-	var in ReadRequest
-	if !extensionapi.Decode(w, r, &in) {
-		return
-	}
-	res, perr := e.doRead(r.Context(), c.Org, in.Target, in.Limit)
-	if perr != nil {
-		extensionapi.Fail(w, perr)
-		return
-	}
-	extensionapi.WriteJSON(w, http.StatusOK, res)
-}
-
-// tool is a handler that reads a request, runs fn with the org's Linear client, and returns its result.
-func tool[T any](e *Ext, fn func(context.Context, Client, T) (any, error)) func(http.ResponseWriter, *http.Request, extensionapi.Caller) {
-	return func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-		if !extensionapi.Allowed(w, c, Name) {
-			return
-		}
-		var in T
-		if !extensionapi.Decode(w, r, &in) {
-			return
-		}
-		cl, perr := e.client(r.Context(), c.Org)
-		if perr != nil {
-			extensionapi.Fail(w, perr)
-			return
-		}
-		out, err := fn(r.Context(), cl, in)
-		if err != nil {
-			extensionapi.Fail(w, asPoolError(err))
-			return
-		}
-		extensionapi.WriteJSON(w, http.StatusOK, out)
-	}
-}
-
-// APIRequest is one GraphQL query or mutation for Linear's API.
-type APIRequest struct {
-	Query     string         `json:"query"`
-	Variables map[string]any `json:"variables,omitempty"`
-}
-
-func (e *Ext) doAPI(ctx context.Context, org string, in APIRequest) (json.RawMessage, *pool.Error) {
-	if strings.TrimSpace(in.Query) == "" {
-		return nil, pool.Errorf("bad_request", "give a GraphQL query or mutation")
-	}
-	// A comment made here would miss the footer and the record send keeps, so the webhook would hand it
-	// to the agents as a person's reply. Comments go through send.
-	if strings.Contains(in.Query, "commentCreate") {
-		return nil, pool.Errorf("bad_request", "comment with send linear:ENG-123, so the replies come back to you")
-	}
-	cl, perr := e.client(ctx, org)
-	if perr != nil {
-		return nil, perr
-	}
-	var data json.RawMessage
-	if err := cl.Do(ctx, in.Query, in.Variables, &data); err != nil {
-		return nil, asPoolError(err)
-	}
-	return data, nil
-}
-
-// handleAPI runs any GraphQL query or mutation on the org's Linear workspace, with the org's
-// credential, and returns its data: searching, creating and changing issues, projects, cycles and the
-// rest, for agents and mods.
-func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.Allowed(w, c, Name) {
-		return
-	}
-	var in APIRequest
-	if !extensionapi.Decode(w, r, &in) {
-		return
-	}
-	data, perr := e.doAPI(r.Context(), c.Org, in)
-	if perr != nil {
-		extensionapi.Fail(w, perr)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(data)
-}
-
 // ── webhooks: people answering agents ───────────────────────────────────────
 
 // markSeen records a comment as handled, by any server; it reports whether it was already.
@@ -815,8 +667,10 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
 	styled := pool.WithStyle(text, e.host.Style(org))
+	// One comment, however many agents it is handed to.
+	ctx = extensionapi.WithMessage(ctx, "linear:"+hook.Data.ID)
 	for _, id := range rt.Agents {
-		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		// A hire has its own instructions for how to write; any other agent is told the org's.
 		said := styled
 		if e.host.AsApp(org, id) {
 			said = text

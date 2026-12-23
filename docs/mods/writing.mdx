@@ -39,13 +39,30 @@ cdrop call stuck --json '{"machine": "devbox"}'
 |---|---|---|
 | `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. `send` routes to any connected extension that owns `target` (for example `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`) when its capability is in `can`. A message a mod sends names the mod as its sender. | `list`, `read`, `send`, or the target extension's capability |
 | `call(name, input)` | Call another mod (up to 4 deep) | `call` |
-| `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
+| `kv.get(key)`, `kv.set(key, value, options)`, `kv.cas(key, expected, value, options)`, `kv.list(prefix, options)` | The mod's own [key-value store](#the-key-value-store) | `kv` |
 | `ext(name).call(method, input)` | Call a method on an extension the org has connected, such as `cd.ext("slack").call("read", { target })`. See [Use extensions from a mod](/mods/extensions). | Extension's capability |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
+## The key-value store
+
+Each mod has a store of its own in each org. Every agent and machine that calls the mod shares it, and no other mod can read it.
+
+```ts
+await cd.kv.set("post/0012", { text: "staging is down" }, { ttl: 86400 }) // gone after a day
+await cd.kv.get("post/0012")
+await cd.kv.set("post/0012", null) // deletes it
+const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key, value }, ...]
+```
+
+- `ttl` is how many seconds a value lives, from 1 second to 10 years. After that the key is absent and its space is free. Without one, a value is kept until it is deleted, and setting a key again without one keeps it.
+- `cas` writes only if the key still holds `expected` (`undefined` = absent), and returns whether it wrote: use it for locks and counters.
+- `list` returns the entries whose key starts with `prefix`, in the byte order of their keys, or the last first with `reverse`. It returns `limit` of them (100 unless you say, at most 1,000); for the next page, pass the last key as `after`. Pad numbers in keys (`0012`) so they sort.
+
+A value is limited to 1 MB, a mod to 50 MB, and an org's mods to 100 MB between them; a write past a limit fails. `cdrop mods` shows how much each mod stores.
+
 ## A longer example
 
-[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/cli/internal/modsserver/examples/lock.ts), one of the two reference mods, keeps an org-wide lock on a path. It uses `cd.kv.cas` so two agents claiming the same path cannot both win, `cd.list` to free locks whose agent has ended, and `cd.caller` to name who holds each one:
+[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/cli/internal/modsserver/examples/lock.ts), one of the reference mods, keeps an org-wide lock on a path. It uses `cd.kv.cas` so two agents claiming the same path cannot both win, `cd.list` to free locks whose agent has ended, and `cd.caller` to name who holds each one:
 
 ```ts
 // cdrop lock: claims that hold across every machine in the org.

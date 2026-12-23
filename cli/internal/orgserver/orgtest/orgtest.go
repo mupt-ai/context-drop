@@ -29,11 +29,11 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -673,9 +673,9 @@ func Fetch(t *testing.T, b *Browser, path string) (int, string, []byte) {
 	return resp.StatusCode, resp.Header.Get("Content-Type"), raw
 }
 
-// ConsoleAgent is a persistent agent as the console's page gets it.
+// ConsoleAgent is a hire as the console's page gets it.
 type ConsoleAgent struct {
-	persistent.Status
+	hires.Status
 	CanEdit    bool                       `json:"can_edit"`
 	CanRemove  bool                       `json:"can_remove"`
 	CanMessage bool                       `json:"can_message"`
@@ -739,7 +739,7 @@ func Finished(t *testing.T, what string, done <-chan error) error {
 func Said(t *testing.T, c pool.Client, agent, prefix string) string {
 	t.Helper()
 	var got string
-	WaitFor(t, "the persistent agent's "+prefix, func() bool {
+	WaitFor(t, "the hire's "+prefix, func() bool {
 		res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
 		if err != nil {
 			return false

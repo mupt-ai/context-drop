@@ -292,7 +292,7 @@ func TestStoreMigrateFromLegacyCoreDBIsOneTimeAndComplete(t *testing.T) {
 	if _, err := legacyStore.Put("acme", meta, "v2 source", "devbox"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := legacyStore.KV("acme", "lock", "set", "held", json.RawMessage(`"path/a"`), nil); err != nil {
+	if _, _, err := legacyStore.KV("acme", "lock", "set", "held", json.RawMessage(`"path/a"`), nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := legacyStore.Count("acme", "lock", false); err != nil {
@@ -319,7 +319,7 @@ func TestStoreMigrateFromLegacyCoreDBIsOneTimeAndComplete(t *testing.T) {
 	if err != nil || m.Author != "devbox" || src != "v2 source" {
 		t.Fatalf("migrated mod = %+v, %q, %v", m, src, err)
 	}
-	val, _, err := modsStore.KV("acme", "lock", "get", "held", nil, nil)
+	val, _, err := modsStore.KV("acme", "lock", "get", "held", nil, nil, 0)
 	if err != nil || string(val) != `"path/a"` {
 		t.Fatalf("migrated kv = %s, %v", val, err)
 	}
