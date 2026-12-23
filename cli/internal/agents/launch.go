@@ -280,6 +280,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
 	confirmed := false
+	// An agent that takes its prompt on its command line creates its session with that prompt, past every
+	// first-run screen. Once it registers, words like a screen's in its pane are the task's.
+	atLaunch := opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args))
 	for {
 		select {
 		case <-ctx.Done():
@@ -312,6 +315,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			lastScreen = screen
 		}
 		waiting := firstRunScreen(screen)
+		if res.Registered && atLaunch {
+			waiting = ""
+		}
 		if waiting == ScreenTrust && opts.Trust && !confirmed && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
 				if err := mux.press(ctx, env, res.Location, key); err != nil {
@@ -326,7 +332,8 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		switch {
 		case waiting != "":
 			res.Status = screenStatus[waiting]
-			if waiting != reported && opts.OnScreen != nil {
+			// Just after Enter the prompt may only be slow to go; the result says so if it stays.
+			if waiting != reported && opts.OnScreen != nil && !(confirmed && waiting == ScreenTrust) {
 				opts.OnScreen(waiting, res.Location)
 			}
 			reported = waiting

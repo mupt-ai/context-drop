@@ -19,11 +19,11 @@ const firstRunLines = 40
 var (
 	trustScreen = regexp.MustCompile(`(?i)do you trust the (files|contents)|trust this folder\?|yes, i trust this folder|` +
 		`project you created or one you trust|allow codex to work in this folder|do you trust this workspace`)
-	// Setup takes precedence when a previous folder question is still visible.
+	// Only what the screens themselves say. A pane also shows the prompt and the agent's work, so words a
+	// task may well use ("do you want to proceed?", which agents also ask before a command) stay out.
 	setupScreen = regexp.MustCompile(`(?i)select login method|choose the text style|sign in with chatgpt|` +
-		`do you want to use this api key|provide your own api key|(?:sign|log) in with google|paste the authorization code|` +
-		`in bypass permissions mode|do you want to (?:allow|proceed)|allow (?:claude|antigravity) to|apply full access for this session|` +
-		`select (?:an )?authentication method|choose (?:a |your )?permission mode`)
+		`do you want to use this api key|provide your own api key|opening your browser to sign in with google|` +
+		`in a browser to (?:sign|log) in with google|running in bypass permissions mode|apply full access for this session`)
 	// A longer option can wrap just after a label that would be safe by itself.
 	trustContinuation = regexp.MustCompile(`(?i)^(and |without |including |for all |with full |bypass |skip )`)
 	// A selected menu option: "❯ Yes, I trust this folder", "› 1. Yes, continue", "⟩ 1  Trust and continue".
@@ -32,16 +32,27 @@ var (
 	noOption       = regexp.MustCompile(`(?i)^(no, (exit|quit)|exit|quit|open restricted)$`)
 )
 
-// firstRunScreen reports which first-run screen, if any, the bottom of a pane shows.
+// firstRunScreen reports which first-run screen, if any, the bottom of a pane shows. The last one on the
+// pane is the one that is up: what is above it was answered already, or is the command that started the
+// agent, prompt included.
 func firstRunScreen(screen string) string {
 	tail := lastLines(screen, firstRunLines)
+	trust, setup := lastMatch(trustScreen, tail), lastMatch(setupScreen, tail)
 	switch {
-	case setupScreen.MatchString(tail):
+	case setup > trust:
 		return ScreenSetup
-	case trustScreen.MatchString(tail):
+	case trust >= 0:
 		return ScreenTrust
 	}
 	return ""
+}
+
+// lastMatch is where the last match of re in s starts, or -1.
+func lastMatch(re *regexp.Regexp, s string) int {
+	if all := re.FindAllStringIndex(s, -1); len(all) > 0 {
+		return all[len(all)-1][0]
+	}
+	return -1
 }
 
 // trustKey returns the key that moves a folder-trust prompt towards trusting
