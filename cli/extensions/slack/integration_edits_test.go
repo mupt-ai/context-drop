@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -229,7 +230,8 @@ func TestAnEditOfWhatAHireOverheardThroughTheAppReachesIt(t *testing.T) {
 	}
 	prompt := "You watch deploys."
 	watch := o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{hires.All}, Prompt: &prompt})
-	ts, lunch := slackTS(1), slackTS(2)
+	// Not just said, so an edit of it does not wait for it to turn up.
+	ts, lunch := slackTS(1), fmt.Sprintf("%d.000000", time.Now().Add(-5*time.Minute).Unix())
 	for id, m := range map[string][2]string{"E1": {"the deploy is failing", ts}, "E2": {"lunch?", lunch}} {
 		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": m[0], "channel": "C0000DEP", "channel_type": "channel", "ts": m[1]})
 	}
@@ -361,6 +363,63 @@ func TestAnEditMadeBeforeTheMessageArrivesFollowsIt(t *testing.T) {
 	defer laptop.Mu.Unlock()
 	if len(laptop.Sent) != 2 || strings.Contains(laptop.Sent[0].Text, "edited") || !strings.Contains(laptop.Sent[1].Text, "> us-east\nIt now says:\n\nus-west, sorry") {
 		t.Fatalf("agent got %+v, want the message, then its edit once", laptop.Sent)
+	}
+}
+
+// Slack may tell of an edit before the message it is of is looked at: the edit waits for it.
+func TestAnEditHeardBeforeItsMessageFollowsIt(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	ts := slackTS(1)
+	o.slackEvent(t, "E2", edit("U0000ALX", "us-east", "us-west, sorry", "D0000ALX", "im", ts, ""))
+	time.Sleep(200 * time.Millisecond)
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": ts})
+	waitFor(t, "the message and its edit", func() bool { return laptop.SentCount() == 2 })
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if strings.Contains(laptop.Sent[0].Text, "edited") || !strings.Contains(laptop.Sent[1].Text, "now says:\n\nus-west, sorry") {
+		t.Fatalf("agent got %+v, want the message, then its edit", laptop.Sent)
+	}
+}
+
+// An edit reaches each agent on its own: one on a machine that takes nothing in does not hold it from another.
+func TestAnEditIsNotHeldUpByASlowMachine(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	desk := &fakeMachine{Name: "desk", AgentList: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
+	dc := o.Join(desk)
+	waitFor(t, "the desk's agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
+	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Which region?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := out.Results[0].ID
+	if _, err := dc.Send(ctx, pool.SendRequest{To: thread, Text: "I need it too", Agent: "cc-00000002"}); err != nil {
+		t.Fatal(err)
+	}
+	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000020.000000", "thread_ts": ts})
+	for m, id := range map[*fakeMachine]string{laptop: "cc-00000001", desk: "cc-00000002"} {
+		waitFor(t, "the reply on "+m.Name, func() bool { return len(m.Heard(id, "us-east")) == 1 })
+	}
+	for i, m := range []*fakeMachine{laptop, desk} {
+		other, id := []*fakeMachine{desk, laptop}[i], []string{"cc-00000002", "cc-00000001"}[i]
+		text := []string{"us-west", "eu-west"}[i]
+		m.Mu.Lock()
+		o.slackEvent(t, "E"+text, with(edit("U0000ALX", "us-east", text, "C0000DEP", "channel", "1700000020.000000", ts), func(now map[string]any) {
+			now["edited"] = map[string]any{"user": "U0000ALX", "ts": "170000090" + string(rune('1'+i)) + ".000000"}
+		}))
+		var got []pool.LocalSend
+		for end := time.Now().Add(3 * time.Second); len(got) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			got = other.Heard(id, "now says:\n\n"+text)
+		}
+		m.Mu.Unlock()
+		if len(got) != 1 {
+			t.Fatalf("with %s slow, the agent on %s got %v, want the edit", m.Name, other.Name, got)
+		}
+		waitFor(t, "the edit on "+m.Name, func() bool { return m.SentCount() >= 2+i })
 	}
 }
 

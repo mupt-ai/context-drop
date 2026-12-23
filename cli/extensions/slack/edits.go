@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -46,6 +48,19 @@ func (h handedOver) at(app string, ev event) int {
 	return slices.IndexFunc(h.Messages, func(m handed) bool { return m.App == app && m.Channel == ev.Channel && m.TS == ev.TS })
 }
 
+// add puts a message among them, and gives where. The oldest make room for it, but for those being dealt with.
+func (h *handedOver) add(m handed) int {
+	h.Messages = append(h.Messages, m)
+	for i := 0; len(h.Messages) > maxHanded && i < len(h.Messages)-1; {
+		if time.Now().Before(h.Messages[i].Held) {
+			i++
+			continue
+		}
+		h.Messages = slices.Delete(h.Messages, i, i+1)
+	}
+	return len(h.Messages) - 1
+}
+
 // handedKey is where an org's handedOver is saved: apart from the extension's state, which is read many
 // times for each event.
 const handedKey = Name + ".handed"
@@ -56,6 +71,10 @@ const maxHanded = 500
 // holdFor is the longest a message is held for: more than a copy of its agent may take to answer it, and its
 // delivery after that. Only a server that stopped in the middle holds one so long.
 const holdFor = pool.AskWait + 5*time.Minute
+
+// editGrace is how long an edit of a message just said waits for the message to turn up: Slack sends each on
+// its own, and the edit may be looked at first.
+const editGrace = 3 * time.Second
 
 var (
 	errHeld     = errors.New("held")
@@ -68,16 +87,19 @@ var (
 // edit, it is not ok when the message is with no agent and on its way to none.
 func (e *Ext) hold(ctx context.Context, org, app string, ev event, isEdit bool) (release func(), ok bool) {
 	ctx = context.WithoutCancel(ctx) // what is waited for may outlast the event that waits
-	var until time.Time
+	var until, grace time.Time
+	if isEdit && !stale(ev.TS, time.Minute) {
+		grace = time.Now().Add(editGrace)
+	}
 	take := func(h *handedOver) error {
 		i := h.at(app, ev)
 		switch {
+		case i < 0 && time.Now().Before(grace):
+			return errHeld
 		case i < 0 && isEdit:
 			return errNotNoted
 		case i < 0:
-			h.Messages = append(h.Messages, handed{App: app, Channel: ev.Channel, TS: ev.TS, Agents: map[string]string{}})
-			h.Messages = h.Messages[max(0, len(h.Messages)-maxHanded):]
-			i = len(h.Messages) - 1
+			i = h.add(handed{App: app, Channel: ev.Channel, TS: ev.TS, Agents: map[string]string{}})
 		case time.Now().Before(h.Messages[i].Held):
 			return errHeld
 		}
@@ -135,6 +157,12 @@ func (e *Ext) handOver(ctx context.Context, org, agent, app string, ev event, te
 	if perr := e.shost.DeliverWatched(ctx, org, agent, text, from, w, files...); perr != nil {
 		return perr
 	}
+	e.noteHanded(ctx, org, agent, app, ev)
+	return nil
+}
+
+// noteHanded notes that an agent has a message as ev words it.
+func (e *Ext) noteHanded(ctx context.Context, org, agent, app string, ev event) {
 	var h handedOver
 	err := e.host.Update(context.WithoutCancel(ctx), handedKey, org, &h, func() error {
 		i := h.at(app, ev)
@@ -147,49 +175,19 @@ func (e *Ext) handOver(ctx context.Context, org, agent, app string, ev event, te
 	if err != nil {
 		e.log().Warn("slack message handed over not noted", "org", org, "err", err)
 	}
-	return nil
 }
 
-// wasHanded says an agent was given a message through app.
-func (e *Ext) wasHanded(org, app string, ev event, agent string) bool {
+// handedTo are the agents that were given a message through app, each with the wording it has.
+func (e *Ext) handedTo(org, app string, ev event) map[string]string {
 	var h handedOver
 	if _, err := e.host.Get(handedKey, org, &h); err != nil {
-		return false
-	}
-	i := h.at(app, ev)
-	if i < 0 {
-		return false
-	}
-	_, ok := h.Messages[i].Agents[agent]
-	return ok
-}
-
-// outdated are the agents that were given a message through app and have an older wording of it than ev,
-// each of them once: they are noted as having this one.
-func (e *Ext) outdated(ctx context.Context, org, app string, ev event) []string {
-	var h handedOver
-	var out []string
-	err := e.host.Update(ctx, handedKey, org, &h, func() error {
-		out = nil
-		if i := h.at(app, ev); i >= 0 {
-			for agent, has := range h.Messages[i].Agents {
-				if has < ev.wording() {
-					out = append(out, agent)
-					h.Messages[i].Agents[agent] = ev.wording()
-				}
-			}
-		}
-		if len(out) == 0 {
-			return errNoChange
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNoChange) {
 		e.log().Warn("slack messages handed over", "org", org, "err", err)
 		return nil
 	}
-	slices.Sort(out)
-	return out
+	if i := h.at(app, ev); i >= 0 {
+		return h.Messages[i].Agents
+	}
+	return nil
 }
 
 // ── edits ──────────────────────────────────────────────────────────────────
@@ -263,7 +261,8 @@ func (e *Ext) deliverEdit(ctx context.Context, from, team string, shared bool, t
 	defer release()
 	ctx, cancel := afresh(ctx)
 	defer cancel()
-	agents := e.outdated(ctx, org, "", ev)
+	agents := e.handedTo(org, "", ev)
+	maps.DeleteFunc(agents, func(_, has string) bool { return has >= ev.wording() })
 	if len(agents) == 0 {
 		return // they have a later wording
 	}
@@ -286,9 +285,12 @@ func (e *Ext) deliverEdit(ctx context.Context, from, team string, shared bool, t
 		// As in deliver: a front agent is told which agent may be waiting on an answer in the DM it has.
 		opened = last[0]
 	}
-	for _, id := range agents {
-		e.handEdit(ctx, org, id, member, opened, where, replyRef, note, ev)
+	// Each agent is reached on its own, as in deliver: one on a slow machine must not use up another's time.
+	var wg sync.WaitGroup
+	for id := range agents {
+		wg.Go(func() { e.handEdit(ctx, org, id, "", member, opened, where, replyRef, note, ev) })
 	}
+	wg.Wait()
 }
 
 // afresh gives an edit time of its own, since it may have waited for its message.
@@ -302,11 +304,12 @@ func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envel
 	if b.TokenSealed == "" || b.Archived || b.Agent == "" {
 		return
 	}
-	if !e.wasHanded(org, b.AppID, ev, b.Agent) {
+	has, ok := e.handedTo(org, b.AppID, ev)[b.Agent]
+	if !ok {
 		e.count(org, viaBot, notEditFollowed)
 		return
 	}
-	if !slices.Contains(e.outdated(ctx, org, b.AppID, ev), b.Agent) {
+	if has >= ev.wording() {
 		return // it has a later wording
 	}
 	tok, err := e.unseal(b.TokenSealed)
@@ -339,7 +342,7 @@ func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envel
 	mention := "<@" + b.BotUserID + ">"
 	ev.Text = strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
 	ev.was = strings.TrimSpace(strings.ReplaceAll(ev.was, mention, "@"+b.Name))
-	e.handEdit(ctx, org, b.Agent, member, "", where, replyRef, note, ev)
+	e.handEdit(ctx, org, b.Agent, b.AppID, member, "", where, replyRef, note, ev)
 }
 
 // editedMention says an app_mention is of a message a person edited. Where the bot is told of messages
@@ -370,15 +373,16 @@ func toldOfEdits(ctx context.Context, cl Client, channel string) bool {
 // its agent. That is a mention, not a correction to anything the agent has, and is taken to it as one.
 func (e *Ext) mentionedByEdit(org string, b Bot, ev event) bool {
 	mention := "<@" + b.BotUserID + ">"
-	return ev.ChannelType != "im" && strings.Contains(ev.Text, mention) && !strings.Contains(ev.was, mention) &&
-		!e.wasHanded(org, b.AppID, ev, b.Agent)
+	_, ok := e.handedTo(org, b.AppID, ev)[b.Agent]
+	return !ok && ev.ChannelType != "im" && strings.Contains(ev.Text, mention) && !strings.Contains(ev.was, mention)
 }
 
 // handEdit gives an agent a message as its author edited it, from that person as the message was. where is
 // the conversation, as the agent was told of it, replyRef what a reply there is sent to, and note says the
-// message is addressed to someone else. opened is the agent that last opened the DM. The edit lets the agent
+// message is addressed to someone else. app is what the message was handed over through, and opened the agent
+// that last opened the DM. The edit lets the agent
 // post nowhere the message did not, and one an agent does not get is told of by the next message said there.
-func (e *Ext) handEdit(ctx context.Context, org, agent string, m Member, opened, where, replyRef, note string, ev event) {
+func (e *Ext) handEdit(ctx context.Context, org, agent, app string, m Member, opened, where, replyRef, note string, ev event) {
 	// An edit changes what a message says, not the files it came with, which the agent was told of or given
 	// with the message: they are not told of again as files it can't open.
 	attached := len(ev.Files) > 0 || ev.Subtype == "file_share"
@@ -404,9 +408,13 @@ func (e *Ext) handEdit(ctx context.Context, org, agent string, m Member, opened,
 			m.Name, where, editNote(ev, attached), said, replyLine(replyRef, top, ev))
 		text = pool.WithStyle(text, e.shost.Style(ctx, org))
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
 	if perr := e.shost.Deliver(e.asPerson(ctx, org, ev), org, agent, text, m.Name+" on Slack"); perr != nil {
 		e.log().Info("slack edit not delivered", "org", org, "agent", agent, "err", perr.Message)
+		return
 	}
+	e.noteHanded(ctx, org, agent, app, ev)
 }
 
 // editNote tells an agent that the message it is being given is one it was given before, since edited by
