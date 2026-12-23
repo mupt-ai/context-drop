@@ -1,0 +1,1116 @@
+{
+  "access": {
+    "app": "11",
+    "bots": null,
+    "servers": [
+      {
+        "channels": [
+          "123456789012345678"
+        ],
+        "grants": [
+          {
+            "agent": "agent-team/pi-00000001",
+            "app": "11",
+            "bot": "agent:agent-team/pi-00000001",
+            "channels": [
+              "123456789012345678"
+            ],
+            "users": [
+              "33"
+            ]
+          }
+        ],
+        "id": "22",
+        "name": "Studio",
+        "requests": [
+          {
+            "at": "2026-01-01T00:00:00Z",
+            "id": "44",
+            "name": "sam"
+          }
+        ],
+        "users": [
+          "33"
+        ],
+        "version": "1.2"
+      }
+    ]
+  },
+  "agents": {
+    "agents": [
+      {
+        "agent": "agent-coordinate/pi-00000004",
+        "at": "2026-01-01T00:00:00Z",
+        "by": "Ada Lovelace",
+        "can_edit": true,
+        "can_message": true,
+        "can_remove": true,
+        "channels": [],
+        "creator_dm": false,
+        "creator_edits": false,
+        "delegate_creator": false,
+        "denied": [
+          "agent_messages",
+          "ask_agent",
+          "bash",
+          "call_mod",
+          "edit",
+          "list_mods",
+          "list_people",
+          "list_sessions",
+          "message_app",
+          "peek_pane",
+          "read",
+          "read_agent",
+          "send_keys",
+          "start_agent",
+          "stop_agent",
+          "write"
+        ],
+        "front": false,
+        "machines": [
+          "edit-pc"
+        ],
+        "member_console": false,
+        "model": "claude-sonnet-5-5",
+        "name": "coordinate",
+        "org_keys": true,
+        "own_e2b": false,
+        "own_key": false,
+        "owner": "Ada Lovelace",
+        "people": "org",
+        "private_history": true,
+        "prompt": "Help the team.",
+        "provider": "anthropic",
+        "running": true,
+        "sandbox": true,
+        "sources": [
+          {
+            "apps": [],
+            "connected": true,
+            "kind": "discord",
+            "overhear_off": "Explicit mentions and replies only.",
+            "overhears": false,
+            "ready": false,
+            "title": "Discord"
+          }
+        ],
+        "tools": [
+          "list_agents",
+          "list_machines",
+          "message_agent",
+          "message_discord"
+        ],
+        "waiting": 0
+      },
+      {
+        "agent": "agent-elsewhere/pi-00000005",
+        "at": "2026-01-01T00:00:00Z",
+        "by": "Ada Lovelace",
+        "can_edit": true,
+        "can_message": true,
+        "can_remove": true,
+        "channels": [],
+        "creator_dm": false,
+        "creator_edits": false,
+        "delegate_creator": false,
+        "denied": [
+          "message_discord"
+        ],
+        "front": false,
+        "machines": [],
+        "member_console": false,
+        "model": "claude-sonnet-5-5",
+        "name": "elsewhere",
+        "org_keys": true,
+        "own_e2b": false,
+        "own_key": false,
+        "owner": "Ada Lovelace",
+        "people": "owner",
+        "private_history": true,
+        "provider": "anthropic",
+        "running": true,
+        "sandbox": true,
+        "sources": [
+          {
+            "apps": [],
+            "connected": true,
+            "kind": "discord",
+            "overhear_off": "Explicit mentions and replies only.",
+            "overhears": false,
+            "ready": false,
+            "title": "Discord"
+          }
+        ],
+        "tools": [
+          "list_agents",
+          "list_people",
+          "list_machines",
+          "read_agent",
+          "message_agent",
+          "ask_agent",
+          "start_agent",
+          "stop_agent",
+          "peek_pane",
+          "send_keys",
+          "list_sessions",
+          "agent_messages",
+          "list_mods",
+          "call_mod",
+          "bash",
+          "read",
+          "write",
+          "edit"
+        ],
+        "waiting": 0
+      },
+      {
+        "agent": "agent-hosted/pi-00000003",
+        "at": "2026-01-01T00:00:00Z",
+        "by": "Ada Lovelace",
+        "can_edit": true,
+        "can_message": true,
+        "can_remove": true,
+        "channels": [],
+        "creator_dm": false,
+        "creator_edits": false,
+        "delegate_creator": false,
+        "denied": [
+          "agent_messages",
+          "ask_agent",
+          "call_mod",
+          "list_agents",
+          "list_machines",
+          "list_mods",
+          "list_people",
+          "list_sessions",
+          "message_agent",
+          "message_app",
+          "peek_pane",
+          "read_agent",
+          "send_keys",
+          "start_agent",
+          "stop_agent"
+        ],
+        "front": false,
+        "machines": [],
+        "member_console": false,
+        "model": "claude-sonnet-5-5",
+        "name": "hosted",
+        "org_keys": true,
+        "own_e2b": false,
+        "own_key": false,
+        "owner": "Ada Lovelace",
+        "people": "org",
+        "private_history": true,
+        "prompt": "Help the team.",
+        "provider": "anthropic",
+        "running": true,
+        "sandbox": true,
+        "sources": [
+          {
+            "apps": [],
+            "connected": true,
+            "kind": "discord",
+            "overhear_off": "Explicit mentions and replies only.",
+            "overhears": false,
+            "ready": false,
+            "title": "Discord"
+          }
+        ],
+        "tools": [
+          "bash",
+          "read",
+          "write",
+          "edit",
+          "message_discord"
+        ],
+        "waiting": 0
+      },
+      {
+        "agent": "agent-private/pi-00000002",
+        "at": "2026-01-01T00:00:00Z",
+        "by": "Ada Lovelace",
+        "can_edit": true,
+        "can_message": true,
+        "can_remove": true,
+        "channels": [],
+        "creator_dm": false,
+        "creator_edits": false,
+        "delegate_creator": false,
+        "denied": [
+          "agent_messages",
+          "ask_agent",
+          "bash",
+          "call_mod",
+          "edit",
+          "list_agents",
+          "list_machines",
+          "list_mods",
+          "list_people",
+          "list_sessions",
+          "message_agent",
+          "message_app",
+          "peek_pane",
+          "read",
+          "read_agent",
+          "send_keys",
+          "start_agent",
+          "stop_agent",
+          "write"
+        ],
+        "front": false,
+        "machines": [],
+        "member_console": false,
+        "model": "claude-sonnet-5-5",
+        "name": "private",
+        "org_keys": true,
+        "own_e2b": false,
+        "own_key": false,
+        "owner": "Ada Lovelace",
+        "people": "owner",
+        "private_history": true,
+        "prompt": "Help the team.",
+        "provider": "anthropic",
+        "running": true,
+        "sandbox": true,
+        "sources": [
+          {
+            "apps": [],
+            "connected": true,
+            "kind": "discord",
+            "overhear_off": "Explicit mentions and replies only.",
+            "overhears": false,
+            "ready": false,
+            "title": "Discord"
+          }
+        ],
+        "tools": [
+          "message_discord"
+        ],
+        "waiting": 0
+      },
+      {
+        "agent": "agent-team/pi-00000001",
+        "at": "2026-01-01T00:00:00Z",
+        "by": "Ada Lovelace",
+        "can_edit": true,
+        "can_message": true,
+        "can_remove": true,
+        "channels": [],
+        "creator_dm": false,
+        "creator_edits": false,
+        "delegate_creator": false,
+        "denied": [
+          "agent_messages",
+          "ask_agent",
+          "bash",
+          "call_mod",
+          "edit",
+          "list_agents",
+          "list_machines",
+          "list_mods",
+          "list_people",
+          "list_sessions",
+          "message_agent",
+          "message_app",
+          "peek_pane",
+          "read",
+          "read_agent",
+          "send_keys",
+          "start_agent",
+          "stop_agent",
+          "write"
+        ],
+        "front": false,
+        "machines": [],
+        "member_console": false,
+        "model": "claude-sonnet-5-5",
+        "name": "team",
+        "org_keys": true,
+        "own_e2b": false,
+        "own_key": false,
+        "owner": "Ada Lovelace",
+        "people": "org",
+        "private_history": true,
+        "prompt": "Help the team.",
+        "provider": "anthropic",
+        "running": true,
+        "sandbox": true,
+        "sources": [
+          {
+            "apps": [],
+            "connected": true,
+            "kind": "discord",
+            "overhear_off": "Explicit mentions and replies only.",
+            "overhears": false,
+            "ready": false,
+            "title": "Discord"
+          }
+        ],
+        "tools": [
+          "message_discord"
+        ],
+        "waiting": 0
+      }
+    ],
+    "can_make": true,
+    "extension_tools": [
+      {
+        "connected": true,
+        "default_denied": true,
+        "extension": "discord",
+        "label": "Post",
+        "name": "message_discord"
+      }
+    ],
+    "max_prompt": 20000,
+    "off": false,
+    "sandbox_tools": [
+      "bash",
+      "read",
+      "write",
+      "edit"
+    ],
+    "server_model": true,
+    "server_sandbox": true,
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "ask_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "message_app",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ]
+  },
+  "created_coordinate": {
+    "agent": "agent-coordinate/pi-00000004",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "agent_messages",
+      "ask_agent",
+      "bash",
+      "call_mod",
+      "edit",
+      "list_mods",
+      "list_people",
+      "list_sessions",
+      "message_app",
+      "peek_pane",
+      "read",
+      "read_agent",
+      "send_keys",
+      "start_agent",
+      "stop_agent",
+      "write"
+    ],
+    "front": false,
+    "machines": [
+      "edit-pc"
+    ],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "coordinate",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "prompt": "Help the team.",
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_machines",
+      "message_agent",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "created_elsewhere": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "message_discord"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "owner",
+    "private_history": true,
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "ask_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit"
+    ],
+    "waiting": 0
+  },
+  "created_hosted": {
+    "agent": "agent-hosted/pi-00000003",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "agent_messages",
+      "ask_agent",
+      "call_mod",
+      "list_agents",
+      "list_machines",
+      "list_mods",
+      "list_people",
+      "list_sessions",
+      "message_agent",
+      "message_app",
+      "peek_pane",
+      "read_agent",
+      "send_keys",
+      "start_agent",
+      "stop_agent"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "hosted",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "prompt": "Help the team.",
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "created_private": {
+    "agent": "agent-private/pi-00000002",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "agent_messages",
+      "ask_agent",
+      "bash",
+      "call_mod",
+      "edit",
+      "list_agents",
+      "list_machines",
+      "list_mods",
+      "list_people",
+      "list_sessions",
+      "message_agent",
+      "message_app",
+      "peek_pane",
+      "read",
+      "read_agent",
+      "send_keys",
+      "start_agent",
+      "stop_agent",
+      "write"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "private",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "owner",
+    "private_history": true,
+    "prompt": "Help the team.",
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "created_team": {
+    "agent": "agent-team/pi-00000001",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "agent_messages",
+      "ask_agent",
+      "bash",
+      "call_mod",
+      "edit",
+      "list_agents",
+      "list_machines",
+      "list_mods",
+      "list_people",
+      "list_sessions",
+      "message_agent",
+      "message_app",
+      "peek_pane",
+      "read",
+      "read_agent",
+      "send_keys",
+      "start_agent",
+      "stop_agent",
+      "write"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "team",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "prompt": "Help the team.",
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "edited_clear": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "ask_agent"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "edited_enable": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "ask_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "edited_open": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "message_discord"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "ask_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit"
+    ],
+    "waiting": 0
+  },
+  "edited_prompt": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "ask_agent"
+    ],
+    "front": false,
+    "machines": [],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "prompt": "Check the destination first.",
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "edited_scope": {
+    "agent": "agent-elsewhere/pi-00000005",
+    "at": "2026-01-01T00:00:00Z",
+    "by": "Ada Lovelace",
+    "can_edit": true,
+    "can_message": true,
+    "can_remove": true,
+    "channels": [],
+    "creator_dm": false,
+    "creator_edits": false,
+    "delegate_creator": false,
+    "denied": [
+      "ask_agent"
+    ],
+    "front": false,
+    "machines": [
+      "edit-pc"
+    ],
+    "member_console": false,
+    "model": "claude-sonnet-5-5",
+    "name": "elsewhere",
+    "org_keys": true,
+    "own_e2b": false,
+    "own_key": false,
+    "owner": "Ada Lovelace",
+    "people": "org",
+    "private_history": true,
+    "provider": "anthropic",
+    "running": true,
+    "sandbox": true,
+    "sources": [
+      {
+        "apps": [],
+        "connected": true,
+        "kind": "discord",
+        "overhear_off": "Explicit mentions and replies only.",
+        "overhears": false,
+        "ready": false,
+        "title": "Discord"
+      }
+    ],
+    "tools": [
+      "list_agents",
+      "list_people",
+      "list_machines",
+      "read_agent",
+      "message_agent",
+      "start_agent",
+      "stop_agent",
+      "peek_pane",
+      "send_keys",
+      "list_sessions",
+      "agent_messages",
+      "list_mods",
+      "call_mod",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "message_discord"
+    ],
+    "waiting": 0
+  },
+  "machines": [
+    {
+      "added_by": "Bob",
+      "folders": null,
+      "given": false,
+      "lets": false,
+      "name": "bob-mac",
+      "online": true
+    },
+    {
+      "added_by": "Ada Lovelace",
+      "folders": null,
+      "given": true,
+      "lets": false,
+      "name": "edit-pc",
+      "online": true
+    }
+  ],
+  "me": {
+    "logins": [
+      "github",
+      "google"
+    ],
+    "orgs": [
+      {
+        "id": "lab",
+        "name": "lab",
+        "role": "owner"
+      }
+    ],
+    "user": {
+      "email": "ada@example.com",
+      "id": "u_ada",
+      "name": "Ada Lovelace"
+    }
+  },
+  "places": [
+    {
+      "id": "123456789012345678",
+      "name": "",
+      "type": 0
+    },
+    {
+      "id": "46",
+      "name": "",
+      "type": 0
+    }
+  ],
+  "state": {
+    "agents": [
+      {
+        "cwd": "/studio/cuts",
+        "id": "edit-pc/cc-00000001",
+        "kind": "claude",
+        "last_active": "2026-01-01T00:00:00Z",
+        "machine": "edit-pc",
+        "name": "Check the latest cut",
+        "role": "main",
+        "status": "idle"
+      }
+    ],
+    "machines": [
+      {
+        "accept": "mine",
+        "added_by": "Bob",
+        "added_by_id": "u_bob",
+        "agents": 0,
+        "joined_at": "2026-01-01T00:00:00Z",
+        "name": "bob-mac",
+        "online": true,
+        "photo_editable": true,
+        "removable": true
+      },
+      {
+        "accept": "org",
+        "added_by": "Ada Lovelace",
+        "added_by_id": "u_ada",
+        "agents": 1,
+        "joined_at": "2026-01-01T00:00:00Z",
+        "name": "edit-pc",
+        "online": true,
+        "photo_editable": true,
+        "removable": true
+      }
+    ]
+  },
+  "threads": [
+    {
+      "id": "88",
+      "name": "Intro v7",
+      "parent_id": "40",
+      "type": 11
+    }
+  ]
+}

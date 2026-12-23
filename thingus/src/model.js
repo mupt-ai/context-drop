@@ -35,16 +35,20 @@ export function inviteURL(href, origin) {
   throw Error("The server returned an unexpected installation address.");
 }
 
-export function agentSettings(
+// A hire hears only its owner unless it is told otherwise, so who may message
+// it is always sent: "org" for anyone in the workspace, or "owner".
+export function hireSettings(
   catalog,
   name,
   prompt,
-  personal,
+  people,
   mode = "chat",
   machine = "",
 ) {
-  if (!catalog.can_make || (!personal && !catalog.can_make_orgs) || catalog.off)
-    throw Error("Your account cannot create this kind of agent here.");
+  if (!catalog.can_make || catalog.off)
+    throw Error("Your account can’t make a hire here.");
+  if (!["org", "owner"].includes(people))
+    throw Error("Choose who can message this hire.");
   if (!catalog.tools?.includes("message_discord"))
     throw Error("Enable the Discord extension on your server first.");
   if (!catalog.server_model || !catalog.server_sandbox)
@@ -62,15 +66,14 @@ export function agentSettings(
     allow.push("list_machines", "list_agents", "message_agent");
   } else if (mode === "hosted") {
     allow.push("bash", "read", "write", "edit");
-  } else if (mode !== "chat") throw Error("Choose how the agent will work.");
+  } else if (mode !== "chat") throw Error("Choose how the hire will work.");
   if (allow.some((t) => !catalog.tools.includes(t)))
     throw Error("This server lacks tools for that mode.");
   return {
     ...(mode === "coordinate" ? { machines: [machine] } : {}),
     name: name.trim(),
     prompt: prompt.trim(),
-    personal,
-    people: personal ? "owner" : "org",
+    people,
     front: false,
     channels: [],
     allow,
@@ -78,8 +81,8 @@ export function agentSettings(
   };
 }
 
-// cdrop can return a default scope even when none of an agent's tools
-// work with local sessions. Describe the effective access on both pages.
+// A hire can be given computers without a tool that reaches them.
+// Describe the effective access on both pages.
 const localTools = new Set([
   "list_machines",
   "list_agents",
@@ -97,7 +100,7 @@ export function sessionScope(agent) {
   if (!agent.tools?.some((t) => localTools.has(t))) return null;
   const names = agent.machines || [];
   if (names.includes("*")) return "All computers, including future ones";
-  if (names.includes("mine")) return "Computers belonging to the agent’s owner";
+  if (names.includes("mine")) return "Computers belonging to the hire’s owner";
   return names.join(", ") || "No computers selected";
 }
 
@@ -105,9 +108,46 @@ export function discordIdentity(agent) {
   const source = agent.sources?.find((s) => s.kind === "discord");
   if (source?.apps?.length) return "dedicated";
   if (source?.ready) return "unbound";
-  if (agent.personal) return "personal";
   return "shared";
 }
+
+// Who a hire takes messages from, in a few words.
+export function audience(a) {
+  if (a.sender_plan) return "Console only · each sender pays";
+  if (a.people === "org") return "Hears anyone in the workspace";
+  return "Hears only " + (a.owner || "its owner");
+}
+
+// Why the server would turn away what other people say to a hire, or "".
+export function closedReason(a) {
+  if (a.sender_plan)
+    return "Each sender pays for this hire with their own plan, so it only answers in the Context Drop console.";
+  if (a.people !== "org")
+    return (
+      "This hire takes messages only from " + (a.owner || "its owner") + "."
+    );
+  return "";
+}
+
+// Whether a hire is offered for the bot everyone shares. The native access
+// editor leaves out the same ones, also one that acts with its owner's access.
+export const shareable = (a) => !closedReason(a) && !a.delegate_creator;
+
+// Whether opening it to the workspace is all that is missing, and this
+// person may do that.
+export const canOpen = (a) =>
+  a.can_edit === true &&
+  a.people !== "org" &&
+  shareable({ ...a, people: "org" });
+
+// Whether someone in Discord could get an answer once an owner assigns it.
+export const answersDiscord = (a) =>
+  a.tools?.includes("message_discord") === true &&
+  (discordIdentity(a) === "dedicated" ||
+    (discordIdentity(a) === "shared" && shareable(a)));
+
+// Only a hire the workspace's owners control can answer as its default.
+const isDefault = (a) => a.front === true && !a.creator_edits;
 
 export function machineLabel(m, starts) {
   if (!m.given) return "Outside reach";
@@ -127,7 +167,7 @@ export function assignment(view, catalog, grant) {
 }
 
 function assignmentIssue(view, catalog, grant, a) {
-  if (!a || (grant.bot === "front" && !a.front))
+  if (!a || (grant.bot === "front" && !isDefault(a)))
     return "Assignment changed. Ask an owner to review it.";
   if (discordPosting(catalog, a) === "disconnected")
     return "Discord disconnected";
@@ -146,15 +186,12 @@ function assignmentIssue(view, catalog, grant, a) {
       case "unbound":
         return a.can_edit
           ? "Bind the dedicated Discord bot first"
-          : "Ask the agent’s owner to bind the dedicated Discord bot.";
-      case "personal":
-        return "This personal agent needs its own bot and a verified owner.";
+          : "Ask whoever can edit this hire to bind the dedicated Discord bot.";
       case "dedicated":
         return "Bot assignment changed. Review access.";
     }
   }
-  if (a.people !== "org") return "This agent only accepts its owner";
-  return "";
+  return closedReason(a);
 }
 
 // A saved assignment must be reproducible from the current server policy.
@@ -183,17 +220,17 @@ export function previewMention(view, catalog, guild, channel, user, app) {
   const grant = server.grants?.find(
     (g) => g.app === app && g.channels.includes(channel),
   );
-  if (!grant) return { text: "No assigned agent", target: "server" };
+  if (!grant) return { text: "No assigned hire", target: "server" };
   const target = grant.bot;
   if (!grant.users.includes(user))
-    return { text: "This person cannot prompt that agent", target };
+    return { text: "This person cannot prompt that hire", target };
   const { agent, issue } = assignment(view, catalog, grant);
   return { text: issue || "Assigned to " + agent.name, target };
 }
 
 // The machine chooser is a snapshot. A tool-only edit must omit the
 // machine field, preserving dynamic scopes and any offline machines the
-// server did not return. Empty lists can restore server defaults.
+// server did not return.
 export function scopeChanges(
   agent,
   machines,
@@ -209,30 +246,16 @@ export function scopeChanges(
   const deny = managed.filter(
     (t) => agent.tools?.includes(t) && !selected.includes(t),
   );
-  // Pinning is distinct from editing the checkboxes. Clearing the list
-  // with tools still active would leave the previous scope in effect.
-  if (!machines.length) {
-    if (pin)
-      throw Error(
-        "Select at least one computer for a fixed list or uncheck the limit.",
-      );
-    if (
-      initial.length &&
-      agent.tools?.some((t) => localTools.has(t) && !managed.includes(t))
-    )
-      throw Error(
-        "Other session tools remain enabled in Context Drop. Choose a computer or turn off those tools there.",
-      );
-    // If no computers were listed, it is still safe to remove tools.
-    if (allow.length || (initial.length && selected.length))
-      throw Error("Choose a computer or turn off all session tools.");
-  }
+  // A first session tool would otherwise put a scope nobody chose to use.
+  if (allow.length && !machines.length)
+    throw Error("Choose a computer before turning on a session tool.");
   const changes = { allow, deny };
+  // Pinning is distinct from editing the checkboxes.
   const changed =
     pin ||
     machines.length !== initial.length ||
     machines.some((m) => !initial.includes(m));
-  if (changed && machines.length && (selected.length || sessionScope(agent)))
+  if (changed && (selected.length || sessionScope(agent)))
     changes.machines = machines;
   if (!allow.length && !deny.length && !changes.machines)
     throw Error(
@@ -255,10 +278,7 @@ export function grantLinks(view, agent, dedicated) {
   const binding = view.bots?.find((b) => b.agent === agent.agent);
   if (
     dedicated !== !!binding ||
-    (!binding &&
-      (agent.personal ||
-        agent.people !== "org" ||
-        discordIdentity(agent) !== "shared"))
+    (!binding && (!shareable(agent) || discordIdentity(agent) !== "shared"))
   )
     return [];
   const target = binding?.app || "agent:" + agent.agent;
@@ -270,10 +290,10 @@ export function grantLinks(view, agent, dedicated) {
       s.grants?.some(
         (g) => g.bot === key && g.agent === agent.agent && g.app === view.app,
       );
-    if (binding || !agent.front || !assigned("front")) return [direct];
+    if (binding || !isDefault(agent) || !assigned("front")) return [direct];
 
     // A single server can use the org default in one channel and an
-    // explicit assignment to the same agent in a different channel.
+    // explicit assignment to the same hire in a different channel.
     const front = { name: server + " · Org default", href: base + "front" };
     return assigned(target)
       ? [front, { ...direct, name: server + " · Named assignment" }]
@@ -288,17 +308,17 @@ export function routeParts(hash) {
   return { page, id, bot: target.join("/") };
 }
 
-// An explicit stale agent link must never open another agent's editable form.
-export function selectedAgent(agents, id) {
-  if (!id) return agents[0];
+// An explicit stale link must never open another hire's editable form.
+export function selectedHire(hires, id) {
+  if (!id) return hires[0];
   const name = decodeURIComponent(id);
-  return agents.find((a) => a.name === name);
+  return hires.find((a) => a.name === name);
 }
 
-export function nativeAgent(org, agent) {
-  const base = "/?org=" + encodeURIComponent(org) + "#persistent";
-  return agent
-    ? base + "/" + encodeURIComponent(agent.name) + "/permissions"
+export function nativeHire(org, hire) {
+  const base = "/?org=" + encodeURIComponent(org) + "#hires";
+  return hire
+    ? base + "/" + encodeURIComponent(hire.name) + "/permissions"
     : base;
 }
 
@@ -314,25 +334,43 @@ export function discordPosting(catalog, agent) {
   return "unavailable";
 }
 
-export function messagePolicy(machine, agent, userID) {
+// Whether the person looking is a hire's owner. The server names the owner
+// without their ID, but lets nobody else edit a hire its creator controls, or
+// message one that hears only its owner.
+const isMine = (hire) =>
+  hire.creator_edits
+    ? hire.can_edit === true
+    : hire.people === "owner" && !hire.member_console && !!hire.can_message;
+
+// What stands between a hire and the sessions on a computer, or "".
+export function messagePolicy(machine, hire, userID) {
   if (!machine?.accept) return "Message policy unavailable";
-  if (machine.accept === "mine" && agent.personal && !agent.can_edit)
-    return "Only the computer owner’s machines and personal agents can send work";
-  if (blockedComputer(machine, agent.personal, userID))
-    return "This computer blocks messages and questions from this agent";
-  if (agent.people === "owner") {
-    if (!agent.can_edit || !machine.added_by_id || !userID)
-      return "Only computers added by the agent’s owner can send a reply";
+  if (machine.accept === "mine" && hire.delegate_creator && !isMine(hire))
+    return "Only its owner’s computers and hires that act for them can send work";
+  if (blockedComputer(machine, hire, userID))
+    return machine.accept === "mine"
+      ? "This computer only takes work from its owner’s computers. Its owner can accept the whole workspace in cdrop setup."
+      : "This computer blocks messages and questions";
+  if (hire.people === "owner") {
+    if (!isMine(hire) || !machine.added_by_id || !userID)
+      return "Only computers added by the hire’s owner can send a reply";
     if (machine.added_by_id !== userID)
-      return "Work can be sent, but this computer cannot reply to an owner-only agent. Choose a team agent for collaboration.";
+      return "Work can be sent, but this computer cannot reply to a hire that hears only its owner. Let anyone in the workspace message it to collaborate.";
   }
   return "";
 }
 
-export function blockedComputer(machine, personal, userID) {
+// A new hire has an identity of its own, which no computer counts as its
+// owner's. Only one from before hires had permissions acts as its creator.
+export function blockedComputer(machine, hire, userID) {
   if (machine?.accept === "none") return true;
   return (
     machine?.accept === "mine" &&
-    (!personal || !userID || machine.added_by_id !== userID)
+    !(
+      hire?.delegate_creator &&
+      isMine(hire) &&
+      userID &&
+      machine.added_by_id === userID
+    )
   );
 }

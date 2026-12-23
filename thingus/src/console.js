@@ -21,7 +21,8 @@ import {
   assignment,
   mentionExample,
   previewMention,
-  nativeAgent,
+  nativeHire,
+  answersDiscord,
   routeParts,
 } from "./model.js";
 import { sample } from "./sample.js";
@@ -31,7 +32,7 @@ import {
   serverLabel,
   personLabels,
 } from "./discord/manage.js";
-import { agents, create, detail, computers } from "./agents.js";
+import { hires, create, detail, computers } from "./hires.js";
 const $ = (selector) => document.querySelector(selector);
 const site = $(".shell .brand").getAttribute("href");
 const query = new URLSearchParams(location.search);
@@ -45,7 +46,7 @@ const incompletePlaces = () =>
 const pages = {
   home: "Overview",
   setup: "Quick setup",
-  agents: "Agents",
+  hires: "Hires",
   access: "Servers & access",
   check: "Test a mention",
   machines: "Computers",
@@ -53,7 +54,7 @@ const pages = {
 const symbols = {
   home: "M3 10 12 3l9 7v10H3zM10 20v-7h4v7",
   setup: "M12 2l2.5 7L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-3z",
-  agents: "M3 7h18v13H3zM12 7V3M8 12v3m8-3v3",
+  hires: "M3 7h18v13H3zM12 7V3M8 12v3m8-3v3",
   access: "M5 9h14M5 15h14M11 4 8 20M17 4l-3 16",
   check: "M4 5h16v12H9l-5 4zM9 11l2 2 4-4",
   machines: "M2 4h20v13H2zM8 21h8m-4 0v-4",
@@ -167,8 +168,8 @@ async function start() {
   $("#actions").append(button("Refresh", () => render(), "refresh"));
   async function render() {
     const { page, id, bot } = routeParts(location.hash);
-    const nav = ["new", "agent"].includes(page)
-      ? "agents"
+    const nav = ["new", "hire"].includes(page)
+      ? "hires"
       : pages[page]
         ? page
         : "home";
@@ -198,7 +199,7 @@ async function start() {
         catalog,
         owner,
         demo,
-        native: (agent) => nativeAgent(org.id, agent),
+        native: (hire) => nativeHire(org.id, hire),
         join: demo ? null : "/?org=" + encodeURIComponent(org.id) + "#machines",
         refresh: () => {
           if (root.isConnected) render();
@@ -208,16 +209,16 @@ async function start() {
       if (catalog.off)
         root.append(
           notice(
-            "This workspace needs a running agent worker. Contact the server operator.",
+            "This workspace needs a running worker for hires. Contact the server operator.",
           ),
         );
       switch (page) {
         case "new":
           return await create(ctx);
-        case "agent":
+        case "hire":
           return await detail(ctx, decodeURIComponent(id || ""));
-        case "agents":
-          return agents(ctx);
+        case "hires":
+          return hires(ctx);
         case "machines":
           return await computers(ctx, id);
         case "setup":
@@ -238,7 +239,7 @@ async function start() {
           root.append(
             h(
               "Servers & access",
-              "First choose where Drop can work and who can ask. Then change “Access for” to assign each agent.",
+              "First choose where Drop can work and who can ask. Then change “Manage access for” to assign each hire. None answers until you do.",
             ),
             connect(ctx),
           );
@@ -304,6 +305,7 @@ async function readView(ctx) {
 function counts(view) {
   const servers = view?.servers || [];
   return {
+    view,
     servers,
     grants: servers.flatMap((g) => g.grants || []),
   };
@@ -318,8 +320,8 @@ async function overview(ctx, org) {
       h(
         org.name || org.id,
         owner && view
-          ? `${servers.length} Discord ${servers.length === 1 ? "server" : "servers"} · ${grants.length} agent assignments`
-          : "Your team’s persistent agents",
+          ? `${servers.length} Discord ${servers.length === 1 ? "server" : "servers"} · ${grants.length} ${grants.length === 1 ? "assignment" : "assignments"}`
+          : "Your team’s hires",
       ),
       link("#setup", "Quick setup →", "button go"),
     ),
@@ -352,7 +354,7 @@ async function overview(ctx, org) {
       );
       panel.append(routes);
       if (!g.grants?.length) {
-        routes.append(p("No agent assigned yet."));
+        routes.append(p("No hire assigned yet."));
         continue;
       }
       const { names: known, partial } = await loadPlaces(ctx.api, g.id);
@@ -393,7 +395,7 @@ async function overview(ctx, org) {
   }
   root.append(
     section(
-      "Your agents",
+      "Your hires",
       catalog.agents.length
         ? div(
             "list",
@@ -402,7 +404,7 @@ async function overview(ctx, org) {
                 "a",
                 {
                   class: "listing",
-                  href: "#agent/" + encodeURIComponent(a.name),
+                  href: "#hire/" + encodeURIComponent(a.name),
                 },
                 identify(a),
                 div(
@@ -413,19 +415,22 @@ async function overview(ctx, org) {
               ),
             ),
           )
-        : p("Create a persistent agent for your team or for yourself."),
-      catalog.can_make && link("#new", "New agent", "button"),
+        : p("Create a hire for your team or for yourself."),
+      catalog.can_make && link("#new", "New hire", "button"),
     ),
   );
 }
 
 async function setup(ctx) {
   const { root, owner, catalog } = ctx;
-  const { servers, grants } = counts(await readView(ctx));
+  const { view, servers, grants } = counts(await readView(ctx));
+  const hired = catalog.agents.length;
+  // Hires made elsewhere hear only their owner until someone opens them.
+  const ready = catalog.agents.some(answersDiscord);
   root.append(
     h(
-      "Set up your first agent",
-      "Start with one channel and a small group you trust. A hosted agent works without installing anything on your computer.",
+      "Set up your first hire",
+      "Start with one channel and a small group you trust. A hosted hire works without installing anything on your computer.",
     ),
   );
   let i = 0;
@@ -447,12 +452,14 @@ async function setup(ctx) {
     owner && connect(ctx),
   );
   step(
-    catalog.agents.length,
+    ready,
     "Choose a teammate",
-    "Give your agent a job. A team agent can answer through Drop. A personal agent needs its own Discord bot for private conversations.",
-    link(
-      catalog.agents.length ? "#agents" : "#new",
-      catalog.agents.length ? "Choose an agent →" : "Create an agent →",
+    hired && !ready
+      ? "None of your hires can answer through Drop yet. A new hire hears only its owner, and posting to Discord is off. Open one to change both, or create another here."
+      : "Give your hire a job. To answer through Drop it has to take messages from anyone in the workspace. One that hears only you needs its own Discord bot.",
+    row(
+      hired > 0 && link("#hires", "Choose a hire →"),
+      !ready && link("#new", "Create a hire →"),
     ),
   );
   if (owner) {
@@ -471,10 +478,10 @@ async function setup(ctx) {
       ),
     );
     step(
-      grants.length,
+      grants.some((g) => !assignment(view, catalog, g).issue),
       "Assign a channel",
-      "In Servers & access, switch from Server access to the agent’s name. Select people and channels again to give it a subset of the server’s access.",
-      link("#access", "Assign an agent →"),
+      "No hire answers until you assign it. In Servers & access, switch from Server access to the hire’s name. Select people and channels again to give it a subset of the server’s access.",
+      link("#access", "Assign a hire →"),
     );
     step(
       false,
@@ -486,7 +493,7 @@ async function setup(ctx) {
   step(
     false,
     "Connect the editing desk",
-    "For a fresh render check, share a running coding session and let your agent send it work. Starting a new session takes separate permission. Skip this for hosted work.",
+    "For a fresh render check, share a running coding session and let your hire send it work. Starting a new session takes separate permission. Skip this for hosted work.",
     link("#machines", "Manage computers →"),
   );
 }
@@ -523,7 +530,7 @@ async function check(ctx, id, target) {
     if (key && key !== "server" && !saved) {
       form.replaceChildren(
         notice(
-          "This assignment is missing. Save access before testing this agent.",
+          "This assignment is missing. Save access before testing this hire.",
         ),
         link("#check/" + g.id, "Test other mentions here →"),
       );
@@ -601,7 +608,7 @@ async function check(ctx, id, target) {
       section(
         "What about replies?",
         p(
-          "A reply to a posted update can return to the original coding session. A fresh mention goes to the assigned persistent agent. A conversation with one agent can affect what it says in another channel.",
+          "A reply to a posted update can return to the original coding session. A fresh mention goes to the assigned hire. A conversation with one hire can affect what it says in another channel.",
         ),
       ),
     );

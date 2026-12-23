@@ -19,12 +19,12 @@ export function sessionList(machine, state) {
 export function startCommands(name) {
   const word = "'" + name.replaceAll("'", "'\\''") + "'";
   return [
-    "cdrop agent start-here --no-args -- " + word + " .",
-    "cdrop agent start-here --off -- " + word,
+    "cdrop hire start-here --no-args -- " + word + " .",
+    "cdrop hire start-here --off -- " + word,
   ];
 }
 
-export function guide(agent, expanded, join) {
+export function guide(hire, expanded, join) {
   const platform = pick([
     ["mac", "Mac"],
     ["windows", "Windows"],
@@ -50,13 +50,13 @@ export function guide(agent, expanded, join) {
     if (workflow.value === "chat") {
       body.append(
         p(
-          "Regular chats and Cowork conversations stay separate. For a local render, open Code in Claude Desktop, choose the project folder and send a first message. Or keep your work on a hosted agent.",
+          "Regular chats and Cowork conversations stay separate. For a local render, open Code in Claude Desktop, choose the project folder and send a first message. Or keep your work with a hosted hire.",
         ),
         external(
           "https://code.claude.com/docs/en/desktop-quickstart",
           "Learn about the Code tab",
         ),
-        link("#new", "Create a hosted agent →"),
+        link("#new", "Create a hosted hire →"),
       );
       return;
     }
@@ -85,10 +85,10 @@ export function guide(agent, expanded, join) {
       );
     else
       step(
-        "Open Thingus Desktop. Use it on the computer where you want the agent to work.",
+        "Open Thingus Desktop. Use it on the computer where you want the hire to work.",
       );
     step(
-      "Connect this computer. Confirm the workspace and who can send work. For a team agent, that means everyone in the workspace. Approve the code if asked.",
+      "Connect this computer. Confirm the workspace and who can send work. A hire can send work here only if that’s everyone in the workspace. Approve the code if asked.",
     );
     step(
       "In Apps, optionally connect your coding tool. This changes tool permissions for the whole app. Restart the tool after setup.",
@@ -120,8 +120,8 @@ export function guide(agent, expanded, join) {
         ),
       );
     } else {
-      if (!agent) {
-        body.append(link("#new", "Create the agent first →"));
+      if (!hire) {
+        body.append(link("#new", "Create the hire first →"));
         return;
       }
       step(
@@ -129,7 +129,7 @@ export function guide(agent, expanded, join) {
       );
       step(
         "In Thingus Desktop → Start access, choose ",
-        el("strong", {}, agent.name),
+        el("strong", {}, hire.name),
         " and Set start folder. This replaces its named start folders and includes subfolders. Remove grant clears that named rule. Review broader rules here too.",
       );
       body.append(
@@ -182,7 +182,7 @@ export function guide(agent, expanded, join) {
         p(
           "After enabling starts, run the first command in the project folder. The second removes this named grant.",
         ),
-        ...startCommands(agent.name).map((cmd) => el("pre", {}, cmd)),
+        ...startCommands(hire.name).map((cmd) => el("pre", {}, cmd)),
       );
     body.append(manual);
   }

@@ -1,60 +1,126 @@
 // A disposable, offline client. Never used as a fallback for a failed API call.
+// It answers with the fields the server does, which tests/server.test.js holds it to.
+const core = [
+  "list_agents",
+  "list_people",
+  "list_machines",
+  "read_agent",
+  "message_agent",
+  "ask_agent",
+  "start_agent",
+  "stop_agent",
+  "peek_pane",
+  "send_keys",
+  "list_sessions",
+  "agent_messages",
+  "message_app",
+  "list_mods",
+  "call_mod",
+  "bash",
+  "read",
+  "write",
+  "edit",
+];
+const coordinator = [
+  "list_agents",
+  "list_machines",
+  "read_agent",
+  "message_agent",
+  "ask_agent",
+  "start_agent",
+  "message_discord",
+];
+const at = "2026-12-01T09:00:00Z";
+
 export function sample() {
-  const tools = [
-    "message_discord",
-    "read",
-    "write",
-    "bash",
-    "edit",
-    "list_machines",
-    "list_agents",
-    "ask_agent",
-    "message_agent",
-    "start_agent",
-    "read_agent",
-  ];
-  const machines = [
-    {
-      name: "edit-pc",
-      online: true,
-      added_by: "Maya",
-      added_by_id: "maya",
-      accept: "org",
-      lets: true,
-      folders: ["/studio/Production/Cuts"],
-    },
-    {
-      name: "studio-mac",
-      online: true,
-      added_by: "Ben",
-      added_by_id: "ben",
-      accept: "org",
-      lets: false,
-      folders: [],
-    },
-  ];
-  const people = ["14401", "14402"];
-  const make = (name, pc) => ({
+  const tools = [...core, "message_discord"];
+  const computer = (name, person) => ({
     name,
-    agent: "agent-" + name + "/pi-sample",
-    running: true,
-    can_edit: true,
-    can_message: true,
-    personal: false,
-    people: "org",
-    machines: [pc],
-    tools: tools.filter((t) => !["bash", "read", "write", "edit"].includes(t)),
-    prompt:
-      "Help the team find previews. Check the destination before sharing a file.",
+    online: true,
+    joined_at: at,
+    agents: 1,
+    added_by: person,
+    added_by_id: person.toLowerCase(),
+    accept: "org",
+    removable: true,
   });
-  const agents = [make("editor", "edit-pc"), make("builder", "studio-mac")];
+  const machines = [computer("edit-pc", "Maya"), computer("studio-mac", "Ben")];
+  // Where each computer lets a hire start sessions.
+  const starts = { "edit-pc": ["/studio/Production/Cuts"] };
+  const people = ["14401", "14402"];
+  // Left out settings are the server's defaults for a new hire.
+  const make = ({
+    name,
+    people: who = "owner",
+    machines: given = [],
+    allow = [],
+    deny = ["message_discord"],
+    prompt = "",
+  }) => {
+    const denied = deny.filter((t) => !allow.includes(t)).sort();
+    return {
+      name,
+      agent: "agent-" + name + "/pi-sample",
+      running: true,
+      creator_edits: false,
+      private_history: true,
+      member_console: false,
+      owner: "Ben",
+      by: "Ben",
+      at,
+      people: who,
+      machines: given,
+      channels: [],
+      tools: tools.filter((t) => t !== "message_app" && !denied.includes(t)),
+      denied,
+      prompt,
+      front: false,
+      sandbox: true,
+      waiting: 0,
+      can_edit: true,
+      can_remove: true,
+      can_message: true,
+      sources: [
+        {
+          kind: "discord",
+          title: "Discord",
+          apps: [],
+          ready: false,
+          connected: true,
+        },
+      ],
+    };
+  };
+  const agents = [
+    ["editor", "edit-pc"],
+    ["builder", "studio-mac"],
+  ].map(([name, pc]) =>
+    make({
+      name,
+      people: "org",
+      machines: [pc],
+      deny: tools.filter((t) => !coordinator.includes(t)),
+      prompt:
+        "Help the team find previews. Check the destination before sharing a file.",
+    }),
+  );
   const catalog = {
+    off: false,
     server_model: true,
     server_sandbox: true,
-    can_make_orgs: true,
     can_make: true,
+    max_prompt: 20000,
     agents,
     tools,
+    extension_tools: [
+      {
+        extension: "discord",
+        name: "message_discord",
+        label: "Post",
+        default_denied: true,
+        connected: true,
+      },
+    ],
   };
   const places = [
     { id: "21", name: "edits", type: 0 },
@@ -77,7 +143,7 @@ export function sample() {
     users: people,
     channels: ["21", "22"],
     grants: [grant(agents[0], "21"), grant(agents[1], "22")],
-    requests: [{ name: "Sam", id: "14403" }],
+    requests: [{ name: "Sam", id: "14403", at }],
   };
   let nextServer = 100;
   const view = { app: "11", servers: [server], bots: [] };
@@ -110,8 +176,10 @@ export function sample() {
             "A shared bot already answers here. Remove its previous assignment first.",
           );
         const agent = agents.find((a) => "agent:" + a.agent === v.bot);
-        if (!agent || !agent.tools.includes("message_discord"))
-          throw Error("Enable Discord Post for this agent first.");
+        if (!agent?.tools.includes("message_discord") || agent.people !== "org")
+          throw Error(
+            "Turn on Discord Post and let the workspace message this hire first.",
+          );
         rest.push({
           bot: v.bot,
           agent: agent.agent,
@@ -132,14 +200,16 @@ export function sample() {
         agents: [
           {
             id: "edit-pc/cc-example",
+            machine: "edit-pc",
             kind: "claude",
             name: "Check the latest cut",
-            cwd: machines[0].folders[0],
+            cwd: starts["edit-pc"][0],
             status: "idle",
             role: "main",
           },
           {
             id: "studio-mac/cx-example",
+            machine: "studio-mac",
             kind: "codex",
             name: "Build the landing site",
             cwd: "~/Projects/site",
@@ -166,7 +236,7 @@ export function sample() {
         users: [],
         channels: [],
         grants: [],
-        requests: [{ name: "Alex", id: "12234" }],
+        requests: [{ name: "Alex", id: "12234", at }],
       });
       return {};
     }
@@ -176,16 +246,11 @@ export function sample() {
       );
 
     if (path === "agents") {
+      if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(body.name))
+        throw Error("Name it with lowercase letters, digits and dashes.");
       if (agents.some((a) => a.name === body.name))
-        throw Error("Choose a different agent name.");
-      const a = {
-        ...make(body.name, "edit-pc"),
-        ...body,
-        tools: body.allow,
-        // Only coordination starts with a named computer. Never imply a
-        // local grant when exploring conversation or sandbox mode.
-        machines: body.machines || [],
-      };
+        throw Error("Choose a different name.");
+      const a = make(body);
       agents.push(a);
       return structuredClone(a);
     }
@@ -193,19 +258,27 @@ export function sample() {
       (x) => x.name === decodeURIComponent(path.split("/")[1]),
     );
     if (a && path.endsWith("/machines"))
-      return machines.map((m) => ({
-        ...m,
-        given:
-          a.machines.includes(m.name) ||
-          a.machines.includes("*") ||
-          (a.machines.includes("mine") && m.added_by === "Ben"),
+      return machines.map(({ name, added_by, online }) => ({
+        name,
+        added_by,
+        online,
+        given: a.machines.includes(name) || a.machines.includes("*"),
+        lets: name in starts,
+        folders: starts[name] || null,
       }));
     if (a && method === "PUT") {
       if (body.prompt != null) a.prompt = body.prompt;
       if (body.machines) a.machines = body.machines;
-      a.tools = [...new Set([...a.tools, ...(body.allow || [])])].filter(
-        (t) => !body.deny?.includes(t),
-      );
+      if (body.people) a.people = body.people;
+      const { allow = [], deny = [] } = body;
+      const had = [...a.tools, ...allow].filter((t) => !deny.includes(t));
+      a.tools = tools.filter((t) => had.includes(t));
+      a.denied = tools
+        .filter(
+          (t) =>
+            deny.includes(t) || (a.denied.includes(t) && !allow.includes(t)),
+        )
+        .sort();
       return structuredClone(a);
     }
 

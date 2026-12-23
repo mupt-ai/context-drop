@@ -17,13 +17,17 @@ import {
   task,
 } from "./ui.js";
 import {
-  agentSettings,
+  hireSettings,
+  audience,
+  closedReason,
+  canOpen,
   blockedComputer,
   discordPosting,
   discordIdentity,
   sessionScope,
   messagePolicy,
-  selectedAgent,
+  selectedHire,
+  shareable,
   grantLinks,
   inviteURL,
   machineLabel,
@@ -34,26 +38,26 @@ const roles = {
   list_machines: "List computers",
   list_agents: "Find running sessions",
   ask_agent: "Ask a read-only copy about the session and its files",
-  message_agent: "Send work to sessions and other persistent agents",
+  message_agent: "Send work to sessions and other hires",
   read_agent: "Read session transcripts",
   start_agent: "Start sessions in approved folders",
 };
-function agents({ catalog, root }) {
+function hires({ catalog, root }) {
   root.append(
     h(
-      "Agents",
-      "Each agent has one ongoing conversation across the places it serves. Use a separate agent for a private audience.",
+      "Hires",
+      "A hire is an agent on the server that’s always on. It has one ongoing conversation across the places it serves. Use a separate hire for a private audience.",
     ),
   );
   if (catalog.can_make && !catalog.off)
-    root.append(link("#new", "New agent", "button go"));
+    root.append(link("#new", "New hire", "button go"));
   root.append(
     div(
       "list",
       catalog.agents.map((a) =>
         el(
           "a",
-          { href: "#agent/" + encodeURIComponent(a.name), class: "listing" },
+          { href: "#hire/" + encodeURIComponent(a.name), class: "listing" },
           identify(a),
           p(
             a.tools?.includes("message_discord")
@@ -65,18 +69,17 @@ function agents({ catalog, root }) {
       ),
     ),
   );
-  if (!catalog.agents.length)
-    root.append(p("No agents in this workspace yet."));
+  if (!catalog.agents.length) root.append(p("No hires in this workspace yet."));
 }
 async function create({ catalog, api, root, native, userID, demo }) {
   root.append(
     h(
-      "New agent",
-      "Give your agent a job and choose what it can reach. A preconfigured bot may attach automatically.",
+      "New hire",
+      "Give your hire a job and choose what it can reach. A preconfigured bot may attach automatically.",
     ),
   );
   if (!catalog.can_make || catalog.off) {
-    root.append(p("Your account can’t create an agent here."));
+    root.append(p("Your account can’t make a hire here."));
     return;
   }
   if (!catalog.server_model || !catalog.server_sandbox) {
@@ -84,33 +87,38 @@ async function create({ catalog, api, root, native, userID, demo }) {
       p(
         "The server doesn’t supply both a model and a hosted computer. Choose your own provider in Context Drop, then return here.",
       ),
-      external(native(), "Configure an agent"),
+      external(native(), "Configure a hire"),
     );
     return;
   }
   const name = el("input", {
     required: true,
     autocomplete: "off",
+    autocapitalize: "none",
     placeholder: "editor",
-    maxlength: 40,
+    maxlength: 41,
+    // The server takes no other names.
+    pattern: "[a-z0-9][a-z0-9\\-]*",
+    title: "Lowercase letters, digits and dashes",
   });
   const prompt = el("textarea", {
     rows: 4,
-    maxlength: catalog.max_prompt || 8000,
+    maxlength: catalog.max_prompt,
     placeholder: "Help the team find the latest cut. Ask before sharing files.",
   });
-  const audience = pick([
-    ...(catalog.can_make_orgs ? [["org", "Team agent"]] : []),
-    ["owner", "Personal agent"],
+  // A hire hears only its owner by default. Discord needs the first choice.
+  const people = pick([
+    ["org", "Anyone in the workspace"],
+    ["owner", "Only me"],
   ]);
   const info = notice();
   function change() {
     info.textContent =
-      audience.value === "owner"
-        ? "Only you can prompt this agent. For Discord, an operator must configure a dedicated bot and your account link."
-        : "Anyone in the workspace can message it. An owner chooses who can ask in Discord.";
+      people.value === "owner"
+        ? "This hire won’t answer through the shared Discord bot. For Discord, an operator must configure a dedicated bot and your account link."
+        : "Everyone in the workspace and their agents can message it. An owner chooses who can ask in Discord. Only you can read its full history.";
   }
-  audience.onchange = change;
+  people.onchange = change;
   change();
   const mode = pick([
     ["", "Choose a mode"],
@@ -127,16 +135,15 @@ async function create({ catalog, api, root, native, userID, demo }) {
     preview.replaceChildren();
     if (!match) return;
     preview.append(sessionList(match, state));
-    const personal = audience.value === "owner";
     const warning = messagePolicy(
       match,
-      { personal, people: personal ? "owner" : "org", can_edit: true },
+      { people: people.value, creator_edits: true, can_edit: true },
       userID,
     );
     if (warning) preview.append(notice(warning));
   }
   machine.onchange = showComputer;
-  audience.addEventListener("change", showComputer);
+  people.addEventListener("change", showComputer);
   let revision = 0;
   mode.onchange = async () => {
     const request = ++revision;
@@ -181,7 +188,7 @@ async function create({ catalog, api, root, native, userID, demo }) {
     preview.replaceChildren();
     scope.replaceChildren(
       p(
-        "Find shared sessions and send them work, including future shared sessions on this computer. This also permits messaging other persistent agents. No transcript reader or session starts.",
+        "Find shared sessions and send them work, including future shared sessions on this computer. This also permits messaging other hires. No transcript reader or session starts.",
       ),
       available.length
         ? label("Computer", machine)
@@ -193,34 +200,30 @@ async function create({ catalog, api, root, native, userID, demo }) {
     );
   };
   // The host creates an app on each ready messaging source, even when
-  // the new agent won't have permission to post there.
+  // the new hire won't have permission to post there.
   const provision = el("input", { type: "checkbox", required: true });
-  const action = task("Create agent", async () => {
+  const action = task("Create hire", async () => {
     if (!demo && !provision.reportValidity())
       throw Error("Review app creation before continuing.");
-    if (!name.reportValidity() || !name.value.trim())
-      throw Error("Give your agent a name.");
+    if (!name.reportValidity())
+      throw Error("Name your hire with lowercase letters, digits and dashes.");
     if (
       mode.value === "coordinate" &&
-      blockedComputer(
-        state?.machines?.find((m) => m.name === machine.value),
-        audience.value === "owner",
-        userID,
-      )
+      blockedComputer(state?.machines?.find((m) => m.name === machine.value))
     )
-      throw Error("Choose a computer that accepts messages from this agent.");
+      throw Error("Choose a computer that accepts messages from this hire.");
     const a = await api(
       "agents",
-      agentSettings(
+      hireSettings(
         catalog,
         name.value,
         prompt.value,
-        audience.value === "owner",
+        people.value,
         mode.value,
         machine.value,
       ),
     );
-    if (root.isConnected) location.hash = "agent/" + encodeURIComponent(a.name);
+    if (root.isConnected) location.hash = "hire/" + encodeURIComponent(a.name);
   });
   const form = el(
     "form",
@@ -231,7 +234,7 @@ async function create({ catalog, api, root, native, userID, demo }) {
         action.querySelector("button").click();
       },
     },
-    div("cols", label("Name", name), label("Who is it for?", audience)),
+    div("cols", label("Name", name), label("Who can message it?", people)),
     info,
     label("How will it work?", mode),
     scope,
@@ -246,13 +249,13 @@ async function create({ catalog, api, root, native, userID, demo }) {
           "label",
           { class: "listing" },
           provision,
-          "I agree to create this agent and any automatic bot apps.",
+          "I agree to create this hire and any automatic bot apps.",
         ),
         catalog.agents.length > 0 &&
-          link("#agents", "Use an existing agent instead →"),
+          link("#hires", "Use an existing hire instead →"),
       ),
     action,
-    link("#agents", "Cancel"),
+    link("#hires", "Cancel"),
   );
   root.append(form);
 }
@@ -260,13 +263,13 @@ async function detail(ctx, name) {
   const { catalog, root, api, owner, native, demo, refresh } = ctx;
   const a = catalog.agents.find((a) => a.name === name);
   if (!a) {
-    root.append(h("Agent unavailable"), link("#agents", "View all agents"));
+    root.append(h("Hire unavailable"), link("#hires", "View all hires"));
     return;
   }
   const path = addr(a);
   root.append(
     el("h1", { class: "sr" }, a.name),
-    link("#agents", "← Agents"),
+    link("#hires", "← Hires"),
     div(
       "agent-title",
       identify(a),
@@ -282,9 +285,9 @@ async function detail(ctx, name) {
     "Discord",
     p(
       {
-        enabled: "Posting enabled. Server and agent access still apply.",
-        disconnected: "Connect a Discord server before enabling this agent.",
-        disabled: "Posting is off. This agent can’t answer in Discord.",
+        enabled: "Posting enabled. Server and hire access still apply.",
+        disconnected: "Connect a Discord server before enabling this hire.",
+        disabled: "Posting is off. This hire can’t answer in Discord.",
         unavailable:
           "Discord posting is unavailable. Check the extension with your server operator.",
       }[posting],
@@ -324,8 +327,8 @@ async function detail(ctx, name) {
     discord.append(
       p(
         a.can_edit
-          ? "A dedicated bot is available. Binding it clears existing shared assignments for this agent."
-          : "A dedicated bot is waiting to be bound. Ask the agent’s owner to finish setup.",
+          ? "A dedicated bot is available. Binding it clears existing shared assignments for this hire."
+          : "A dedicated bot is waiting to be bound. Ask whoever can edit this hire to finish setup.",
       ),
     );
     if (a.can_edit)
@@ -345,10 +348,42 @@ async function detail(ctx, name) {
           false,
         ),
       );
-  } else if (identity === "personal")
+  } else if (canOpen(a))
+    // Hires made elsewhere start out hearing only their owner.
     discord.append(
       p(
-        "A personal agent needs a dedicated application, a verified Discord account and an active server installation. Ask the server operator to configure them.",
+        closedReason(a) +
+          " To answer through the shared bot, it has to take messages from anyone in the workspace. Its computers and tools stay as they are.",
+      ),
+      task("Let the workspace message it", async () => {
+        if (
+          !window.confirm(
+            "Let everyone in the workspace and their agents message " +
+              a.name +
+              "? They can ask it to use its computers and tools, and it answers with its own model.",
+          )
+        )
+          return "No change.";
+        await api(path, { people: "org" }, "PUT");
+        refresh();
+      }),
+      p(
+        "To keep it to one person, ask the server operator for a dedicated application instead.",
+      ),
+    );
+  else if (closedReason(a))
+    discord.append(
+      p(closedReason(a)),
+      p(
+        a.sender_plan
+          ? "Use another hire for Discord."
+          : "Ask whoever can edit this hire to let the workspace message it, or the server operator for a dedicated application.",
+      ),
+    );
+  else if (a.delegate_creator)
+    discord.append(
+      p(
+        "This hire uses its owner’s access to computers, so it isn’t offered for the shared bot. Use another hire for Discord.",
       ),
     );
   else discord.append(p("Uses the workspace’s shared bot."));
@@ -369,7 +404,7 @@ async function detail(ctx, name) {
             ...choices.map((item) => link(item.href, item.name + " →")),
           ),
         );
-      else
+      else if (shareable(a))
         discord.append(
           p(
             "This identity is unavailable. Refresh and verify the bot configuration.",
@@ -382,8 +417,8 @@ async function detail(ctx, name) {
     "textarea",
     {
       rows: 4,
-      "aria-label": "Agent instructions",
-      maxlength: catalog.max_prompt || 8000,
+      "aria-label": "Hire instructions",
+      maxlength: catalog.max_prompt,
       readonly: !a.can_edit,
     },
     a.prompt || "",
@@ -428,18 +463,18 @@ async function computers(ctx, id) {
   root.append(
     h(
       "Computers",
-      "Choose which sessions an agent can reach. A computer’s owner decides where new sessions can start.",
+      "Choose which sessions a hire can reach. A computer’s owner decides where new sessions can start.",
     ),
   );
   if (!catalog.agents.length) {
-    root.append(guide(null, true, ctx.join), link("#new", "Create an agent →"));
+    root.append(guide(null, true, ctx.join), link("#new", "Create a hire →"));
     return;
   }
-  const a = selectedAgent(catalog.agents, id);
+  const a = selectedHire(catalog.agents, id);
   if (!a) {
     root.append(
-      notice("That agent is no longer available."),
-      link("#machines", "Choose another agent →"),
+      notice("That hire is no longer available."),
+      link("#machines", "Choose another hire →"),
     );
     return;
   }
@@ -447,7 +482,7 @@ async function computers(ctx, id) {
   select.value = a.name;
   select.onchange = () =>
     (location.hash = "machines/" + encodeURIComponent(select.value));
-  root.append(label("Agent", select));
+  root.append(label("Hire", select));
   const path = addr(a);
   const [found, state] = await Promise.all([
     api(path + "/machines"),
@@ -493,7 +528,7 @@ async function computers(ctx, id) {
         : "No tools for local sessions. " +
             (a.can_edit
               ? "Select the computers you want before turning a session tool on."
-              : "This agent cannot use the sessions listed here."),
+              : "This hire cannot use the sessions listed here."),
     ),
   );
   const list = div(
@@ -568,7 +603,7 @@ async function computers(ctx, id) {
   if (a.can_edit)
     features.append(
       p(
-        "The checked computers limit access to local sessions. Sending work also lets this agent message other persistent agents in the workspace. Their own access rules apply.",
+        "The checked computers limit access to local sessions. Sending work also lets this hire message other hires in the workspace. Their own access rules apply.",
       ),
       task("Save computer access", async () => {
         const changes = scopeChanges(
@@ -581,8 +616,10 @@ async function computers(ctx, id) {
         if (
           changes.machines &&
           !window.confirm(
-            "Replace the computer list for all this agent’s tools, including tools set in Context Drop? New list · " +
-              changes.machines.join(", "),
+            changes.machines.length
+              ? "Replace the computer list for all this hire’s tools, including tools set in Context Drop? New list · " +
+                  changes.machines.join(", ")
+              : "Take every computer away from this hire?",
           )
         )
           return "No change.";
@@ -599,7 +636,14 @@ async function computers(ctx, id) {
         }
       }),
     );
-  else features.append(p("Only the agent’s owner can change these settings."));
+  else
+    features.append(
+      p(
+        a.creator_edits
+          ? "Only the hire’s owner can change these settings."
+          : "Only a workspace owner can change these settings.",
+      ),
+    );
   root.append(features);
   const other = a.tools?.filter((t) => !Object.hasOwn(roles, t)) || [];
   if (other.length)
@@ -610,4 +654,4 @@ async function computers(ctx, id) {
     );
   if (!demo) root.append(external(native(a), "All tools in Context Drop"));
 }
-export { agents, create, detail, computers };
+export { hires, create, detail, computers };

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  agentSettings,
+  hireSettings,
   discordIdentity,
   sessionScope,
   scopeChanges,
@@ -15,42 +15,44 @@ import {
   grantLinks,
   visibleSessions,
   discordPosting,
-  selectedAgent,
-  nativeAgent,
+  selectedHire,
+  nativeHire,
+  shareable,
   messagePolicy,
 } from "../src/model.js";
 import { sample } from "../src/sample.js";
 import { startCommands } from "../src/guide.js";
 
-test("hosted agent starts without local tools, front status or other destinations", async () => {
+test("hosted hire starts without local tools, front status or other destinations", async () => {
   const catalog = await sample()("agents");
   catalog.tools.push("message_slack", "run_command");
-  for (const personal of [true, false]) {
-    const settings = agentSettings(
+  for (const people of ["owner", "org"]) {
+    const settings = hireSettings(
       catalog,
       "  studio ",
       "help the team",
-      personal,
+      people,
     );
     assert.equal(settings.name, "studio");
-    assert.equal(settings.people, personal ? "owner" : "org");
+    assert.equal(settings.people, people);
     assert.equal(settings.front, false);
     assert.deepEqual(settings.channels, []);
     assert.deepEqual(settings.allow, ["message_discord"]);
-    assert.deepEqual(settings.deny, catalog.tools.slice(1));
+    assert.deepEqual(
+      settings.deny,
+      catalog.tools.filter((t) => t !== "message_discord"),
+    );
   }
-  for (const flag of [
-    "can_make",
-    "can_make_orgs",
-    "server_model",
-    "server_sandbox",
-  ])
+  for (const flag of ["can_make", "server_model", "server_sandbox"])
     assert.throws(() =>
-      agentSettings({ ...catalog, [flag]: false }, "studio", "", false),
+      hireSettings({ ...catalog, [flag]: false }, "studio", "", "org"),
     );
   assert.throws(() =>
-    agentSettings({ ...catalog, tools: [] }, "studio", "", false),
+    hireSettings({ ...catalog, tools: [] }, "studio", "", "org"),
   );
+  // Leaving out who may message it would leave it hearing only its owner.
+  for (const people of [undefined, "", false])
+    assert.throws(() => hireSettings(catalog, "studio", "", people));
 });
 
 test("machine edits preserve unrelated tools and never send a wildcard or empty scope", () => {
@@ -70,6 +72,17 @@ test("machine edits preserve unrelated tools and never send a wildcard or empty 
   });
   for (const invalid of [[], ["*"], ["mine"]])
     assert.throws(() => scopeChanges(agent, invalid, ["start_agent"], managed));
+  // The last computer can go while tools for other hires stay.
+  assert.deepEqual(
+    scopeChanges(
+      { ...agent, machines: ["desk"] },
+      [],
+      ["list_agents"],
+      managed,
+      { initial: ["desk"] },
+    ),
+    { allow: [], deny: [], machines: [] },
+  );
 });
 
 test("distinguish offline, disabled, ungranted and inaccessible folders", () => {
@@ -224,11 +237,11 @@ test("agent links preserve exact server and shared or dedicated identity", async
   );
   assert.deepEqual(grantLinks(view, a, false), []);
 });
-test("sample client round trips encoded agent names", async () => {
+test("sample client round trips a new hire", async () => {
   const api = sample();
-  const name = "cut room + 2";
-  const path = "agents/" + encodeURIComponent(name);
-  await api("agents", agentSettings(await api("agents"), name, "", false));
+  const name = "cut-room-2";
+  const path = "agents/" + name;
+  await api("agents", hireSettings(await api("agents"), name, "", "org"));
   assert.ok((await api(path + "/machines")).length);
   assert.equal(
     (await api(path, { prompt: "Make a cut." }, "PUT")).prompt,
@@ -239,7 +252,7 @@ test("coordinate on a named computer without reading history, starting sessions 
   const api = sample(),
     catalog = await api("agents");
   const make = (mode, machine) =>
-    agentSettings(catalog, "producer", "", false, mode, machine);
+    hireSettings(catalog, "producer", "", "org", mode, machine);
   for (const invalid of ["*", "mine", "", "agent-other"])
     assert.throws(() => make("coordinate", invalid));
   const settings = make("coordinate", "edit-pc");
@@ -278,14 +291,21 @@ test("show only shared main sessions on the requested computer", async () => {
   assert.deepEqual(visibleSessions({ agents: null }, "other"), []);
 });
 
-test("owner-only computers require a personal agent with a matching owner", () => {
+test("owner-only computers require a hire that acts as their owner", () => {
   const desk = { accept: "mine", added_by_id: "maya" };
-  assert.equal(blockedComputer(desk, true, "maya"), false);
-  assert.equal(blockedComputer(desk, false, "maya"), true);
-  assert.equal(blockedComputer(desk, true, "ada"), true);
-  assert.equal(blockedComputer({ accept: "mine" }, true, undefined), true);
-  assert.equal(blockedComputer({ accept: "none" }, true, "maya"), true);
-  assert.equal(blockedComputer({ accept: "org" }, false, "maya"), false);
+  const own = { people: "owner", creator_edits: true, can_edit: true };
+  const legacy = { ...own, delegate_creator: true };
+  assert.equal(blockedComputer(desk, legacy, "maya"), false);
+  assert.equal(blockedComputer(desk, own, "maya"), true);
+  assert.equal(blockedComputer(desk, undefined, "maya"), true);
+  assert.equal(blockedComputer(desk, legacy, "ada"), true);
+  assert.equal(
+    blockedComputer(desk, { ...legacy, can_edit: false }, "maya"),
+    true,
+  );
+  assert.equal(blockedComputer({ accept: "mine" }, legacy, undefined), true);
+  assert.equal(blockedComputer({ accept: "none" }, legacy, "maya"), true);
+  assert.equal(blockedComputer({ accept: "org" }, own, "maya"), false);
 });
 
 test("access links keep the full bot identity including slash-delimited session ID", () => {
@@ -300,15 +320,15 @@ test("access links keep the full bot identity including slash-delimited session 
   }
 });
 
-test("a stale machine link cannot open an unrelated agent for editing", () => {
-  const agents = [{ name: "artist" }, { name: "studio team" }];
-  assert.equal(selectedAgent(agents), agents[0]);
-  assert.equal(selectedAgent(agents, "studio%20team"), agents[1]);
-  assert.equal(selectedAgent(agents, "removed"), undefined);
-  assert.equal(nativeAgent("demo lab"), "/?org=demo%20lab#persistent");
+test("a stale machine link cannot open an unrelated hire for editing", () => {
+  const agents = [{ name: "artist" }, { name: "studio-team" }];
+  assert.equal(selectedHire(agents), agents[0]);
+  assert.equal(selectedHire(agents, "studio-team"), agents[1]);
+  assert.equal(selectedHire(agents, "removed"), undefined);
+  assert.equal(nativeHire("demo-lab"), "/?org=demo-lab#hires");
   assert.equal(
-    nativeAgent("demo lab", agents[1]),
-    "/?org=demo%20lab#persistent/studio%20team/permissions",
+    nativeHire("demo-lab", agents[1]),
+    "/?org=demo-lab#hires/studio-team/permissions",
   );
 });
 
@@ -349,24 +369,28 @@ test("distinguish disconnected extension, missing tool and denied access", () =>
 });
 
 test("show direction of communication independently of start and read access", () => {
-  const privateAgent = { personal: true, people: "owner", can_edit: true };
-  const team = { personal: false, people: "org", can_edit: true };
+  // An owner's own hire, one the workspace's owners control, and one of
+  // someone else's that this person may edit but not message.
+  const own = { people: "owner", creator_edits: true, can_edit: true };
+  const managed = { people: "owner", can_edit: true, can_message: true };
+  const theirs = { ...managed, can_message: false };
+  const legacy = { ...own, delegate_creator: true };
+  const team = { people: "org", can_edit: true, can_message: true };
   const m = { accept: "org", added_by_id: "maya" };
   assert.equal(messagePolicy(m, team, "ben"), "");
-  assert.match(messagePolicy(m, privateAgent, "ben"), /cannot reply/);
-  assert.equal(messagePolicy(m, privateAgent, "maya"), "");
-  assert.match(messagePolicy({ ...m, accept: "mine" }, team, "maya"), /blocks/);
+  for (const a of [own, managed]) {
+    assert.match(messagePolicy(m, a, "ben"), /cannot reply/);
+    assert.equal(messagePolicy(m, a, "maya"), "");
+  }
+  assert.match(messagePolicy(m, theirs, "maya"), /Only computers added by/);
+  const mine = { ...m, accept: "mine" };
+  for (const a of [team, own, managed])
+    assert.match(messagePolicy(mine, a, "maya"), /only takes work/);
+  assert.equal(messagePolicy(mine, legacy, "maya"), "");
+  assert.match(messagePolicy({ ...m, accept: "none" }, own, "maya"), /blocks/);
   assert.match(
-    messagePolicy({ ...m, accept: "none" }, privateAgent, "maya"),
-    /blocks/,
-  );
-  assert.match(
-    messagePolicy(
-      { ...m, accept: "mine" },
-      { ...privateAgent, can_edit: false },
-      "ben",
-    ),
-    /Only the computer/,
+    messagePolicy(mine, { ...legacy, can_edit: false }, "ben"),
+    /act for them/,
   );
   assert.match(messagePolicy(undefined, team, "ben"), /unavailable/);
 });
@@ -391,8 +415,6 @@ test("a reserved bot has one identity for owners and viewers", () => {
     assert.equal(discordIdentity(a), "unbound");
     source.ready = false;
     assert.equal(discordIdentity(a), "shared");
-    a.personal = true;
-    assert.equal(discordIdentity(a), "personal");
     source.apps = [{ name: "Maya", installed: false }];
     assert.equal(discordIdentity(a), "dedicated");
   }
@@ -401,18 +423,18 @@ test("a reserved bot has one identity for owners and viewers", () => {
 test("hosted and chat modes have no session access, even with server default scope", async () => {
   const api = sample();
   const catalog = await api("agents");
-  for (const personal of [true, false]) {
+  for (const people of ["owner", "org"]) {
     for (const mode of ["hosted", "chat"]) {
-      const name = mode + (personal ? "-private" : "-team");
+      const name = mode + "-" + people;
       const created = await api(
         "agents",
-        agentSettings(catalog, name, "", personal, mode),
+        hireSettings(catalog, name, "", people, mode),
       );
       assert.deepEqual(created.machines, []);
       assert.equal(sessionScope(created), null);
       const places = await api("agents/" + name + "/machines");
       assert.ok(places.every((m) => !m.given));
-      const defaults = { ...created, machines: [personal ? "mine" : "*"] };
+      const defaults = { ...created, machines: ["*"] };
       assert.equal(sessionScope(defaults), null);
       const edited = await api(
         "agents/" + name,
@@ -441,11 +463,11 @@ test("hosted and chat modes have no session access, even with server default sco
   );
 });
 
-test("manual launch commands use one literal agent name after the options", () => {
+test("manual launch commands use one literal name after the options", () => {
   const [grant, revoke] = startCommands("team editor's cut");
   const word = String.raw`'team editor'\''s cut'`;
-  assert.equal(grant, "cdrop agent start-here --no-args -- " + word + " .");
-  assert.equal(revoke, "cdrop agent start-here --off -- " + word);
+  assert.equal(grant, "cdrop hire start-here --no-args -- " + word + " .");
+  assert.equal(revoke, "cdrop hire start-here --off -- " + word);
 });
 
 test("tool changes preserve the current computer policy until explicitly replaced", () => {
@@ -476,36 +498,21 @@ test("tool changes preserve the current computer policy until explicitly replace
     assert.throws(() =>
       scopeChanges(a, current, a.tools, managed, { initial: current }),
     );
-    assert.throws(() =>
+    assert.deepEqual(
       scopeChanges(a, [], a.tools, managed, { initial: current }),
+      { machines: [], allow: [], deny: [] },
     );
     assert.deepEqual(
       scopeChanges({ ...a, tools: managed }, [], a.tools, managed),
       { allow: [], deny: ["read_agent"] },
     );
     assert.throws(() => scopeChanges(a, [], managed, managed));
-    for (const remaining of [managed, a.tools, []]) {
-      assert.throws(
-        () =>
-          scopeChanges({ ...a, tools: managed }, [], remaining, managed, pin),
-        /fixed list/,
+    // Tools set in Context Drop lose the computers along with these.
+    for (const tools of [managed, [...managed, "peek_pane"]])
+      assert.deepEqual(
+        scopeChanges({ ...a, tools }, [], [], managed, { initial: current }),
+        { machines: [], allow: [], deny: managed },
       );
-    }
-    assert.throws(
-      () =>
-        scopeChanges(
-          { ...a, tools: [...managed, "peek_pane"] },
-          [],
-          [],
-          managed,
-          { initial: current },
-        ),
-      /Other session tools/,
-    );
-    assert.deepEqual(scopeChanges(a, [], [], managed, { initial: current }), {
-      allow: [],
-      deny: a.tools,
-    });
   }
 });
 
@@ -527,6 +534,10 @@ test("links open the actual org-default or named grant for each server", async (
   assert.deepEqual(routes(), ["#access/12/front", direct]);
   assert.match(links()[0].name, /Org default/);
   assert.match(links()[1].name, /Named assignment/);
+  // The server passes over a default only its creator controls.
+  a.creator_edits = true;
+  assert.deepEqual(routes(), [direct]);
+  a.creator_edits = false;
   for (const changed of [{ agent: "former" }, { app: "99" }]) {
     server.grants = [{ ...front, ...changed }];
     assert.deepEqual(routes(), [direct]);
@@ -577,7 +588,7 @@ test("mention previews point back to the rule in the selected server", async () 
   second.users = ["14401", "14402"];
   second.channels = ["21"];
   assert.deepEqual(check(second), {
-    text: "No assigned agent",
+    text: "No assigned hire",
     target: "server",
   });
   second.grants = [{ ...next, channels: ["21"], users: ["14401"] }];
@@ -635,17 +646,23 @@ test("the routing check offers only the setup action available to this owner", a
   const problem = () =>
     previewMention(view, catalog, "12", "21", "14401", "11").text;
   a.people = "owner";
-  assert.match(problem(), /only accepts its owner/);
-  a.personal = true;
-  assert.match(problem(), /needs its own bot and a verified owner/);
+  assert.match(problem(), /only from Ben/);
+  a.people = "org";
+  a.sender_plan = true;
+  assert.match(problem(), /only answers in the Context Drop console/);
+  a.sender_plan = false;
+  // The server does answer for one that acts with its owner's access. It is
+  // only never offered for a new assignment.
+  a.delegate_creator = true;
+  assert.match(problem(), /^Assigned/);
+  assert.equal(shareable(a), false);
+  assert.deepEqual(grantLinks(view, a, false), []);
+  a.delegate_creator = false;
   a.sources = [{ kind: "discord", ready: true }];
   a.can_edit = false;
-  assert.match(problem(), /Ask the agent’s owner/);
+  assert.match(problem(), /Ask whoever can edit this hire/);
   a.can_edit = true;
   assert.match(problem(), /^Bind the dedicated/);
   a.sources[0].apps = [{ name: "Editor" }];
-  assert.match(problem(), /assignment changed/);
-  a.personal = false;
-  a.people = "org";
   assert.match(problem(), /assignment changed/);
 });

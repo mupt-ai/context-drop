@@ -1,3 +1,4 @@
+import { audience } from "./model.js";
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -39,11 +40,7 @@ const identify = (a) =>
   div(
     "identity",
     div("avatar a" + (a.name.charCodeAt(0) % 4)),
-    div(
-      "text",
-      el("strong", {}, a.name),
-      p(a.personal ? "Personal agent" : "Team agent"),
-    ),
+    div("text", el("strong", {}, a.name), p(audience(a))),
   );
 function task(text, run, primary = true) {
   const status = notice();
