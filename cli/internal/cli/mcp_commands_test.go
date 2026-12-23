@@ -208,6 +208,34 @@ func TestBriefingsStayAtThreeSentences(t *testing.T) {
 	}
 }
 
+func TestStartToolTrustIsOptIn(t *testing.T) {
+	for _, tool := range builtinTools {
+		schema := tool["inputSchema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		trust, ok := props["trust"].(map[string]any)
+		if tool["name"] != "start" {
+			if ok {
+				t.Errorf("%s unexpectedly takes trust", tool["name"])
+			}
+			continue
+		}
+		if trust["type"] != "boolean" || trust["default"] != false || slices.Contains(schema["required"].([]string), "trust") {
+			t.Fatalf("start schema: %v", schema)
+		}
+		for _, guidance := range []string{mcpInstructions, tool["description"].(string)} {
+			for _, term := range []string{"trust: true", "waiting_for_setup", "waiting_for_trust", "read", "peek"} {
+				if !strings.Contains(guidance, term) {
+					t.Errorf("missing %q in %s", term, guidance)
+				}
+			}
+		}
+	}
+	srv := &mcpServer{}
+	if _, err := srv.call(context.Background(), "start", json.RawMessage(`{"trust":"true"}`)); err == nil || !strings.Contains(strings.ToLower(err.Error()), "trust") {
+		t.Errorf("non-boolean trust: %v", err)
+	}
+}
+
 func TestJoinedUploadCommandAndTool(t *testing.T) {
 	useTempCLIConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

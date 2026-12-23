@@ -279,6 +279,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	dir := canonicalDir(opts.Dir)
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
+	confirmed := false
+	// The agent shows a prompt it took on its command line, whose words can be those of a first-run screen.
+	atLaunch := opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args))
 	for {
 		select {
 		case <-ctx.Done():
@@ -311,19 +314,25 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			lastScreen = screen
 		}
 		waiting := firstRunScreen(screen)
-		if waiting == ScreenTrust && opts.Trust && keys < maxTrustKeys {
+		if waiting != "" && res.Registered && atLaunch && tookPrompt(ctx, env, provider, res.Session.ID, opts.Prompt, launchedAt) {
+			waiting = "" // it is past every such screen, so the words are the task's
+		}
+		if waiting == ScreenTrust && opts.Trust && !confirmed && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
 				if err := mux.press(ctx, env, res.Location, key); err != nil {
 					return res, fmt.Errorf("accept the trust prompt: %w", err)
 				}
 				keys++
+				// A slow redraw must not send a second Enter into the next menu.
+				confirmed = key == "enter"
 				continue
 			}
 		}
 		switch {
 		case waiting != "":
 			res.Status = screenStatus[waiting]
-			if waiting != reported && opts.OnScreen != nil {
+			// Just after Enter the prompt may only be slow to go; the result says so if it stays.
+			if waiting != reported && opts.OnScreen != nil && !(confirmed && waiting == ScreenTrust) {
 				opts.OnScreen(waiting, res.Location)
 			}
 			reported = waiting
@@ -344,6 +353,18 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			return res, nil
 		}
 	}
+}
+
+// tookPrompt reports whether session id has taken in prompt since the launch. That a session is live does not
+// say so: its lock may be held before its first message, and its transcript begins with that.
+func tookPrompt(ctx context.Context, env *Env, p Provider, id, prompt string, since time.Time) bool {
+	for _, s := range Discover(ctx, env, []Provider{p}).Sessions {
+		if s.ID == id {
+			msgs, err := p.Transcript(ctx, env, s)
+			return err == nil && !TakenIn(msgs, prompt, since).IsZero()
+		}
+	}
+	return false
 }
 
 // launchSlack allows for clock and timestamp granularity around the launch time.

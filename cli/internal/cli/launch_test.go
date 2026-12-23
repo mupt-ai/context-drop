@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -262,11 +263,11 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), "cannot list its sessions") {
 		t.Fatalf("machines for a machine from before the call: %v", err)
 	}
-	out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Run Evals", "machine": "devbox", "session": "evals", "cwd": "/work"}))
+	out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Run Evals", "machine": "devbox", "session": "evals", "cwd": "/work", "trust": true}))
 	devbox.mu.Lock()
 	named := devbox.started[len(devbox.started)-1]
 	devbox.mu.Unlock()
-	if err != nil || !reflect.DeepEqual(named.StartOptions, pool.StartOptions{Session: "evals"}) || named.Name != "Run Evals" || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
+	if err != nil || !reflect.DeepEqual(named.StartOptions, pool.StartOptions{Session: "evals"}) || !named.Trust || named.Name != "Run Evals" || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
 		t.Fatalf("the start tool with a session = %q, %v; devbox was asked for %+v", out, err, named.StartOptions)
 	}
 	devbox.mu.Lock()
@@ -282,6 +283,13 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	devbox.mu.Unlock()
 	if out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Anywhere", "machine": "devbox"})); err != nil || !strings.Contains(out, "tmux session context-drop") {
 		t.Fatalf("the start tool with no session = %q, %v, want the session the machine picked", out, err)
+	}
+
+	devbox.mu.Lock()
+	defaults := devbox.started[len(devbox.started)-1]
+	devbox.mu.Unlock()
+	if defaults.Trust || defaults.Command != "" {
+		t.Fatalf("unexpected start overrides: %+v", defaults)
 	}
 
 	// A machine that cannot tell what a resumed session held says so, and the wait does not guess.
@@ -325,5 +333,24 @@ func TestWorktreeStartRejectsEffectiveApp(t *testing.T) {
 	}
 	if strings.Contains(f.commands(), "open ") {
 		t.Fatal(f.commands())
+	}
+}
+
+func TestStartCommandReplacesConfiguredFlags(t *testing.T) {
+	fakeMuxHost(t, "")
+	if err := os.WriteFile(useTempCLIConfig(t), []byte("[launch_commands]\nclaude = \"claude --dangerously-skip-permissions\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"start", "claude", "--name", "Check Config", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie", "--timeout", "0", "--json"}
+	for _, tc := range []struct{ override, want string }{{"", "claude --dangerously-skip-permissions"}, {"claude", "claude"}} {
+		argv := args
+		if tc.override != "" {
+			argv = append(argv, "--command", tc.override)
+		}
+		out, _, err := executeRoot(t, argv...)
+		var result agents.LaunchResult
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Command != tc.want {
+			t.Fatalf("override %q: got %s, %v; want %q", tc.override, out, err, tc.want)
+		}
 	}
 }
