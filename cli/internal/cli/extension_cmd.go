@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -252,8 +251,7 @@ func newExtensionListCommand() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no extensions.\n", m.Org)
 				return nil
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "EXTENSION\tVERSION\tKIND\tCONNECTED\tTOOLS\tNEEDS\tTARGETS\tURL")
+			t := newTable(cmd.OutOrStdout(), "EXTENSION", "VERSION", "KIND", "CONNECTED", "TOOLS", "NEEDS", "TARGETS", "URL")
 			for _, e := range list {
 				kind := "bundled"
 				if e.Kind != "" {
@@ -276,13 +274,13 @@ func newExtensionListCommand() *cobra.Command {
 				targets := "-"
 				if len(e.Targets) > 0 {
 					var ts []string
-					for _, t := range e.Targets {
-						if t.Example != "" {
-							ts = append(ts, t.Example)
-						} else if t.Prefix != "" {
-							ts = append(ts, t.Prefix+"*")
-						} else if t.Regex != "" {
-							ts = append(ts, t.Regex)
+					for _, to := range e.Targets {
+						if to.Example != "" {
+							ts = append(ts, to.Example)
+						} else if to.Prefix != "" {
+							ts = append(ts, to.Prefix+"*")
+						} else if to.Regex != "" {
+							ts = append(ts, to.Regex)
 						}
 					}
 					if len(ts) > 0 {
@@ -293,9 +291,9 @@ func newExtensionListCommand() *cobra.Command {
 				if e.URL != "" {
 					u = e.URL
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", e.Name, e.Version, kind, conn, len(e.Tools), needs, targets, u)
+				t.row(e.Name, e.Version, kind, conn, strconv.Itoa(len(e.Tools)), needs, targets, u)
 			}
-			return w.Flush()
+			return t.flush()
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -459,12 +457,11 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				}
 			case extensionapi.StepTable:
 				if step.Table != nil {
-					tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-					fmt.Fprintln(tw, strings.Join(step.Table.Columns, "\t"))
+					t := newTable(cmd.OutOrStdout(), step.Table.Columns...)
 					for _, row := range step.Table.Rows {
-						fmt.Fprintln(tw, strings.Join(row, "\t"))
+						t.row(row...)
 					}
-					_ = tw.Flush()
+					_ = t.flush()
 				}
 			case extensionapi.StepJSON:
 				if len(step.JSON) > 0 {
@@ -722,11 +719,11 @@ func coerceFlagValue(typ, val string) (any, error) {
 func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
 	fmt.Fprintf(w, "%s (v%s): %s\n\nUsage:\n  cdrop %s <command> [flags]\n\nCommands:\n",
 		ext.Name, ext.Version, firstNonEmptyString(ext.Description, ext.Title), ext.Name)
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	t := newTable(w)
 	for _, c := range ext.Commands {
-		fmt.Fprintf(tw, "  %s\t%s\n", c.Name, c.Short)
+		t.row("  "+c.Name, c.Short)
 	}
-	_ = tw.Flush()
+	_ = t.flush()
 }
 
 func printCommandSpecHelp(w io.Writer, extName string, path []string, spec extensionapi.CommandSpec) {
@@ -744,15 +741,15 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec exten
 	fmt.Fprintf(w, "%s\n\nUsage:\n  cdrop %s %s\n", firstNonEmptyString(spec.Long, spec.Short), extName, use)
 	if len(spec.Subcommands) > 0 {
 		fmt.Fprintln(w, "\nSubcommands:")
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		t := newTable(w)
 		for _, sub := range spec.Subcommands {
-			fmt.Fprintf(tw, "  %s\t%s\n", sub.Name, sub.Short)
+			t.row("  "+sub.Name, sub.Short)
 		}
-		_ = tw.Flush()
+		_ = t.flush()
 	}
 	if len(spec.Flags) > 0 {
 		fmt.Fprintln(w, "\nFlags:")
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		t := newTable(w)
 		for _, f := range spec.Flags {
 			label := "--" + f.Name
 			if f.Short != "" {
@@ -766,8 +763,8 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec exten
 			if f.Default != "" {
 				desc += fmt.Sprintf(" (default %s)", f.Default)
 			}
-			fmt.Fprintf(tw, "  %s %s\t%s\n", label, typ, desc)
+			t.row("  "+label+" "+typ, desc)
 		}
-		_ = tw.Flush()
+		_ = t.flush()
 	}
 }

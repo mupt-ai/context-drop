@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
@@ -122,12 +122,11 @@ func newPeopleKeyCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "You have no API keys. `cdrop people key create --label LABEL` makes one.")
 				return nil
 			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tLABEL\tMADE")
+			t := newTable(cmd.OutOrStdout(), "ID", "LABEL", "MADE")
 			for _, k := range keys {
-				fmt.Fprintf(tw, "%s\t%s\t%s\n", k.ID, k.Label, k.At.Local().Format("2006-01-02 15:04"))
+				t.row(k.ID, k.Label, k.At.Local().Format("2006-01-02 15:04"))
 			}
-			return tw.Flush()
+			return t.flush()
 		},
 	}
 	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -215,16 +214,15 @@ func printPeople(w io.Writer, org string, people []pool.Person) error {
 		fmt.Fprintf(w, "Nobody in org %s has an account on its server, so it has machines and their agents only.\n", org)
 		return nil
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tEMAIL\tROLE\tREACH\tAGENTS")
+	t := newTable(w, "ID", "NAME", "EMAIL", "ROLE", "REACH", "AGENTS")
 	for _, p := range people {
 		name := p.Name
 		if p.You {
 			name += " (you)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", p.ID, truncateRunes(name, 40), firstNonEmptyString(p.Email, "-"), firstNonEmptyString(p.Role, "-"), reachText(p.Reach, 1), len(p.Agents))
+		t.row(p.ID, truncateRunes(name, 40), firstNonEmptyString(p.Email, "-"), firstNonEmptyString(p.Role, "-"), reachText(p.Reach, 1), strconv.Itoa(len(p.Agents)))
 	}
-	return tw.Flush()
+	return t.flush()
 }
 
 func printPerson(w io.Writer, p pool.Person) error {
@@ -258,12 +256,11 @@ func printPerson(w io.Writer, p pool.Person) error {
 		return nil
 	}
 	fmt.Fprintln(w)
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tAGENT\tSTATUS\tNAME")
+	t := newTable(w, "ID", "AGENT", "STATUS", "NAME")
 	for _, a := range p.Agents {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.ID, firstNonEmptyString(a.Kind, "-"), a.Status, truncateRunes(firstNonEmptyString(a.Name, "-"), 70))
+		t.row(a.ID, firstNonEmptyString(a.Kind, "-"), a.Status, truncateRunes(firstNonEmptyString(a.Name, "-"), 70))
 	}
-	return tw.Flush()
+	return t.flush()
 }
 
 // reachText names the ways a message reaches someone, the first `most` of them (all when 0).

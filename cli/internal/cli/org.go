@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -642,20 +641,19 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			hereOnly++
 		}
 	}
-	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	columns := []string{"ID", "AGENT", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
 	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
 	if hasOwner {
-		header += "\tOWNER"
+		columns = append(columns, "OWNER")
 	}
 	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
 	if hasStarter {
-		header += "\tSTARTED BY"
+		columns = append(columns, "STARTED BY")
 	}
 	if hereOnly > 0 {
-		header += "\tNETWORK"
+		columns = append(columns, "NETWORK")
 	}
-	fmt.Fprintln(w, header)
+	t := newTable(cmd.OutOrStdout(), columns...)
 	for _, a := range list {
 		id := a.Address()
 		if a.Role != pool.RoleMain {
@@ -666,8 +664,8 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		if a.Machine == m.Machine {
 			cwd = shortPath(cwd)
 		}
-		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
-			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		row := []string{id, a.Kind, a.Status, ago(active), cwd,
+			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-")}
 		if hasOwner {
 			owner := "-"
 			if a.Owner != nil {
@@ -676,17 +674,17 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 					owner += " (" + a.Owner.ID + ")"
 				}
 			}
-			row += "\t" + owner
+			row = append(row, owner)
 		}
 		if hasStarter {
-			row += "\t" + a.StarterLabel()
+			row = append(row, a.StarterLabel())
 		}
 		if hereOnly > 0 {
-			row += "\t" + map[bool]string{false: "org", true: "here only"}[a.HereOnly]
+			row = append(row, map[bool]string{false: "org", true: "here only"}[a.HereOnly])
 		}
-		fmt.Fprintln(w, row)
+		t.row(row...)
 	}
-	if err := w.Flush(); err != nil {
+	if err := t.flush(); err != nil {
 		return err
 	}
 	sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
