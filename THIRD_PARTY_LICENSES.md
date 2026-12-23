@@ -12,7 +12,7 @@ Context Drop is licensed under the MIT License (see [LICENSE](LICENSE)). The rep
 ## Icons and Brand Marks
 
 ### Lobe Icons (`@lobehub/icons`)
-- Used for: Claude, Codex, Muse Code, and Antigravity marks in `cli/internal/orgserver/web/index.html`, `cli/internal/orgserver/web/logos/`, and `cli/internal/cli/icons/`
+- Used for: Claude, Codex, and Antigravity marks in `cli/internal/orgserver/web/index.html`, `cli/internal/orgserver/web/logos/`, and `cli/internal/cli/icons/`
 - Copyright (c) LobeHub
 - License: MIT License
 
@@ -41,7 +41,7 @@ SOFTWARE.
 ```
 
 ### Third-Party Trademarks
-Product names, logos, and brand marks bundled in `cli/internal/orgserver/web/logos/`, `cli/internal/cli/icons/`, `cli/extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Muse Code, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, Rex, Conductor, and T3 Code) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.
+Product names, logos, and brand marks bundled in `cli/internal/orgserver/web/logos/`, `cli/internal/cli/icons/`, `cli/extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, Rex, Conductor, and T3 Code) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.
 
 ## Syntax highlighting
 

@@ -28,7 +28,7 @@ const (
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
-var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
+var Reserved = []string{"claude", "codex", "pi", "opencode", "agy"}
 
 var (
 	// ErrNotFound means the org has no such mod.

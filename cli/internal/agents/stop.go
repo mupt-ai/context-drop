@@ -98,27 +98,14 @@ type launchClaim struct {
 	cleanup  launchRecord // A worktree record without pane-closing authority.
 }
 
-// Muse can keep listing the session with PID zero after the recorded process exits.
-func (r launchRecord) listsMuseWithoutPID(s Session) bool {
-	return s.Agent == Muse && s.PID == 0 && r.Agent == Muse && r.Session != "" && r.Session == s.ID &&
-		r.Worktree != "" && r.PID > 0
-}
-
 func (r launchRecord) processExited(procs map[int]Process) bool {
 	p, alive := procs[r.PID]
 	return !alive || (!r.Started.IsZero() && !p.Start.IsZero() && !p.Start.Equal(r.Started))
 }
 
-func (r launchRecord) matchesExited(ctx context.Context, e *Env, s Session, proc Process) (bool, error) {
-	if r.listsMuseWithoutPID(s) {
-		procs, err := e.FreshProcs(ctx)
-		if err != nil {
-			return false, fmt.Errorf("cannot check process %d: %w", r.PID, err)
-		}
-		return r.processExited(procs), nil
-	}
+func (r launchRecord) matchesExited(s Session, proc Process) bool {
 	return s.PID > 0 && r.Session != "" && r.Session == s.ID && r.Agent == s.Agent &&
-		r.PID == s.PID && !r.Started.IsZero() && r.Started.Equal(proc.Start), nil
+		r.PID == s.PID && !r.Started.IsZero() && r.Started.Equal(proc.Start)
 }
 
 // takeLaunch atomically claims the pane but keeps worktree ownership on disk.
@@ -137,17 +124,10 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 	err = updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, r := range records {
 			if !alive && r.Worktree != "" {
-				if !opts.RemoveWorktree {
+				if !opts.RemoveWorktree || !r.matchesExited(s, proc) {
 					continue
 				}
-				match, err := r.matchesExited(ctx, e, s, proc)
-				if err != nil {
-					return false, err
-				}
-				if !match {
-					continue
-				}
-			} else if !alive && opts.RemoveWorktree && (s.PID > 0 || s.Agent == Muse) {
+			} else if !alive && opts.RemoveWorktree && s.PID > 0 {
 				continue // Do not close a pane based on a dead process with no worktree to clean up.
 			} else if r.Session == "" { // Pending: cwd alone would let a different pane claim ownership.
 				if r.Worktree == "" || r.Agent != s.Agent || !alive || s.Cwd == "" {
@@ -240,7 +220,7 @@ type StopAction struct {
 // session if it could not read the process table.
 func (a StopAction) Ended(ctx context.Context, scan *Env, idx Index, id string) (bool, error) {
 	r := a.record
-	if s, err := idx.Resolve(id); !errors.Is(err, ErrNotFound) && !r.listsMuseWithoutPID(s) {
+	if _, err := idx.Resolve(id); !errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
 	if r.Worktree == "" || r.PID <= 0 {

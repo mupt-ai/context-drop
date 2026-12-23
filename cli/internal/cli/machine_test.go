@@ -277,7 +277,7 @@ func orgServer(t *testing.T) (srv *httptest.Server, store *orgserver.Store, toke
 }
 
 func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude", "codex", "pi", "muse", "agy")
+	f := newFakeMachine(t, "darwin", "claude", "codex", "pi", "agy")
 	code := f.path("code")
 	os.MkdirAll(code, 0o755)
 	// A person's own settings, which must come through untouched apart from the one rule.
@@ -309,7 +309,6 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		"launchctl bootstrap gui/",
 		"claude mcp add --scope user context-drop -- /opt/bin/cdrop mcp",
 		"codex mcp add context-drop -- /opt/bin/cdrop mcp",
-		"muse mcp add context-drop -- /opt/bin/cdrop mcp",
 		"agy mcp add context-drop /opt/bin/cdrop mcp",
 		"pi mcp add context-drop -- /opt/bin/cdrop mcp",
 	} {

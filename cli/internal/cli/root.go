@@ -48,11 +48,11 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cdrop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
-		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
+		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
 			"`cdrop setup --local` sets up messaging on this device without an account or daemon.\n" +
 			"`cdrop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
-			"`cdrop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
+			"`cdrop claude` (or codex, pi, opencode, agy) starts that agent in this terminal, already on\n" +
 			"your org's network; what follows the name goes to the agent. `cdrop WRAPPER claude` starts it through\n" +
 			"another program. `cdrop help claude` says more.",
 		// `cdrop --version` prints what `cdrop version` does.

@@ -72,8 +72,8 @@ type asker struct {
 }
 
 // askers is how each kind of agent answers. OpenCode answers from a session's own context and has no
-// other way to run read-only. Muse Code and Antigravity CLI neither copy a session nor run without the
-// MCP servers they are set up with, Context Drop's among them, so another agent's program reads theirs.
+// other way to run read-only. Antigravity CLI neither copies a session nor runs without the MCP servers it
+// is set up with, Context Drop's among them, so another agent's program reads its transcripts.
 var askers = map[string]asker{
 	Claude:   {copy: claudeAskCopy, read: claudeAskRead},
 	Codex:    {copy: codexAskCopy, read: codexAskRead},
@@ -90,7 +90,7 @@ var askReaders = []string{Claude, Codex, Pi}
 //
 // The agent's own command-line program answers. Where it can, it answers as a copy of the session (a
 // fork that is not saved), so the answer comes from everything the session knows. A session that
-// cannot be copied (a subagent, a Muse Code or Antigravity session, one whose copy fails) has the end of
+// cannot be copied (a subagent, an Antigravity session, one whose copy fails) has the end of
 // its transcript read as text instead: by its own program if that is Claude Code, Codex, or Pi, and
 // otherwise by whichever of those is installed. Every run has read-only tools and no MCP servers, so it cannot change the
 // workspace or message the session it answers for.

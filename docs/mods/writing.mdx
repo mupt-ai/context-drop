@@ -13,7 +13,7 @@ A mod is one TypeScript file whose default export is `mod({...})`. It can import
 
 | Field | What it is |
 |---|---|
-| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, `muse`, or `agy`: those start an agent. |
+| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, or `agy`: those start an agent. |
 | `description` | One line, shown in `cdrop mods` and to agents. |
 | `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
 | `can` | The capabilities it uses. Anything not listed fails. |

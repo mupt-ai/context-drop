@@ -361,8 +361,8 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 			return err
 		}
 	}
-	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
-	// Enter in it and never submit, so the UI gets a moment to take the paste first.
+	// Text and Enter arriving together can read as one paste, which keeps the Enter in it and never
+	// submits, so the UI gets a moment to take the paste first.
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

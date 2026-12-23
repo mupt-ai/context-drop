@@ -40,7 +40,7 @@ const subCode = "device_code"
 const subStartTTL = 30 * time.Minute
 
 // subPlans are the kinds of plan a hire can think with, as Dari's SDK names them: those that serve any app's
-// requests, as a hire's are. A Claude or Meta Muse plan serves only its own program's.
+// requests, as a hire's are. A Claude plan serves only its own program's.
 var subPlans = []string{"openai_codex", "xai_grok", "opencode_go"}
 
 // isSub reports whether a provider is a kind of subscription, and not one a key is for.

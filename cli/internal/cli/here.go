@@ -90,7 +90,7 @@ func newHereCommands() []*cobra.Command {
 				"runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
 				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
-			Hidden:             true, // six more lines in --help; the root's help names them in one
+			Hidden:             true, // five more lines in --help; the root's help names them in one
 			DisableFlagParsing: true, // every argument is the harness's, --help included
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return runHere(cmd, kind, "", args)

@@ -29,7 +29,7 @@ func TestSetupAgentsDefaultsToCLISkill(t *testing.T) {
 			t.Errorf("registered MCP for %s", kind)
 		}
 	}
-	for _, dir := range []string{".claude", ".codex", ".config/opencode", ".pi/agent", ".config/muse", ".gemini/config"} {
+	for _, dir := range []string{".claude", ".codex", ".config/opencode", ".pi/agent", ".gemini/config"} {
 		if got := f.read(t, filepath.Join(dir, "skills/context-drop/SKILL.md")); got != markedSkill(cliSkill) {
 			t.Errorf("wrong skill in %s", dir)
 		}

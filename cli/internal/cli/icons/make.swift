@@ -57,10 +57,9 @@ func mark(_ name: String, _ hex: UInt32) {
     save(canvas(px) { fill($0, px, grayMask(shape.cgImage!), hex) }, name)
 }
 
-// The colors are harnessMarks' 256-color codes: 173, 255, 141, 215, 75, 111.
+// The colors are harnessMarks' 256-color codes: 173, 255, 141, 215, 111.
 mark("claude", 0xd7875f)
 mark("codex", 0xeeeeee)
 mark("pi", 0xaf87ff)
 mark("opencode", 0xffaf5f)
-mark("muse", 0x5fafff)
 mark("agy", 0x87afff)

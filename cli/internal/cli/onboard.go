@@ -723,7 +723,7 @@ const setupLong = "For this device only, run `cdrop setup --local`. No account, 
 	"     people's IDs. Nobody may by default. They choose the command line that starts the agent too\n" +
 	"     (start --command), so it is any program run as you, and may stop the agents this machine shares\n" +
 	"     (`cdrop stop`).\n" +
-	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
+	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Antigravity)\n" +
 	"     the cdrop CLI skill and allows Context Drop commands and tools without approval prompts.\n" +
 	"     MCP (--mcp) and session-start briefings (--briefing) are separate opt-ins, even with --yes.\n" +
 	"     On a machine that takes messages it also sets Claude Code to take them without asking, so they\n" +
@@ -826,8 +826,8 @@ func newSetupAgentsCommand() *cobra.Command {
 			"~/.codex/hooks.json, and Pi a briefing extension. Each runs `cdrop briefing`, which tells the starting\n" +
 			"session when Context Drop is the tool to use, so nobody has to tell it. It names no other session: there\n" +
 			"may be thousands, and a session finds the ones it needs with `list`. Codex runs a hook only once you\n" +
-			"trust it: run /hooks in Codex after setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
-			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`).\n" +
+			"trust it: run /hooks in Codex after setup. Antigravity runs hooks only from plugins, so it gets a small\n" +
+			"one, installed with its own `plugin install`.\n" +
 			"OpenCode has no such hook, so it gets the briefing as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
 			"lines.\n\n" +
 			"Messages without asking: Claude Code gets `\"" + inboundKey + "\": \"" + inboundAccept + "\"` in its settings, in place of\n" +

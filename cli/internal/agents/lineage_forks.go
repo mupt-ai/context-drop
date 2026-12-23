@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Where Codex, Pi, and Muse Code say a session was forked from. Each writes it once, in the first
+// Where Codex and Pi say a session was forked from. Each writes it once, in the first
 // line of the session's file, so nothing is cached: the daemon reads one short line a scan for a
 // session that is not yet shared. OpenCode keeps it in the session's info, given by its service.
 
@@ -69,31 +69,6 @@ func (piProvider) Ancestors(_ *Env, s Session) []Ancestor {
 		}
 		ancestors = append(ancestors, Ancestor{NativeID: str(parentHeader, "id"), Fork: true})
 		file = parent
-	}
-	return ancestors
-}
-
-// Ancestors reads Muse Code's own record of a fork. /fork makes a new session whose session.jsonl
-// begins with a "session.fork.created" record naming the session it was cut from, as
-// source_session_id.
-func (museProvider) Ancestors(env *Env, s Session) []Ancestor {
-	if s.Subagent || s.Transcript == "" {
-		return nil
-	}
-	var ancestors []Ancestor
-	seen := map[string]bool{s.NativeID: true}
-	for file := s.Transcript; file != ""; {
-		first, err := readFirstJSONLine(file)
-		if err != nil || str(first, "record_type") != "session.fork.created" {
-			break
-		}
-		from := str(first, "payload", "source_session_id")
-		if from == "" || seen[from] {
-			break
-		}
-		seen[from] = true
-		ancestors = append(ancestors, Ancestor{NativeID: from, Fork: true})
-		file = env.museTranscript(from)
 	}
 	return ancestors
 }

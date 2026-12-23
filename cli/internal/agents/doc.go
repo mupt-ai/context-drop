@@ -1,5 +1,5 @@
 // Package agents discovers live coding-agent sessions (Claude Code, Codex, Pi,
-// OpenCode, Muse Code, and Antigravity CLI) on this machine, gives each a deterministic ID, reads
+// OpenCode, and Antigravity CLI) on this machine, gives each a deterministic ID, reads
 // their transcripts, and delivers messages to them through each agent's own
 // channel.
 //
@@ -8,7 +8,7 @@
 //   - session.go, provider.go, env.go: what every part shares. A Session is one live agent, a Provider
 //     adapts one kind of agent, and an Env is the machine they are found on (its processes, files and
 //     commands), which a test replaces with a made-up one.
-//   - harness_<kind>*.go: one agent program each (claude, codex, pi, opencode, muse, antigravity): its
+//   - harness_<kind>*.go: one agent program each (claude, codex, pi, opencode, antigravity): its
 //     Provider, which finds its sessions, reads their transcripts and sends to them. A harness's part of
 //     a feature every harness has sits in that feature's file: ask.go, lineage.go and lineage_forks.go.
 //   - mux_*.go: the terminal multiplexers agents run in (tmux, herdr, rex), behind the one interface in

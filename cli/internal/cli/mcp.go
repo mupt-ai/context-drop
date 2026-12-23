@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,9 +62,8 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 
 // extensionCatalog is the org server's registry-driven list of connected extensions' tools and send targets.
 type extensionCatalog struct {
-	Tools        []extensionapi.RegisteredTool `json:"tools"`
-	SendTargets  []extensionapi.SendTargetInfo `json:"send_targets"`
-	AllToolNames []string                      `json:"all_tool_names"`
+	Tools       []extensionapi.RegisteredTool `json:"tools"`
+	SendTargets []extensionapi.SendTargetInfo `json:"send_targets"`
 }
 
 type mcpServer struct {
@@ -108,7 +106,7 @@ var builtinTools = []map[string]any{
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"machine": map[string]any{"type": "string", "description": "only agents on this machine"},
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
-			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"}}}},
+			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, or agy"}}}},
 	{"name": "people", "description": "List the people in the org: each one's ID (which send takes), name, email, role, how a message reaches them through the org's extensions (such as a Slack DM), and the agents they own. " +
 		"A person owns the agents on the machines they added, the ones started for them from another machine, and the hires they made (a hire is an agent the org's server keeps running, agent-NAME). " +
 		"Use it to find whose an agent is, which agents someone has, and how to reach the person behind them.",
@@ -131,7 +129,7 @@ var builtinTools = []map[string]any{
 		"It opens in a new window of a session of the multiplexer, typing into nothing that is there, labelled with name: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in. " +
 		"Its window closes when it stops or exits. If you will not need it once it has reported back, tell it to stop itself (stop with id me) when its work is done.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"harness", "name"}, "properties": map[string]any{
-			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"},
+			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, or agy"},
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
 			"prompt":  map[string]any{"type": "string", "description": "its first message: the whole briefing"},
 			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
@@ -251,8 +249,8 @@ func sendTool(targets []extensionapi.SendTargetInfo) map[string]any {
 // personSend is what send says of sending to a person.
 const personSend = "A person, by their ID from people (never their name), is reached over the first way the org's extensions reach them, and what they answer comes back to you; to ask a person something, send it."
 
-// builtinNames are the names of the tools the server has whatever the org's mods: the one list of them,
-// for the mods they win over and for the harness that is told about each tool by name (Muse Code).
+// builtinNames are the names of the tools the server has whatever the org's mods. Each wins over a mod of
+// the same name.
 func builtinNames() []string {
 	names := make([]string, len(builtinTools))
 	for i, tool := range builtinTools {
@@ -333,9 +331,6 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	list, err := listMods(ctx, s.client)
 	s.listedMods(list, err)
 
-	// Muse Code's allow-list is always generated from the tool list: built-ins, every registered
-	// extension tool (connected or not), and every callable mod.
-	names := append(builtinNames(), cat.AllToolNames...)
 	for _, m := range callable(list, extToolNames) {
 		schema := map[string]any{}
 		_ = json.Unmarshal(m.Input, &schema)
@@ -343,14 +338,6 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		tools = append(tools, map[string]any{"name": m.Name, "description": modAbout(m), "inputSchema": schema})
-		names = append(names, m.Name)
-	}
-	// Muse Code's rules name one tool each, so each tool listed needs its own. It reads them at every
-	// call: one written now is in place before the agent can call the tool.
-	if home, err := userHome(); err == nil {
-		if err := museAllowListed(musePolicy(home), names); err != nil {
-			fmt.Fprintln(os.Stderr, "context-drop: allowing its tools in Muse Code:", err)
-		}
 	}
 	return tools
 }

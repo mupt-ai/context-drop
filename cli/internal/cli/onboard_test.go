@@ -288,7 +288,7 @@ func TestSetupOnASetUpMachineChangesOnlyWhatItIsTold(t *testing.T) {
 const claudeInboundLine = "Claude Code: take messages without asking (`crossSessionInbound` set to accept) in ~/.claude/settings.json\n"
 
 func TestSetupAgentsSetsClaudeCodeToTakeMessagesAndKeepsTheRestOfItsSettings(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "muse", "agy")
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "agy")
 	os.MkdirAll(f.path(".claude"), 0o755)
 	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"model": "opus", "permissions": {"deny": ["Bash(rm:*)"], "defaultMode": "bypassPermissions"}, "env": {"EDITOR": "vi"}}`), 0o600)
 

@@ -116,7 +116,7 @@ For an existing hire, open **Model → Subscription**, select your plan and mode
 - **Removing it deletes it here.** **Disconnect**, or `cdrop hire credentials remove KIND`, deletes what the server keeps, and the agents on it get no answer until they are given another model. It does not sign you out at the provider: end the sign-in there too if you want it gone everywhere.
 - **Making or changing an agent spends nothing.** A subscription is not tried with a prompt as a key is. It serves the models it lists and no other, and a model it does not serve is refused when it is chosen.
 
-A server offers the kinds its [worker](#the-worker) signs people in to with a code, among those that serve any app: ChatGPT, Grok and OpenCode Go. A Claude or Meta Muse plan serves only Claude Code's or Muse Code's own requests, so it is not one. The worker takes them from Dari's SDK (`@mupt-ai/dari-gateway`); one built without it offers none, and the server then says so.
+A server offers the kinds its [worker](#the-worker) signs people in to with a code, among those that serve any app: ChatGPT, Grok and OpenCode Go. A Claude plan serves only Claude Code's own requests, so it is not one. The worker takes them from Dari's SDK (`@mupt-ai/dari-gateway`); one built without it offers none, and the server then says so.
 
 ## Its computer
 

@@ -12,7 +12,7 @@ import (
 
 // Providers returns every built-in provider.
 func Providers() []Provider {
-	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}}
+	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, antigravityProvider{}}
 }
 
 // Discover runs every provider and returns live sessions in a deterministic order, with the T3 Code
@@ -78,8 +78,8 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 
 // isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
 // the one `cdrop claude` runs in its own terminal: the rest it starts open in a multiplexer's
-// pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
-// one that hides its command line (Pi's) only by its parent.
+// pane. A run is known by the directory on its command line, whatever its parent is; one that hides its
+// command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
 	p, ok := procs[pid]
 	if !ok || pid <= 0 {

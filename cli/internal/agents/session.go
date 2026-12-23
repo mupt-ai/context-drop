@@ -15,15 +15,14 @@ const (
 	Codex    = "codex"
 	Pi       = "pi"
 	OpenCode = "opencode"
-	Muse     = "muse"
 	// Antigravity is Antigravity CLI, named for the `agy` command it runs as.
 	Antigravity = "agy"
 )
 
 // Kinds lists every supported agent kind in display order.
-var Kinds = []string{Claude, Codex, Pi, OpenCode, Muse, Antigravity}
+var Kinds = []string{Claude, Codex, Pi, OpenCode, Antigravity}
 
-var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Muse: "mu", Antigravity: "ag"}
+var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Antigravity: "ag"}
 
 // KindOf returns the kind of agent a session ID belongs to, from its prefix ("cc-…" is claude), or
 // "" when the prefix is not one of them.
