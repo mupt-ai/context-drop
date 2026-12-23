@@ -56,6 +56,8 @@ func fakeMuxHost(t *testing.T, screen string) *[]string {
 					return []byte(`{"child":{"pid":30},"foreground":{"pid":30}}`), nil
 				case strings.HasPrefix(cmd, "rex run"):
 					return []byte(`{"window_id":"window:w2","block_ids":["block:new"]}`), nil
+				case cmd == "rex send-key -s session:s1 -b block:b1 shift+left":
+					return nil, nil
 				case strings.HasPrefix(cmd, "rex capture"):
 					return []byte(screen), nil
 				}
@@ -87,24 +89,24 @@ func TestListShowsAndFiltersByPlace(t *testing.T) {
 	fakeMuxHost(t, "")
 	rexID, tmuxID := agents.MakeID(agents.Claude, "in-rex"), agents.MakeID(agents.Claude, "in-tmux")
 
-	stdout, _, err := executeRoot(t, "list")
+	stdout, _, err := executeRoot(t, "list", "--all")
 	if err != nil || !strings.Contains(stdout, "WHERE") || !strings.Contains(stdout, "rex calm-prairie/reviewer") || !strings.Contains(stdout, "tmux work:2 %3") {
 		t.Fatalf("list = %q, %v", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--json", "--in", "rex", "--session", "calm-prairie", "--pane", "reviewer")
+	stdout, _, err = executeRoot(t, "list", "--all", "--json", "--in", "rex", "--session", "calm-prairie", "--pane", "reviewer")
 	var listed []agents.Session
 	if err != nil || json.Unmarshal([]byte(stdout), &listed) != nil || len(listed) != 1 || listed[0].ID != rexID ||
 		listed[0].Location == nil || listed[0].Location.Pane != "block:b1" || listed[0].Location.Session != "calm-prairie" {
 		t.Fatalf("list --in rex = %s (%v)", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--window", "editor")
+	stdout, _, err = executeRoot(t, "list", "--all", "--window", "editor")
 	if err != nil || !strings.Contains(stdout, tmuxID) || strings.Contains(stdout, rexID) {
 		t.Fatalf("list --window = %q, %v", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--in", "herdr")
+	stdout, _, err = executeRoot(t, "list", "--all", "--in", "herdr")
 	if err != nil || !strings.Contains(stdout, "No live agent sessions") {
 		t.Fatalf("list --in herdr = %q, %v", stdout, err)
 	}
@@ -123,7 +125,7 @@ func TestReadScreenPrintsThePane(t *testing.T) {
 
 func TestStartReportsTrustPromptInsteadOfSendingPrompt(t *testing.T) {
 	commands := fakeMuxHost(t, trustScreen)
-	_, stderr, err := executeRoot(t, "start", "claude", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, stderr, err := executeRoot(t, "start", "claude", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--timeout", "50ms")
 	if err == nil || !strings.Contains(err.Error(), "waiting at a folder-trust prompt") || !strings.Contains(err.Error(), "the prompt was not sent") {
 		t.Fatalf("err = %v", err)
@@ -147,16 +149,47 @@ func TestStartReportsTrustPromptInsteadOfSendingPrompt(t *testing.T) {
 // does not lose it. With --wait there is nothing to wait for until someone answers the screen.
 func TestStartCodexAtATrustPromptKeepsItsPrompt(t *testing.T) {
 	fakeMuxHost(t, trustScreen)
-	_, stderr, err := executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, stderr, err := executeRoot(t, "start", "codex", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--timeout", "50ms")
 	if err != nil || !strings.Contains(stderr, "the prompt is sent once that is answered") || strings.Contains(stderr, "not sent") {
 		t.Fatalf("without --wait: err = %v, stderr = %q", err, stderr)
 	}
 
 	fakeMuxHost(t, trustScreen)
-	_, _, err = executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, _, err = executeRoot(t, "start", "codex", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--wait", "--timeout", "50ms")
 	if err == nil || !strings.Contains(err.Error(), "no reply to wait for yet") {
 		t.Fatalf("with --wait: err = %v", err)
+	}
+}
+
+func TestLocalPaneCLIRequiresExactID(t *testing.T) {
+	commands := fakeMuxHost(t, strings.Repeat("history\n", 80)+"  update\n")
+	id := agents.MakeID(agents.Claude, "in-rex")
+	for _, args := range [][]string{{"keys", id, "enter now"}, {"keys", "block:b1", "enter"}, {"peek", id[:6]}, {"peek", id, "--lines", "0"}} {
+		if _, _, err := executeRoot(t, args...); err == nil {
+			t.Fatal(args)
+		}
+	}
+	if len(*commands) != 0 {
+		t.Fatalf("invalid args ran commands: %v", *commands)
+	}
+	for _, tc := range []struct {
+		args  []string
+		lines int
+	}{{[]string{"peek", id}, 50}, {[]string{"peek", id, "--lines", "1"}, 1}, {[]string{"peek", id, "--lines", "200"}, 81}} {
+		out, _, err := executeRoot(t, tc.args...)
+		if err != nil || strings.Count(out, "\n") != tc.lines || !strings.HasSuffix(out, "  update\n") {
+			t.Fatalf("%v: %q %v", tc.args, out, err)
+		}
+	}
+	if out, _, err := executeRoot(t, "keys", id, "shift+left"); err != nil || out != "Sent shift+left to "+id+".\n" {
+		t.Fatalf("keys: %q %v", out, err)
+	}
+	if got := (*commands)[len(*commands)-1]; got != "rex send-key -s session:s1 -b block:b1 shift+left" {
+		t.Fatal(got)
+	}
+	if _, _, err := executeRoot(t, "peek", "cc-0000dead"); err == nil {
+		t.Fatal("accepted missing ID")
 	}
 }

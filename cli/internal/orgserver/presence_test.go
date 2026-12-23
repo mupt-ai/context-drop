@@ -21,3 +21,32 @@ func TestReclaimNeverTakesPresenceFromANewerConnection(t *testing.T) {
 		t.Fatalf("cleared row not reclaimed: %q", conn)
 	}
 }
+
+// Of two servers that both found a hosted machine free, only the first to claim it hosts it. A server that
+// stopped beating leaves it to be claimed.
+func TestOnlyOneLiveServerClaimsAHostedMachine(t *testing.T) {
+	st := testStore(t)
+	for _, s := range []string{"s1", "s2"} {
+		if err := st.Beat(s, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := st.Claim("acme", "agent-ops", "s1", "c1"); err != nil || !ok {
+		t.Fatalf("first claim: %v %v", ok, err)
+	}
+	if ok, err := st.Claim("acme", "agent-ops", "s2", "c2"); err != nil || ok {
+		t.Fatalf("second live server's claim: %v %v", ok, err)
+	}
+	if ok, _ := st.Claim("acme", "agent-ops", "s1", "c3"); !ok {
+		t.Fatal("the holding server could not claim it again")
+	}
+	if err := st.Stopped("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.Claim("acme", "agent-ops", "s2", "c2"); !ok {
+		t.Fatal("a machine its server stopped holding could not be claimed")
+	}
+	if conn, _, _ := st.Holder("acme", "agent-ops"); conn != "c2" {
+		t.Fatalf("held by %q", conn)
+	}
+}

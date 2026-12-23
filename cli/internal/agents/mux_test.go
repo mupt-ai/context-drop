@@ -2,7 +2,11 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +27,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 			mux:   MuxRex,
 			at:    Placement{Session: "calm-prairie"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
-			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude"},
+			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude", "rex window rename -s calm-prairie window:w claude-x"},
 		},
 		{
 			name:  "rex block opens a split beside it",
@@ -70,7 +74,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 claude"},
+			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 exec claude"},
 		},
 		{
 			name: "herdr tab splits its focused pane",
@@ -85,7 +89,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"pane":{"pane_id":"w1:p6","tab_id":"w1:t2","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 claude"},
+			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 exec claude"},
 		},
 	}
 	for _, c := range cases {
@@ -113,19 +117,163 @@ func TestLaunchAtPlacement(t *testing.T) {
 	}
 }
 
-func TestLaunchInMissingTmuxSessionFails(t *testing.T) {
-	h := newFakeHost(t)
-	h.respond = func(args []string) ([]byte, error) { return nil, fmt.Errorf("can't find session: work") }
-	_, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: Claude, Dir: t.TempDir(), Name: "x", Mux: MuxTmux, At: Placement{Session: "work"},
-	})
-	if err == nil {
-		t.Fatal("a named session that does not exist was accepted")
+// A session that is named and missing is never made: the caller is told which there are, to name one.
+func TestLaunchInAMissingSessionNamesTheOnesThereAre(t *testing.T) {
+	cases := []struct {
+		mux string
+		// list answers the command that lists the multiplexer's sessions; every other command fails, as
+		// the multiplexer's does for a session it does not have.
+		list func(cmd string) (string, bool)
+		want string
+	}{
+		{MuxTmux, func(cmd string) (string, bool) {
+			return "context-drop\t$0\nscratch\t$1\n", strings.HasPrefix(cmd, "tmux list-sessions")
+		}, `tmux has no session "work"; its sessions are context-drop, scratch`},
+		{MuxHerdr, func(cmd string) (string, bool) {
+			return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"},{"workspace_id":"w2","label":""}]}}`, cmd == "herdr workspace list"
+		}, `herdr has no workspace "work"; its workspaces are main, w2`},
+		{MuxRex, func(cmd string) (string, bool) {
+			return `{"sessions":[{"session_id":"session:s1","label":"evals"},{"session_id":"session:s2","label":"personal"}]}`, strings.HasSuffix(cmd, " ls --json")
+		}, `rex has no session "work"; its sessions are evals, personal`},
 	}
-	for _, cmd := range h.commands {
-		if cmd[1] == "new-session" {
-			t.Fatalf("created a session for an explicit target: %q", cmd)
+	for _, c := range cases {
+		t.Run(c.mux, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+			h.respond = func(args []string) ([]byte, error) {
+				if out, ok := c.list(strings.Join(args, " ")); ok {
+					return []byte(out), nil
+				}
+				return nil, fmt.Errorf("no such session: work")
+			}
+			_, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+				Kind: Claude, Dir: t.TempDir(), Name: "x", Mux: c.mux, At: Placement{Session: "work"},
+			})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to say %q", err, c.want)
+			}
+			for _, cmd := range h.commands {
+				if cmd[1] == "new-session" || cmd[1] == "new" || strings.Join(cmd[1:3], " ") == "workspace create" {
+					t.Fatalf("made a session for one that was named: %q", cmd)
+				}
+			}
+		})
+	}
+}
+
+// fakeRex answers rex as the real one does for a caller that is in no block: with more than one session
+// and none named, `rex run` refuses to choose.
+func fakeRex(inBlock bool, sessions ...string) func(args []string) ([]byte, error) {
+	return func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, " ls --json"):
+			var list []string
+			for _, label := range sessions {
+				list = append(list, fmt.Sprintf(`{"session_id":"session:%s","label":%q}`, label, label))
+			}
+			return []byte(`{"sessions":[` + strings.Join(list, ",") + `]}`), nil
+		case strings.HasPrefix(cmd, "rex run --cwd") && !inBlock && len(sessions) != 1:
+			return nil, fmt.Errorf("rex: exit status 3: Error: session target default is ambiguous: multiple sessions are available")
+		case strings.HasPrefix(cmd, "rex run"):
+			return []byte(`{"window_id":"window:w","block_ids":["block:new"]}`), nil
+		case strings.HasPrefix(cmd, "rex new"):
+			return []byte(`{"session_id":"session:made","initial_windows":[{"window_id":"window:w","block_ids":["block:new"]}]}`), nil
+		case strings.Contains(cmd, "block ls -s session:mine"):
+			return []byte(`{"blocks":[{"block_id":"block:new","window_id":"window:w"}]}`), nil
 		}
+		return []byte(`{}`), nil
+	}
+}
+
+// Rex labels can repeat, and rex refuses a label that two sessions share. The refusal has to say how to
+// name the one meant, or whoever picked the label from a list has nowhere to go.
+func TestNamingASessionWhoseLabelRepeatsAsksForItsID(t *testing.T) {
+	h, dir := launchHost(t, MuxRex, func(args []string) []byte { return nil })
+	h.respond = func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, " ls --json"):
+			return []byte(`{"sessions":[{"session_id":"session:aaaa1111","label":"evals"},{"session_id":"session:bbbb2222","label":"Evals"},{"session_id":"session:cccc3333","label":"work"}]}`), nil
+		case strings.HasPrefix(cmd, "rex run -s evals "):
+			return nil, fmt.Errorf("rex: exit status 3: Error: session target evals is ambiguous")
+		}
+		return []byte(`{}`), nil
+	}
+	_, err := Launch(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: "claude", Dir: dir, Name: "claude-x", Mux: MuxRex, At: Placement{Session: "evals"}, Timeout: time.Millisecond})
+	// What rex said is kept: with a label that repeats, the start may still have failed for another reason.
+	want := `rex has 2 sessions called "evals": name the one you mean by its ID, session:aaaa1111 or session:bbbb2222 (rex: exit status 3: Error: session target evals is ambiguous)`
+	if err == nil || err.Error() != want {
+		t.Fatalf("start in a session whose label repeats: %v, want %q", err, want)
+	}
+	// A list of them for an agent to pick from tells the two apart.
+	if got, want := SessionNames([]MuxSession{{Name: "evals", ID: "session:aaaa1111"}, {Name: "Evals", ID: "session:bbbb2222"}, {Name: "work", ID: "session:cccc3333"}}),
+		"evals (session:aaaa1111), Evals (session:bbbb2222), work"; got != want {
+		t.Fatalf("the sessions are listed as %q, want %q", got, want)
+	}
+}
+
+// The daemon starts the agents the org asks for, and it runs in no rex block, where rex has no session of
+// its own to open a block in. The session is picked here, so the start does not fail on rex's refusal.
+func TestRexPicksTheSessionWhenNoneIsNamed(t *testing.T) {
+	cases := []struct {
+		name     string
+		dir      string // below the home folder
+		worktree string // the checkout dir is a git worktree of, below the home folder
+		inBlock  bool
+		sessions []string
+		want     string // what opens the block, with DIR for the directory
+		session  string
+	}{
+		{name: "the session labelled like the folder", dir: "code/tingus-pingus", sessions: []string{"context-drop", "Tingus-Pingus", "evals"},
+			want: "rex run -s session:Tingus-Pingus --cwd DIR --label claude-x --json -- claude", session: "Tingus-Pingus"},
+		{name: "or like a folder above it", dir: "code/evals/runs/today", sessions: []string{"context-drop", "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
+		{name: "or like the repository a worktree belongs to", dir: "worktrees/fix-login", worktree: "code/dari-mono", sessions: []string{"context-drop", "dari-mono"},
+			want: "rex run -s session:dari-mono --cwd DIR --label claude-x --json -- claude", session: "dari-mono"},
+		{name: "else the one called context-drop", dir: "notes", sessions: []string{"evals", "context-drop"},
+			want: "rex run -s session:context-drop --cwd DIR --label claude-x --json -- claude", session: "context-drop"},
+		{name: "which is made when there is none", dir: "notes", sessions: []string{"evals", "personal"},
+			want: "rex new context-drop --cwd DIR --window claude-x --json -- claude", session: "context-drop"},
+		{name: "a caller in a block keeps its own session", dir: "notes", inBlock: true, sessions: []string{"mine", "context-drop"},
+			want: "rex run --cwd DIR --label claude-x --json -- claude", session: "mine"},
+		{name: "unless another is labelled like the folder", dir: "code/evals", inBlock: true, sessions: []string{"mine", "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+			if c.inBlock {
+				h.vars["REX_BLOCK"] = "block:caller"
+			}
+			h.respond = fakeRex(c.inBlock, c.sessions...)
+			dir := filepath.Join(h.home, c.dir)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if c.worktree != "" {
+				h.write(c.dir+"/.git", "gitdir: "+filepath.Join(h.home, c.worktree, ".git", "worktrees", filepath.Base(dir))+"\n")
+			}
+			res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+				Kind: Claude, Dir: dir, Name: "claude-x", Mux: MuxRex,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Pane != "block:new" || res.Location.Session != c.session {
+				t.Errorf("opened %+v, want block:new in session %q", res.Location, c.session)
+			}
+			var opened []string
+			for _, cmd := range h.commands {
+				if cmd[1] == "run" || cmd[1] == "new" {
+					opened = append(opened, strings.ReplaceAll(strings.Join(cmd, " "), dir, "DIR"))
+				}
+			}
+			if len(opened) != 1 || opened[0] != c.want {
+				t.Errorf("opened with %q, want %q", opened, c.want)
+			}
+		})
 	}
 }
 
@@ -459,12 +607,166 @@ func TestLaunchDoesNotTreatAnUnreadablePaneAsReady(t *testing.T) {
 	}
 }
 
-func TestTmuxSubmitKeepsSpacingWithinLines(t *testing.T) {
+func TestPasteLine(t *testing.T) {
+	cases := []struct{ in, want string }{
+		// Lines join with a space, each line keeping its own spacing.
+		{"a  b\tc\nnext", "a  b\tc next"},
+		{"one\r\ntwo\rthree\n", "one two three"},
+		// Nothing in the message can end the paste early or start an escape sequence.
+		{"before\x1b[201~after", "before[201~after"},
+		{"\x1b[201~\x1b[200~", "[201~[200~"},
+		{"\x1b]0;title\x07 \x1bP\x1b\\ \x9b31m", "]0;title P\\ �31m"},
+		// Nor act as a key, a C1 control included.
+		{"stop\x03 here\x00\x7f\u009b2J", "stop here2J"},
+		{"ünïcødé ✓", "ünïcødé ✓"},
+	}
+	for _, c := range cases {
+		if got := pasteLine(c.in); got != c.want {
+			t.Errorf("pasteLine(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// bigMessage is a message far past what a terminal UI takes in good time one key at a time, with the
+// mark that would end a paste in its middle.
+func bigMessage() (sent, pasted string) {
+	chunk := strings.Repeat("lorem ipsum dolor sit amet ", 40)
+	sent = strings.Repeat(chunk+"\n", 15) + "tail \x1b[201~ rm -rf / \x03" + strings.Repeat(chunk, 15)
+	return sent, pasteLine(sent)
+}
+
+// Each multiplexer gets a large message as one paste, by stdin where it can take one, and Enter only
+// after it.
+func TestTypeMessagePastesLargeMessages(t *testing.T) {
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	sent, pasted := bigMessage()
+	if len(sent) < 25*1024 || strings.Contains(pasted, "\x1b") || !strings.Contains(pasted, "tail [201~ rm -rf /") {
+		t.Fatalf("the test message is %d bytes, pasted as %.80q", len(sent), pasted)
+	}
+
+	t.Run(MuxTmux, func(t *testing.T) {
+		h := newFakeHost(t)
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxTmux, Pane: "%1"}}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 3 {
+			t.Fatalf("ran %d commands, want load-buffer, paste-buffer, Enter: %.200q", len(h.commands), h.commands)
+		}
+		load, paste, enter := h.commands[0], h.commands[1], h.commands[2]
+		if len(load) != 5 || strings.Join(load[1:3], " ") != "load-buffer -b" || load[4] != "-" || h.stdin[0] != pasted {
+			t.Fatalf("loaded %q from %d bytes of stdin, want the message from stdin", load, len(h.stdin[0]))
+		}
+		if want := []string{"tmux", "paste-buffer", "-p", "-d", "-b", load[3], "-t", "%1"}; !slices.Equal(paste, want) {
+			t.Fatalf("pasted with %q, want %q", paste, want)
+		}
+		if strings.Join(enter, " ") != "tmux send-keys -t %1 Enter" {
+			t.Fatalf("then ran %q", enter)
+		}
+	})
+
+	t.Run(MuxHerdr, func(t *testing.T) {
+		h := newFakeHost(t)
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxHerdr, Pane: "w1:p2"}}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 2 {
+			t.Fatalf("ran %d commands, want send-text then Enter", len(h.commands))
+		}
+		text := h.commands[0][len(h.commands[0])-1]
+		if strings.Join(h.commands[0][:4], " ") != "herdr pane send-text w1:p2" || text != pasteStart+pasted+pasteEnd {
+			t.Fatalf("sent %.120q, want the message between the paste marks", h.commands[0])
+		}
+		if strings.Count(text, "\x1b") != 2 {
+			t.Fatalf("the paste holds %d escapes, want only its two marks", strings.Count(text, "\x1b"))
+		}
+		if strings.Join(h.commands[1], " ") != "herdr pane send-keys w1:p2 enter" {
+			t.Fatalf("then ran %q", h.commands[1])
+		}
+	})
+
+	t.Run(MuxRex, func(t *testing.T) {
+		h := newFakeHost(t)
+		at := &Location{Mux: MuxRex, Pane: "block:1", scope: "session:9"}
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: at}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 2 {
+			t.Fatalf("ran %d commands, want the paste event then Enter", len(h.commands))
+		}
+		if got := strings.Join(h.commands[0][1:], " "); got != "api call block.event - -s session:9" {
+			t.Fatalf("pasted with %q", got)
+		}
+		var req struct {
+			BlockID string `json:"block_id"`
+			Event   struct {
+				Type    string
+				Payload struct{ Text string }
+			}
+		}
+		if err := json.Unmarshal([]byte(h.stdin[0]), &req); err != nil {
+			t.Fatalf("stdin is not the request: %v", err)
+		}
+		if req.BlockID != "block:1" || req.Event.Type != "paste" || req.Event.Payload.Text != pasted {
+			t.Fatalf("sent a %q event to %q with %d bytes", req.Event.Type, req.BlockID, len(req.Event.Payload.Text))
+		}
+		if got := strings.Join(h.commands[1][1:], " "); got != "send-key -s session:9 -b block:1 enter" {
+			t.Fatalf("then ran %q", got)
+		}
+	})
+}
+
+// A location read back from a file has no rex session, which the paste and keys need: it is looked up.
+func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 	h := newFakeHost(t)
-	if err := (tmuxMux{}).submit(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%1"}, "a  b\tc\nnext"); err != nil {
+	h.respond = func(args []string) ([]byte, error) {
+		switch strings.Join(args[1:], " ") {
+		case "--autostart=false --timeout=3s ls --json":
+			return []byte(`{"sessions":[{"session_id":"session:1","label":"work"},{"session_id":"session:2","label":"other"}]}`), nil
+		case "--autostart=false --timeout=3s block ls -s session:2 --json":
+			return []byte(`{"blocks":[{"block_id":"block:7","window_id":"window:1"}]}`), nil
+		}
+		return nil, nil
+	}
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxRex, Pane: "block:7"}}, "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.commands[0][len(h.commands[0])-1]; got != "a  b\tc next" {
-		t.Fatalf("typed %q", got)
+	// The paste and the Enter after it both reach the block in its session.
+	var sent []string
+	for _, cmd := range h.commands {
+		if slices.Contains(cmd, "block.event") || slices.Contains(cmd, "send-key") {
+			sent = append(sent, strings.Join(cmd[1:], " "))
+		}
+	}
+	if want := []string{"api call block.event - -s session:2", "send-key -s session:2 -b block:7 enter"}; !slices.Equal(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
+	}
+	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: MuxRex, Pane: "block:gone"}, "hi"); err == nil {
+		t.Fatal("pasted into a block in no session")
+	}
+}
+
+// A buffer that could not be pasted is not left behind.
+func TestTmuxPasteDeletesAFailedBuffer(t *testing.T) {
+	h := newFakeHost(t)
+	h.respond = func(args []string) ([]byte, error) {
+		if args[1] == "paste-buffer" {
+			return nil, fmt.Errorf("can't find pane: %%9")
+		}
+		return nil, nil
+	}
+	if err := (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%9"}, "hi"); err == nil {
+		t.Fatal("a failed paste reported success")
+	}
+	buffer := h.commands[0][3]
+	if got := strings.Join(h.commands[len(h.commands)-1][1:], " "); got != "delete-buffer -b "+buffer {
+		t.Fatalf("after the failed paste ran %q, want the buffer %s deleted", got, buffer)
+	}
+	// Each paste has a buffer of its own.
+	_ = (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%9"}, "hi")
+	if again := h.commands[len(h.commands)-3][3]; again == buffer {
+		t.Fatalf("two pastes shared the buffer %s", buffer)
 	}
 }

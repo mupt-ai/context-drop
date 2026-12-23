@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/localhome"
+	"contextdrop.dev/context-drop/internal/update"
+	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 )
 
@@ -16,19 +19,20 @@ import (
 type harnessPart int
 
 const (
-	partTools harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
+	partSkill harnessPart = iota
+	partTools             // optional MCP server and Pi messaging extension
 	// partReply is permission to use Context Drop's tools and commands without asking. Context Drop is
 	// meant to run hands off: an agent uses it without stopping to ask, in a harness's auto mode as much
 	// as in one that approves everything. So setup allows every Context Drop tool and every cdrop
 	// command, in each harness that asks. The MCP server is registered as context-drop, so a rule for
 	// its tools names that.
 	partReply
-	partBriefing // a session-start hook that tells each session who else is running
+	partBriefing // optional session-start instructions
 	partDeliver  // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
+var partNames = map[harnessPart]string{partSkill: "cdrop skill", partTools: "MCP", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
 
 // harness is one agent harness setup knows. What setup gives it and what uninstall takes back sit side
 // by side in its own file, harness_<kind>.go, so a change to one is made beside the other.
@@ -64,7 +68,7 @@ func init() {
 	}
 }
 
-// harnessSteps lists what each installed harness can be given: Context Drop's tools (an MCP server, and
+// harnessSteps lists what each installed harness can be given: the CLI skill, tools (an MCP server, and
 // for Pi an extension), permission to use them and its commands without asking where the harness would
 // ask, where the harness runs something as a session starts, the briefing, and, where the harness holds
 // messages for its person to let in, the setting that takes them.
@@ -76,7 +80,16 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	var steps []harnessStep
 	for _, h := range harnesses {
 		if bin, err := harnessBin(h.kind); err == nil {
+			steps = append(steps, skillStep(h.kind, home))
 			steps = append(steps, h.steps(bin, home, exe)...)
+			if old := legacyMCPCommand(h.kind, home, exe); old != "" {
+				kind := h.kind
+				steps = append(steps, harnessStep{
+					Kind: kind, Part: partTools, What: "MCP server runs " + shortPath(exe) + ", not " + shortPath(old) + " (in " + shortPath(mcpFile(kind, home)) + ")",
+					needsTools: true,
+					apply:      func() error { return setMCPCommand(kind, home, exe) },
+				})
+			}
 		}
 	}
 	return steps, nil
@@ -90,8 +103,9 @@ type harnessStep struct {
 	Done bool // already in place
 	// needsTools is set on a step that changes the harness's Context Drop tools, so it applies only
 	// where they are set up or are being set up in the same run.
-	needsTools bool
-	apply      func() error
+	needsTools    bool
+	localDelivery bool // install even without MCP in local setup
+	apply         func() error
 }
 
 // mcpFile is the file a harness keeps its MCP servers in.
@@ -127,6 +141,118 @@ func hasMCP(kind, home string) bool {
 		return hasKey(file, "mcp", "context-drop")
 	}
 	return false
+}
+
+// mcpCommand is the program the harness runs for Context Drop's MCP server, "" when it has none.
+func mcpCommand(kind, home string) string {
+	file := mcpFile(kind, home)
+	if kind == "codex" {
+		var cfg struct {
+			Servers map[string]struct {
+				Command string `toml:"command"`
+			} `toml:"mcp_servers"`
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return ""
+		}
+		if _, err := toml.Decode(string(data), &cfg); err != nil {
+			return ""
+		}
+		return cfg.Servers["context-drop"].Command
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	root, err := parseObject(data)
+	if err != nil {
+		return ""
+	}
+	servers, err := root.object(mcpServersKey(kind))
+	if err != nil {
+		return ""
+	}
+	entry, err := servers.object("context-drop")
+	if err != nil {
+		return ""
+	}
+	raw, _ := entry.get("command")
+	if kind == "opencode" { // the command and its arguments in one list
+		var argv []string
+		if json.Unmarshal(raw, &argv) == nil && len(argv) > 0 {
+			return argv[0]
+		}
+		return ""
+	}
+	var command string
+	_ = json.Unmarshal(raw, &command)
+	return command
+}
+
+// mcpServersKey is the key of the object a harness's JSON config keeps its MCP servers under.
+func mcpServersKey(kind string) string {
+	if kind == "opencode" {
+		return "mcp"
+	}
+	return "mcpServers"
+}
+
+// legacyMCPCommand is the context-drop the harness runs for Context Drop's MCP server when that is this
+// binary by its name from before cdrop, a link an older install left; "" otherwise. A context-drop
+// that is another binary is not this one's to replace.
+func legacyMCPCommand(kind, home, exe string) string {
+	command := mcpCommand(kind, home)
+	if filepath.Base(command) != update.LegacyName || filepath.Base(exe) != "cdrop" || !sameFile(command, exe) {
+		return ""
+	}
+	return command
+}
+
+// sameFile reports whether two paths are one file, through any links.
+func sameFile(a, b string) bool {
+	if a == b {
+		return false // nothing to move between
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// setMCPCommand points the harness's Context Drop MCP server at exe, changing nothing else in its entry.
+func setMCPCommand(kind, home, exe string) error {
+	file := mcpFile(kind, home)
+	if kind == "codex" {
+		return setCodexMCPCommand(file, exe)
+	}
+	return editJSON(file, func(root *jsonObject) error {
+		key := mcpServersKey(kind)
+		servers, err := root.object(key)
+		if err != nil {
+			return err
+		}
+		entry, err := servers.object("context-drop")
+		if err != nil {
+			return err
+		}
+		if kind == "opencode" {
+			raw, _ := entry.get("command")
+			var argv []string
+			if err := json.Unmarshal(raw, &argv); err != nil || len(argv) == 0 {
+				return fmt.Errorf("context-drop has no command")
+			}
+			argv[0] = exe
+			entry.set("command", mustJSON(argv))
+		} else {
+			entry.set("command", mustJSON(exe))
+		}
+		servers.set("context-drop", entry.encode())
+		root.set(key, servers.encode())
+		return nil
+	})
 }
 
 // pluginName is the plugin Muse Code and Antigravity are given.
@@ -212,20 +338,25 @@ func parseObject(data []byte) (*jsonObject, error) {
 
 // agentChoices are what to change in the agent harnesses, as flags.
 type agentChoices struct {
-	yes       bool     // make the changes without asking
-	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply   bool     // leave the permission to run `cdrop reply` out
-	noBrief   bool     // leave the session-start briefing out
-	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
-	only      []string // --agents: the harnesses to change; all of them when empty
+	yes           bool // make the changes without asking
+	mcp, briefing bool
+	noMCP         bool     // leave Context Drop's tools (MCP, and Pi's extension) out
+	noReply       bool     // leave the permission to run `cdrop reply` out
+	noBrief       bool     // leave the session-start briefing out
+	noDeliver     bool     // leave Claude Code's setting for messages from other sessions as it is
+	only          []string // --agents: the harnesses to change; all of them when empty
 }
 
 func (c *agentChoices) register(cmd *cobra.Command) {
-	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
+	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "apply the selected changes without asking")
 	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
-	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
+	cmd.Flags().BoolVar(&c.mcp, "mcp", false, "also add the MCP server (and Pi's messaging extension)")
+	cmd.Flags().BoolVar(&c.briefing, "briefing", false, "also add a session-start briefing")
+	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "leave MCP registration and Pi's messaging extension alone (default)")
 	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
-	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
+	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "leave session-start briefings alone (default)")
+	cmd.MarkFlagsMutuallyExclusive("mcp", "no-mcp")
+	cmd.MarkFlagsMutuallyExclusive("briefing", "no-briefing")
 	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
 

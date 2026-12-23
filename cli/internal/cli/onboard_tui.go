@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -20,9 +21,14 @@ import (
 // errSetupLeft is setup left before it changed anything.
 var errSetupLeft = errors.New("setup cancelled; nothing was changed")
 
-// setupPages is setup at a terminal: a page for each thing the plan was not told. esc goes back a page.
-// Joining the org happens when its page says so; everything else on the machine waits for the last
-// page, so leaving before it leaves the machine as it was.
+// setupPages is setup at a terminal: a page for each thing the plan was not told and cannot settle by
+// itself. esc goes back a page. Joining the org happens when its page says so; everything else on the
+// machine waits until the questions are answered, so leaving before then leaves the machine as it was.
+//
+// A machine's first setup asks little: how to get in, which opens on signing in with the browser, and
+// which agents to set up. It keeps the name its hostname gives it, and leaves who may start agents here
+// and where new ones open as they are. Someone alone in a new org is not asked what to share with it
+// either. Setup run again on a machine that is set up has a page for each of those.
 type setupPages struct {
 	cmd *cobra.Command
 	p   *setupPlan
@@ -32,6 +38,14 @@ type setupPages struct {
 	problem, backTo string
 	// applied is set once the plan's changes are made: there is no going back past that.
 	applied bool
+	// fresh is set when the machine was in no org as setup began: its first setup.
+	fresh bool
+	// rename brings up a page a first setup passes by: this machine's name, once the server refused the
+	// one from its hostname.
+	rename bool
+	// list is the org's machines, asked for once (asked), and listed whether the server gave them.
+	list          []pool.MachineInfo
+	listed, asked bool
 	// The pages that keep what was checked when setup comes back to them.
 	folders, harness *checkPage
 	// starters is the page of who may start agents here, and starterIDs what each of its lines allows.
@@ -39,14 +53,12 @@ type setupPages struct {
 	starterIDs []string
 	// people are the org's people's names by their IDs, from its machines.
 	people map[string]string
-	// deliver is the harness page's line for messages without asking, on a machine with Claude Code.
-	deliver *checkItem
+	// First setup offers MCP. Later runs also offer permissions, a briefing and Claude Code delivery.
+	mcp, permissions, brief, deliver *checkItem
 	// sessions are the agents running here now; found once, when a page first needs them.
 	sessions []agents.Session
 	idx      agents.Index
 	found    bool
-	// later is what a person put off on the last page, left on the screen after setup.
-	later []string
 }
 
 // pageStep is one page of setup, shown when active. first is set for the page esc leaves setup from.
@@ -60,8 +72,14 @@ func runSetupPages(cmd *cobra.Command, p *setupPlan) error {
 	subtitle := "Setting up this machine"
 	if p.flags.agentsOnly {
 		subtitle = "Setting up your agents"
+		if p.flags.local {
+			subtitle = "Local messaging on this device only"
+		}
 	}
-	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle)}
+	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle), fresh: !p.state.joined && !p.flags.agentsOnly}
+	if s.fresh {
+		s.t.subtitle = "Your coding agents find and message each other, here and across your team."
+	}
 	defer s.t.close()
 	if p.found {
 		s.t.step("tailnet", "Found "+hostOf(p.server)+" on your tailnet")
@@ -120,31 +138,75 @@ func (s *setupPages) steps() []pageStep {
 	joining := func() bool { return !p.state.joined && !f.agentsOnly }
 	daemon := func() bool { return !f.noDaemon && !f.agentsOnly && !s.applied }
 	before := func(active func() bool) func() bool { return func() bool { return !s.applied && active() } }
+	again := func() bool { return !s.fresh }
+	sharing := func() bool { return daemon() && !s.alone() }
 	return []pageStep{
-		{"welcome", before(func() bool { return !f.agentsOnly && !p.connected }), s.welcome},
-		{"how", before(func() bool { return joining() && !f.join && f.invite == "" && f.newOrg == "" }), s.how},
+		{"welcome", before(func() bool { return again() && !f.agentsOnly && !p.connected }), s.welcome},
+		{"how", before(func() bool { return joining() && s.canAskHow() }), s.how},
 		{"invite", before(func() bool { return joining() && p.how == howInvite && f.invite == "" }), s.askInvite},
 		{"tailnet-org", before(func() bool {
 			return joining() && p.how == howTailnet && f.org == "" && len(p.tailnet.Orgs) > 1
 		}), s.askTailnetOrg},
 		{"org", before(func() bool { return joining() && p.how == howNewOrg && f.newOrg == "" }), s.askOrg},
-		{"name", before(func() bool { return joining() && f.name == "" }), s.askName},
+		{"name", before(func() bool { return joining() && f.name == "" && s.rename }), s.askName},
 		{"connect", before(joining), s.connect},
-		{"share", func() bool { return daemon() && !p.shareFromFlags }, s.share},
-		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
-		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
-		{"start", func() bool { return daemon() && !p.allowStartFromFlags }, s.allowStart},
+		{"share", func() bool { return sharing() && !p.shareFromFlags }, s.share},
+		{"folders", func() bool { return sharing() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
+		{"accept", func() bool { return sharing() && !p.acceptFromFlags }, s.accept},
+		{"start", func() bool { return again() && daemon() && !p.allowStartFromFlags }, s.allowStart},
 		{"agents", before(func() bool {
-			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
+			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.mcp && !f.agents.briefing && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
-		{"launch", before(func() bool { _, values, apps := launchChoices(); return len(values) > 2 || apps != "" }), s.askLaunch},
-		{"review", before(func() bool { return true }), s.review},
+		{"launch", before(func() bool {
+			if f.local {
+				return false
+			}
+			_, values, apps := launchChoices()
+			return again() && (len(values) > 2 || apps != "")
+		}), s.askLaunch},
+		{"review", before(again), s.review},
+		{"apply", before(func() bool { return true }), s.apply},
 		{"add", func() bool {
 			return p.state.joined && !f.noDaemon && !f.agentsOnly && !p.share.all && len(s.live()) > 0
 		}, s.pickAgents},
-		{"next", func() bool { return p.state.joined && !f.agentsOnly }, s.next},
+		{"try", func() bool {
+			return p.connected && !f.noDaemon && !f.agentsOnly && s.alone() && len(s.live()) > 0
+		}, s.try},
 	}
+}
+
+// canAskHow reports whether the way into an org is the person's to choose: no flag chose it.
+func (s *setupPages) canAskHow() bool {
+	f := &s.p.flags
+	return !f.join && f.invite == "" && f.newOrg == ""
+}
+
+// machines are the org's machines, this one among them; ok is false where the server cannot be asked.
+func (s *setupPages) machines() (list []pool.MachineInfo, ok bool) {
+	m := s.p.state.member
+	if m.Org == "" {
+		return nil, false
+	}
+	if !s.asked {
+		s.asked = true
+		ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+		defer cancel()
+		list, err := pool.Client{Membership: m}.Machines(ctx)
+		s.list, s.listed = list, err == nil
+	}
+	return s.list, s.listed
+}
+
+// alone reports whether setup just put this machine in an org with no other machine in it. There is
+// nobody to share with yet, so what to share is not asked: it stays only the agents added, and the
+// questions come up when setup is run again, or with `cdrop share`.
+func (s *setupPages) alone() bool {
+	if !s.fresh || !s.p.connected {
+		return false
+	}
+	list, ok := s.machines()
+	return ok && len(list) <= 1
 }
 
 func escFor(first bool) string {
@@ -165,50 +227,30 @@ func (s *setupPages) live() []agents.Session {
 	return s.sessions
 }
 
+// welcome opens setup on a machine that is set up already: what it is set up with now.
 func (s *setupPages) welcome(first bool) (nav, error) {
 	p := s.p
-	s.t.hero = true
-	defer func() { s.t.hero = false }()
-	page := &infoPage{esc: escFor(first), button: "Get Started"}
-	if p.state.joined {
-		m := p.state.member
-		page.title = "Context Drop on " + m.Machine
-		page.button = "Review Setup"
-		page.body = func(width int) []string {
-			rows := [][2]string{{"Org", m.Org + " on " + hostOf(m.Server)}}
-			if p.state.service {
-				rows = append(rows, [2]string{"Shares", p.state.share.sharing()}, [2]string{"Takes", acceptPhrases[p.state.share.acceptance()]})
-			} else {
-				rows = append(rows, [2]string{"Daemon", "not installed"})
-			}
-			for _, k := range installedKinds(p.state.steps) {
-				var has []string
-				for _, st := range p.state.steps {
-					if st.Kind == k && st.Done {
-						has = append(has, partNames[st.Part])
-					}
-				}
-				rows = append(rows, [2]string{harnessNames[k], firstNonEmptyString(strings.Join(has, ", "), "not set up")})
-			}
-			return table(rows, width)
+	m := p.state.member
+	page := &infoPage{title: "Context Drop on " + m.Machine, esc: escFor(first), button: "Review Setup"}
+	page.body = func(width int) []string {
+		rows := [][2]string{{"Org", m.Org + " on " + hostOf(m.Server)}}
+		if p.state.service {
+			rows = append(rows, [2]string{"Shares", p.state.share.sharing()}, [2]string{"Takes", acceptPhrases[p.state.share.acceptance()]})
+		} else {
+			rows = append(rows, [2]string{"Daemon", "not installed"})
 		}
-		return s.t.run(page), nil
+		for _, k := range installedKinds(p.state.steps) {
+			var has []string
+			for _, st := range p.state.steps {
+				if st.Kind == k && st.Done && !slices.Contains(has, partNames[st.Part]) {
+					has = append(has, partNames[st.Part])
+				}
+			}
+			rows = append(rows, [2]string{harnessNames[k], firstNonEmptyString(strings.Join(has, ", "), "not set up")})
+		}
+		return table(rows, width)
 	}
-	page.title = "Welcome to Context Drop"
-	page.details = []string{"Your agents reach each other, and your team."}
-	page.body = func(width int) []string { return table(capabilities, width) }
 	return s.t.run(page), nil
-}
-
-// capabilities are what agents can do once their machine is in an org.
-var capabilities = [][2]string{
-	{"Message", "any agent, as its next prompt"},
-	{"Ask", "an agent, and get just the answer"},
-	{"Read", "what any agent is doing"},
-	{"Send files", "to agents or people"},
-	{"Start", "agents in tmux, herdr, Rex, or an app"},
-	{"Reach people", "on Slack and Linear"},
-	{"Mods", "your org's own commands, as tools"},
 }
 
 // table sets rows in two columns: a name, and what it is in gray, wrapped under itself.
@@ -219,12 +261,12 @@ func table(rows [][2]string, width int) []string {
 	}
 	var lines []string
 	for _, r := range rows {
-		for i, l := range wrapWords(r[1], max(measure(width)-left-5, 20)) {
+		for i, l := range wrapWords(r[1], max(measure(width)-left-3, 20)) {
 			name := padRight("", left)
 			if i == 0 {
 				name = padRight(r[0], left)
 			}
-			lines = append(lines, "  "+name+"   "+ansiGray+l+ansiReset)
+			lines = append(lines, name+"   "+ansiGray+l+ansiReset)
 		}
 	}
 	return lines
@@ -239,7 +281,7 @@ func hostOf(server string) string {
 
 func (s *setupPages) how(first bool) (nav, error) {
 	p := s.p
-	page := &choicePage{title: "Join an Org", esc: escFor(first)}
+	page := &choicePage{title: "How do you want to connect this machine?", esc: escFor(first)}
 	// The way in that needs nobody else comes first: the tailnet, on a server in one, else the browser.
 	ways := func() []string {
 		if p.tailnet != nil {
@@ -250,11 +292,11 @@ func (s *setupPages) how(first bool) (nav, error) {
 	page.cursor = max(slices.Index(ways(), p.how), 0)
 	for {
 		page.problem, s.problem = s.problem, ""
-		first := option{label: "Sign In with Your Browser", note: "Recommended"}
+		first := option{label: "Sign in with your browser", note: "recommended"}
 		if p.tailnet != nil {
-			first = option{label: "Use Your Tailnet", note: "as " + p.tailnetWho()}
+			first = option{label: "Use your tailnet", note: "as " + p.tailnetWho()}
 		}
-		page.options = []option{first, {label: "Use an Invite"}, {label: "Start a New Org"}, {label: "Use Another Server", desc: hostOf(p.server)}}
+		page.options = []option{first, {label: "Use an invite"}, {label: "Start a new org"}, {label: "Use another server", desc: "now " + hostOf(p.server)}}
 		if n := s.t.run(page); n != navNext {
 			return n, nil
 		}
@@ -273,7 +315,7 @@ func (s *setupPages) how(first bool) (nav, error) {
 			p.how = how
 			return navNext, nil
 		}
-		in := &inputPage{title: "Which Server?", value: []rune(p.server), placeholder: pool.DefaultServer,
+		in := &inputPage{title: "Which server?", value: []rune(p.server), placeholder: pool.DefaultServer,
 			validate: func(v string) string {
 				if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 					return "Enter a full address, like https://ctx.example.com."
@@ -297,7 +339,7 @@ func (s *setupPages) how(first bool) (nav, error) {
 func (s *setupPages) askTailnetOrg(bool) (nav, error) {
 	p := s.p
 	ids := p.tailnetOrgs()
-	page := &choicePage{title: "Which Org?", cursor: max(slices.Index(ids, p.joinOrg), 0)}
+	page := &choicePage{title: "Which org?", cursor: max(slices.Index(ids, p.joinOrg), 0)}
 	for _, o := range p.tailnet.Orgs {
 		page.options = append(page.options, option{label: o.ID, desc: o.Role})
 	}
@@ -311,7 +353,7 @@ func (s *setupPages) askTailnetOrg(bool) (nav, error) {
 
 func (s *setupPages) askInvite(bool) (nav, error) {
 	p := s.p
-	page := &inputPage{title: "Paste Your Invite", value: []rune(p.invite), placeholder: "cdi_…",
+	page := &inputPage{title: "Paste your invite", value: []rune(p.invite), placeholder: "cdi_…",
 		details: []string{"From `cdrop invite` on a machine in the org."},
 		validate: func(v string) string {
 			if inviteIn(v) == "" {
@@ -362,7 +404,7 @@ func inviteIn(pasted string) string {
 }
 
 func (s *setupPages) askOrg(bool) (nav, error) {
-	page := &inputPage{title: "Name Your Org", value: []rune(s.p.org), placeholder: "acme",
+	page := &inputPage{title: "Name your org", value: []rune(s.p.org), placeholder: "acme",
 		validate: validName}
 	page.problem, s.problem = s.problem, ""
 	n := s.t.run(page)
@@ -373,7 +415,7 @@ func (s *setupPages) askOrg(bool) (nav, error) {
 }
 
 func (s *setupPages) askName(first bool) (nav, error) {
-	page := &inputPage{title: "Name This Machine", value: []rune(s.p.name),
+	page := &inputPage{title: "Name this machine", value: []rune(s.p.name),
 		validate: validName}
 	page.problem, s.problem = s.problem, ""
 	n := s.t.run(page)
@@ -390,12 +432,11 @@ func (s *setupPages) connect(first bool) (nav, error) {
 	var mu sync.Mutex
 	var req pool.DeviceStart
 	var opened bool
+	esc := "esc " + escFor(first)
 	body := func(frame string, width int) []string {
 		mu.Lock()
 		defer mu.Unlock()
-		spin := func(text string) string {
-			return "  " + ansiMint + frame + ansiReset + " " + ansiGray + text + ansiReset
-		}
+		asking := ansiGray + "Asking " + hostOf(p.server) + ansiReset
 		switch {
 		case p.how != howBrowser:
 			what := "Joining with your invite"
@@ -405,20 +446,18 @@ func (s *setupPages) connect(first bool) (nav, error) {
 			case howTailnet:
 				what = "Joining " + firstNonEmptyString(p.joinOrg, "over your tailnet")
 			}
-			return withHint(append(pageHead(what, nil, width), "", spin("Asking "+hostOf(p.server)+"…")), "", "esc "+escFor(first))
+			return withHint(append(pageHead(what, nil, width), asking), "", esc)
 		case req.Code == "":
-			return withHint(append(pageHead("Approve This Machine", nil, width), "", spin("Asking "+hostOf(p.server)+"…")), "", "esc "+escFor(first))
+			return withHint(append(pageHead("Approve this machine in your browser", nil, width), asking), "", esc)
 		}
 		where := "Opened in your browser:"
 		if !opened {
 			where = "Open this link:"
 		}
-		lines := pageHead("Approve This Machine", []string{where}, width)
+		lines := pageHead("Approve this machine in your browser", []string{where}, width)
 		lines = append(lines, linkLines(req.URL, width)...)
-		lines = append(lines, "", "  "+ansiGray+"Check the code, then approve "+ansiReset+ansiBold+p.name+ansiReset+ansiGray+"."+ansiReset, "")
-		lines = append(lines, codeBox(req.Code)...)
-		lines = append(lines, "", spin("Waiting…"))
-		return withHint(lines, "", "esc "+escFor(first))
+		lines = append(lines, ansiGray+"Check the page shows the code "+ansiReset+ansiBold+req.Code+ansiReset+ansiGray+", then approve "+ansiReset+p.name+ansiGray+"."+ansiReset)
+		return withHint(lines, "", esc)
 	}
 	n, err := s.t.wait(body, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, approvalWait)
@@ -437,13 +476,9 @@ func (s *setupPages) connect(first bool) (nav, error) {
 		err = errors.New("nobody approved this machine within 10 minutes; try again when you can get to the page")
 	}
 	if err != nil {
-		// Back to the last page that asked something, which says what went wrong. With every answer
-		// given as a flag there is no such page, and the error ends setup.
-		if first {
-			return navQuit, err
-		}
-		s.problem = strings.ToUpper(err.Error()[:1]) + strings.TrimSuffix(err.Error()[1:], ".") + "."
-		// What the server refused says which answer to fix: the way in, the invite, or a name.
+		// What the server refused says which answer to fix: the way in, the invite, or a name. Setup goes
+		// back to the page that asks for it, which says what went wrong. The page for the name is one a
+		// first setup passed by.
 		var refused *pool.Error
 		var noSignIn errNoSignIn
 		switch {
@@ -461,16 +496,33 @@ func (s *setupPages) connect(first bool) (nav, error) {
 		case p.how == howInvite:
 			s.backTo = "invite"
 		}
+		if s.backTo == "name" && p.flags.name == "" {
+			s.rename, first = true, false
+		}
+		// With every answer given as a flag there is no page to go back to, and the error ends setup.
+		if first {
+			s.backTo = ""
+			return navQuit, err
+		}
+		s.problem = strings.TrimSuffix(err.Error(), ".") + "."
+		if !strings.HasPrefix(s.problem, "http") {
+			s.problem = strings.ToUpper(s.problem[:1]) + s.problem[1:]
+		}
 		return navBack, nil
 	}
-	s.t.step("joined", p.joinedLine())
+	m := p.state.member
+	if p.how == howNewOrg {
+		s.t.step("joined", "Started "+m.Org, "this machine is "+m.Machine)
+	} else {
+		s.t.step("joined", "Joined "+m.Org, "this machine is "+m.Machine)
+	}
 	return navNext, nil
 }
 
-// linkLines is a link in the page's indent, broken where it would run past the page. Each piece links
-// to the whole address, so it stays clickable across the breaks.
+// linkLines is a link, broken where it would run past the page. Each piece links to the whole address,
+// so it stays clickable across the breaks.
 func linkLines(link string, width int) []string {
-	per := max(width-2, 20)
+	per := max(width, 20)
 	var lines []string
 	for rest := link; rest != ""; {
 		piece := rest
@@ -478,29 +530,18 @@ func linkLines(link string, width int) []string {
 			piece = rest[:per]
 		}
 		rest = rest[len(piece):]
-		lines = append(lines, "  \x1b]8;;"+link+"\x1b\\"+ansiCyan+piece+ansiReset+"\x1b]8;;\x1b\\")
+		lines = append(lines, "\x1b]8;;"+link+"\x1b\\"+ansiMint+"\x1b[4m"+piece+ansiReset+"\x1b]8;;\x1b\\")
 	}
 	return lines
 }
 
-// codeBox is the code a person checks against their browser, large enough to read at a glance.
-func codeBox(code string) []string {
-	spaced := strings.Join(strings.Split(code, ""), " ")
-	inner := len(spaced) + 6
-	return []string{
-		"  " + ansiGray + "╭" + strings.Repeat("─", inner) + "╮" + ansiReset,
-		"  " + ansiGray + "│" + ansiReset + "   " + ansiBold + ansiMint + spaced + ansiReset + "   " + ansiGray + "│" + ansiReset,
-		"  " + ansiGray + "╰" + strings.Repeat("─", inner) + "╯" + ansiReset,
-	}
-}
-
 func (s *setupPages) share(first bool) (nav, error) {
 	p := s.p
-	page := &choicePage{title: "Which Agents Can Your Org Reach?", esc: escFor(first),
+	page := &choicePage{title: "Which of your agents can " + p.state.member.Org + " reach?", esc: escFor(first),
 		options: []option{
-			{label: "Only the Ones You Add", note: "Recommended"},
-			{label: "Every Agent on This Machine"},
-			{label: "Agents in Some Folders"},
+			{label: "Only the ones I pick", note: "recommended"},
+			{label: "Every agent on this machine"},
+			{label: "Agents in some folders"},
 		}}
 	switch {
 	case p.share.all:
@@ -516,7 +557,7 @@ func (s *setupPages) share(first bool) (nav, error) {
 	p.share.all, p.share.none = page.cursor == 1, page.cursor == 0
 	if page.cursor < 2 {
 		p.share.dirs = nil
-		s.t.step("share", "Sharing "+p.share.sharing())
+		s.t.step("share", page.title, page.options[page.cursor].label)
 	}
 	// Folders are chosen on the next page.
 	return navNext, nil
@@ -554,7 +595,7 @@ func (s *setupPages) folderSeeds() []string {
 func (s *setupPages) askFolders(bool) (nav, error) {
 	p := s.p
 	if s.folders == nil {
-		s.folders = &checkPage{title: "Which Folders?", noun: "Folder"}
+		s.folders = &checkPage{title: "Which folders?", noun: "Folder", confirm: "share"}
 		dirs := s.folderSeeds()
 		for _, d := range p.share.dirs {
 			if abs, err := expandDir(d); err == nil && !slices.Contains(dirs, abs) {
@@ -613,7 +654,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 		}
 		// No folder checked shares none: the machine goes back to only the agents added to it.
 		p.share.dirs, p.share.none = dirs, len(dirs) == 0
-		s.t.step("share", "Sharing "+p.share.sharing())
+		s.t.step("share", "Which of your agents can "+p.state.member.Org+" reach?", strings.ToUpper(p.share.sharing()[:1])+p.share.sharing()[1:])
 		return navNext, nil
 	}
 }
@@ -621,11 +662,11 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 func (s *setupPages) accept(first bool) (nav, error) {
 	p := s.p
 	choices := []string{pool.AcceptOrg, pool.AcceptMine, pool.AcceptNone}
-	page := &choicePage{title: "Who Can Message Your Agents?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
+	page := &choicePage{title: "Who can message them?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
 		details: []string{"A message arrives as the agent's next prompt."},
 		options: []option{
-			{label: "Anyone in the Org", desc: "including Slack and Linear"},
-			{label: "Only My Machines"},
+			{label: "Anyone in " + p.state.member.Org, desc: "including connected extensions"},
+			{label: "Only my machines"},
 			{label: "Nobody", desc: "read-only"},
 		}}
 	s.t.unstep("accept")
@@ -641,7 +682,7 @@ func (s *setupPages) accept(first bool) (nav, error) {
 				s.deliver.checked = p.deliver
 			}
 		}
-		s.t.step("accept", "Taking "+acceptPhrases[p.share.acceptance()])
+		s.t.step("accept", page.title, page.options[page.cursor].label)
 	}
 	return n, nil
 }
@@ -652,39 +693,10 @@ func (s *setupPages) accept(first bool) (nav, error) {
 func (s *setupPages) allowStart(first bool) (nav, error) {
 	p := s.p
 	if s.starters == nil {
-		s.starters = &checkPage{title: "Who Can Start Agents Here?", confirm: "save",
+		s.starters = &checkPage{title: "Who can start agents here?", confirm: "save",
 			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. They also choose the command that starts it, which can be any program run as you. Leave everything unchecked to let nobody."}}
-		add := func(it *checkItem, id string) {
-			it.checked = slices.Contains(p.share.allowStart, id)
-			s.starters.items = append(s.starters.items, it)
-			s.starterIDs = append(s.starterIDs, id)
-		}
-		add(&checkItem{label: "Anyone in the Org", note: "any machine in it"}, pool.StartOrg)
-		add(&checkItem{label: "My Machines", note: "the machines you added"}, pool.StartMine)
-		people, machines := s.orgMachines()
-		for i, id := range people {
-			it := &checkItem{label: s.people[id], note: "any machine they added"}
-			if i == 0 {
-				it.heading = "People"
-			}
-			add(it, id)
-		}
-		for i, m := range machines {
-			it := &checkItem{label: m.Name}
-			if m.AddedBy != "" {
-				it.note = m.AddedBy + "'s"
-			}
-			if i == 0 {
-				it.heading = "Machines"
-			}
-			add(it, pool.StartMachine(m.Name))
-		}
-		// Whoever the machine allows now stays on the page, even when the org's list did not have them.
-		for _, id := range p.share.allowStart {
-			if !slices.Contains(s.starterIDs, id) {
-				add(&checkItem{label: id}, id)
-			}
-		}
+		people, machines, owner := s.orgMachines()
+		s.starters.items, s.starterIDs = s.starterLines(p.share.allowStart, owner, people, machines, s.orgAgents())
 	}
 	page := s.starters
 	s.t.unstep("start")
@@ -704,29 +716,24 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 	}
 	p.share.allowStart = who
 	if len(who) == 0 {
-		s.t.step("start", "Letting nobody else start agents here")
+		s.t.step("start", page.title, "Nobody else")
 	} else {
-		s.t.step("start", "Letting "+startersPhrase(who, s.people)+" start agents here")
+		s.t.step("start", page.title, startersPhrase(who, s.people))
 	}
 	return navNext, nil
 }
 
-// orgMachines are the people in the org other than this machine's owner, by ID, and the org's other
-// machines, for the page of who may start agents here. It also fills in people's names. Without the
-// server's list there are none, and the page offers the org and the owner's machines only.
-func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo) {
+// orgMachines are the people in the org other than this machine's owner, by ID, the org's other
+// machines, and the owner's ID, for the page of who may start agents here. It also fills in people's
+// names. Without the server's list there are none, and the page offers the org and the owner's machines
+// only.
+func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo, owner string) {
 	s.people = map[string]string{}
 	m := s.p.state.member
-	if m.Org == "" {
-		return nil, nil
+	list, ok := s.machines()
+	if !ok {
+		return nil, nil, ""
 	}
-	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
-	defer cancel()
-	list, err := pool.Client{Membership: m}.Machines(ctx)
-	if err != nil {
-		return nil, nil
-	}
-	owner := ""
 	for _, info := range list {
 		if info.Name == m.Machine {
 			owner = info.AddedByID
@@ -743,31 +750,177 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 		}
 	}
 	slices.SortFunc(people, func(a, b string) int { return strings.Compare(s.people[a], s.people[b]) })
-	return people, machines
+	return people, machines, owner
 }
 
-// askHarnesses is one page for the agent harnesses: which ones to change, what to give them, and under
-// that exactly what would change, file by file, before anything does.
+// starterLines are the lines of the page of who may start agents here, and what each line lets in: the
+// org and the owner's machines, then the org's other people, its other machines, and its hires,
+// each group under its heading. A line is checked when allow has it. One allow has that the org's
+// lists lack (a person with no other machine, a machine taken out, or lists the server did not give) keeps
+// a line in its own group, by name where the org has one, so saving the page leaves it as it was. The
+// owner's own ID is no line of its own: it lets in every machine they added, which is My Machines, so it
+// checks that line.
+func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []hires.Status) ([]*checkItem, []string) {
+	type line struct {
+		item *checkItem
+		id   string
+	}
+	groups := []struct {
+		heading string
+		lines   []line
+	}{
+		{"", []line{
+			{&checkItem{label: "Anyone in the org", note: "any machine in it"}, pool.StartOrg},
+			{&checkItem{label: "My machines", note: "the machines you added"}, pool.StartMine},
+		}},
+		{heading: "People"},
+		{heading: "Machines"},
+		{heading: "Hires"},
+	}
+	orgs, persons, machs, agentLines := &groups[0].lines, &groups[1].lines, &groups[2].lines, &groups[3].lines
+	for _, id := range people {
+		*persons = append(*persons, line{&checkItem{label: s.people[id], note: "any machine they added"}, id})
+	}
+	for _, m := range machines {
+		it := &checkItem{label: m.Name}
+		if m.AddedBy != "" {
+			it.note = m.AddedBy + "'s"
+		}
+		*machs = append(*machs, line{it, pool.StartMachine(m.Name)})
+	}
+	// A hire is let in by its full ID, which is that one agent's alone; one its name made, from
+	// before agents had sessions of their own, stays as the list names it.
+	for _, a := range agents {
+		it := &checkItem{label: a.Name, note: "hire, in the folders you share or name with `cdrop hire start-here`"}
+		id := a.Agent
+		if named := pool.StartMachine(hires.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
+			id = named
+		}
+		s.people[id] = a.Name
+		*agentLines = append(*agentLines, line{it, id})
+	}
+	listed := func(id string) bool {
+		for _, g := range groups {
+			if slices.ContainsFunc(g.lines, func(l line) bool { return l.id == id }) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range allow {
+		switch {
+		case listed(id):
+		case owner != "" && id == owner:
+			(*orgs)[1].item.checked = true
+		case pool.IsPersonID(id):
+			person, found := s.orgPerson(id)
+			if found && person.You && owner == "" {
+				(*orgs)[1].item.checked = true
+				continue
+			}
+			it := &checkItem{label: id}
+			if found {
+				it.label, it.note = person.Name, "any machine they added"
+				s.people[id] = person.Name
+			}
+			*persons = append(*persons, line{it, id})
+		case pool.IsHireID(id):
+			machine, _, _ := pool.SplitID(id)
+			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, pool.AgentPrefix)}, id})
+		default:
+			name, _ := pool.StarterMachine(id)
+			if !pool.IsAgentMachine(name) {
+				*machs = append(*machs, line{&checkItem{label: name}, id})
+				break
+			}
+			// An agent its name let in, from before agents had sessions of their own; one listed under the name
+			// now is another agent, which its own line lets in.
+			it := &checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix)}
+			if slices.ContainsFunc(agents, func(a hires.Status) bool { return hires.Machine(a.Name) == name }) {
+				it.note = "an earlier agent of this name"
+			}
+			*agentLines = append(*agentLines, line{it, id})
+		}
+	}
+	var items []*checkItem
+	var ids []string
+	for _, g := range groups {
+		for i, l := range g.lines {
+			if i == 0 {
+				l.item.heading = g.heading
+			}
+			l.item.checked = l.item.checked || slices.Contains(allow, l.id)
+			items, ids = append(items, l.item), append(ids, l.id)
+		}
+	}
+	return items, ids
+}
+
+// orgPerson is one of the org's people by ID, for a line of the start page the org's machines do not name;
+// not found where the server has no such person or cannot be asked.
+func (s *setupPages) orgPerson(id string) (pool.Person, bool) {
+	m := s.p.state.member
+	if m.Org == "" {
+		return pool.Person{}, false
+	}
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+	defer cancel()
+	people, err := pool.Client{Membership: m}.People(ctx, pool.PeopleRequest{Person: id})
+	if err != nil || len(people) != 1 || people[0].ID != id {
+		return pool.Person{}, false
+	}
+	return people[0], true
+}
+
+// orgAgents are the org's hires, which a machine may let start agents on it; none where the
+// server has none or cannot be asked.
+func (s *setupPages) orgAgents() []hires.Status {
+	m := s.p.state.member
+	if m.Org == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+	defer cancel()
+	var l hires.List
+	if err := (pool.Client{Membership: m}).Post(ctx, "agents/list", struct{}{}, &l); err != nil {
+		return nil
+	}
+	return l.Agents
+}
+
+// askHarnesses is one page for the agent harnesses: which ones to set up. A machine set up before is
+// also asked what to give them; a first setup offers MCP separately.
 func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	p := s.p
 	kinds := installedKinds(p.state.steps)
 	if s.harness == nil {
-		s.harness = &checkPage{title: "Set Up Your Agents", noun: "Agent"}
+		s.harness = &checkPage{title: "Set up your agents", noun: "Agent", confirm: "set up"}
 		for i, k := range kinds {
-			it := &checkItem{mark: harnessMarks[k], label: harnessNames[k], checked: p.kinds[k]}
-			if i == 0 {
+			it := &checkItem{agent: k, label: harnessNames[k], checked: p.kinds[k]}
+			if i == 0 && !s.fresh {
 				it.heading = "Agents"
 			}
 			s.harness.items = append(s.harness.items, it)
 		}
-		s.harness.items = append(s.harness.items,
-			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
-			&checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true},
-			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, uncounted: true})
-		// Only Claude Code holds messages for its person to let in, so only a machine with it is asked.
-		if slices.Contains(kinds, "claude") {
-			s.deliver = &checkItem{label: "Messages without asking", note: "for Claude Code sessions that run commands without asking", checked: p.deliver, uncounted: true}
-			s.harness.items = append(s.harness.items, s.deliver)
+		s.mcp = &checkItem{heading: "Options", label: "Add MCP server", note: "optional", checked: p.tools, uncounted: true}
+		if s.p.flags.local && slices.Contains(kinds, "pi") {
+			s.mcp.note = "optional; Pi messaging works without MCP"
+		} else if slices.Contains(kinds, "pi") {
+			s.mcp.note = "optional; includes Pi's messaging extension"
+		}
+		s.harness.items = append(s.harness.items, s.mcp)
+		if s.fresh {
+			s.harness.details = []string{"Install the cdrop CLI skill. No session-start briefing.", "Allow Context Drop commands and tools without prompting."}
+		} else {
+			s.harness.details = []string{"Install the cdrop CLI skill. Existing integrations stay in place."}
+			s.permissions = &checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true}
+			s.brief = &checkItem{label: "Add session-start briefing", note: "what Context Drop is for", checked: p.briefing, uncounted: true}
+			s.harness.items = append(s.harness.items, s.permissions, s.brief)
+			// Only Claude Code holds messages for its person to let in, so only a machine with it is asked.
+			if slices.Contains(kinds, "claude") {
+				s.deliver = &checkItem{label: "Messages without asking", note: "for Claude Code sessions that run commands without asking", checked: p.deliver, uncounted: true}
+				s.harness.items = append(s.harness.items, s.deliver)
+			}
 		}
 	}
 	s.harness.leaves = escFor(first)
@@ -781,7 +934,7 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 func (s *setupPages) askLaunch(first bool) (nav, error) {
 	p := s.p
 	labels, values, hint := launchChoices()
-	page := &choicePage{title: "Where Should New Agents Open?", esc: escFor(first), cursor: max(slices.Index(values, p.launchIn), 0),
+	page := &choicePage{title: "Where should new agents open?", esc: escFor(first), cursor: max(slices.Index(values, p.launchIn), 0),
 		details: []string{"When you or an agent runs `cdrop start` on this machine."}}
 	if hint != "" {
 		page.details = append(page.details, hint)
@@ -793,7 +946,7 @@ func (s *setupPages) askLaunch(first bool) (nav, error) {
 	n := s.t.run(page)
 	if n == navNext {
 		p.launchIn = values[page.cursor]
-		s.t.step("launch", "New agents open: "+launchLabel(p.launchIn))
+		s.t.step("launch", page.title, launchLabel(p.launchIn))
 	}
 	return n, nil
 }
@@ -804,7 +957,10 @@ func (s *setupPages) readHarnesses(kinds []string) {
 	for i, k := range kinds {
 		s.p.kinds[k] = items[i].checked
 	}
-	s.p.tools, s.p.reply, s.p.briefing = items[len(kinds)].checked, items[len(kinds)+1].checked, items[len(kinds)+2].checked
+	s.p.tools = s.mcp.checked
+	if s.permissions != nil {
+		s.p.reply, s.p.briefing = s.permissions.checked, s.brief.checked
+	}
 	if s.deliver != nil {
 		s.p.deliver = s.deliver.checked
 	}
@@ -849,8 +1005,7 @@ func (s *setupPages) changeLines(width int) []string {
 	return table(rows, width)
 }
 
-// review is the last look: everything setup is about to change on this machine. Enter makes the
-// changes, on a page that shows each as it lands.
+// review is the last look on a machine set up before: everything setup is about to change on it.
 func (s *setupPages) review(first bool) (nav, error) {
 	p := s.p
 	_, daemonChange, err := p.daemonArgs()
@@ -858,57 +1013,86 @@ func (s *setupPages) review(first bool) (nav, error) {
 		return navQuit, err
 	}
 	todo := len(p.harnessTodo())
-	page := &infoPage{title: "Ready to Set Up", button: "Set Up", esc: escFor(first),
+	page := &infoPage{title: "Ready to set up", button: "Set Up", esc: escFor(first),
 		body: s.changeLines}
 	if _, foldersChange := p.sharedFolders(); !daemonChange && !foldersChange && todo == 0 && !p.launchChange() {
-		page.title, page.button, page.body = "Nothing to Change", "Continue", nil
+		page.title, page.button, page.body = "Nothing to change", "Continue", nil
 	}
-	if n := s.t.run(page); n != navNext {
-		return n, nil
+	return s.t.run(page), nil
+}
+
+// apply makes the plan's changes, on a page that shows each as it lands.
+func (s *setupPages) apply(bool) (nav, error) {
+	p := s.p
+	if _, _, err := p.daemonArgs(); err != nil {
+		return navQuit, err
 	}
 	var mu sync.Mutex
 	var done []setupChange
-	_, _ = s.t.wait(func(frame string, width int) []string {
+	// The changes are not ones to stop halfway: leaving here leaves once they are made.
+	n, _ := s.t.wait(func(frame string, width int) []string {
 		mu.Lock()
 		defer mu.Unlock()
-		lines := append(pageHead("Setting Up", nil, width), "")
+		lines := pageHead("Setting up", nil, width)
 		for _, c := range done {
-			lines = append(lines, checkLines(c.line(), width)...)
+			mark, text, _ := strings.Cut(c.line(), " ")
+			color := ansiGreen
+			if c.Err != nil {
+				color = ansiRed
+			}
+			for i, l := range wrapWords(text, max(width-2, 20)) {
+				if i == 0 {
+					lines = append(lines, color+mark+ansiReset+" "+ansiGray+l+ansiReset)
+				} else {
+					lines = append(lines, "  "+ansiGray+l+ansiReset)
+				}
+			}
 		}
-		return append(lines, "  "+ansiMint+frame+ansiReset+" "+ansiGray+"working…"+ansiReset)
+		return lines
 	}, func(context.Context) error {
 		p.apply(func(c setupChange) {
 			mu.Lock()
 			done = append(done, c)
 			mu.Unlock()
+			s.t.refresh()
 		})
 		return nil
 	})
 	s.applied = true
-	// The checklist keeps it short: where each change landed was on the page before.
-	got := map[string][]string{}
+	// What is kept is short: where each change landed was on the page as it was made.
+	got := map[string]bool{}
 	for i, c := range done {
 		switch {
 		case c.Err != nil:
 			s.t.step(fmt.Sprintf("failed %d", i), c.line())
 		case c.Kind == "" && strings.HasPrefix(c.Text, "Sharing "):
-			// The folders, saved with no change to the daemon: the line the folders page left already.
-			s.t.step("share", c.Text)
+			// The folders, saved with no change to the daemon: the answer the folders page left already.
 		case c.Kind == "":
-			// Its sharing was on the page before; a daemon left to run by hand says so in full.
+			// Its sharing was on the pages before; a daemon left to run by hand says so in full.
 			text, _, _ := strings.Cut(c.Text, ", ")
 			if !strings.HasPrefix(c.Text, "Daemon running") {
 				text = c.Text
 			}
 			s.t.step("daemon", text)
 		default:
-			got[c.Kind] = append(got[c.Kind], partNames[c.Part])
+			got[c.Kind] = true
 		}
 	}
+	var names []string
 	for _, k := range harnessKinds {
-		if len(got[k]) > 0 {
-			s.t.step("harness "+k, harnessNames[k]+": "+strings.Join(got[k], ", "))
+		if got[k] {
+			names = append(names, agentMark(k)+ansiGray+harnessNames[k])
 		}
+	}
+	switch len(names) {
+	case 0:
+	case 1:
+		s.t.step("harnesses", "Set up 1 agent", names...)
+	default:
+		s.t.step("harnesses", fmt.Sprintf("Set up %d agents", len(names)), strings.Join(names, ", "))
+	}
+	if n == navQuit {
+		return navQuit, nil
 	}
 	return navNext, nil
 }
@@ -921,8 +1105,8 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	}
 	sessions := s.live()
 	// The agents already on the network open checked, and unchecking one takes it off: the page says how
-	// many it would change, and the checklist what it did.
-	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Change", changes: true, confirm: "save", leaves: "skip",
+	// many it would change, and what is kept what it did.
+	page := &checkPage{title: "Share agents running here with " + n.member.Org + "?", noun: "Change", changes: true, confirm: "save", leaves: "skip",
 		details: []string{"Change it later with `cdrop share`."},
 		items:   agentItems(n, sessions)}
 	switch s.t.run(page) {
@@ -938,91 +1122,129 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 		return navNext, nil
 	}
 	if len(added) > 0 {
-		s.t.step("shared", "Shared "+strings.Join(added, ", ")+" with "+n.member.Org)
+		s.t.step("shared", "Shared with "+n.member.Org, strings.Join(added, ", "))
 	}
 	if len(removed) > 0 {
-		s.t.step("unshared", "Took "+strings.Join(removed, ", ")+" off "+n.member.Org+"'s network")
+		s.t.step("unshared", "Took off "+n.member.Org+"'s network", strings.Join(removed, ", "))
 	}
 	return navNext, nil
 }
 
-// next offers what people usually do after setup, each done from the page; it stays until Finish.
-func (s *setupPages) next(bool) (nav, error) {
-	m := s.p.state.member
-	c := pool.Client{Membership: m}
-	ctx, cancel := context.WithTimeout(s.cmd.Context(), 5*time.Second)
-	var slack struct {
-		Installed bool `json:"installed"`
-	}
-	noSlack := c.Post(ctx, "slack/status", struct{}{}, &slack) == nil && !slack.Installed
-	cancel()
-	type action struct {
-		option
-		// do does it and says what happened, for the page; left is what to leave under the checklist.
-		do func() (said, left string)
-	}
-	actions := []action{
-		{option{label: "Invite a Machine"}, func() (string, string) {
-			inv, err := c.Invite(s.cmd.Context())
-			if err != nil {
-				return "Could not make an invite: " + oneLine(err), ""
-			}
-			until := inv.Expires.Local().Format("Jan 2 15:04")
-			return "Run on the new machine (once, until " + until + "):\n  " + inv.Command,
-				"Invite a machine (once, until " + until + "):\n    " + inv.Command
-		}},
-		{option{label: "Open the Console"}, func() (string, string) {
-			link, err := c.WebLogin(s.cmd.Context())
-			if err != nil {
-				return "Could not open the console: " + oneLine(err), ""
-			}
-			if openBrowser(link) != nil {
-				return "No browser here. The link is below after setup.", "The console (once, for a few minutes):\n    " + link
-			}
-			return "Opened the console.", ""
-		}},
-		{option: option{label: "Finish"}},
-	}
-	if noSlack {
-		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			return "Run `cdrop slack setup` after this.",
-				"Connect Slack:\n    cdrop slack setup"
-		}})
-	}
-	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1}
-	for _, a := range actions {
-		page.options = append(page.options, a.option)
-	}
-	for {
-		if n := s.t.run(page); n != navNext || actions[page.cursor].do == nil {
-			return navNext, nil
+// tryQuestion is what setup asks an agent running here, to show its person Context Drop reaching it.
+const tryQuestion = "In one short line: what are you working on?"
+
+// askAgent is a seam for tests.
+var askAgent = localAsk
+
+// try ends the setup of someone alone in a new org by reaching one of the agents running here: it asks
+// the agent what it is working on, and shows the answer. The agent answers from a copy of itself, so
+// the one running is not interrupted.
+func (s *setupPages) try(bool) (nav, error) {
+	agent := s.live()[0]
+	name := agentMark(agent.Agent) + firstNonEmptyString(agent.Name, agent.Title, agent.ID)
+	page := &choicePage{title: "See it work?", across: true, esc: "skip",
+		details: []string{"Asks " + name + ansiGray + ", running here, what it is working on. A copy of it answers, so it is not interrupted."},
+		options: []option{{label: "Yes, ask it"}, {label: "Not now"}}}
+	if n := s.t.run(page); n != navNext || page.cursor != 0 {
+		if n == navQuit {
+			return navQuit, nil
 		}
-		said, left := actions[page.cursor].do()
-		page.details = strings.Split(said, "\n")
-		if left != "" && !slices.Contains(s.later, left) {
-			s.later = append(s.later, left)
+		return navNext, nil
+	}
+	var answer string
+	n, err := s.t.wait(func(frame string, width int) []string {
+		return withHint(pageHead("Asking "+name, []string{tryQuestion}, width), "", "esc skip")
+	}, func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		var err error
+		answer, err = askAgent(ctx, agent.ID, tryQuestion, "cdrop setup")
+		return err
+	})
+	switch {
+	case n == navQuit:
+		return navQuit, nil
+	case n != navNext:
+	case err != nil:
+		s.t.step("try", "✗ Could not ask "+name+": "+oneLine(err))
+	default:
+		s.t.step("try", "Asked "+name+ansiReset+" what it is working on", truncateRunes(strings.Join(strings.Fields(answer), " "), 300))
+	}
+	return navNext, nil
+}
+
+// finish leaves where things stand and what to run next, in a box under everything setup did.
+func (s *setupPages) finish() {
+	p := s.p
+	m := p.state.member
+	var body []string
+	var next [][2]string
+	noteWidth := s.t.width() - 3 // flowNote adds three cells on each side; width already excludes the left gutter.
+	switch {
+	case p.flags.local:
+		s.t.outroTitle = "Local messaging is set up"
+		for _, line := range p.afterLines() {
+			body = append(body, wrapWords(line, noteWidth)...)
 		}
-		page.cursor = len(actions) - 1
+	case p.flags.agentsOnly || !p.state.joined:
+		s.t.outroTitle = "Your agents are set up"
+	case !p.connected:
+		s.t.outroTitle = m.Machine + " is set up"
+	case p.how == howNewOrg || s.alone():
+		s.t.outroTitle = m.Org + " is ready"
+		body = append(body, "Nobody else is in it yet.")
+	default:
+		s.t.outroTitle = "You're in " + m.Org
+		if list, ok := s.machines(); ok && len(list) > 1 {
+			body = append(body, fmt.Sprintf("%d machines are in it.", len(list)))
+		}
+	}
+	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
+		body = append(body, wrapWords(sessionHint, noteWidth)...)
+	}
+	if p.state.joined && !p.flags.agentsOnly {
+		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})
+		if !p.share.all && !p.flags.noDaemon {
+			next = append(next, [2]string{"cdrop share", "choose what's shared"})
+		}
+		next = append(next, [2]string{"cdrop invite", "add a machine"}, [2]string{"cdrop web", "open the console"})
+		next = append(next, s.toConnect()...)
+		if s.fresh {
+			next = append(next, [2]string{"cdrop setup", "change any of this"})
+		}
+	}
+	if len(body) > 0 && len(next) > 0 {
+		body = append(body, "")
+	}
+	left := 0
+	for _, n := range next {
+		left = max(left, visibleWidth(n[0]))
+	}
+	for _, n := range next {
+		body = append(body, ansiMint+padRight(n[0], left)+ansiReset+"   "+ansiGray+n[1]+ansiReset)
+	}
+	s.t.outro = body
+	if len(p.result.Failed) == 0 {
+		s.t.end = "Done."
 	}
 }
 
-// finish leaves what to try, and what was put off, under the checklist on the normal screen.
-func (s *setupPages) finish() {
-	p := s.p
-	restart := slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" })
-	if p.state.joined && !p.flags.agentsOnly {
-		s.t.note("\n  Try it:\n" +
-			"    cdrop list                   your org's agents\n" +
-			"    cdrop send TARGET \"hello\"    message one\n" +
-			"    cdrop read TARGET            see what it's doing")
-		if !p.share.all && !p.flags.noDaemon {
-			s.t.note("    cdrop share                  choose what's shared")
+// toConnect are the commands that connect the org's extensions nobody has connected yet.
+func (s *setupPages) toConnect() [][2]string {
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 5*time.Second)
+	defer cancel()
+	exts, _ := listExtensions(ctx, pool.Client{Membership: s.p.state.member})
+	var out [][2]string
+	for _, e := range exts {
+		if e.Connected {
+			continue
+		}
+		for _, c := range e.Commands {
+			if c.Name == "setup" || c.Name == "install" {
+				out = append(out, [2]string{"cdrop " + e.Name + " " + c.Name, "connect " + firstNonEmptyString(e.Title, e.Name)})
+				break
+			}
 		}
 	}
-	for _, l := range s.later {
-		s.t.note("\n  " + l)
-	}
-	if restart {
-		s.t.note("\n  Restart running agents to give them the tools.")
-	}
+	return out
 }

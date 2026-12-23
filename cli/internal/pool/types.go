@@ -5,18 +5,20 @@ package pool
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
-	ID      string `json:"id"` // "<machine>/<session>", e.g. "avyay-mbp/cc-49901f7f"
-	Machine string `json:"machine"`
-	Kind    string `json:"kind"` // claude, codex, pi, opencode, muse, agy
-	Role    string `json:"role"` // main, subagent, workflow
+	ID        string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
+	Machine   string `json:"machine"`
+	Preferred string `json:"preferred,omitempty"`
+	Kind      string `json:"kind"` // claude, codex, pi, opencode, muse, agy
+	Role      string `json:"role"` // main, subagent, workflow
 	// Parent is who started a subagent; Root is the main session it runs in.
 	Parent        string    `json:"parent,omitempty"`
 	Root          string    `json:"root,omitempty"`
@@ -129,70 +131,28 @@ type SendRequest struct {
 	From   string   `json:"from,omitempty"`
 	// Agent is the sending agent's session on the calling machine, if an agent sends.
 	Agent string `json:"agent,omitempty"`
-	// To sends to people through one of the org's extensions instead of to agents: on Slack,
-	// "#channel", "@person", or "slack:CHANNEL/TS"; on Linear, "linear:ENG-123". Replies to the
-	// sending agent's message come back to it as prompts.
+	// To sends to people through one of the org's extensions instead of to agents: a person by their ID (u_…),
+	// which the server routes over the first way an extension reaches them, or a place an extension knows, such
+	// as "#channel", "@person", or "scheme:target". Replies to the sending agent's message come back
+	// to it as prompts.
 	To string `json:"to,omitempty"`
-	// Slack is the older name for To, still accepted from clients that predate extensions.
-	Slack string `json:"slack,omitempty"`
 }
 
 // PeopleTarget returns where the request sends to people, or "" when it sends to agents.
 func (r SendRequest) PeopleTarget() string {
-	if r.To != "" {
-		return r.To
-	}
-	return r.Slack
+	return r.To
 }
 
-var scheme = regexp.MustCompile(`^[a-z][a-z0-9]*:`)
+var scheme = regexp.MustCompile(`^[a-z][a-z0-9-]*:`)
 
 // IsPeopleTarget reports whether a send target names people through an extension rather than an
-// agent: "#channel", "@person", or "scheme:…" such as "slack:C1/TS" or "linear:ENG-123".
+// agent: "#channel", "@person", or "scheme:…".
 func IsPeopleTarget(t string) bool {
 	return strings.HasPrefix(t, "#") || strings.HasPrefix(t, "@") || scheme.MatchString(t)
 }
 
-// SlackReadRequest pulls messages from a Slack conversation.
-type SlackReadRequest struct {
-	// Target is "#channel", "@person" (their DM with the app), a channel ID, or "slack:CHANNEL/TS" for a thread.
-	Target string `json:"target"`
-	Limit  int    `json:"limit,omitempty"`
-	// Oldest keeps messages after this Slack timestamp.
-	Oldest string `json:"oldest,omitempty"`
-}
-
-// SlackMessage is one message read from Slack.
-type SlackMessage struct {
-	TS       string `json:"ts"`
-	User     string `json:"user,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Bot      bool   `json:"bot,omitempty"`
-	Text     string `json:"text"`
-	ThreadTS string `json:"thread_ts,omitempty"`
-	Replies  int    `json:"replies,omitempty"`
-	// Ref is the message's thread as a send target, "slack:CHANNEL/TS".
-	Ref string `json:"ref"`
-}
-
-// SlackReadResult is what a Slack read returns, oldest message first.
-type SlackReadResult struct {
-	Channel  string         `json:"channel"`
-	Messages []SlackMessage `json:"messages"`
-}
-
 // SendResult is one target's outcome.
-type SendResult struct {
-	ID        string `json:"id"`
-	Delivered bool   `json:"delivered"`
-	Via       string `json:"via,omitempty"`
-	// TS is the Slack timestamp of the posted message, for a send to Slack.
-	TS string `json:"ts,omitempty"`
-	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock. A machine
-	// that sets it answers "seen" calls, which say when the agent took the message in.
-	At    int64  `json:"at,omitempty"`
-	Error *Error `json:"error,omitempty"`
-}
+type SendResult = extensionapi.SendResult
 
 // SendResponse is what `send` returns.
 type SendResponse struct {
@@ -215,24 +175,17 @@ type SentReport struct {
 }
 
 // Error is a command failure.
-type Error struct {
-	Code    string `json:"code"` // offline, not_found, ended, unsupported, timeout, ...
-	Message string `json:"message"`
-	// Approval comes with approval_required, when the caller asked for one (ApprovalAsk).
-	Approval *Approval `json:"approval,omitempty"`
-}
-
-func (e *Error) Error() string { return e.Message }
+type Error = extensionapi.Error
 
 // Errorf builds an Error.
 func Errorf(code, format string, args ...any) *Error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+	return extensionapi.Errorf(code, format, args...)
 }
 
 // Frame is one message on a daemon's connection to the server.
 //
 //	daemon → server: {"type":"agents","agents":[…]}, {"type":"result","id":…,"output"|"error":…}
-//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start"|"start_with","input":…}
+//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start"|"start_with"|"stop","input":…}
 type Frame struct {
 	Type   string          `json:"type"`
 	Agents []Agent         `json:"agents,omitempty"`
@@ -247,6 +200,9 @@ type Frame struct {
 type LocalRead struct {
 	ID string `json:"id"` // the session part of the agent ID
 	ReadOptions
+	// Origin is who reads, which a hire that is one person's lets read it only if it is them;
+	// daemons ignore it.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 // LocalSend is the input of a "send" call to a daemon.
@@ -257,7 +213,13 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
+	// Attachments are files a person's message came with, which a hire's server fetches when the
+	// agent takes the message in. The server alone sets them, from the extension that took the message.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
+
+// Attachment is a file a person's message came with, as the extension that took the message names it.
+type Attachment = extensionapi.Attachment
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which
 // it has once they are in its transcript.
@@ -304,14 +266,40 @@ type LocalAsk struct {
 	ReplyTo  string `json:"reply_to,omitempty"` // the asking agent's org ID
 	// Origin is who asked, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	// WaitMS is how long whoever asked waits for the answer, in milliseconds: the machine stops working
+	// on it then. Zero is as long as an ask may take.
+	WaitMS int64 `json:"wait_ms,omitempty"`
 }
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// AgentPrefix starts the name of the machine each hire runs on: one the server hosts itself,
+// so no computer can join under such a name.
+const AgentPrefix = "agent-"
+
+// IsAgentMachine reports whether a machine name is one the server keeps for a hire.
+func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
+
+// Address is what an agent is listed as, for people and agents to reach it by: a hire's name
+// (agent-ops), which stands for the one that has the name now, or else its ID.
+func (a Agent) Address() string {
+	if IsAgentAddress(a.Machine) && a.Role == RoleMain {
+		if IsAgentAddress(a.Preferred) {
+			return a.Preferred
+		}
+		return a.Machine
+	}
+	return a.ID
+}
+
+// IsAgentAddress reports whether an address is a hire's name, agent-<name>, which stands for the one
+// hire that has the name now.
+func IsAgentAddress(address string) bool { return IsAgentMachine(address) && ValidMachineName(address) }
+
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }
 
-// MachineName turns a hostname into a valid machine name: "Avyays-MBP.local" → "avyays-mbp".
+// MachineName turns a hostname into a valid machine name: "Alexs-MBP.local" → "alexs-mbp".
 func MachineName(host string) string {
 	host, _, _ = strings.Cut(strings.ToLower(host), ".")
 	var b strings.Builder
@@ -335,11 +323,14 @@ func MachineName(host string) string {
 
 var sessionID = regexp.MustCompile(`^[a-z]{2}-[0-9a-f]{8}$`)
 
+// ValidSessionID reports whether id is a canonical local agent ID.
+func ValidSessionID(id string) bool { return sessionID.MatchString(id) }
+
 // SplitID splits "<machine>/<session>". ok is false for anything else, so a
 // local ID or native ID is never mistaken for an org one.
 func SplitID(id string) (machine, session string, ok bool) {
 	machine, session, found := strings.Cut(id, "/")
-	if !found || !ValidMachineName(machine) || !sessionID.MatchString(session) {
+	if !found || !ValidMachineName(machine) || !ValidSessionID(session) {
 		return "", "", false
 	}
 	return machine, session, true

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -26,7 +26,7 @@ type lab struct {
 	ada, bob *browser
 }
 
-func newLab(t *testing.T, exts ...extensions.Extension) lab {
+func newLab(t *testing.T, exts ...extensionapi.Extension) lab {
 	t.Helper()
 	o, p := newAccounts(t, exts...)
 	a, _ := signInAs(t, o, p, ada)

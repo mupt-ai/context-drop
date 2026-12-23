@@ -81,8 +81,6 @@ a { color: inherit; }
 .btn.primary:hover { background: hsl(var(--foreground) / 0.9); }
 .btn.outline { border-color: hsl(var(--input)); background: transparent; color: hsl(var(--foreground)); }
 .btn.outline:hover { border-color: hsl(var(--foreground) / 0.4); background: hsl(var(--accent)); }
-.btn.ghost { background: transparent; color: hsl(var(--foreground)); }
-.btn.ghost:hover { background: hsl(var(--accent)); }
 .btn.destructive { border-color: hsl(var(--destructive)); background: hsl(var(--destructive)); color: hsl(0 0% 98%); }
 .btn.destructive:hover { background: hsl(var(--destructive) / 0.9); }
 .btn:disabled { opacity: .5; pointer-events: none; }
@@ -164,6 +162,8 @@ a { color: inherit; }
 .avatar {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px;
   border: 1px solid hsl(var(--input)); border-radius: 50%; background: hsl(var(--muted)); font-size: 11px; font-weight: 550; color: hsl(var(--foreground));
+  /* Initials sit in the middle of the circle by the capitals' own height, not the line's. */
+  line-height: 1; text-box: trim-both cap alphabetic;
 }
 .avatar .icon { width: 14px; height: 14px; color: hsl(var(--muted-foreground)); }
 .status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
@@ -174,11 +174,13 @@ a { color: inherit; }
 .st-blocked { color: hsl(var(--warning)); }
 .st-blocked .dot { background: hsl(var(--warning)); }
 .st-offline, .st-unknown { color: hsl(var(--faint)); }
-.code { padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code { padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font-size: 12px; line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice { padding: 12px; border: 1px solid; border-radius: 6px; font-size: 13px; line-height: 20px; }
 .notice.error { border-color: hsl(var(--destructive) / 0.5); background: hsl(var(--destructive) / 0.1); }
 .notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
 .notice.quiet { border-color: hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+/* An icon the provider would not take, with the way to change it there. */
+.notice.icon-error:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .note { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
 
 /* A command or link you click to copy. */
@@ -223,6 +225,7 @@ a { color: inherit; }
 .screen .why { margin-top: -16px; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
 .screen .notice { text-align: left; }
 .screen .notice code { font-size: 12px; }
+.screen .code { padding: 12px 14px; text-align: left; }
 /* The code a machine shows: big and spaced, to check against the terminal at a glance. */
 .otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
 .otp + .note { margin-top: 10px; }
@@ -287,12 +290,28 @@ button.nav-item { width: 100%; border: 0; background: none; font-family: inherit
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-actions { display: flex; flex-shrink: 0; gap: 8px; }
+/* A main page's title, with one line under it saying what the page is. */
+.page-title { flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; }
+.page-title h1 { max-width: 100%; }
+.page-sub { font-size: 14px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 /* Lined up with the page under it: 1096px wide, centred, never closer than 32px to the edges. */
 .content > .notice { margin: 24px max(32px, calc((100% - 1096px) / 2)) 0; }
 
 /* Stat tiles: one outer rule, hairlines between cells. */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin-bottom: 24px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
-.tile { min-width: 0; padding: 12px 16px 14px; background: hsl(var(--card)); }
+.tile { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; min-width: 0; padding: 12px 16px 14px; background: hsl(var(--card)); }
+.tile > dt, .tile > dd, .tile > .detail { grid-column: 1; }
+/* A count's last day, beside it: a quiet line, the count now marked in the brand colour. */
+.spark { position: relative; grid-column: 2; grid-row: 1 / span 3; align-self: end; margin-bottom: 2px; }
+.spark svg { display: block; overflow: visible; }
+/* The gap clears the baseline under the line, so the line looks the same where it runs along it. */
+.spark-gap { fill: none; stroke: hsl(var(--card)); stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark-line { fill: none; stroke: hsl(var(--muted-foreground) / 0.55); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark-now { fill: hsl(var(--brand)); }
+.spark-at { fill: hsl(var(--foreground)); }
+.spark-hair { stroke: hsl(var(--border)); stroke-width: 1; }
+.spark-base { stroke: hsl(var(--muted-foreground) / 0.18); stroke-width: 1; }
+.spark-tip { position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); padding: 2px 6px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover)); font-size: 11px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: var(--z-hover); }
 .tile dt, .tile .detail { font-size: 12px; color: hsl(var(--muted-foreground)); }
 .tile dd { margin-top: 6px; font-size: 24px; line-height: 32px; font-weight: 550; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .tile .detail { margin-top: 2px; min-height: 18px; }
@@ -314,54 +333,147 @@ td .btn.sm { height: 28px; margin: -4px 0; }
 .person-text { min-width: 0; line-height: 18px; }
 .person-line { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .person-line .chip { margin: 0; font-weight: 450; }
-.person-email { font-size: 12px; color: hsl(var(--faint)); }
+.person-email { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--faint)); }
+.person-email .person-id { flex: none; margin: -2px 0; font-family: var(--mono); font-size: 11px; }
+.person-facts { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.person-facts .link-btn { flex: none; font-size: 12px; }
+.person-facts:has(.person-way) { margin-top: 6px; }
+.person-facts .select.sm.person-way select, .person-facts .select.sm.person-way .select-button { width: auto; height: 24px; font-size: 12px; }
 
 /* The messages row spans all five columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
 .agents-head .heading { flex-shrink: 0; }
+/* The Agents page's heading, with its search and filters, stays at the top of the window as the list scrolls. */
+@media (min-width: 861px) {
+  .agents-head { position: sticky; top: 0; z-index: var(--z-jump); margin: -12px 0 12px; padding: 12px 0; background: hsl(var(--background)); }
+}
 .agent-filters { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .agent-filter { flex: 1 1 100px; min-width: 0; }
 .agent-filter.agent-search { flex: 2 1 148px; }
 .agent-filter .input, .agent-filter select, .agent-filter .select-button { height: 32px; font-size: 13px; }
-@media (max-width: 1050px) {
+/* Where the search and four filters don't fit beside the heading, they take their own row under it. */
+@media (max-width: 1180px) {
   .agents-head { flex-wrap: wrap; }
   .agents-head .agent-filters { order: 1; flex-basis: 100%; }
 }
 .agent-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; min-height: 30px; color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
 .agent-summary .btn { margin-left: auto; }
 .agents { table-layout: fixed; }
-.agents thead th:nth-child(1) { width: 34%; }
-.agents thead th:nth-child(2) { width: 12%; }
-.agents thead th:nth-child(3) { width: 8%; }
-.agents thead th:nth-child(4) { width: 24%; }
+/* The short columns (status, when, owner) are as wide as what they show; the ID, folder and name
+   share the rest. */
+.agents thead th:nth-child(1) { width: 32%; }
+.agents thead th:nth-child(2) { width: 100px; }
+.agents thead th:nth-child(3) { width: 64px; }
+.agents thead th:nth-child(4) { width: 64px; }
+.agents thead th:nth-child(5) { width: 20%; }
+/* Who the agent is for, a picture of one width, centred under its heading; and what it is called, at
+   the size of the ID and folder beside it, ending short of the machine's ••• above it. */
+.agents thead th:nth-child(4), .agent-owner { text-align: center; }
+.agent-owner .avatar { vertical-align: middle; }
+tr.agent td:last-child { padding-right: 36px; }
+.agent-name { font-size: 13px; }
 .agents td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-groups { display: grid; gap: 16px; }
-.agent-card { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
-/* A group's first column heading is its machine: picture, name, and how many agents it runs. */
-.agents th.agent-group-head { overflow: hidden; text-overflow: ellipsis; padding-left: 12px; }
-.agent-group-head > span { vertical-align: middle; }
-.agent-group-avatar { display: inline-flex; margin-inline-end: 10px; }
+/* The Agents page scrolls without a scrollbar: one that came and went as machines fold would shift the page. */
+html:has(#v-agents:not([hidden])) { scrollbar-width: none; }
+html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
+.agent-groups { position: relative; display: grid; gap: 16px; }
+.agent-card { position: relative; min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+/* A card's heading is its machine: picture, name, and how many agents it runs. */
+.agents th.agent-group-head { padding-left: 12px; }
+.agent-group-title { display: flex; align-items: center; min-width: 0; }
+.agent-group-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.agent-group-avatar { display: inline-flex; flex: none; justify-content: center; width: 22px; margin-inline-end: 10px; }
 .agent-group-avatar .agent-group-photo { width: 22px; height: 22px; border-radius: 4px; }
 .agent-group-avatar .icon.agent-group-photo { width: 18px; height: 18px; color: hsl(var(--muted-foreground)); }
-.agent-group-name { margin-inline-end: 8px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
+.agent-group-name { flex: none; margin-inline-end: 8px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
 .agent-group-detail { font-weight: 450; font-variant-numeric: tabular-nums; }
+/* Folding a machine or a group leaves its heading, which still counts what is under it. */
+.agent-card thead, .machine-group-head { cursor: pointer; }
+.agent-card thead:has(.fold[hidden]), .machine-group-head:has(.fold[hidden]) { cursor: default; }
+.agent-card thead:has(.fold:focus-visible) th, .machine-group-head:has(.fold:focus-visible) { box-shadow: inset 0 1px hsl(var(--foreground) / 0.4), inset 0 -1px hsl(var(--foreground) / 0.4); }
+.agent-card thead, .machine-group-head { user-select: none; }
+.agent-card.folded thead th { border-bottom: 0; }
+.agent-card.folded thead th:not(:first-child), .agent-card.closing thead th:not(:first-child) { color: transparent; }
+/* The column labels fade as a machine opens or starts to close, rather than appearing at once. */
+.agent-card thead th:not(:first-child) { transition: color .12s ease-out; }
+@media (prefers-reduced-motion: reduce) { .agent-card thead th:not(:first-child) { transition: none; } }
+/* The end of a heading: the pin while the item is pinned (pressing it unpins), then the menu to pin,
+   move, and group it. */
+.item-tools { display: flex; align-items: center; gap: 2px; }
+.agent-card .item-tools { position: absolute; top: 6px; right: 8px; }
+.pin-btn .icon { width: 14px; height: 14px; }
+.item-more[aria-expanded="true"] { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+/* A group of machines is a box the color of a card: its name across the top, then its machines' cards
+   set inside it. Only what is at the top level has a menu; a machine in a group is dragged. */
+.machine-group { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.machine-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 8px 0 12px; }
+.machine-group-icon { display: inline-flex; flex: none; justify-content: center; width: 22px; margin-inline-end: 2px; color: hsl(var(--muted-foreground)); }
+.machine-group-name { flex: none; font-size: 13px; font-weight: 600; }
+.machine-group-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 450; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+.machine-group-head .item-tools { margin-left: auto; }
+.machine-group-body { display: grid; gap: 8px; min-width: 0; padding: 0 12px 12px; }
+.machine-group-body .item-tools { display: none; }
+/* Dragging: the held item rides over the rest on a shadow, and a group glows softly from its edges
+   while a machine is held over it. */
+.holding, .holding * { cursor: grabbing !important; }
+.held tbody, .machine-group.held .machine-group-body { display: none; }
+.agent-card.held thead th { border-bottom: 0; }
+.agent-card.held thead th:not(:first-child) { color: transparent; }
+.held { position: relative; z-index: var(--z-hover); box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4); }
+.machine-group { transition: box-shadow .15s, border-color .15s; }
+.machine-group.drop-into, .agent-card.drop-into { border-color: hsl(var(--brand) / 0.25); box-shadow: inset 0 0 20px hsl(var(--brand) / 0.1); }
+.agent-card { transition: box-shadow .15s, border-color .15s; }
+/* Paired up, the held machine lights too: it covers the one under it. */
+.agent-card.held.drop-into { box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4), inset 0 0 20px hsl(var(--brand) / 0.1); }
+.dialog-form { margin-top: 16px; }
+.dialog-form .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .agent-active { font-variant-numeric: tabular-nums; }
 .agent-harness { display: inline-flex; flex: none; color: hsl(var(--muted-foreground)); }
 tr.agent { cursor: pointer; }
 tr.agent td { transition: background-color .15s; }
 tr.agent:hover td, tr.agent.open td { background: hsl(var(--accent)); }
-tr.agent td:first-child { padding-left: 8px; }
-tr.agent.sub td:first-child { padding-left: 32px; }
+/* A subagent is set in under the agent that started it. */
+.agents { --step: 24px; }
+tr.agent td:first-child { padding-left: calc(8px + var(--depth, 0) * var(--step)); }
+/* A row's ID, folder, and name copy when pressed; a border on hover says so. */
+.copy-cell { display: inline-block; max-width: 100%; margin: -2px -4px; padding: 1px 3px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.copy-cell:hover { border-color: hsl(var(--input)); }
+.copy-cell.copied, .copy-cell.copied:hover { border-color: hsl(var(--brand) / 0.6); }
+.copied-tip {
+  position: fixed; z-index: var(--z-menu); transform: translate(-50%, calc(-100% - 6px)); padding: 2px 8px;
+  border: 1px solid hsl(var(--brand) / 0.6); border-radius: 6px; background: hsl(var(--popover)); font-size: 12px; line-height: 18px;
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .15s ease-out;
+}
+.copied-tip.show { opacity: 1; }
+.agent-id .copy-cell { margin: -2px -4px; min-width: 0; }
 .agent-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .agent-id .chip { margin: 0; }
-.agent-id .icon-btn .icon { transition: transform .15s; }
-tr.agent.open .agent-id .icon-btn .icon { transform: rotate(90deg); color: hsl(var(--foreground)); }
+/* Only an agent has an arrow, before its mark: it turns down while the agent's messages are open. */
+.agent-toggle .icon { transition: transform .15s; }
+tr.agent.open .agent-toggle .icon { transform: rotate(90deg); color: hsl(var(--foreground)); }
 .id { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
 .path { font-family: var(--mono); font-size: 12px; color: hsl(var(--muted-foreground)); }
 /* An open agent's latest messages. */
 /* An open agent's latest messages hang from a rail under its row's chevron: each entry is a small square on the
    rail, its kind and time above what it said. Prompts sit in a quiet box; tool calls read as code. */
 tr.transcript td { height: auto; padding: 0; background: hsl(var(--background)); white-space: normal; }
+/* Where an agent started from another machine came from, and what it started: above its messages, the
+   arrow on their rail (.entries --rail) and the words in line with their text (--rail + --to-text). */
+.agent-lineage { display: grid; gap: 4px; padding: 14px 24px 0 14px; font-size: 12px; line-height: 18px; color: hsl(var(--muted-foreground)); }
+.lineage-line { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.lineage-line > .icon { flex: none; width: 12px; height: 12px; color: hsl(var(--faint)); }
+.lineage-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineage-link { padding: 0; border: 0; background: none; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--border)); text-underline-offset: 3px; }
+.lineage-link:hover { text-decoration-color: currentColor; }
+.lineage-link:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); border-radius: 2px; }
+.agent-lineage .id { font-size: 12px; }
+/* Marks an agent started from another machine, after its ID. */
+.agent-from { flex: none; display: inline-flex; color: hsl(var(--faint)); }
+.agent-from .icon { width: 12px; height: 12px; }
+/* A row that a lineage link went to flashes once. */
+tr.agent.flash td { animation: row-flash 1.2s ease-out; }
+@keyframes row-flash { from { background: hsl(var(--brand) / 0.18); } }
+@media (prefers-reduced-motion: reduce) { tr.agent.flash td { animation: none; } }
 .entries {
   /* --rail is where the line runs, and --to-text how far the text starts past it; the squares sit on the line. */
   --rail: 20px; --to-text: 20px; position: relative; display: grid; gap: 14px; max-height: 480px; overflow-y: auto;
@@ -395,7 +507,6 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .empty > p { margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .empty > .copies, .empty > .btn { margin-top: 16px; }
 .empty > .agent-chips { margin-top: 14px; }
-.empty .copies { max-width: 720px; }
 
 /* A section under a page's main table, such as invites nobody has used. */
 .section { margin-top: 32px; }
@@ -427,30 +538,48 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .conn-pick[aria-current] { font-weight: 550; }
 .conn-pick .dot { margin-left: auto; }
 .conn-pick.on .dot { background: hsl(var(--brand)); }
-.conn-logo { width: 18px; height: 18px; flex-shrink: 0; }
+.conn-logo { fill: currentColor; width: 18px; height: 18px; flex-shrink: 0; }
 .conn-open { display: grid; align-content: start; gap: 20px; min-width: 0; padding: 24px; }
 .conn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .conn-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.035); }
 .conn-mark svg { width: 22px; height: 22px; }
 .conn-name { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
-.conn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.conn-about { line-height: 22px; color: hsl(var(--muted-foreground)); }
+/* Its status names the workspace and app, or what is in the way, so it wraps, its dot on the first line. */
+.conn-name .status { align-items: flex-start; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.conn-name .status .dot { margin-top: 7px; }
+.conn-repos { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; padding: 12px; font-size: 13px; overflow-wrap: anywhere; }
+.conn-repos summary { cursor: pointer; font-weight: 550; }
+.conn-repos .input { margin: 12px 0 6px; min-width: 0; }
+.conn-repos ul { list-style: none; margin: 0; padding: 0; max-height: min(36vh, 260px); overflow-y: auto; }
+.conn-repos a { text-decoration: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 6px; border-radius: 6px; }
+.conn-repos a:hover, .conn-repos a:focus-visible { background: hsl(var(--accent)); outline-offset: -2px; }
+.conn-repos .icon { color: hsl(var(--muted-foreground)); width: 14px; height: 14px; }
+.conn-repos .conn-acts:has(.conn-line:not(:empty)) { margin-top: 8px; }
+.conn-repos .conn-line { margin-right: auto; }
+.conn-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .conn-line { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 /* Something left to run on a connection that is on. */
 .conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025); }
 .conn-next p { flex: 1 1 240px; font-size: 13px; line-height: 20px; }
 .conn-next .copy { flex: 1 1 100%; }
-.conn-does { display: grid; gap: 8px; }
-.conn-does li { display: flex; gap: 10px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
-.conn-does .icon { margin-top: 2px; color: hsl(var(--brand)); }
 .conn-block { display: grid; gap: 10px; min-width: 0; }
-.conn-block .copy + .copy { margin-top: 0; }
+.conn-answers { max-width: 320px; }
 .conn-label { font-size: 12px; line-height: 18px; font-weight: 550; letter-spacing: 0; color: hsl(var(--sage)); }
-.conn-open .row { min-height: 44px; }
-.conn-open .row > strong { font-size: 13px; }
+/* Setting a connection up from here: what the server asks for, in one column. */
+.conn-form { gap: 12px; }
+.conn-form-link { justify-self: start; }
+/* A field's label, with where its value comes from beside it. */
+.conn-field-head { position: relative; display: flex; align-items: center; gap: 6px; }
+.conn-get { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-weight: 450; color: hsl(var(--muted-foreground)); }
+.conn-get:hover, .conn-get:focus-visible { color: hsl(var(--foreground)); }
+.conn-get .icon { width: 12px; height: 12px; }
+.conn-form-go { display: flex; }
+/* An MCP server's controls, each at the end of its line. */
+.conn-server { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; }
+label.conn-server { cursor: pointer; }
 /* The way out, apart from everything else. */
-.conn-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
-.conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.conn-off { display: flex; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
+#dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Dialog */
 dialog { width: calc(100% - 32px); max-width: 520px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
@@ -508,7 +637,7 @@ dialog.intro-dialog { max-width: 680px; }
   .shell { display: block; }
   .topbar {
     position: sticky; top: 0; z-index: var(--z-topbar); display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
+    height: 56px; padding: 0 16px 0 12px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
   .sidebar { position: fixed; z-index: var(--z-drawer); top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
@@ -520,11 +649,13 @@ dialog.intro-dialog { max-width: 680px; }
   /* Under 16px, phones zoom the page when a field takes focus. */
   .input, .select select, .select .select-button { font-size: 16px; }
   .select.sm select, .select.sm .select-button { width: 112px; font-size: 16px; }
-  .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(5), .agents td:nth-child(5), .agent-id .chip { display: none; }
-  .agents thead th:nth-child(1) { width: 46%; }
-  .agents thead th:nth-child(2) { width: 22%; }
-  .agents thead th:nth-child(4) { width: 32%; }
+  .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(6), .agents td:nth-child(6), .agent-id .chip { display: none; }
+  .agents thead th:nth-child(1) { width: 52%; }
+  .agents thead th:nth-child(5) { width: auto; }
+  tr.agent td:nth-child(5) { padding-right: 36px; }
   .entries { --rail: 12px; --to-text: 14px; }
+  .agent-lineage { padding-left: 6px; }
+  .lineage-line { gap: 8px; }
   /* The list of connections lies across the top. */
   .conns { grid-template-columns: minmax(0, 1fr); }
   .conn-list { grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; border-right: 0; border-bottom: 1px solid hsl(var(--border)); }
@@ -532,13 +663,132 @@ dialog.intro-dialog { max-width: 680px; }
 }
 @media (max-width: 560px) {
   .tile { padding: 10px 12px; }
+  .spark { display: none; }
   .tile dd { font-size: 20px; line-height: 28px; }
-  .agents th:nth-child(4), .agents td:nth-child(4) { display: none; }
-  .agents thead th:nth-child(1) { width: 68%; }
-  .agents thead th:nth-child(2) { width: 32%; }
-  tr.agent.sub td:first-child { padding-left: 20px; }
+  .agents th:nth-child(4), .agents td:nth-child(4), .agents th:nth-child(5), .agents td:nth-child(5) { display: none; }
+  .agents thead th:nth-child(1) { width: auto; }
+  .agents { --step: 12px; }
   .wide { display: none; }
   .page-head { flex-wrap: wrap; }
   .solo { padding-top: 32px; }
   .empty { padding: 16px; }
 }
+
+/* The mods page: a row per mod; each mod's own page shows what every deploy changed. */
+.mods td { padding-top: 12px; padding-bottom: 12px; vertical-align: top; font-size: 13px; }
+.mods .mod-main { width: 100%; }
+.mods .mod-main p { margin-top: 4px; line-height: 20px; }
+.mod-row { cursor: pointer; }
+.mod-row:hover { background: hsl(var(--accent)); }
+.mod-title { font: 600 13px var(--mono); color: hsl(var(--foreground)); text-decoration: none; }
+.mod-title:hover { text-decoration: underline; }
+.mod-can { display: flex; gap: 4px; }
+.mods .mod-used, .mods .mod-when, .mods .mod-author { white-space: nowrap; }
+.mod-used { font-variant-numeric: tabular-nums; }
+.mods .num { text-align: right; }
+.mod-can .chip, .mod-facts .chip { margin-left: 0; }
+.mod-facts .chip.refused { margin-left: 8px; }
+.th-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.th-sort:hover, th[aria-sort] .th-sort { color: hsl(var(--foreground)); }
+.th-sort::after { content: ""; width: 8px; font-size: 9px; line-height: 1; }
+th[aria-sort="ascending"] .th-sort::after { content: "▲"; }
+th[aria-sort="descending"] .th-sort::after { content: "▼"; }
+.mods .mod-author { max-width: 190px; overflow: hidden; text-overflow: ellipsis; color: hsl(var(--muted-foreground)); font-size: 12px; }
+.mods .mod-when { color: hsl(var(--muted-foreground)); }
+#mod-detail .page-head .heading { display: flex; align-items: center; gap: 8px; }
+#mod-detail .page-head h1 { font-family: var(--mono); }
+.back { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: hsl(var(--muted-foreground)); }
+.back:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.mod-lead { margin: -12px 0 14px; font-size: 14px; line-height: 22px; color: hsl(var(--muted-foreground)); }
+.mod-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.mod-params td { height: 40px; font-size: 13px; }
+.mod-params td:first-child { white-space: nowrap; }
+.mod-params tr:last-child { border-bottom: 0; }
+#mods-panel, #mod-detail .panel { overflow-x: auto; }
+#mod-detail .mod-can { flex-wrap: wrap; }
+.mod-source { margin-top: 22px; }
+.source-bar, .source-nav, .source-tools, .source-bar h2 { display: flex; align-items: center; gap: 8px; }
+.source-nav { min-width: 0; margin-left: auto; }
+.source-bar { justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid hsl(var(--border)); }
+.source-bar h2 { font: 550 13px var(--mono); }
+.source-bar h2 .icon { color: hsl(var(--brand)); }
+.source-tools { font-size: 12px; flex: none; min-height: 32px; }
+.source-nav .select-button { height: 32px; font-size: 13px; }
+.source-code, .mod-source .diff { max-height: 66dvh; overflow: auto; background: hsl(var(--background)); }
+.source-code { counter-reset: line; padding: 14px 0; font: 13px/22px var(--mono); tab-size: 2; }
+.source-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 14px; }
+.source-line:hover { background: hsl(var(--accent)); }
+.source-line::before { counter-increment: line; content: counter(line); flex: none; width: 4ch; padding-right: 18px; text-align: right; color: hsl(var(--faint)); user-select: none; }
+@media (max-width: 960px) {
+  .source-bar { flex-wrap: wrap; }
+  .source-nav { order: 1; width: 100%; justify-content: space-between; }
+}
+@media (max-width: 600px) {
+  .source-code { font-size: 12px; line-height: 20px; }
+  .source-line::before { padding-right: 10px; }
+}
+.source-tools .add, .diff-line.add .diff-mark { color: hsl(142 60% 55%); }
+.source-tools .del, .diff-line.del .diff-mark { color: hsl(var(--destructive)); }
+.diff { overflow-x: auto; padding: 6px 0; font: 12px/19px var(--mono); }
+.diff-line { display: flex; min-width: max-content; padding: 0 14px 0 0; }
+.diff-line.add { background: hsl(142 60% 45% / 0.12); }
+.diff-line.del { background: hsl(var(--destructive) / 0.14); }
+.diff-mark { flex: 0 0 28px; text-align: center; color: hsl(var(--faint)); user-select: none; }
+.diff-text { white-space: pre; }
+.diff-gap { padding: 2px 14px; color: hsl(var(--faint)); font-size: 12px; }
+.diff-title { margin: 16px 0 8px; font-size: 13px; font-weight: 550; }
+#mod-editor .diff { border: 1px solid hsl(var(--border)); }
+.mod-edit { display: block; width: 100%; min-height: 320px; margin-top: 12px; padding: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); color: inherit; font: 12px/18px var(--mono); resize: vertical; }
+#mod-detail .actions { display: flex; gap: 8px; margin-top: 12px; }
+#mod-detail .page-head .actions { margin-top: 0; }
+.form-error { margin-top: 8px; font-size: 13px; color: hsl(var(--destructive)); }
+
+/* ———— Phones: the Agents page and the controls a thumb presses. ———— */
+/* An open agent's ID, folder and a button to copy the ID, which a phone's row has no room for. */
+.agent-brief { display: none; }
+/* A narrow window hides some of the Agents columns. An open agent's messages span all six, so a hidden
+   column stays in the table at no width, rather than leaving it, where it would take a share of the row. */
+@media (max-width: 860px) {
+  .agents thead th:is(:nth-child(3), :nth-child(6)), .agents tr.agent td:is(:nth-child(3), :nth-child(6)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
+  .agent-brief { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 12px 14px; border-bottom: 1px solid hsl(var(--border)); }
+  .agent-brief-text { display: grid; gap: 2px; min-width: 0; }
+  .agent-brief .id, .agent-brief .path { overflow-wrap: anywhere; }
+  td .agent-brief .btn.sm { flex: none; height: 32px; margin: 0; }
+  .agent-filter .input, .chat .side-head .input { font-size: 16px; }
+}
+@media (max-width: 560px) {
+  .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
+  /* A row under its machine's heading needs only what tells it from the others there. */
+  .id-machine { display: none; }
+  .person-line { flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
+}
+/* On a phone or a tablet held upright, where nothing hovers, pressing an agent's ID opens it like the
+   rest of its row; the ID is copied from the open agent's own button. */
+@media (hover: none) and (max-width: 860px) {
+  .agent-id .copy-cell { pointer-events: none; }
+}
+/* Small buttons keep their look and take a 44px press around it. */
+@media (pointer: coarse) {
+  .icon-btn.sm:not(.code-copy), .help button, .back, .link-btn { position: relative; }
+  td .agent-brief .btn.sm { height: 44px; }
+  .icon-btn.sm::before, .help button::before, .back::before, .link-btn::before { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  /* A heading's pin and menu sit side by side: each keeps its own width to press. */
+  .item-tools .icon-btn.sm::before { width: 100%; }
+}
+
+/* The first read uses the same grids, controls and breakpoints as the data. */
+.bone, .shell[inert] :is(#org-name, #account-name, #account-sub, #topbar-org):empty {
+  display: block; min-width: 0; max-width: 100%; width: 88px; height: 10px;
+  background: hsl(var(--foreground) / .09); border-radius: 4px;
+}
+:is(.hire-model-name, .hire-prompt-input, .chat-row-text) > .bone + .bone { margin-top: 8px; }
+.shell[inert] .tile dd { display: flex; align-items: center; min-height: 32px; }
+.shell[inert] .tile .detail { display: flex; align-items: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .bone { animation: bone-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes bone-pulse { 50% { opacity: .52; } }
+.shell[inert] .account-text { row-gap: 8px; }
+.shell[inert] #account-sub:empty { width: 56px; }
+.hire-price > .bone { margin-left: auto; }
+:is(.hire-model-name, .chat-row-text):has(.bone) { grid-template-columns: minmax(0, 1fr); }

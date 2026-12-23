@@ -22,7 +22,7 @@ import (
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
 func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
 	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
-			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept, m.added_by, m.node_name
+			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept, m.added_by, m.node_name, m.allow_start
 		FROM machines m
 		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
 		LEFT JOIN servers v ON v.id = p.server
@@ -37,9 +37,12 @@ func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
 	for rows.Next() {
 		var m pool.MachineInfo
 		var live int
-		var addedBy string
-		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept, &addedBy, &m.Node); err != nil {
+		var addedBy, allowStart string
+		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept, &addedBy, &m.Node, &allowStart); err != nil {
 			return nil, err
+		}
+		if allowStart != "" && allowStart != pool.StartNobody {
+			m.AllowStart = strings.Split(allowStart, ",")
 		}
 		m.Online = live == 1
 		if !strings.HasPrefix(addedBy, "u_") { // a person's ID; machine names have no underscore
@@ -84,8 +87,41 @@ func refusal(org string, by remover, machines []pool.MachineInfo, m pool.Machine
 	return pool.Errorf("forbidden", "%s does not accept messages, so only a machine added by the same person can remove it", m.Name), true
 }
 
-// machinesFor lists an org's machines for by, with how many of the org's main agents each runs and
-// whether by may remove it.
+// allowStartSaid is what a daemon's AllowStartHeader says, as the store keeps it: the list, pool.StartNobody,
+// or empty for a daemon that sent none or one that does not read as a list.
+func allowStartSaid(header string) string {
+	if header == pool.StartNobody {
+		return header
+	}
+	for _, who := range strings.Split(header, ",") {
+		if !pool.ValidStarter(who) {
+			return ""
+		}
+	}
+	return header
+}
+
+// startable reports whether by, a machine, may start agents on m: it is m, or m's daemon lists it. It is
+// what m's daemon would decide (pool.Shared.Start), from the origin the server would vouch for.
+func startable(by string, machines []pool.MachineInfo, m pool.MachineInfo) bool {
+	if by == "" {
+		return false
+	}
+	if m.Name == by {
+		return true
+	}
+	origin := &pool.Origin{Machine: by}
+	for _, mine := range machines {
+		if mine.Name == by {
+			origin.Owner = mine.AddedByID
+			origin.SameOwner = mine.AddedByID != "" && mine.AddedByID == m.AddedByID
+		}
+	}
+	return pool.MayStart(m.AllowStart, m.Name, origin)
+}
+
+// machinesFor lists an org's machines for by, with how many of the org's main agents each runs,
+// whether by may remove it, and whether by, a machine, may start agents on it.
 func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]pool.MachineInfo, error) {
 	list, err := s.store.Machines(org)
 	if err != nil {
@@ -101,6 +137,7 @@ func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]poo
 		list[i].Agents = count[list[i].Name]
 		perr, _ := refusal(org, by, list, list[i])
 		list[i].Removable = perr == nil
+		list[i].Startable = startable(by.machine, list, list[i])
 	}
 	return list, nil
 }

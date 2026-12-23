@@ -272,3 +272,107 @@ func TestTheConfigFileIsTOML(t *testing.T) {
 		t.Fatalf("read back = %+v (%v)", again, err)
 	}
 }
+
+func TestAutoUpdateIsWrittenOnlyWhenOff(t *testing.T) {
+	path := useTempConfig(t)
+	if err := SaveCLIConfig(DefaultCLIConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "auto_update") {
+		t.Fatalf("a config with updates on says so:\n%s", data)
+	}
+	off := DefaultCLIConfig()
+	off.NoAutoUpdate = true
+	if err := SaveCLIConfig(off); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "auto_update = false") {
+		t.Fatalf("config with updates off:\n%s", data)
+	}
+	if cfg, err := LoadCLIConfigFile(); err != nil || !cfg.NoAutoUpdate {
+		t.Fatalf("loaded %+v, %v; want updates off", cfg, err)
+	}
+	os.WriteFile(path, []byte("auto_update = true\n"), 0o600)
+	if cfg, err := LoadCLIConfigFile(); err != nil || cfg.NoAutoUpdate {
+		t.Fatalf("loaded %+v, %v; want updates on", cfg, err)
+	}
+}
+
+// A server that changed its name says where its dashboard was and what its integrations were set up
+// with. Each is an origin, and the old dashboard is a host of its own beside the new one.
+func TestAServerThatMovedNamesWhereItWas(t *testing.T) {
+	for _, k := range []string{"CONTEXT_DROP_TAILSCALE", "CONTEXT_DROP_CONSOLE_URL", "CONTEXT_DROP_OLD_CONSOLE_URL", "CONTEXT_DROP_CALLBACK_URL"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CONTEXT_DROP_BASE_URL", "https://new.example")
+	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://console.new.example")
+	t.Setenv("CONTEXT_DROP_OLD_CONSOLE_URL", "https://console.old.example/")
+	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "https://old.example/")
+	cfg, err := LoadServerConfig()
+	if err != nil || cfg.OldConsoleURL != "https://console.old.example" || cfg.CallbackURL != "https://old.example" {
+		t.Fatalf("a moved server's config = %q, %q, %v", cfg.OldConsoleURL, cfg.CallbackURL, err)
+	}
+	for _, c := range []struct{ key, value, want string }{
+		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://console.new.example", "another host"},
+		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://new.example", "another host"},
+		{"CONTEXT_DROP_OLD_CONSOLE_URL", "console.old.example", "must be an origin"},
+		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example/v1", "must be an origin"},
+		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example#top", "must be an origin"},
+		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://ada@console.old.example", "must be an origin"},
+		{"CONTEXT_DROP_CONSOLE_URL", "https://console.new.example?x=1", "must be an origin"},
+		{"CONTEXT_DROP_CONSOLE_URL", "", "needs CONTEXT_DROP_CONSOLE_URL"},
+	} {
+		was := os.Getenv(c.key)
+		t.Setenv(c.key, c.value)
+		if _, err := LoadServerConfig(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s=%q: %v", c.key, c.value, err)
+		}
+		t.Setenv(c.key, was)
+	}
+}
+
+func TestRetirementRequiresCompletedMigration(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_RETIRE_LEGACY_HOSTS", "true")
+	t.Setenv("CONTEXT_DROP_BASE_URL", "https://cdrop.dev")
+	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://app.cdrop.dev")
+	t.Setenv("CONTEXT_DROP_OLD_CONSOLE_URL", "")
+	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "https://contextdrop.dev")
+	if _, err := LoadServerConfig(); err == nil {
+		t.Fatal("retired an active callback host")
+	}
+	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "")
+	if cfg, err := LoadServerConfig(); err != nil || !cfg.RetireLegacyHosts {
+		t.Fatalf("retirement: %v", err)
+	}
+}
+
+func TestUploadEndpointBinding(t *testing.T) {
+	useTempConfig(t)
+	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "")
+	t.Setenv("CONTEXT_DROP_ENDPOINT", "")
+	cfg := CLIConfig{UploadToken: "unbound"}
+	cfg.SetUploadEndpoint("https://first.example")
+	if cfg.UploadToken != "unbound" {
+		t.Fatal("first endpoint lost its token")
+	}
+	if err := SaveCLIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTEXT_DROP_ENDPOINT", cfg.Endpoint)
+	cfg.UploadToken = "replacement"
+	if err := SaveCLIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTEXT_DROP_ENDPOINT", "https://other.example")
+	runtime, err := LoadCLIConfig()
+	if err != nil || runtime.UploadToken != "" {
+		t.Fatalf("runtime override inherited token: %v", err)
+	}
+	if err := SaveCLIConfig(runtime); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadCLIConfigFile()
+	if err != nil || saved.Endpoint != cfg.Endpoint || saved.UploadToken != "replacement" {
+		t.Fatalf("saved pair changed: %v", err)
+	}
+}

@@ -12,20 +12,19 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
-// Setup's screens follow dari's onboarding. Every question is a page on the terminal's alternate screen,
-// under Context Drop's mark, with what has been answered so far listed above it. When setup ends the
-// terminal returns to its normal screen and that list is left there as a checklist.
+// Setup's screens are a conversation in the terminal's own scrollback: one question at a time, each
+// left as its question and answer once answered, and all of it still there when setup ends.
 
 const (
 	ansiReset = "\x1b[0m"
 	ansiBold  = "\x1b[1m"
-	ansiDim   = "\x1b[2m"
 	// ansiMint is the one accent, as on the console: the prompt's mark, the cursor, what is chosen.
 	ansiMint   = "\x1b[38;5;121m"
 	ansiCyan   = "\x1b[38;5;117m"
@@ -34,9 +33,6 @@ const (
 	ansiSilver = "\x1b[38;5;250m"
 	ansiRed    = "\x1b[38;5;203m"
 )
-
-// spinnerFrames turn three dots in the middle rows of a Braille cell, level with the text beside them.
-var spinnerFrames = []string{"⠴", "⠦", "⠖", "⠲"}
 
 // keyPress is one decoded key: a name ("up", "down", "left", "right", "enter", "esc", "backspace",
 // "tab", "ctrl-c", "ctrl-u") or, named "text", one typed character.
@@ -93,8 +89,8 @@ type page interface {
 	key(k keyPress) nav
 }
 
-// tui is setup at a terminal. It holds the alternate screen and raw mode from its first page until
-// close, so answering one page never flashes the normal screen before the next.
+// tui is setup at a terminal. It holds raw mode from its first page until close, and draws under what
+// the terminal already shows.
 type tui struct {
 	in       io.Reader
 	out      io.Writer
@@ -106,22 +102,39 @@ type tui struct {
 	restore func()
 	winch   chan os.Signal
 	stopped chan os.Signal
-	// done is what setup has answered and changed so far: shown above each page, and left on the normal
+	// done is what setup has answered and changed so far: shown above each page, and left on the
 	// screen at the end.
 	done []tuiStep
-	// after is printed under the checklist once the screen is given back.
-	after []string
-	show  func(width int) []string
-	// hero is set for a page that opens setup: it gets the mark over it wherever that fits.
-	hero bool
+	// outro is a box of lines to end on, under outroTitle: where things stand and what to run next. end
+	// is the word beside the corner that closes the line down the left edge, like "Done."; after is
+	// printed under that once the terminal is given back.
+	outroTitle string
+	outro      []string
+	end        string
+	after      []string
+	show       func(width int) []string
+	// frame is the spinner's turn while a page waits, which is that page's mark.
+	frame string
+	// live is how many rows the last paint took: the next one starts that far up.
+	live int
 
 	mu    sync.Mutex
 	queue []keyPress
 	eof   bool
 	wake  chan struct{}
+	// partial is the start of a terminal's answer that one read ended inside; graphicsOK is whether it
+	// said it takes pictures, and answered closes when it has answered (icons.go).
+	partial    []byte
+	graphicsOK bool
+	answered   chan struct{}
 }
 
-type tuiStep struct{ key, text string }
+// tuiStep is something setup answered or did: text says what, and more, under it, how it came out. A
+// text that starts with ✗ is something that failed.
+type tuiStep struct {
+	key, text string
+	more      []string
+}
 
 func newTUI(cmd *cobra.Command, subtitle string) *tui {
 	return &tui{in: cmd.InOrStdin(), out: cmd.ErrOrStderr(), subtitle: subtitle, cols: 80, rows: 24, wake: make(chan struct{}, 1)}
@@ -140,16 +153,17 @@ func (t *tui) open() {
 		return
 	}
 	t.opened = true
+	ask := false
 	if in, ok := t.in.(*os.File); ok && term.IsTerminal(int(in.Fd())) {
 		fd := int(in.Fd())
 		if state, err := term.MakeRaw(fd); err == nil {
 			t.restore = func() { _ = term.Restore(fd, state) }
+			ask = picturesWanted()
 		}
 	}
 	t.resize()
-	// The alternate screen, with the mouse wheel sent as arrow keys so it moves the cursor, which
-	// scrolls a tall page.
-	fmt.Fprint(t.out, "\x1b[?1049h\x1b[?1007h\x1b[?25l")
+	// The terminal's cursor is hidden: a page shows where it is itself.
+	fmt.Fprint(t.out, "\x1b[?25l")
 	t.winch = make(chan os.Signal, 1)
 	signal.Notify(t.winch, syscall.SIGWINCH)
 	// In raw mode ctrl+c is a key. A signal from elsewhere still gives the terminal back.
@@ -161,7 +175,32 @@ func (t *tui) open() {
 			os.Exit(130)
 		}
 	}(t.stopped)
+	answered := make(chan struct{})
+	if ask {
+		t.answered = answered
+		fmt.Fprint(t.out, graphicsQuery)
+	}
 	go t.pump()
+	if ask {
+		t.showPictures(answered)
+	}
+}
+
+// showPictures waits a moment for the terminal to answer whether it takes pictures, and sends them if it
+// does. One that answers late, or not at all, gets the symbols.
+func (t *tui) showPictures(answered chan struct{}) {
+	select {
+	case <-answered:
+	case <-time.After(300 * time.Millisecond):
+	}
+	t.mu.Lock()
+	ok := t.graphicsOK
+	t.mu.Unlock()
+	if ok && sendPictures(t.out) == nil {
+		picturesMu.Lock()
+		picturesOn = true
+		picturesMu.Unlock()
+	}
 }
 
 func (t *tui) resize() {
@@ -178,7 +217,14 @@ func (t *tui) pump() {
 	for {
 		n, err := t.in.Read(buf)
 		t.mu.Lock()
-		t.queue = append(t.queue, parseKeys(buf[:n])...)
+		keys, partial, graphicsOK, answered := terminalAnswers(t.partial, buf[:n])
+		t.partial = partial
+		t.graphicsOK = t.graphicsOK || graphicsOK
+		if answered && t.answered != nil {
+			close(t.answered)
+			t.answered = nil
+		}
+		t.queue = append(t.queue, parseKeys(keys)...)
 		t.eof = t.eof || err != nil
 		t.mu.Unlock()
 		select {
@@ -249,10 +295,12 @@ func (t *tui) giveBack() {
 		t.restore()
 		t.restore = nil
 	}
-	fmt.Fprint(t.out, "\x1b[?25h\x1b[?1007l\x1b[?1049l")
+	// What was drawn stays on the screen, and so do the pictures on it.
+	fmt.Fprint(t.out, "\x1b[?25h")
 }
 
-// close returns to the normal screen and leaves the checklist there.
+// close leaves what setup did on the screen: the heading, every answer, the box to end on when there is
+// one, and the corner that ends the line.
 func (t *tui) close() {
 	if !t.opened {
 		return
@@ -261,10 +309,21 @@ func (t *tui) close() {
 	signal.Stop(t.winch)
 	signal.Stop(t.stopped)
 	close(t.stopped)
-	t.giveBack()
-	for _, line := range slices.Concat(t.entries(t.cols - 2)...) {
-		fmt.Fprintln(t.out, line)
+	lines := t.head()
+	for _, s := range t.done {
+		lines = append(lines, s.lines(t.width())...)
 	}
+	if t.outroTitle != "" {
+		lines = append(lines, flowNote(t.outroTitle, t.outro)...)
+	}
+	end := ansiGray + "└" + ansiReset
+	if t.end != "" {
+		end += "  " + t.end
+	}
+	t.show = nil
+	t.paint(append(lines, flowEdge, end))
+	fmt.Fprint(t.out, "\r\n")
+	t.giveBack()
 	for _, line := range t.after {
 		fmt.Fprintln(t.out, line)
 	}
@@ -272,14 +331,14 @@ func (t *tui) close() {
 
 // step records something setup answered or changed. A step recorded again under the same key replaces
 // the earlier one, so going back over a question never leaves two answers.
-func (t *tui) step(key, text string) {
+func (t *tui) step(key, text string, more ...string) {
 	for i, s := range t.done {
 		if s.key == key {
-			t.done[i].text = text
+			t.done[i].text, t.done[i].more = text, more
 			return
 		}
 	}
-	t.done = append(t.done, tuiStep{key, text})
+	t.done = append(t.done, tuiStep{key, text, more})
 }
 
 // unstep takes back a step that was gone back over.
@@ -292,41 +351,11 @@ func (t *tui) unstep(key string) {
 	}
 }
 
-// entries are the checklist's entries, each wrapped to width.
-func (t *tui) entries(width int) [][]string {
-	var entries [][]string
-	for _, s := range t.done {
-		if !strings.HasPrefix(s.text, "✗ ") {
-			s.text = "✓ " + s.text
-		}
-		entries = append(entries, checkLines(s.text, width))
-	}
-	return entries
-}
-
-// checkLines is one checklist entry, "✓ done" or "✗ failed: why", wrapped under itself.
-func checkLines(entry string, width int) []string {
-	mark, text, _ := strings.Cut(entry, " ")
-	color := ansiGreen
-	if mark == "✗" {
-		color = ansiRed
-	}
-	var lines []string
-	for i, l := range wrapWords(text, max(width-4, 20)) {
-		if i > 0 {
-			lines = append(lines, "    "+l)
-			continue
-		}
-		lines = append(lines, "  "+color+mark+ansiReset+" "+l)
-	}
-	return lines
-}
-
 // run shows a page until a key sends setup somewhere else. Only keys pressed once the page is up
 // answer it: whatever was typed while setup was busy between pages is dropped, as on a waiting page.
 func (t *tui) run(p page) nav {
 	t.open()
-	t.show = p.lines
+	t.show, t.frame = p.lines, ""
 	if t.leaving() == navQuit {
 		return navQuit
 	}
@@ -355,9 +384,10 @@ func (t *tui) wait(body func(frame string, width int) []string, work func(ctx co
 	go func() { done <- work(ctx) }()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+	defer func() { t.frame = "" }()
 	for i := 0; ; i++ {
-		frame := spinnerFrames[i%len(spinnerFrames)]
-		t.show = func(width int) []string { return body(frame, width) }
+		frame := flowFrames[i%len(flowFrames)]
+		t.frame, t.show = frame, func(width int) []string { return body(frame, width) }
 		t.draw()
 		select {
 		case err := <-done:
@@ -376,171 +406,121 @@ func (t *tui) wait(body func(frame string, width int) []string, work func(ctx co
 	}
 }
 
-// The layout: a page sits two cells in from the terminal's edge, under the mark and title, or beside
-// them in a panel when the terminal is wide enough for both.
-const (
-	pageMargin = "  "
-	// pageColumn is the narrowest a page's column gets beside the panel.
-	pageColumn    = 80
-	panelGap      = 4
-	panelMinWidth = 36
-	panelMaxWidth = 64
+// The layout. Setup is a conversation in the terminal's own scrollback, under what was there: nothing
+// takes over the screen. Everything hangs off one line down the left edge:
+//
+//	┌  Context Drop
+//	│  what this is doing
+//	│
+//	◇  Something answered
+//	│  the answer
+//	│
+//	◆  The question now
+//	│  ● an answer
+//	│  ○ another
+//	│  the keys
+//	└
+//
+// The heading, what was answered so far, and the page showing are drawn again in place for every key, so
+// going back over a question takes its answer off the screen. When setup ends they stay where they are.
+
+// gutter is how many cells the line down the left edge takes, with the two after it.
+const gutter = 3
+
+const ansiYellow = "\x1b[38;5;221m"
+
+var (
+	flowEdge = ansiGray + "│" + ansiReset
+	// flowFrames are the turns of the mark of a page that waits.
+	flowFrames = []string{"◒", "◐", "◓", "◑"}
 )
 
-// panelWidth is the title panel's width beside a page in a terminal with this many cells inside the
-// margins, or 0 when it has no room there. It depends on the terminal alone, so every page looks alike.
-func panelWidth(cells int) int {
-	panel := min(cells-pageColumn-panelGap-1, panelMaxWidth)
-	if panel < panelMinWidth {
-		return 0
-	}
-	return panel
-}
+// width is how wide a page's lines may be, beside the line down the left edge. No line reaches the
+// terminal's last cell, where it would wrap and the count of rows be wrong.
+func (t *tui) width() int { return max(t.cols-1-gutter, 20) }
 
-// lockupRows is how tall a terminal has to be for the mark to sit over a page; a shorter one gets the
-// title on one line, and the rows go to the page.
-const lockupRows = 30
-
-// draw lays the page out for the terminal's size and writes it from the top of the screen. Raw mode
-// turns off output processing, so lines end in \r\n. No line runs past the terminal's edge.
+// draw lays out the heading, what was answered, and the page, and paints them over what it painted
+// last. On a terminal too short for all of it the page comes first: it scrolls to the line under the
+// cursor, and the oldest answers give way to a line saying how many there were.
 func (t *tui) draw() {
 	if t.show == nil {
 		return
 	}
-	cells := t.cols - 2*len(pageMargin)
-	panel := panelWidth(cells)
-	width := cells // the width the page lays itself out in
-	if panel > 0 {
-		width = cells - panel - panelGap - 1
+	room := max(t.rows-1, 7)
+	head := t.head()
+	if room-len(head) < 7 {
+		// A terminal this short has room for the page alone.
+		head = nil
 	}
-	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
-	page := t.show(width)
-	var head []string
-	switch lockup := titleLockup(t.subtitle); {
-	case panel > 0:
-	case t.rows >= lockupRows, t.hero && len(lockup)+len(page) <= rows:
-		head = lockup
-	default:
-		head = []string{ansiBold + "Context Drop" + ansiReset + ansiGray + " · " + t.subtitle + ansiReset, ""}
-	}
-	body := append(t.checklistFor(width, rows-len(head)-len(page)), page...)
-	for i, line := range body {
-		body[i] = clipANSI(line, width)
-	}
-	body = scrollToFocus(body, rows-len(head))
-	lines := append(head, body...)
-	if panel > 0 {
-		lines = besidePanel(body, width, titlePanel(panel, max(len(body), min(len(markLarge)+7, rows)), t.subtitle))
-	}
-	var frame strings.Builder
-	frame.WriteString("\x1b[H\x1b[K\r\n")
-	for _, line := range lines {
-		frame.WriteString(pageMargin + clipANSI(line, cells) + ansiReset + "\x1b[K\r\n")
-	}
-	frame.WriteString("\x1b[J")
-	_, _ = io.WriteString(t.out, frame.String())
+	page := window(t.dress(t.show(t.width())), room-len(head))
+	t.paint(slices.Concat(head, t.answers(room-len(head)-len(page)), page))
 }
 
-// checklistFor is the checklist over a page with room rows to spare: all of it when it fits, else its
-// latest entries under a line saying how many came before. The page comes first, so with no room
-// there is no checklist.
-func (t *tui) checklistFor(width, room int) []string {
-	entries := t.entries(width)
-	total := len(slices.Concat(entries...))
-	if total == 0 {
-		return nil
+// head is the heading every screen starts with.
+func (t *tui) head() []string {
+	lines := []string{"", ansiGray + "┌" + ansiReset + "  " + ansiBold + "Context Drop" + ansiReset}
+	if t.subtitle != "" {
+		lines = append(lines, flowEdge+"  "+ansiGray+t.subtitle+ansiReset)
 	}
-	room-- // the blank line under it
-	skipped := 0
-	for total > room && len(entries) > 0 {
-		if skipped == 0 {
-			room-- // the line that says so
+	return lines
+}
+
+// lines are a step as it is kept on the screen: what was answered or done, and under it how.
+func (s tuiStep) lines(width int) []string {
+	mark, text := ansiGreen+"◇", s.text
+	if rest, failed := strings.CutPrefix(text, "✗ "); failed {
+		mark, text = ansiRed+"■", rest
+	}
+	lines := []string{flowEdge}
+	for i, l := range wrapWords(text, width) {
+		if i == 0 {
+			lines = append(lines, mark+ansiReset+"  "+l+ansiReset)
+		} else {
+			lines = append(lines, flowEdge+"  "+l+ansiReset)
 		}
-		total -= len(entries[0])
-		entries = entries[1:]
+	}
+	for _, more := range s.more {
+		for _, l := range wrapWords(more, width) {
+			lines = append(lines, flowEdge+"  "+ansiGray+l+ansiReset)
+		}
+	}
+	return lines
+}
+
+// answers are the steps so far in room rows: all of them when they fit, else the latest under a line
+// saying how many came before.
+func (t *tui) answers(room int) []string {
+	var steps [][]string
+	total := 0
+	for _, s := range t.done {
+		steps = append(steps, s.lines(t.width()))
+		total += len(steps[len(steps)-1])
+	}
+	skipped := 0
+	for total > room && len(steps) > 0 {
+		if skipped == 0 {
+			room -= 2 // the line that says so
+		}
+		total -= len(steps[0])
+		steps = steps[1:]
 		skipped++
 	}
-	if room < 1 {
-		return nil
-	}
 	var lines []string
-	if skipped > 0 {
-		lines = append(lines, fmt.Sprintf("  %s✓ %d earlier%s", ansiGray, skipped, ansiReset))
+	if skipped > 0 && room >= 0 {
+		lines = append(lines, flowEdge, fmt.Sprintf("%s◇  %d earlier%s", ansiGray, skipped, ansiReset))
 	}
-	for _, e := range entries {
-		lines = append(lines, e...)
-	}
-	return append(lines, "")
+	return append(lines, slices.Concat(steps...)...)
 }
 
-// titleLockup is the mark with the title beside it, over a page in a terminal too narrow for the panel.
-func titleLockup(subtitle string) []string {
-	text := map[int]string{1: ansiBold + "Context Drop" + ansiReset, 2: ansiGray + subtitle + ansiReset}
-	var lines []string
-	for i, row := range markSmall {
-		line := ansiSilver + padRight(row, markWidth(markSmall)) + ansiReset
-		if s, ok := text[i]; ok {
-			line += "   " + s
-		}
-		lines = append(lines, line)
-	}
-	return append(lines, "")
-}
+// problemMark marks a line saying what is wrong with an answer: the page it is on turns yellow. It is
+// an escape sequence that shows nothing, as the marks below are.
+const problemMark = "\x1b[25m"
 
-// titlePanel is a rounded panel with the mark, the title, and the subtitle at its center.
-func titlePanel(width, height int, subtitle string) []string {
-	inner := width - 2
-	content := []string{ansiBold + "Context Drop" + ansiReset, ansiGray + subtitle + ansiReset}
-	for _, mark := range [][]string{markLarge, markMedium} {
-		if inner < markWidth(mark)+2 || height-2 < len(mark)+4 {
-			continue
-		}
-		var with []string
-		for _, row := range mark {
-			with = append(with, ansiSilver+padRight(row, markWidth(mark))+ansiReset)
-		}
-		content = append(append(with, ""), content...)
-		break
-	}
-	center := func(text string) string {
-		pad := max(inner-visibleWidth(text), 0)
-		return ansiGray + "│" + ansiReset + strings.Repeat(" ", pad/2) + text + strings.Repeat(" ", pad-pad/2) + ansiGray + "│" + ansiReset
-	}
-	lines := []string{ansiGray + "╭" + strings.Repeat("─", inner) + "╮" + ansiReset}
-	top := (height - 2 - len(content)) / 2
-	for row := 0; row < height-2; row++ {
-		if i := row - top; i >= 0 && i < len(content) {
-			lines = append(lines, center(content[i]))
-		} else {
-			lines = append(lines, center(""))
-		}
-	}
-	return append(lines, ansiGray+"╰"+strings.Repeat("─", inner)+"╯"+ansiReset)
-}
-
-// besidePanel sets the page's lines in a column of width cells and the panel to their right.
-func besidePanel(lines []string, width int, panel []string) []string {
-	var out []string
-	for i := 0; i < max(len(lines), len(panel)); i++ {
-		left, right := "", ""
-		if i < len(lines) {
-			left = lines[i]
-		}
-		if i < len(panel) {
-			right = panel[i]
-		}
-		out = append(out, left+ansiReset+strings.Repeat(" ", max(width-visibleWidth(left), 0)+panelGap)+right)
-	}
-	return out
-}
-
-// focusMark marks the lines scrolling keeps in view: what is under the cursor. It is an escape sequence
-// that shows nothing.
+// focusMark marks the lines scrolling keeps in view: what is under the cursor.
 const focusMark = "\x1b[28m"
 
-// pinMark marks a line scrolling keeps at the bottom with the keys: what enter would submit. It too is
-// an escape sequence that shows nothing.
-const pinMark = "\x1b[29m"
+// keysMark marks a page's line of keys, which stays at its foot when the page scrolls.
+const keysMark = "\x1b[27m"
 
 func focused(line string, on bool) string {
 	if on {
@@ -549,69 +529,98 @@ func focused(line string, on bool) string {
 	return line
 }
 
-// scrollToFocus fits a page taller than rows by showing the part around the marked lines, keeping its
-// last lines (the key hints, and a pinned line above them) and saying whether more is above and below.
-func scrollToFocus(page []string, rows int) []string {
-	if rows < 4 || len(page) <= rows {
+// dress sets a page beside the line down the left edge: its title after its mark, the rest under it,
+// and a corner where it ends. The mark is a diamond, the spinner on a page that waits, and a warning
+// on a page that says what is wrong with an answer, which is yellow down to its corner.
+func (t *tui) dress(page []string) []string {
+	if len(page) == 0 {
+		return nil
+	}
+	tint, mark := ansiMint, firstNonEmptyString(t.frame, "◆")
+	if slices.ContainsFunc(page, func(l string) bool { return strings.Contains(l, problemMark) }) {
+		tint, mark = ansiYellow, firstNonEmptyString(t.frame, "▲")
+	}
+	lines := []string{flowEdge, tint + mark + ansiReset + "  " + page[0]}
+	for _, l := range page[1:] {
+		if strings.TrimSpace(stripANSI(l)) == "" {
+			lines = append(lines, tint+"│"+ansiReset)
+			continue
+		}
+		lines = append(lines, tint+"│"+ansiReset+"  "+l)
+	}
+	return append(lines, tint+"└"+ansiReset)
+}
+
+// window fits a dressed page taller than room: its title stays at the top and its keys at the foot,
+// and between them is the part of it around the line under the cursor, with a line saying so where
+// more is above or below.
+func window(page []string, room int) []string {
+	if len(page) <= room {
 		return page
 	}
-	// The keys at the bottom stay put: the lines after the last blank one.
-	split := len(page) - 1
-	for i := len(page) - 1; i > 0 && i >= len(page)-4; i-- {
-		if strings.TrimSpace(stripANSI(page[i])) == "" {
-			split = i + 1
-			break
-		}
+	top, foot := 2, 1
+	if len(page) > 3 && strings.Contains(page[len(page)-2], keysMark) {
+		foot = 2
 	}
-	// So does a line the page pins above them, where three lines of the list fit besides. On a shorter
-	// terminal that line scrolls with the list, so what is under the cursor always stays in view.
-	for i := split - 1; i > 0 && i >= len(page)-6; i-- {
-		if strings.Contains(page[i], pinMark) {
-			if rows-2-(len(page)-i) >= 3 {
-				split = i
-			}
-			break
-		}
+	space := room - top - foot
+	if space < 3 {
+		return page[max(len(page)-room, 0):]
 	}
-	body, keys := page[:split], page[split:]
-	// One blank line parts the list from what stays put, whether or not more is below.
-	for len(body) > 0 && strings.TrimSpace(stripANSI(body[len(body)-1])) == "" {
-		body = body[:len(body)-1]
-	}
-	// The room for the list: the rows less the line saying more is above, that blank line, and the keys.
-	room := rows - 2 - len(keys)
-	if room < 1 {
-		return page[len(page)-rows:]
-	}
+	body := page[top : len(page)-foot]
 	first, last := -1, -1
-	for i, line := range body {
-		if strings.Contains(line, focusMark) {
+	for i, l := range body {
+		if strings.Contains(l, focusMark) {
 			if first < 0 {
 				first = i
 			}
 			last = i
 		}
 	}
-	// The list's last line of room says more is below, unless the rest of the list fits there, or it is
-	// the only line there is.
-	window := max(room-1, 1)
-	start := 0
-	if first >= 0 {
-		start = min(max(last+2-window, 0), first)
-	}
-	start = max(min(start, len(body)-window), 0)
-	above := ""
-	if start+room >= len(body) {
-		window, start = room, max(len(body)-room, 0)
-	}
+	// The cursor's line is never the first or last shown where that one says more is beyond it.
+	start := min(max(last-(space-2), 0), max(first-1, 0))
+	start = max(min(start, len(body)-space), 0)
+	shown := slices.Clone(body[start : start+space])
 	if start > 0 {
-		above = ansiGray + "  ↑ more" + ansiReset
+		shown[0] = flowEdge + "  " + ansiGray + "↑ more" + ansiReset
 	}
-	shown := append([]string{above}, body[start:min(start+window, len(body))]...)
-	if start+window < len(body) && window < room {
-		shown = append(shown, ansiGray+"  ↓ more"+ansiReset)
+	if start+space < len(body) {
+		shown[len(shown)-1] = flowEdge + "  " + ansiGray + "↓ more" + ansiReset
 	}
-	return append(append(shown, ""), keys...)
+	return slices.Concat(page[:top], shown, page[len(page)-foot:])
+}
+
+// paint draws lines over what it drew last: up to the first of those, then each line and nothing after
+// it. Raw mode turns off output processing, so lines end in \r\n.
+func (t *tui) paint(lines []string) {
+	var b strings.Builder
+	b.WriteString("\x1b[?2026h")
+	if t.live > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", t.live-1)
+	}
+	b.WriteString("\r")
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString(clipANSI(l, t.cols-1) + ansiReset + "\x1b[K")
+	}
+	b.WriteString("\x1b[J\x1b[?2026l")
+	t.live = len(lines)
+	_, _ = io.WriteString(t.out, b.String())
+}
+
+// flowNote is a box of lines to read at the end, joined to the line down the left edge.
+func flowNote(title string, body []string) []string {
+	w := visibleWidth(title)
+	for _, l := range body {
+		w = max(w, visibleWidth(l))
+	}
+	gray := func(s string) string { return ansiGray + s + ansiReset }
+	lines := []string{flowEdge, ansiGreen + "◇" + ansiReset + "  " + ansiBold + title + ansiReset + " " + gray(strings.Repeat("─", w+1-visibleWidth(title))+"╮")}
+	for _, l := range append(append([]string{""}, body...), "") {
+		lines = append(lines, flowEdge+"  "+padRight(l, w)+ansiReset+"  "+flowEdge)
+	}
+	return append(lines, gray("├"+strings.Repeat("─", w+4)+"╯"))
 }
 
 var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]|\x1b\\][^\x1b]*\x1b\\\\")
@@ -619,7 +628,17 @@ var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]|\x1b\\][^\x1b]*\x
 func stripANSI(s string) string { return ansiSequence.ReplaceAllString(s, "") }
 
 // visibleWidth counts the cells a styled line takes.
-func visibleWidth(s string) int { return utf8.RuneCountInString(stripANSI(s)) }
+// A combining mark takes no cell of its own, which counts the marks under a picture's placeholder cells
+// (icons.go) right.
+func visibleWidth(s string) int {
+	n := 0
+	for _, r := range stripANSI(s) {
+		if !unicode.Is(unicode.Mn, r) {
+			n++
+		}
+	}
+	return n
+}
 
 func padRight(s string, width int) string {
 	return s + strings.Repeat(" ", max(width-visibleWidth(s), 0))
@@ -632,6 +651,7 @@ func clipANSI(line string, width int) string {
 	}
 	var out strings.Builder
 	visible := 0
+	kept := false
 	for i := 0; i < len(line); {
 		if loc := ansiSequence.FindStringIndex(line[i:]); loc != nil && loc[0] == 0 {
 			out.WriteString(line[i : i+loc[1]])
@@ -639,9 +659,18 @@ func clipANSI(line string, width int) string {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(line[i:])
-		if visible < width {
+		switch {
+		case unicode.Is(unicode.Mn, r):
+			// A combining mark goes with the character before it, kept or not.
+			if kept {
+				out.WriteRune(r)
+			}
+		case visible < width:
 			out.WriteRune(r)
 			visible++
+			kept = true
+		default:
+			kept = false
 		}
 		i += size
 	}
@@ -669,15 +698,13 @@ func wrapWords(text string, width int) []string {
 	return lines
 }
 
-// Every page has the same shape:
+// Every page has the same shape, which draw sets beside the line down the left edge:
 //
-//	◆ Title
-//	  what it is about, in gray, wrapped to the page
-//
-//	  the page's body: options, an input, a code
-//	  a red line saying what went wrong, when something did
-//
-//	  key hints
+//	Title
+//	what it is about, in gray, wrapped to the page
+//	the page's body: options, an input, a code
+//	a yellow line saying what went wrong, when something did
+//	key hints
 
 // measure is how wide running text is set in a page this wide: never so wide that it is hard to read.
 func measure(width int) int { return max(min(width, 78), 20) }
@@ -685,20 +712,20 @@ func measure(width int) int { return max(min(width, 78), 20) }
 // pageHead is a page's title and the gray lines under it. A detail that starts with two spaces is
 // something to copy, a command or a link: it stands out, and breaks only where the page ends.
 func pageHead(title string, details []string, width int) []string {
-	lines := []string{ansiMint + "◆" + ansiReset + " " + ansiBold + title + ansiReset}
+	lines := []string{ansiBold + title + ansiReset}
 	for _, d := range details {
 		switch {
 		case d == "":
 			lines = append(lines, "")
 		case strings.HasPrefix(d, "  "):
 			for rest := []rune(strings.TrimSpace(d)); len(rest) > 0; {
-				n := min(len(rest), max(width-2, 20))
-				lines = append(lines, "  "+ansiCyan+string(rest[:n])+ansiReset)
+				n := min(len(rest), max(width, 20))
+				lines = append(lines, ansiCyan+string(rest[:n])+ansiReset)
 				rest = rest[n:]
 			}
 		default:
-			for _, l := range wrapWords(d, measure(width-2)) {
-				lines = append(lines, "  "+ansiGray+l+ansiReset)
+			for _, l := range wrapWords(d, measure(width)) {
+				lines = append(lines, ansiGray+l+ansiReset)
 			}
 		}
 	}
@@ -707,52 +734,46 @@ func pageHead(title string, details []string, width int) []string {
 
 // hintLine is a page's keys on one line, each key bright and what it does gray.
 func hintLine(hints ...string) string {
-	parts := make([]string, len(hints))
-	for i, hint := range hints {
+	var parts []string
+	for _, hint := range hints {
+		if hint == "" {
+			continue
+		}
 		key, what, _ := strings.Cut(hint, " ")
-		parts[i] = ansiReset + ansiBold + key + ansiReset + ansiGray + " " + what
+		parts = append(parts, ansiSilver+key+ansiReset+ansiGray+" "+what)
 	}
-	return "  " + ansiGray + strings.Join(parts, " · ") + ansiReset
+	return ansiGray + strings.Join(parts, ansiGray+" • ") + ansiReset + keysMark
 }
 
-// withHint ends a page with one blank line and its key hints.
+// withHint ends a page with what is wrong with the last answer, when something is, and its key hints.
 func withHint(lines []string, problem string, hints ...string) []string {
-	for len(lines) > 0 && strings.TrimSpace(stripANSI(lines[len(lines)-1])) == "" {
+	for len(lines) > 1 && strings.TrimSpace(stripANSI(lines[len(lines)-1])) == "" {
 		lines = lines[:len(lines)-1]
 	}
 	if problem != "" {
-		lines = append(lines, "")
 		for _, l := range wrapWords(problem, 74) {
-			lines = append(lines, "  "+ansiRed+l+ansiReset)
+			lines = append(lines, ansiYellow+l+ansiReset+problemMark)
 		}
 	}
-	return append(lines, "", hintLine(hints...))
+	return append(lines, hintLine(hints...))
 }
 
-func cursorMark(on bool) string {
-	if on {
-		return ansiMint + "❯ " + ansiReset
-	}
-	return "  "
-}
-
-// infoPage says something and waits for enter: the welcome, and the last look before setup changes
-// anything.
+// infoPage says something and waits for enter: what a machine is set up with, and the last look before
+// setup changes anything.
 type infoPage struct {
 	title   string
 	details []string
 	// body is drawn as it is, under the details.
 	body func(width int) []string
-	// button is what enter does, like "Get Started".
+	// button is what enter does, like "Set Up".
 	button, esc string
 }
 
 func (p *infoPage) lines(width int) []string {
 	lines := pageHead(p.title, p.details, width)
 	if p.body != nil {
-		lines = append(append(lines, ""), p.body(width)...)
+		lines = append(lines, p.body(width)...)
 	}
-	lines = append(lines, "", focused(cursorMark(true)+ansiBold+ansiMint+p.button+" →"+ansiReset, true))
 	return withHint(lines, "", "enter "+strings.ToLower(p.button), "esc "+firstNonEmptyString(p.esc, "back"))
 }
 
@@ -766,7 +787,7 @@ func (p *infoPage) key(k keyPress) nav {
 // option is one line of a choice page.
 type option struct {
 	label string
-	// note follows the label in green, like "Recommended"; desc explains the option on the lines under it.
+	// note and desc follow the label in gray, in brackets: "recommended", or what the option means.
 	note, desc string
 }
 
@@ -776,45 +797,39 @@ type choicePage struct {
 	details []string
 	options []option
 	cursor  int
-	// problem is a red line under the options: why the last choice did not work.
+	// across sets a short pair of answers on one line, like yes and no.
+	across bool
+	// problem is a yellow line under the options: why the last choice did not work.
 	problem string
 	// esc names what esc does here: "back", or "quit" on setup's first page.
 	esc string
 }
 
 func (p *choicePage) lines(width int) []string {
-	lines := append(pageHead(p.title, p.details, width), "")
-	// One line an option: its label, then its note and desc in a column after the longest label.
-	left := 0
-	for _, o := range p.options {
-		left = max(left, utf8.RuneCountInString(o.label))
-	}
+	lines := pageHead(p.title, p.details, width)
+	var row []string
 	for i, o := range p.options {
-		number := fmt.Sprintf("[%d]", i+1)
-		label := number + " " + o.label
+		line := ansiGray + "○ " + o.label + ansiReset
 		if i == p.cursor {
-			label = ansiMint + number + ansiReset + " " + ansiBold + o.label + ansiReset
+			line = ansiMint + "●" + ansiReset + " " + o.label
 		}
-		line := cursorMark(i == p.cursor) + label
-		if o.note != "" || o.desc != "" {
-			line += strings.Repeat(" ", left-utf8.RuneCountInString(o.label)+3)
+		if hint := strings.TrimSpace(o.note + " " + o.desc); hint != "" && !p.across {
+			line += ansiGray + " (" + hint + ")" + ansiReset
 		}
-		if o.note != "" {
-			line += ansiGreen + o.note + ansiReset
-		}
-		if o.desc != "" {
-			line += ansiGray + o.desc + ansiReset
-		}
-		lines = append(lines, focused(line, i == p.cursor))
+		row = append(row, focused(line, i == p.cursor))
 	}
-	return withHint(lines, p.problem, "↑↓ move", "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
+	move := "↑↓ move"
+	if p.across {
+		row, move = []string{strings.Join(row, ansiGray+" / "+ansiReset)}, "←→ move"
+	}
+	return withHint(append(lines, row...), p.problem, move, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
 }
 
 func (p *choicePage) key(k keyPress) nav {
 	switch {
-	case k.name == "up" || k.text == "k":
+	case k.name == "up" || k.name == "left" || k.text == "k":
 		p.cursor = (p.cursor + len(p.options) - 1) % len(p.options)
-	case k.name == "down" || k.text == "j" || k.name == "tab":
+	case k.name == "down" || k.name == "right" || k.text == "j" || k.name == "tab":
 		p.cursor = (p.cursor + 1) % len(p.options)
 	case k.name == "enter":
 		return navNext
@@ -836,27 +851,29 @@ type inputPage struct {
 	// validate says what is wrong with what was typed, for the page to show; "" when nothing is.
 	validate func(string) string
 	problem  string
+	// esc is what esc does, for the key hints: "back" unless the page says otherwise.
+	esc string
 }
 
 func (p *inputPage) text() string { return strings.TrimSpace(string(p.value)) }
 
 func (p *inputPage) lines(width int) []string {
-	lines := append(pageHead(p.title, p.details, width), "")
-	shown := string(p.value)
+	lines := pageHead(p.title, p.details, width)
+	shown := []rune(string(p.value))
 	if p.masked {
-		shown = strings.Repeat("•", len(p.value))
+		shown = []rune(strings.Repeat("•", len(p.value)))
 	}
 	// A value too long for the page shows its end, where typing happens.
-	if room := max(width-6, 8); len([]rune(shown)) > room {
-		r := []rune(shown)
-		shown = ansiGray + "…" + ansiReset + ansiCyan + string(r[len(r)-room+1:])
+	if room := max(width-2, 8); len(shown) > room {
+		shown = append([]rune("…"), shown[len(shown)-room+1:]...)
 	}
-	field := ansiCyan + shown + ansiReset + ansiMint + "▏" + ansiReset
+	// The caret is a cell in reverse: the terminal's own cursor is hidden.
+	field := string(shown) + "\x1b[7m \x1b[27m"
 	if len(p.value) == 0 && p.placeholder != "" {
-		field = ansiMint + "▏" + ansiReset + ansiDim + p.placeholder + ansiReset
+		r := []rune(p.placeholder)
+		field = "\x1b[7m" + string(r[:1]) + "\x1b[27m" + ansiGray + string(r[1:]) + ansiReset
 	}
-	lines = append(lines, focused(cursorMark(true)+field, true))
-	return withHint(lines, p.problem, "enter confirm", "esc back")
+	return withHint(append(lines, focused(field, true)), p.problem, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
 }
 
 func (p *inputPage) key(k keyPress) nav {
@@ -885,8 +902,8 @@ func (p *inputPage) key(k keyPress) nav {
 type checkItem struct {
 	// heading starts a group with a bold title above this item.
 	heading string
-	// mark is drawn between the circle and the label: a harness's own.
-	mark, label string
+	// agent is the harness whose mark is drawn between the box and the label (agentMark).
+	agent, label string
 	// note follows the label in gray.
 	note    string
 	checked bool
@@ -900,19 +917,19 @@ type checkItem struct {
 	uncounted bool
 }
 
-// checkPage is a list to check off. tab checks or unchecks the item under the cursor (as do space and
-// x) and enter submits the page from any line; on an action item tab and enter run it, and picked says
-// which.
+// checkPage is a list to check off. space checks or unchecks the line under the cursor (as does x), and
+// enter submits the page as it stands, as tab does from any line. On an action item enter runs it
+// instead, and picked then names it.
 type checkPage struct {
 	title   string
 	details []string
 	items   []*checkItem
 	cursor  int
-	// noun names what the items are, like "Agent": the page then says above its keys what enter submits,
-	// like "Submit 3 Agents". Without it the page has no such line.
+	// noun names what the items are, like "Agent": the keys then say what enter submits, like
+	// "submit 3 agents". Without it they have the page's verb alone.
 	noun string
-	// changes makes that line count the items whose box is not as the page opened, in place of the
-	// ones checked: for a page of things that are on or off already, like "Save 2 Changes".
+	// changes makes that count the items whose box is not as the page opened, in place of the ones
+	// checked: for a page of things that are on or off already, like "save 2 changes".
 	changes bool
 	// changed is called after a line is checked or unchecked, on a page whose lines depend on each other.
 	changed func()
@@ -933,44 +950,43 @@ func (p *checkPage) lines(width int) []string {
 	for i, it := range p.items {
 		switch {
 		case it.heading != "":
-			lines = append(lines, "", "  "+ansiBold+it.heading+ansiReset)
-		case i == 0, it.action && !p.items[i-1].action:
+			if i > 0 || len(p.details) > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, ansiBold+it.heading+ansiReset)
+		case i > 0 && it.action && !p.items[i-1].action:
 			// A line that does something stands apart from the ones to check.
 			lines = append(lines, "")
 		}
 		label := padRight(it.label, labelWidth)
+		on := i == p.cursor
+		box := checkBox(it)
 		switch {
-		case i == p.cursor:
+		case on:
 			label = ansiBold + label + ansiReset
-		case !it.checked && !it.action:
+			if !it.checked && !it.action {
+				box = ansiMint + "◻" + ansiReset
+			}
+		case !it.action:
 			label = ansiGray + label + ansiReset
 		}
-		line := cursorMark(i == p.cursor) + checkBox(it) + " "
-		if it.mark != "" {
-			line += it.mark + " "
-		}
-		line += label
+		line := box + " " + agentMark(it.agent) + label
 		if room := width - visibleWidth(line) - 2; it.note != "" && room > 8 {
 			// A note too long for the line ends in an ellipsis: what matters is at its start.
 			line += "  " + ansiGray + truncateRunes(it.note, room) + ansiReset
 		}
-		lines = append(lines, focused(strings.TrimRight(line, " "), i == p.cursor))
+		lines = append(lines, focused(strings.TrimRight(line, " "), on))
 	}
 	if p.below != nil {
-		if more := p.below(width); len(more) > 0 {
-			lines = append(append(lines, ""), more...)
-		}
+		lines = append(lines, p.below(width)...)
 	}
-	if label := p.submitLabel(); label != "" {
-		lines = append(lines, "", "  "+ansiBold+ansiMint+label+" →"+ansiReset+pinMark)
+	hints := []string{"↑↓ move", "space check", "enter " + strings.ToLower(p.submitLabel())}
+	if len(p.items) == 0 {
+		hints = hints[2:]
+	} else if it := p.items[p.cursor]; it.action {
+		hints = []string{"↑↓ move", "enter " + strings.ToLower(strings.TrimSuffix(it.label, "…")), "tab " + strings.ToLower(p.submitLabel())}
 	}
-	leaves := "esc " + firstNonEmptyString(p.leaves, "back")
-	if len(p.items) > 0 && p.items[p.cursor].action {
-		// On a line that does something, enter does that: say so in place of the page's own keys.
-		what := strings.ToLower(strings.TrimSuffix(p.items[p.cursor].label, "…"))
-		return withHint(lines, p.problem, "↑↓ move", "enter "+what, leaves)
-	}
-	return withHint(lines, p.problem, "↑↓ move", "tab toggle", "enter "+p.verb(), leaves)
+	return withHint(lines, p.problem, append(hints, "esc "+firstNonEmptyString(p.leaves, "back"))...)
 }
 
 // verb is what enter does on the page: "submit", or the page's own word for it.
@@ -978,10 +994,13 @@ func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submi
 
 // submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
 // its items are checked, or on a page that counts changes how many are not as it opened. Uncounted
-// items, and items the page cannot change, are left out.
+// items, and items the page cannot change, are left out. A page with no noun for its items has the verb
+// alone.
 func (p *checkPage) submitLabel() string {
+	verb := p.verb()
+	verb = strings.ToUpper(verb[:1]) + verb[1:]
 	if p.noun == "" {
-		return ""
+		return verb
 	}
 	n := 0
 	for _, it := range p.items {
@@ -995,63 +1014,55 @@ func (p *checkPage) submitLabel() string {
 	if n != 1 {
 		noun += "s"
 	}
-	verb := p.verb()
-	return strings.ToUpper(verb[:1]) + verb[1:] + fmt.Sprintf(" %d ", n) + noun
+	return verb + fmt.Sprintf(" %d ", n) + noun
 }
 
-// checkBox is an item's box, three cells wide: checked or empty. A line that cannot be checked or
-// unchecked has no box: a plain check for one that is on whatever the page says, a plus for one that
-// does something.
+// checkBox is an item's box, one cell: filled or empty. A line that cannot be checked or unchecked
+// has no box: a plain check for one that is on whatever the page says, a plus for one that does
+// something.
 func checkBox(it *checkItem) string {
 	switch {
 	case it.action:
-		return ansiMint + " + " + ansiReset
+		return ansiMint + "+" + ansiReset
 	case it.checked && it.locked:
-		return ansiGreen + " ✓ " + ansiReset
+		return ansiGreen + "✓" + ansiReset
 	case it.checked:
-		return ansiGray + "[" + ansiMint + "✓" + ansiGray + "]" + ansiReset
+		return ansiMint + "◼" + ansiReset
 	}
-	return ansiGray + "[ ]" + ansiReset
+	return ansiGray + "◻" + ansiReset
 }
 
 func (p *checkPage) key(k keyPress) nav {
 	if len(p.items) == 0 {
-		if k.name == "enter" {
+		if k.name == "tab" || k.name == "enter" {
 			p.picked = -1
 			return navNext
 		}
 		return navStay
 	}
-	it := p.items[p.cursor]
-	switch {
+	switch it := p.items[p.cursor]; {
 	case k.name == "up" || k.text == "k":
 		p.cursor = (p.cursor + len(p.items) - 1) % len(p.items)
 	case k.name == "down" || k.text == "j":
 		p.cursor = (p.cursor + 1) % len(p.items)
-	case k.name == "tab" || k.text == " " || k.text == "x":
-		if it.action {
-			p.picked = p.cursor
-			return navNext
-		}
-		if !it.locked {
-			it.checked = !it.checked
-			p.problem = ""
-			if p.changed != nil {
-				p.changed()
-			}
-		}
-	case k.name == "enter":
-		p.picked = -1
-		if it.action {
-			p.picked = p.cursor
-		}
+	case k.name == "enter" && it.action:
+		p.picked = p.cursor
 		return navNext
+	case k.name == "enter" || k.name == "tab":
+		p.picked = -1
+		return navNext
+	case (k.text == " " || k.text == "x") && !it.action && !it.locked:
+		it.checked = !it.checked
+		p.problem = ""
+		if p.changed != nil {
+			p.changed()
+		}
 	}
 	return navStay
 }
 
 // The questions of the launcher and uploads wizard (`cdrop setup launcher`): each is one page,
-// and leaves its answer in the checklist.
+// and leaves its answer on the terminal.
 
 func (t *tui) choose(title, desc string, options []string, def int) (int, error) {
 	p := &choicePage{title: title, cursor: def, esc: "cancel"}
@@ -1064,7 +1075,7 @@ func (t *tui) choose(title, desc string, options []string, def int) (int, error)
 	if t.run(p) != navNext {
 		return p.cursor, errAborted
 	}
-	t.step(title, title+"  "+ansiGray+options[p.cursor]+ansiReset)
+	t.step(title, title, options[p.cursor])
 	return p.cursor, nil
 }
 
@@ -1077,7 +1088,7 @@ func (t *tui) secret(title, desc string, validate func(string) error) (string, e
 }
 
 func (t *tui) askFor(title, desc, def string, validate func(string) error, masked bool) (string, error) {
-	p := &inputPage{title: title, value: []rune(def), masked: masked}
+	p := &inputPage{title: title, value: []rune(def), masked: masked, esc: "cancel"}
 	if validate != nil {
 		p.validate = func(v string) string {
 			if err := validate(v); err != nil {
@@ -1094,9 +1105,10 @@ func (t *tui) askFor(title, desc, def string, validate func(string) error, maske
 	}
 	shown := p.text()
 	if masked {
-		shown = strings.Repeat("•", len([]rune(shown)))
+		// A few dots, however long the secret: a key's length is nobody's business, and a long one fills the screen.
+		shown = strings.Repeat("•", min(len([]rune(shown)), 8))
 	}
-	t.step(title, title+"  "+ansiGray+shown+ansiReset)
+	t.step(title, title, shown)
 	return p.text(), nil
 }
 
@@ -1109,14 +1121,14 @@ func (t *tui) confirm(title, desc string, def bool) (bool, error) {
 	return i == 0, err
 }
 
-// note leaves a line under the checklist.
+// note leaves a line under everything, once setup ends.
 func (t *tui) note(text string) {
 	t.after = append(t.after, strings.Split(text, "\n")...)
 }
 
 func (t *tui) runWork(title string, work func() error) error {
 	_, err := t.wait(func(frame string, width int) []string {
-		return append(pageHead(title, nil, width), "", "  "+ansiMint+frame+ansiReset+" "+ansiGray+"working…"+ansiReset)
+		return pageHead(title, nil, width)
 	}, func(context.Context) error { return work() })
 	if err != nil {
 		t.step(title, "✗ "+title+": "+oneLine(err))

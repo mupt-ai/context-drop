@@ -76,12 +76,21 @@ type User struct {
 // person. A person's email follows the account they sign in with, so an address they gave up, which
 // someone else may hold by now, stops leading to them.
 func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
+	u, _, err := s.signIn(provider, subject, email, name, "")
+	return u, err
+}
+
+// signIn commits the dashboard session (if requested) with the identity. Only
+// the transaction that inserted the user can report a completed signup.
+func (s *Store) signIn(provider, subject, email, name, session string) (User, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if name = strings.TrimSpace(name); name == "" {
 		name, _, _ = strings.Cut(email, "@")
 	}
 	var u User
+	var created bool
 	find := func(tx *db.Tx) error {
+		created = false // a duplicate-key retry starts from scratch
 		err := tx.QueryRow(`SELECT u.id, u.email, u.name FROM identities i JOIN users u ON u.id = i.user_id
 			WHERE i.provider = ? AND i.subject = ?`, provider, subject).Scan(&u.ID, &u.Email, &u.Name)
 		if err == nil && u.Email != email {
@@ -100,6 +109,7 @@ func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 		}
 		err = tx.QueryRow(`SELECT id, email, name FROM users WHERE email = ?`, email).Scan(&u.ID, &u.Email, &u.Name)
 		if db.NoRows(err) {
+			created = true
 			u = User{ID: "u_" + newID(), Email: email, Name: name}
 			_, err = tx.Exec(`INSERT INTO users VALUES (?, ?, ?, ?)`, u.ID, u.Email, u.Name, now())
 		}
@@ -109,22 +119,22 @@ func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 		_, err = tx.Exec(`INSERT INTO identities VALUES (?, ?, ?)`, provider, subject, u.ID)
 		return err
 	}
-	err := s.db.InTx(context.Background(), find)
+	commit := func(tx *db.Tx) error {
+		if err := find(tx); err != nil || session == "" {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(session), u.ID, time.Now().Add(userSessionTTL).UnixMilli())
+		return err
+	}
+	err := s.db.InTx(context.Background(), commit)
 	if db.Duplicate(err) { // another server signed the same person in at the same moment
-		err = s.db.InTx(context.Background(), find)
+		err = s.db.InTx(context.Background(), commit)
 	}
 	if err != nil {
-		return User{}, err
+		return User{}, false, err
 	}
 	s.changed.Store(true)
-	return u, nil
-}
-
-// userSessionFor starts a dashboard session for a person.
-func (s *Store) userSessionFor(userID string) (string, error) {
-	tok := "cdu_" + secret()
-	_, err := s.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
-	return tok, err
+	return u, created, nil
 }
 
 // userSession returns the person a session speaks for.
@@ -354,6 +364,36 @@ func (s *Store) SetRole(org, userID, role string) (changed bool, err error) {
 	return changed && err == nil, err
 }
 
+// Preferences maps each person in an org who chose an extension to be reached through first to its name.
+func (s *Store) Preferences(org string) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT user_id, prefer FROM org_members WHERE org = ? AND prefer <> ''`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var user, via string
+		if err := rows.Scan(&user, &via); err != nil {
+			return nil, err
+		}
+		out[user] = via
+	}
+	return out, rows.Err()
+}
+
+// SetPreference records the extension a person in an org is reached through first; empty forgets it.
+func (s *Store) SetPreference(org, userID, via string) error {
+	res, err := s.db.Exec(`UPDATE org_members SET prefer = ? WHERE org = ? AND user_id = ?`, via, org, userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("person %w in org %s", ErrNotFound, org)
+	}
+	return nil
+}
+
 // LeaveOrg takes a person out of an org on their own say, as RemovePerson does on an owner's. The
 // only owner cannot leave other people behind with nobody to run the org; alone, they can, and the org
 // goes back to having machines only.
@@ -408,7 +448,8 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "extension_keys", "audit", "chat_messages", "machine_photos", "org_photos", "org_names"}
+	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
+	"trends", "agent_starters", "pending_starts"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what
@@ -417,7 +458,8 @@ func (s *Store) DeleteOrg(org string, also ...func(tx *db.Tx, org string) error)
 	var photos []string
 	err = s.inOrg(org, func(tx *db.Tx) error {
 		var err error
-		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? UNION ALL SELECT ref FROM org_photos WHERE org = ?`, org, org); err != nil {
+		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ?
+			UNION ALL SELECT ref FROM org_photos WHERE org = ? UNION ALL SELECT ref FROM agent_photos WHERE org = ?`, org, org, org); err != nil {
 			return err
 		}
 		rows, err := tx.Query(`SELECT name FROM machines WHERE org = ? ORDER BY name`, org)
@@ -502,18 +544,51 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	return org, by, err
 }
 
-// SpendPersonLink uses up the link `cdrop web` opened, for a person already in its org. It
-// claims no machine: someone already in the org who got hold of the link did not necessarily run it.
-func (s *Store) SpendPersonLink(code, userID string) error {
+// SpendPersonLink uses up the link `cdrop web` opened, for a person already in its org. It claims
+// the machine only when claim is set, which the person says themselves (see UnownedLinkMachine):
+// someone already in the org who got hold of the link did not necessarily run it. A claim that does
+// not make the machine theirs, as when someone else's came first, is refused and leaves the link.
+func (s *Store) SpendPersonLink(code, userID string, claim bool) error {
 	if !strings.HasPrefix(code, personLink) {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		_, err := takeInvite(tx, code, userID)
-		return err
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		inv, err := takeInvite(tx, code, userID)
+		if err != nil || !claim {
+			return err
+		}
+		if err := claimMachine(tx, code, inv.org, inv.createdBy, userID); err != nil {
+			return err
+		}
+		var owner string
+		if err := tx.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, inv.org, inv.createdBy).Scan(&owner); err != nil && !db.NoRows(err) {
+			return err
+		}
+		if owner != userID {
+			return &refusedError{inv.createdBy + " is someone else's now, or no longer in the org"}
+		}
+		return nil
 	})
+	if err == nil {
+		s.changed.Store(true)
+	}
+	return err
+}
+
+// UnownedLinkMachine is the machine that opened a `cdrop web` link when nobody has added it (an org's
+// first machine from before people signed in, say), or "" for any other link. Such a machine is
+// nobody's, so `--allow-start mine` on it lets no other machine start agents there.
+func (s *Store) UnownedLinkMachine(code string) string {
+	if !strings.HasPrefix(code, personLink) {
+		return ""
+	}
+	inv, err := liveInvite(s.db.QueryRow(inviteQuery, hash(code)), code)
+	if err != nil || s.Owner(inv.org, inv.createdBy) != "" {
+		return ""
+	}
+	return inv.createdBy
 }
 
 // claimMachine gives the machine that opened a `cdrop web` link to the person who used it, if

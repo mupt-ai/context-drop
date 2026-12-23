@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -12,9 +13,13 @@ import (
 
 // LaunchOptions describe a new agent to start in a multiplexer.
 type LaunchOptions struct {
-	Kind string
-	Dir  string
-	// Name labels the tab, window, or block.
+	Worktree *WorktreeSpec
+	// AllowRepo checks the source checkout before any fetch or creation.
+	AllowRepo func(string) error
+	Kind      string
+	Dir       string
+	// Name is the name the agent was given, if any. It titles the tab, window, or block (see Title). It is
+	// not passed to the agent: Context Drop starts versions of each that may not take a name.
 	Name string
 	// Mux is tmux, herdr, or rex; empty picks one with DefaultMux.
 	Mux string
@@ -24,10 +29,17 @@ type LaunchOptions struct {
 	// executable, e.g. "dari claude". "{agent}" is replaced with Kind, so one
 	// template ("dari {agent}") serves every agent. Args follow it.
 	Command string
-	Args    []string
+	// Launcher is a launcher the agent starts through (Launchers), instead of Command: its program, the
+	// agent's kind, then LauncherArgs, each one word as written. `dari pi --local` is Launcher "dari" and
+	// LauncherArgs ["--local"].
+	Launcher     string
+	LauncherArgs []string
+	Args         []string
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
+	// ReplyTo identifies the remote agent to answer when Prompt goes on the command line.
+	ReplyTo string
 	// ByHand opens an app for a person to send the prompt, even when the app
 	// could be made to run it by itself (see AppSendsPrompt).
 	ByHand bool
@@ -36,6 +48,9 @@ type LaunchOptions struct {
 	// OnScreen is called when the agent stops at a first-run screen
 	// (ScreenTrust or ScreenSetup) that Launch will not get past by itself.
 	OnScreen func(screen string, at Location)
+	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
+	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper).
+	StartedBy Starter
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration
 	Interval time.Duration
@@ -59,12 +74,14 @@ var screenStatus = map[string]string{ScreenTrust: LaunchWaitingForTrust, ScreenS
 
 // LaunchResult reports where the agent started and, once it registered, its session.
 type LaunchResult struct {
+	WorktreeResult
 	Mux        string   `json:"mux"`
 	Pane       string   `json:"pane"`
 	Location   Location `json:"location"`
 	Command    string   `json:"command"`
 	Status     string   `json:"status"`
 	Registered bool     `json:"registered"`
+	Screen     string   `json:"screen,omitempty"`
 	Session    Session  `json:"session,omitempty"`
 }
 
@@ -102,7 +119,15 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(Kinds, ", "))
 	}
 	argv := []string{env.Bin(opts.Kind)}
-	if strings.TrimSpace(opts.Command) != "" {
+	if err := ValidLauncher(opts.Launcher, opts.LauncherArgs); err != nil {
+		return nil, err
+	}
+	switch {
+	case opts.Launcher != "" && strings.TrimSpace(opts.Command) != "":
+		return nil, fmt.Errorf("start it with a launcher or a launch command, not both")
+	case opts.Launcher != "":
+		argv = append([]string{env.Bin(opts.Launcher), opts.Kind}, opts.LauncherArgs...)
+	case strings.TrimSpace(opts.Command) != "":
 		words, err := shellSplit(strings.ReplaceAll(opts.Command, "{agent}", opts.Kind))
 		if err != nil {
 			return nil, fmt.Errorf("launch command: %w", err)
@@ -113,7 +138,7 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		argv = words
 	}
 	argv = append(argv, opts.Args...)
-	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
+	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args)) {
 		switch opts.Kind {
 		case OpenCode:
 			argv = append(argv, "--prompt")
@@ -124,7 +149,7 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 			// command (help, resume) or starts with "-".
 			argv = append(argv, "--")
 		}
-		argv = append(argv, opts.Prompt)
+		argv = append(argv, SendOptions{ReplyTo: opts.ReplyTo}.withSender(opts.Prompt))
 	}
 	return argv, nil
 }
@@ -193,6 +218,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	if err != nil {
 		return LaunchResult{}, err
 	}
+	awaitCommand(ctx, env, argv[0])
 	provider, err := ProviderFor(providers, opts.Kind)
 	if err != nil {
 		return LaunchResult{}, err
@@ -201,11 +227,48 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
 		before[s.ID] = true
 	}
+	var w checkout
+	if opts.Worktree != nil {
+		w, err = createCheckout(ctx, env, opts)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		opts.Dir = w.dir
+	}
 	launchedAt := time.Now()
 
-	res := LaunchResult{Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
-	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, opts.Name, argv)
+	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
+	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
+	// A startup error may disappear with the pane before the first registration poll.
+	var lastScreen string
+	if err == nil && opts.Timeout > 0 {
+		if screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines); captureErr == nil {
+			lastScreen = screen
+		}
+	}
+	if err != nil && opts.At.Session != "" && res.Pane == "" {
+		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
+	}
+	if w.Worktree != "" {
+		if err == nil {
+			pending := env.launchIdentity(Session{Agent: opts.Kind}, res.Location).startedBy(ctx, env, opts.StartedBy)
+			pending.RepoRoot, pending.Worktree = w.root, w.Worktree
+			err = env.saveLaunch(pending)
+		}
+		if err != nil { // A partial open (e.g. herdr's pane run) may already own a live pane.
+			if res.Pane != "" {
+				clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				closeErr := mux.close(clean, env, res.Location)
+				cancel()
+				if closeErr != nil {
+					return res, fmt.Errorf("%w; worktree %s kept: could not close pane: %v", err, w.Worktree, closeErr)
+				}
+				res.Pane = ""
+			}
+			return res, errors.Join(err, w.rollback(env))
+		}
+	}
 	if err != nil || opts.Timeout <= 0 {
 		return res, err
 	}
@@ -236,10 +299,17 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			if s, ok := pickLaunched(ctx, env, mux, fresh, res.Location, launchedAt); ok {
 				res.Session, res.Registered = s, true
 				// Remember the pane is ours, so `stop` may close it.
-				_ = env.recordLaunch(s, res.Location)
+				if w.Worktree == "" {
+					_ = env.saveLaunch(env.launchIdentity(s, res.Location).startedBy(ctx, env, opts.StartedBy))
+				} else if err := env.bindLaunch(s, res.Location, w); err != nil {
+					return res, fmt.Errorf("record session for worktree %s: %w", w.Worktree, err)
+				}
 			}
 		}
 		screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines)
+		if !res.Registered && captureErr == nil && strings.TrimSpace(screen) != "" {
+			lastScreen = screen
+		}
 		waiting := firstRunScreen(screen)
 		if waiting == ScreenTrust && opts.Trust && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
@@ -268,6 +338,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			res.Status = LaunchNotRegistered
 		}
 		if time.Now().After(deadline) {
+			if !res.Registered && (res.Status == LaunchNotRegistered || res.Status == LaunchWaitingForSetup) {
+				res.Screen = paneText(lastScreen, res.Pane, startScreenLines, startScreenBytes)
+			}
 			return res, nil
 		}
 	}
@@ -275,6 +348,31 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 
 // launchSlack allows for clock and timestamp granularity around the launch time.
 const launchSlack = 5 * time.Second
+
+// commandWait is how long a start waits for the agent's command to be on the PATH again.
+const commandWait = time.Minute
+
+// awaitCommand waits, up to commandWait, for the command that starts an agent to be on the PATH. An agent
+// updating itself is missing for a moment: npm moves the old `claude` aside before it unpacks the new
+// one, which takes as long as the download, and a pane opened then says `command not found` and is gone.
+// A command still missing after the wait is started anyway, since the pane's shell may find it where
+// this process can't, and its pane says what went wrong.
+func awaitCommand(ctx context.Context, env *Env, name string) {
+	if env.LookPath == nil {
+		return
+	}
+	deadline := time.Now().Add(commandWait)
+	for {
+		if _, err := env.LookPath(name); err == nil || !time.Now().Before(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
 
 // pickLaunched finds the launched agent among sessions that are new since the
 // launch. A session running in the launched pane wins. Otherwise only a

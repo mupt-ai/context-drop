@@ -4,23 +4,25 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // newAccounts serves an org server where people sign in, at a stand-in for GitHub and Google. Org
 // acme is on it already, started the old way: no people in it.
-func newAccounts(t *testing.T, exts ...extensions.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extensionapi.Extension) (*org, *logintest.Provider) {
 	t.Helper()
 	o := newOrg(t, exts...)
 	p := logintest.New()
@@ -444,6 +446,124 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 	}
 }
 
+// A machine nobody added, like an org's first from before people signed in, is nobody's, so letting
+// its owner's machines start agents lets none in. A member who opens `cdrop web` on it says whether
+// it is theirs; then their other machines start agents there.
+func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
+	o, p := newAccounts(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	joinStarting := func(name string) (*startingMachine, pool.Client) {
+		m, err := pool.Join(ctx, nil, o.srv.URL, o.token, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local := &startingMachine{fakeMachine: &fakeMachine{name: name}}
+		mine := []string{pool.StartMine}
+		go pool.Daemon{Membership: m, Local: pool.Shared{Local: local, All: true, Machine: name, AllowStart: mine}, AllowStart: mine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		return local, pool.Client{Membership: m}
+	}
+	mini, miniClient := joinStarting("mini")
+	_, spareClient := joinStarting("spare")
+	laptop := o.join(&fakeMachine{name: "laptop"})
+	link, err := laptop.WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := signInAs(t, o, p, ada)
+	if code := b.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada joining through her laptop: %d", code)
+	}
+
+	// The refusal says what to do about it.
+	var perr *pool.Error
+	waitFor(t, "mini to connect", func() bool {
+		_, err = laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"})
+		return !errors.As(err, &perr) || perr.Code != "offline"
+	})
+	if perr == nil || perr.Code != "forbidden" || !strings.Contains(perr.Message, "run `cdrop web` on it") {
+		t.Fatalf("starting on a machine nobody added: %v", err)
+	}
+
+	// Ada is asked, and the link waits for her answer.
+	var seen struct {
+		Member bool   `json:"member"`
+		Claim  string `json:"claim"`
+	}
+	if link, err = miniClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || !seen.Member || seen.Claim != "mini" {
+			t.Fatalf("Ada opening the mini's link: %d %+v", code, seen)
+		}
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": true}, nil); code != http.StatusOK {
+		t.Fatalf("Ada saying the mini is hers: %d", code)
+	}
+	if !o.server.store.SameOwner("acme", "laptop", "mini") {
+		t.Fatal("the mini and the laptop are not one person's")
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
+		t.Fatalf("the link after Ada answered: %d", code)
+	}
+	if _, err := laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"}); err != nil || mini.starts() != 1 {
+		t.Fatalf("starting on Ada's mini: %v", err)
+	}
+	var page struct {
+		Events []Event `json:"events"`
+	}
+	b.call("GET", "activity?org=acme", true, nil, &page)
+	if !slices.ContainsFunc(page.Events, func(e Event) bool { return e.Event == evMachineClaimed && e.Target == "mini" }) {
+		t.Fatalf("the activity log does not say Ada made the mini hers: %+v", page.Events)
+	}
+
+	// A machine someone added is not offered again.
+	if link, err = miniClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seen.Claim = ""
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "" {
+		t.Fatalf("opening a link from a machine with an owner: %d %+v", code, seen)
+	}
+
+	// Saying no uses the link up and leaves the machine nobody's.
+	if link, err = spareClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": false}, nil); code != http.StatusOK {
+		t.Fatalf("Ada saying the spare is not hers: %d", code)
+	}
+	if owner := o.server.store.Owner("acme", "spare"); owner != "" {
+		t.Fatalf("the spare is %q's", owner)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
+		t.Fatalf("the spare's link after Ada answered: %d", code)
+	}
+
+	// Someone else's claim may land between the question and the answer: hers is refused, and the
+	// link is left for her to open again.
+	if link, err = spareClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "spare" {
+		t.Fatalf("Ada opening the spare's link: %d %+v", code, seen)
+	}
+	if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'spare', 'u_someone')`); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": true}, nil); code != http.StatusConflict {
+		t.Fatalf("Ada claiming a spare someone else took: %d", code)
+	}
+	if owner := o.server.store.Owner("acme", "spare"); owner != "u_someone" {
+		t.Fatalf("the spare is %q's", owner)
+	}
+	seen.Claim = ""
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "" {
+		t.Fatalf("the spare's link after the refused claim: %d %+v", code, seen)
+	}
+}
+
 func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
@@ -471,6 +591,150 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	}
 	if code := b.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusForbidden {
 		t.Fatalf("a machine's session made an org: %d", code)
+	}
+}
+
+// anyHost lets the browser reach names under .test, which resolve nowhere, at this machine: a test's
+// one server under a third name, beside 127.0.0.1 and localhost.
+func (b *browser) anyHost() *browser {
+	b.c.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if host, port, err := net.SplitHostPort(addr); err == nil && strings.HasSuffix(host, ".test") {
+			addr = net.JoinHostPort("127.0.0.1", port)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	return b
+}
+
+// TestADashboardThatMovedKeepsItsOldHost moves the dashboard to a new host on a server people already
+// use. The old host goes on serving it, so nobody is signed out and nothing redirects in a circle;
+// signing in, and every link the server hands out, is at the new host; and what integrations were
+// registered with stays where it was.
+func TestADashboardThatMovedKeepsItsOldHost(t *testing.T) {
+	ext := newFakeExt("tracker", "Tracker")
+	o, p := newAccounts(t, ext)
+	base := o.srv.URL
+	old := strings.Replace(base, "127.0.0.1", "localhost", 1)
+	moved := strings.Replace(base, "127.0.0.1", "console.test", 1)
+	o.server.PublicURL = base
+	o.server.ConsoleURL = old
+	ada1 := newBrowser(t, old).anyHost()
+	p.Seat(ada)
+	if at := ada1.signIn("github", "/"); at.String() != old+"/" || ada1.me().User == nil {
+		t.Fatalf("sign-in before the move came back to %s", at)
+	}
+	if code := ada1.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+	page := func(b *browser, at string) (int, *url.URL) {
+		t.Helper()
+		resp, err := b.c.Get(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, resp.Request.URL
+	}
+
+	// A host the server was not told about is no dashboard.
+	if code, _ := page(ada1, moved+"/new"); code != http.StatusNotFound {
+		t.Fatalf("the new host before the move: %d", code)
+	}
+	o.server.ConsoleURL, o.server.OldConsoleURL = moved, old
+
+	// Ada is still signed in where she was, and its pages are served there, not sent on.
+	if me := ada1.me(); me.User == nil || me.User.Name != ada.Name {
+		t.Fatalf("the move signed Ada out of the old host: %+v", me)
+	}
+	for _, path := range []string{"/", "/new", "/approve?code=ABCD-EFGH"} {
+		if code, at := page(ada1, old+path); code != http.StatusOK || at.String() != old+path {
+			t.Errorf("%s on the old host: %d at %s", path, code, at)
+		}
+	}
+	// The links the server hands out open the new host.
+	var inv struct {
+		URL string `json:"url"`
+	}
+	if ada1.call("POST", "people/invite?org=lab", true, nil, &inv); !strings.HasPrefix(inv.URL, moved+"/join/") {
+		t.Errorf("people invite from the old host: %s", inv.URL)
+	}
+
+	// Signing in from the old host happens on the new one, with either provider, and the session is
+	// the new host's alone: the old host of that browser stays signed out.
+	for _, provider := range []string{"github", "google"} {
+		bob1 := newBrowser(t, old).anyHost()
+		p.Seat(bob)
+		if at := bob1.signIn(provider, "/new"); at.String() != moved+"/new" {
+			t.Fatalf("%s sign-in from the old host came back to %s", provider, at)
+		}
+		if bob1.me().User != nil {
+			t.Errorf("%s sign-in on the new host signed the old one in too", provider)
+		}
+		bob1.base = moved
+		if me := bob1.me(); me.User == nil || me.User.Name != bob.Name {
+			t.Errorf("%s sign-in from the old host made no session on the new one: %+v", provider, me)
+		}
+	}
+	// A sign-in whose state cookie is another host's finishes nothing.
+	stray := newBrowser(t, moved).anyHost()
+	if _, at := page(stray, moved+"/auth/github/callback?code=c&state=s"); at.Fragment != "signin=failed" || stray.me().User != nil {
+		t.Errorf("a callback with no state cookie ended at %s", at)
+	}
+
+	// Connecting an integration comes back to the host the owner clicked on: the old one for Ada's old
+	// session, the new one for a session there.
+	callback := base + "/v1/tracker/oauth"
+	connect := func(b *browser, host string) {
+		t.Helper()
+		code, at := clickConnect(t, b, "lab", "tracker")
+		state := at.Query().Get("state")
+		if code != http.StatusOK {
+			t.Fatalf("Connect on %s: %d", host, code)
+		}
+		// The same click, finished in a browser signed in on the other host only, connects nothing.
+		other := newBrowser(t, moved).anyHost()
+		if end := providerReturns(t, other, callback, url.Values{"code": {"c1"}, "state": {state}}); end.Fragment != "connections/tracker=expired" {
+			t.Fatalf("another browser finishing a Connect from %s ended at %s", host, end)
+		}
+		_, at = clickConnect(t, b, "lab", "tracker")
+		end := providerReturns(t, b, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}})
+		if end.String() != host+"/?org=lab#connections/tracker=connected" {
+			t.Fatalf("Connect on %s came back to %s", host, end)
+		}
+	}
+	connect(ada1, old)
+	ada2 := newBrowser(t, moved).anyHost()
+	p.Seat(ada)
+	if at := ada2.signIn("github", "/"); at.String() != moved+"/" {
+		t.Fatalf("Ada signing in on the new host: %s", at)
+	}
+	connect(ada2, moved)
+
+	// Integrations are told the origin they were registered with, while people are shown the new one.
+	o.server.PublicURL, o.server.CallbackURL = "https://new.example", base
+	if got := ext.host.PublicURL(); got != base {
+		t.Errorf("an extension's callbacks moved to %s", got)
+	}
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(home), "curl -fsSL https://new.example/install.sh | bash") || !strings.Contains(string(home), `href="`+moved+`/"`) {
+		t.Errorf("the home page does not show the new names:\n%s", home)
+	}
+
+	// Moving back is the same two settings the other way round: the first host is the console again,
+	// and Ada's session there never stopped.
+	o.server.ConsoleURL, o.server.OldConsoleURL = old, moved
+	if me := ada1.me(); me.User == nil {
+		t.Error("moving back signed Ada out")
+	}
+	bob2 := newBrowser(t, moved).anyHost()
+	p.Seat(bob)
+	if at := bob2.signIn("github", "/"); at.String() != old+"/" {
+		t.Errorf("sign-in after moving back came back to %s", at)
 	}
 }
 
@@ -524,7 +788,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("GET /install.sh: %d from %s, %s, %d bytes", resp.StatusCode, resp.Request.URL, resp.Header.Get("Content-Type"), len(script))
 	}
-	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
+	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|png|woff2))[")]`).FindAllStringSubmatch(home, -1) {
 		if code, _ := get(base + m[1]); code != http.StatusOK {
 			t.Errorf("the home page's %s: %d", m[1], code)
 		}
@@ -565,4 +829,43 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx); err != nil || !strings.HasPrefix(link, console+"/join/") {
 		t.Errorf("cdrop web link: %q %v", link, err)
 	}
+}
+
+func TestSignupCommit(t *testing.T) {
+	s := newOrg(t).server.store
+	// A session collision rolls back the signup, including its retry.
+	if _, _, err := s.signIn("github", bob.ID, bob.Email, bob.Name, "taken"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := s.signIn("github", ada.ID, ada.Email, ada.Name, "taken"); err == nil || created {
+		t.Fatal("failed session reported as signup")
+	}
+	const n = 12
+	results := make(chan bool, n)
+	for range n {
+		go func() {
+			_, created, err := s.signIn("github", ada.ID, ada.Email, ada.Name, "cdu_"+secret())
+			if err != nil {
+				t.Error(err)
+			}
+			results <- created
+		}()
+	}
+	count := 0
+	for range n {
+		if <-results {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("got %d signups", count)
+	}
+	t.Logf("%d concurrent sign-ins: %d committed signup", n, count)
+	if _, err := s.db.Exec(`INSERT INTO users VALUES (?, ?, ?, ?)`, "placeholder", mallory.Email, mallory.Name, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := s.signIn("github", mallory.ID, mallory.Email, mallory.Name, "new"); err != nil || created {
+		t.Fatalf("existing placeholder: signup=%v err=%v", created, err)
+	}
+	t.Log("Existing placeholder: not a signup")
 }

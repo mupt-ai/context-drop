@@ -95,10 +95,13 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 				}
 				return getenv(k)
 			},
-			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			Run: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				cmd := strings.Join(append([]string{name}, args...), " ")
+				if len(stdin) > 0 {
+					cmd += " <<< " + string(stdin)
+				}
 				switch {
 				case strings.HasPrefix(cmd, "tmux list-panes"):
 					var panes string
@@ -108,7 +111,7 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 						}
 					}
 					return []byte(panes), nil
-				case strings.HasPrefix(cmd, "tmux send-keys"):
+				case strings.HasPrefix(cmd, "tmux send-keys"), strings.HasPrefix(cmd, "tmux load-buffer"), strings.HasPrefix(cmd, "tmux paste-buffer"):
 					f.ran = append(f.ran, cmd)
 					return nil, nil
 				case strings.HasPrefix(cmd, "tmux new-window"):
@@ -286,7 +289,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	os.Symlink(f.path("dotfiles/settings.json"), f.path(".claude/settings.json"))
 
 	server, token := orgToJoin(t)
-	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--yes", token)
+	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--mcp", "--yes", token)
 	if err != nil {
 		t.Fatalf("join: %v\n%s%s", err, out, stderr)
 	}

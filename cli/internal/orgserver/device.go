@@ -62,8 +62,8 @@ type DeviceRequest struct {
 // StartDevice opens a request to add a machine, and returns the code a person approves it by and the
 // secret the machine polls with.
 func (s *Store) StartDevice(req DeviceRequest) (code, poll string, err error) {
-	if !pool.ValidMachineName(req.Machine) {
-		return "", "", ErrBadName
+	if err := joinName(req.Machine); err != nil {
+		return "", "", err
 	}
 	code, poll = deviceCode(), "cdd_"+secret()
 	_, err = s.db.Exec(`INSERT INTO device_codes (code_hash, poll_hash, machine, expires, ip, os, version, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -83,10 +83,10 @@ func newHereCommands() []*cobra.Command {
 				"The session stays shared when the agent starts a new conversation, and when you resume it later\n" +
 				"without this command, until `cdrop unshare`. Who may message it is the machine's choice,\n" +
 				"as for any shared agent (`cdrop setup --accept`).\n\n" +
-				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop dari " + kind + "`\n" +
-				"runs `dari " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
-				kind + " = \"dari " + kind + "\" (or \"" + kind + " --some-flag\") under [launch_commands] in ~/.context-drop/config.toml, or\n" +
-				"launch_command for every agent (\"dari {agent}\"). Shell aliases and functions do not apply: this\n" +
+				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop wrapper " + kind + "`\n" +
+				"runs `wrapper " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
+				kind + " = \"wrapper " + kind + "\" (or \"" + kind + " --some-flag\") under [launch_commands] in ~/.context-drop/config.toml, or\n" +
+				"launch_command for every agent (\"wrapper {agent}\"). Shell aliases and functions do not apply: this\n" +
 				"runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
 				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
@@ -195,7 +195,8 @@ func runHere(cmd *cobra.Command, kind, through string, args []string) error {
 			// A server-held agent's last session may appear as its interface exits. One more look, now
 			// that the interface is known to be gone, can claim it (see claim).
 			if agents.ServerHeld(kind) && l.exit() {
-				if id := followHereOnce(context.WithoutCancel(cmd.Context()), l); id != "" {
+				// It scans for itself: the daemon's last scan may be from before the session appeared.
+				if id := followHereLook(context.WithoutCancel(cmd.Context()), l, false); id != "" {
 					said.found(id)
 				}
 			}
@@ -240,7 +241,7 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine 
 		if !ok || proc.Start.IsZero() {
 			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
 		} else {
-			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()}
+			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Agent: kind}
 			err = pool.FollowProcess(home, self)
 		}
 	}
@@ -261,14 +262,32 @@ var (
 	hereFollowSoon  = 100 * time.Millisecond
 	hereFollowLater = 2 * time.Second
 	hereFollowQuick = 30 // looks at the quick pace before slowing down
+	// hereQuietEvery is how often a command that left the following to the daemon reads what the
+	// daemon recorded; hereDaemonEvery, how often it checks that the daemon is still running.
+	hereQuietEvery  = 2 * time.Second
+	hereDaemonEvery = 30 * time.Second
 )
+
+// hereDaemonFollows reports whether this machine's daemon is running, and so scans its agents and
+// follows their sessions (pool.Follow) without this command. A seam for tests.
+var hereDaemonFollows = func() bool {
+	st, ok, err := readService()
+	return err == nil && ok && st.Running
+}
 
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
 // as there is one. The daemon would on its next scan, but a short run (`cdrop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
-// session, and resuming it later would not be shared. It goes on looking, at the daemon's pace, for
-// as long as the agent runs, and tells found the session under this command each time, so the one
-// the agent ends on is known after a /clear. The returned function ends it.
+// session, and resuming it later would not be shared. It tells found the session under this command
+// each time it is seen, so the one the agent ends on is known after a /clear. The returned function
+// ends it.
+//
+// Once the session is added and the daemon is running, it stops looking for itself: a look scans every
+// agent on the machine, and the daemon already does that every couple of seconds, following the agent's
+// process to its next conversation. From then on it only reads what the daemon recorded, which costs
+// next to nothing, and checks now and then that the daemon is still there; if it is not, it looks for
+// itself again. A harness that keeps its sessions in a server (Codex, OpenCode) is always looked for
+// here, since only this command can claim the sessions its agent starts there.
 //
 // A session can only be found while its agent runs, so it looks at once and then again a moment after
 // each look ends, and a look that has begun is finished even when the agent has just exited. What
@@ -280,21 +299,38 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 	go func() {
 		defer close(done)
 		wait := time.Duration(0)
+		quiet := false
+		var checked time.Time // when the daemon was last seen running, while quiet
 		for look := 1; ; look++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(wait):
 			}
+			if quiet && time.Since(checked) >= hereDaemonEvery {
+				if quiet = hereDaemonFollows(); quiet {
+					checked = time.Now()
+				}
+			}
+			if quiet {
+				if id := l.quietLook(); id != "" {
+					found(id)
+				}
+				wait = hereQuietEvery
+				continue
+			}
 			id := followHereOnce(context.WithoutCancel(ctx), l)
 			if id != "" {
 				found(id)
 			}
 			// Quickly until the session is known, then at the daemon's pace for as long as the agent
-			// runs, to see the session it holds after a /clear.
+			// runs and the daemon does not follow it, to see the session it holds after a /clear.
 			wait = hereFollowSoon
 			if look >= hereFollowQuick || id != "" {
 				wait = hereFollowLater
+			}
+			if id != "" && l.canQuiet() && hereDaemonFollows() {
+				quiet, checked, wait = true, time.Now(), hereQuietEvery
 			}
 		}
 	}()
@@ -309,15 +345,42 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 // session of the agent this command started, once it is added; "" until then. That is the session running under this command,
 // or, for a harness that keeps its sessions in a server, the one this launch claims.
 func followHereOnce(ctx context.Context, l *launch) string {
+	return followHereLook(ctx, l, true)
+}
+
+// hereScanMaxAge is how old the daemon's last scan may be for a look to use it instead of scanning:
+// a little over two of its scans. A seam for tests.
+var hereScanMaxAge = 6 * time.Second
+
+// followHereLook is followHereOnce. With fromScan, a server-held agent's look takes its sessions from
+// the daemon's last scan (pool.LoadScan), when that is recent, instead of scanning the machine: the
+// command makes such a look for as long as its agent runs, and the daemon has just scanned the same
+// sessions. The daemon has then also followed the added ones (pool.Follow), so the look leaves that to
+// it. Without a recent scan, or without fromScan, it scans for itself as before.
+func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	env, err := newEnv()
 	if err != nil {
 		return ""
 	}
 	providers := allProviders()
-	if _, err := agents.ProviderFor(providers, l.kind); err != nil {
+	provider, err := agents.ProviderFor(providers, l.kind)
+	if err != nil {
 		return ""
 	}
-	idx := agents.Discover(ctx, env, providers)
+	if agents.ServerHeld(l.kind) {
+		// A server-held agent's sessions do not run under this command, so no other harness's sessions
+		// stand between them and it: its own kind is all a look needs. That keeps a look, which such a
+		// command makes for as long as its agent runs, from scanning every other harness each time.
+		providers = []agents.Provider{provider}
+	}
+	var idx agents.Index
+	scanned := false
+	if fromScan && agents.ServerHeld(l.kind) {
+		idx, scanned = pool.LoadScan(l.home, l.kind, hereScanMaxAge, time.Now())
+	}
+	if !scanned {
+		idx = agents.Discover(ctx, env, providers)
+	}
 	// own is this kind's sessions: the only ones this command names, claims, or answers for.
 	own := agents.Index{}
 	for _, s := range idx.Sessions {
@@ -361,7 +424,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 			return ""
 		}
 	}
-	if pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
+	if !scanned && pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
 		return ""
 	}
 	added := pool.AddedIDs(l.home)()
@@ -378,6 +441,9 @@ func followHereOnce(ctx context.Context, l *launch) string {
 			continue
 		}
 		l.saw(s.ID)
+		l.mu.Lock()
+		l.agentPID = s.PID
+		l.mu.Unlock()
 		return s.ID
 	}
 	if !agents.ServerHeld(l.kind) {
@@ -428,6 +494,67 @@ type launch struct {
 	// unsettled is set when the agent's session was found but its ID was not yet the one it keeps
 	// (agents.Unsettled): the agent had not saved its session.
 	unsettled bool
+	// agentPID is the process of the agent's session, once one was found under this command: the
+	// process the daemon follows, and records the session of, after a /clear.
+	agentPID int
+}
+
+// canQuiet reports whether the daemon can follow this agent from here on (see followHere): its session
+// was found under this command, and nobody took it off the network.
+func (l *launch) canQuiet() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !agents.ServerHeld(l.kind) && l.agentPID > 0 && !l.off
+}
+
+// quietLook is a look that leaves the scanning to the daemon: it reads the session the daemon
+// recorded for this agent, and returns it once it is a newer one than the agent was on, added and not
+// taken off; "" otherwise. The daemon records it on the agent's own process, or, when that process
+// cannot be said to hold one session (an app's, or one running two), on this command's entry, as the
+// launcher it ran under; either may lag behind the other. Of the two, the one added last is the
+// agent's, and nothing added before the session it was on is gone back to. A session taken off the
+// network is noticed as a full look notices it.
+func (l *launch) quietLook() string {
+	if l.takenOff() {
+		return ""
+	}
+	procs, err := pool.LoadProcesses(l.home)
+	if err != nil {
+		return ""
+	}
+	added, err := pool.LoadAdded(l.home)
+	if err != nil {
+		return ""
+	}
+	when := map[string]time.Time{}
+	for _, a := range added {
+		when[a.ID] = a.Added
+	}
+	l.mu.Lock()
+	pid, self, cur := l.agentPID, l.self, l.cur
+	l.mu.Unlock()
+	newest := ""
+	for _, p := range procs {
+		own := !p.Launcher && p.PID == pid
+		launcher := p.Launcher && p.PID == self.PID && (p.Started.IsZero() || self.Started.IsZero() || p.Started.Equal(self.Started))
+		if !own && !launcher {
+			continue
+		}
+		if at, ok := when[p.Session]; ok && (newest == "" || at.After(when[newest])) {
+			newest = p.Session
+		}
+	}
+	if newest == "" || newest == cur {
+		return ""
+	}
+	if at, ok := when[cur]; ok && !at.Before(when[newest]) {
+		return ""
+	}
+	if l.takenOff(newest) {
+		return ""
+	}
+	l.saw(newest)
+	return newest
 }
 
 // exit records that the agent has exited, and says whether a look may still claim a session for it:
@@ -719,7 +846,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 		typed := strings.Join(args[:i+2], " ")
 		setting := fmt.Sprintf("add %s = %q under [launch_commands] in ~/.context-drop/config.toml, and run `cdrop %s`", word, typed, word)
 		if i > 0 {
-			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop dari %s`. "+
+			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop wrapper %s`. "+
 				"For `%s`, %s. If `%s` is an alias in your shell, it was expanded here.",
 				err, word, harnessNames[word], word, word, typed, setting, word)
 		}

@@ -1,0 +1,193 @@
+// Run with Node and Playwright (Chromium and WebKit). No server or account needed.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium, webkit } = require("playwright");
+
+const user = { id: "ada", name: "Ada", email: "ada@example.invalid", added_at: "2025-01-01", role: "owner" };
+const models = ["Pro", "Mini", "Lite"].map(name => ({ id: name, name, in: "$1", out: "$2" }));
+const data = {
+  me: { user, orgs: [{ id: "demo" }], logins: [] },
+  state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
+    machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
+  agents: { providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
+    agents: [{ name: "luka", agent: "agent-luka", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
+      machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
+  chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
+};
+
+async function check(browser, width) {
+  const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: width < 600, reducedMotion: "reduce" });
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.stack));
+  page.setDefaultTimeout(4000);
+  const holds = new Map();
+  function delay(key) {
+    let release;
+    holds.set(key, new Promise(resolve => { release = resolve; }));
+    return () => { holds.delete(key); release(); };
+  }
+  const credentials = { mine: [], org: [], can_org: true, subscriptions: [{ id: "plan", name: "ChatGPT" }] };
+  const writes = [];
+  let failure;
+  await page.route("**/*", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../web", file) });
+    const key = file.slice(4);
+    await holds.get(key);
+    if (key === failure) return route.fulfill({ status: 500, json: {} });
+    if (key === "me" && failure === "signed-out") return route.fulfill({ json: { logins: [] } });
+    if (key === "agents/luka" && route.request().method() === "PUT") writes.push(route.request().postDataJSON());
+    if (key === "agent-credentials") return route.fulfill({ json: credentials });
+    return route.fulfill({ json: data[key] || {} });
+  });
+  const model = "hires/luka/model";
+  const cold = hash => page.goto("https://console.invalid/?org=demo#" + hash);
+  const go = hash => page.evaluate(h => { location.hash = h; }, hash);
+  const layout = () => page.locator("#hire-detail :is(.page-head,.hire-tabs,.hire-card)").evaluateAll(nodes =>
+    nodes.map(n => [n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight]));
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  const me = delay("me"), state = delay("state"), hires = delay("agents");
+  await cold(model);
+  await page.evaluate(() => document.fonts.ready);
+  const initial = await layout();
+  assert.equal(initial.length, 3);
+  assert.equal(await page.locator("#hire-list").isVisible(), false);
+  assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Model");
+  assert.equal(await page.locator(".bone").first().evaluate(n => getComputedStyle(n).animationName), "none");
+  assert.ok(await fits());
+  me();
+  for (const hash of ["agents", "messages/one", "machines", "people", "connections", "settings/profile", "org-settings",
+    "activity", "billing", "mods", "mods/tool", "credentials", "hires", "hires/luka", "hires/luka/api",
+    "hires/luka/messaging", "hires/luka/permissions", "hires/luka/prompt", model]) {
+    await go(hash);
+    const view = "#v-" + hash.split("/")[0];
+    await page.locator(view + " :is(.bone,.hire-sk-bar):visible").first().waitFor();
+    assert.ok(await fits(), `${width}: ${hash}`);
+  }
+  state();
+  await page.locator("#app:not([inert])").waitFor();
+  await page.getByRole("link", { name: "Prompt", exact: true }).click();
+  await page.locator(".hire-prompt-input .bone").first().waitFor();
+  await go(model);
+  await page.locator(".hire-model .bone").first().waitFor();
+  assert.deepEqual(await layout(), initial);
+  hires();
+  await page.locator("button.hire-model").first().waitFor();
+  assert.deepEqual(await layout(), initial);
+  assert.ok(await fits());
+  const first = await page.locator("button.hire-model").first().elementHandle();
+  await page.evaluate(() => refresh());
+  assert.ok(await first.evaluate(n => n.isConnected));
+  const link = name => page.locator(".hire-tabs").getByText(name, { exact: true });
+  const save = page.locator("#hire-detail").getByRole("button", { name: "Save", exact: true });
+  await page.locator("button.hire-model").filter({ hasText: "Mini" }).click();
+  await link("Computer").click();
+  await page.getByRole("combobox", { name: "E2B Account" }).click();
+  await page.getByRole("option", { name: "An E2B Key of Its Own" }).click();
+  await page.getByLabel("E2B API Key").fill("example");
+  await link("Model").click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  await link("Computer").click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, [{ provider: "nova", model: "Mini" }, { e2b_key: "example" }]);
+
+  await page.goto("about:blank");
+  const release = delay("agents");
+  await cold("hires/luka/computer");
+  await page.locator('.hire-card[aria-label="Computer"] .bone').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const computer = await layout();
+  assert.equal(computer.length, 3);
+  assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Computer");
+  release();
+  await page.getByRole("combobox", { name: "E2B Account" }).waitFor();
+  assert.deepEqual(await layout(), computer);
+  assert.ok(await fits());
+  for (const hash of ["machines", "people", "hires", "credentials", "activity", "mods", "hires/luka/prompt"]) {
+    await go(hash);
+    const view = "#v-" + hash.split("/")[0];
+    await page.locator(view).waitFor();
+    await page.locator(view + " .bone:visible").first().waitFor({ state: "hidden" });
+    assert.ok(await fits(), `${width}: ${hash} ready`);
+  }
+  await go("credentials");
+  const saved = page.locator("#hire-saved");
+  await saved.getByRole("button", { name: "Connect ChatGPT" }).waitFor();
+  assert.deepEqual(await saved.locator("h2").allTextContents(), ["Subscriptions", "Model Keys", "Sandboxes"]);
+  assert.equal(await saved.locator(".hire-card").count(), 0);
+  assert.doesNotMatch(await saved.innerText(), /Personal|Organization/i);
+  for (const [title, scope] of [["Subscriptions", "personal"], ["Model Keys", "organization"], ["Sandboxes", "organization"]]) {
+    const about = saved.getByRole("button", { name: "About " + title });
+    const tip = saved.getByRole("tooltip");
+    if (width < 600) await about.tap();
+    else await about.focus();
+    assert.ok((await tip.innerText()).includes(scope));
+    assert.equal(await about.getAttribute("aria-describedby"), await tip.getAttribute("id"));
+    const bounds = await tip.boundingBox();
+    if (title !== "Sandboxes") {
+      const next = saved.getByRole("button", { name: title === "Subscriptions" ? "Add Key" : "Add Sandbox" });
+      assert.ok(bounds.y + bounds.height <= (await next.boundingBox()).y);
+    }
+    if (width < 600 && title === "Subscriptions") continue;
+    if (width < 600 && title === "Model Keys") await tip.tap();
+    else if (width < 600) await saved.locator("h1").tap();
+    else await page.keyboard.press("Escape");
+    await tip.waitFor({ state: "hidden" });
+  }
+  if (width >= 600) {
+    const sandboxes = saved.getByRole("button", { name: "About Sandboxes" });
+    await sandboxes.hover(); // Escape left this button focused, not pinned.
+    assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
+    await saved.locator("h1").hover();
+    await saved.getByRole("tooltip").waitFor({ state: "hidden" });
+    await sandboxes.click();
+    await saved.locator("h1").hover();
+    assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
+    await saved.getByRole("button", { name: "About Subscriptions" }).hover();
+    assert.match(await saved.getByRole("tooltip").innerText(), /personal/);
+    await saved.locator("h1").hover();
+    await saved.getByRole("tooltip").waitFor({ state: "hidden" });
+  }
+  for (const label of ["Add Key", "Add Sandbox"]) {
+    await saved.getByRole("button", { name: label }).click();
+    await page.getByRole("dialog").getByText("Cancel").click();
+  }
+  credentials.mine = [{ kind: "plan", name: "ChatGPT", subscription: true, account: "ada@example.invalid" }];
+  credentials.org = [{ kind: "nova" }, { kind: "e2b" }];
+  await page.evaluate(() => hireHooks.render());
+  await saved.getByText("ada@example.invalid").waitFor();
+  assert.equal(await saved.locator(".hire-card").count(), 3);
+  assert.equal(await saved.locator('.hire-card button[aria-haspopup="menu"]').count(), 3);
+  assert.ok(await fits());
+  credentials.can_org = false;
+  await page.evaluate(() => hireHooks.render());
+  await saved.getByLabel("More for the Nova key").waitFor({ state: "hidden" });
+  assert.ok(await saved.getByLabel("More for your ChatGPT subscription").isVisible());
+  failure = "chat";
+  await page.goto("about:blank");
+  await cold("messages");
+  await page.locator("#chat-empty [role=alert]").waitFor();
+  failure = null;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#chat-empty h3").waitFor();
+  assert.equal(await page.locator("[role=alert]:visible").count(), 0);
+  for (failure of ["signed-out", "me", "state", "agents"]) {
+    await page.goto("about:blank");
+    await cold(model);
+    await page.locator(failure === "signed-out" ? "#signin" : failure === "agents" ? "#error" : "#solo-error").waitFor();
+    assert.equal(await page.locator(".bone:visible").count(), 0);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+(async () => {
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch();
+    try {
+      for (const width of [1366, 390, 320]) await check(browser, width);
+    } finally { await browser.close(); }
+  }
+})();

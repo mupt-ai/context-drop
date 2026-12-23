@@ -92,11 +92,12 @@ window.machineMark = machineMark;
 // ———— Sending a photo ————
 
 // cropPhoto lets the person choose which square of a picture to keep, and resolves to that square at
-// most PHOTO_SIDE pixels a side, or to null if they cancel. Nothing is sent until then: the caller
+// most PHOTO_SIDE pixels a side (or within sides, {min, max}: a smaller square is drawn larger), or to
+// null if they cancel. Nothing is sent until then: the caller
 // uploads what it resolves to. The server draws it again; this keeps the upload small. A file that
 // can't be a photo, or that the browser can't open, rejects before the crop opens. round shows the
 // square as the circle a person's photo is cut to; opener has the focus back when the crop closes.
-async function cropPhoto(file, round, opener) {
+async function cropPhoto(file, round, opener, sides) {
   const bad = photoFileError(file);
   if (bad) throw new Error(bad);
   let bmp;
@@ -110,7 +111,8 @@ async function cropPhoto(file, round, opener) {
   try {
     const side = await cropDialog(bmp, round, opener);
     if (!side) return null;
-    const out = Math.min(PHOTO_SIDE, Math.round(side.size));
+    const { min, max } = sides || { min: 1, max: PHOTO_SIDE };
+    const out = Math.max(min, Math.min(max, Math.round(side.size)));
     const canvas = el("canvas", { width: String(out), height: String(out) });
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingQuality = "high";
@@ -249,22 +251,28 @@ async function sendPhoto(path, blob) {
     body: blob,
     credentials: "same-origin",
   });
+  if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data.error && data.error.message) || res.statusText);
+  if (!res.ok) {
+    const err = new Error((data.error && data.error.message) || res.statusText);
+    err.code = data.error && data.error.code;
+    throw err;
+  }
   return data;
 }
 
 // pickPhoto asks for a picture with the system's file picker, has the person crop it, and gives use a
 // function that returns the square they kept, or throws why the picture couldn't be used. Nothing is
 // given when they cancel. from is the button that asked, which has the focus back after the crop.
-// round crops to the circle a person's photo shows as.
-function pickPhoto(from, use, round) {
+// round crops to the circle a person's photo shows as, and sides are how large the square is sent (see
+// cropPhoto).
+function pickPhoto(from, use, round, sides) {
   const input = el("input", { type: "file", accept: PHOTO_TYPES.join(",") + ",.heic,.heif", hidden: "" });
   input.addEventListener("change", () => {
     const file = input.files && input.files[0];
     input.remove();
     if (!file) return;
-    cropPhoto(file, round, from).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
+    cropPhoto(file, round, from, sides).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
   });
   input.addEventListener("cancel", () => input.remove());
   document.body.append(input);
@@ -591,7 +599,7 @@ function machinePhotoDialog(name) {
 
   draw();
   openDialog("Icon for " + name, "", controls, error,
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Done")));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Done")));
   // A saved pick redraws the machine's row, and the button that opened this with it: closing puts the
   // keyboard on the button that is there now.
   $("dialog").addEventListener("close", () => {
@@ -621,13 +629,61 @@ function orgMark(node, id, photo) {
 function renderOrgSettings() {
   const owner = !!state && state.role === "owner";
   show("nav-org-settings", owner);
+  show("nav-billing", !!state && !!state.billing);
+  show("drop-settings", owner && !!state.drop_policy);
   if (!owner) return;
+  const form = $("drop-form");
+  if (form.dataset.org !== state.org || form.dataset.saved !== state.drop_policy) {
+    form.dataset.org = state.org;
+    form.dataset.saved = state.drop_policy;
+    form.elements.policy.value = state.drop_policy;
+    $("drop-save").disabled = true;
+    show("drop-error", false);
+  }
   orgMark($("org-photo-mark"), state.org, state.org_photo);
   $("org-name-text").textContent = state.org_name || state.org;
   $("org-id-text").textContent = state.org;
   $("org-photo-change").textContent = state.org_photo ? "Replace" : "Upload";
   show("org-photo-remove", !!state.org_photo);
+  // The page redraws as the org changes, so only a box nobody has typed in follows the org's style.
+  const style = $("style-input");
+  style.placeholder = state.style_default || "";
+  if (style.value === styleShown && style.value !== (state.style || "")) style.value = state.style || "";
+  styleShown = state.style || "";
+  show("style-reset", !!state.style);
 }
+
+document.getElementById("drop-form").addEventListener("change", ({ currentTarget: form }) => {
+  $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
+});
+document.getElementById("drop-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget, org = form.dataset.org, policy = form.elements.policy.value;
+  if (org !== state.org || policy === form.dataset.saved) return;
+  await changeSetting({ button: $("drop-save"), error: "drop-error", onPage: "org-settings" },
+    () => api("PUT", inOrg("org/drop-policy"), { policy }), () => refresh());
+  $("drop-save").disabled = form.elements.policy.value === form.dataset.saved;
+});
+
+// ———— How agents write to people ————
+
+// styleShown is the org's style as the box last showed it: a box that still holds it is untouched.
+let styleShown = "";
+
+// saveStyle sets how the org's agents write to people; an empty text goes back to the default, which
+// the box shows as its placeholder.
+function saveStyle(button, text) {
+  return changeSetting({ button, error: "style-error", retry: "style-input", onPage: "org-settings" },
+    () => api("PUT", inOrg("org/style"), { text }), async () => {
+      $("style-input").value = styleShown; // untouched again, so the redraw shows what was saved
+      await refresh();
+    });
+}
+document.getElementById("style-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveStyle($("style-save"), $("style-input").value.trim());
+});
+document.getElementById("style-reset").addEventListener("click", () => saveStyle($("style-reset"), ""));
 
 // changeOrg makes a change to the org on its Settings page (its photo or its name), then redraws
 // everything that shows the org.

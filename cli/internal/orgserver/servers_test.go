@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -135,11 +135,11 @@ func TestARelayedCallWhoseNotificationWasMissedStillRuns(t *testing.T) {
 
 func TestOnlyOneServerWinsAKeyThatWasAbsent(t *testing.T) {
 	a, b := twoServers(t)
-	ma, err := mods.OpenStore(a.server.store.DB())
+	ma, err := modsserver.OpenStore(a.server.store.DB())
 	if err != nil {
 		t.Fatal(err)
 	}
-	mb, _ := mods.OpenStore(b.server.store.DB())
+	mb, _ := modsserver.OpenStore(b.server.store.DB())
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 10 {
@@ -150,7 +150,7 @@ func TestOnlyOneServerWinsAKeyThatWasAbsent(t *testing.T) {
 			if i%2 == 1 {
 				st = mb
 			}
-			if _, ok, err := st.KV("acme", "lock", "cas", "held", json.RawMessage(`"me"`), nil); err != nil {
+			if _, ok, err := st.KV("acme", "lock", "cas", "held", json.RawMessage(`"me"`), nil, 0); err != nil {
 				t.Error(err)
 			} else if ok {
 				wins.Add(1)
@@ -195,5 +195,38 @@ func TestAMachineRemovedThroughAnotherServerHearsWhoRemovedIt(t *testing.T) {
 	}
 	if reason := removedBy(t, "laptop", laptop, 3*heartbeat); reason != "devbox removed it" {
 		t.Fatalf("laptop's daemon was told %q", reason)
+	}
+}
+
+// A server is one a deploy is replacing when its build was deployed before the asking server's: any
+// recorded earlier, and the servers from before builds were recorded, which name none. The same build,
+// a later one, and one that was never recorded are not; and a server that names no build replaces nobody.
+func TestAServerIsOutdatedOnlyForABuildDeployedAfterIts(t *testing.T) {
+	st := testStore(t)
+	for _, build := range []string{"rev-1", "rev-2"} {
+		if err := st.Built(build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for server, build := range map[string]string{"before-builds": "", "one": "rev-1", "two": "rev-2", "unrecorded": "rev-x"} {
+		if err := st.Beat(server, build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		server, asking string
+		want           bool
+	}{
+		{"one", "rev-2", true},
+		{"before-builds", "rev-2", true},
+		{"two", "rev-2", false},
+		{"two", "rev-1", false},
+		{"unrecorded", "rev-2", false},
+		{"one", "rev-x", false},
+		{"one", "", false},
+	} {
+		if got := st.Outdated(tc.server, tc.asking); got != tc.want {
+			t.Errorf("a %s server asking about %q: outdated %v, want %v", tc.asking, tc.server, got, tc.want)
+		}
 	}
 }

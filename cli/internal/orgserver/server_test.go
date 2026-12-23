@@ -17,8 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -38,6 +39,8 @@ type fakeMachine struct {
 	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
 	confirms bool
 	taken    map[string][]string
+	// answers is what its agents say back to a message, a moment after getting it.
+	answers string
 }
 
 // takeIn has an agent take in the messages holding text.
@@ -48,6 +51,12 @@ func (f *fakeMachine) takeIn(session, text string) {
 		f.taken = map[string][]string{}
 	}
 	f.taken[session] = append(f.taken[session], text)
+}
+
+func (f *fakeMachine) sentCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent)
 }
 
 func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
@@ -111,6 +120,11 @@ func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResul
 		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.sent = append(f.sent, in)
+	if f.answers != "" {
+		now := time.Now().UTC()
+		f.entries = append(f.entries, pool.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
+			pool.Entry{Type: "assistant", Text: f.answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+	}
 	res := pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
 	if f.confirms {
 		res.At = time.Now().UnixMilli()
@@ -128,6 +142,8 @@ type org struct {
 	srv    *httptest.Server
 	token  string
 	cancel []context.CancelFunc
+	// stop shuts the server down, as the test's end does.
+	stop func()
 }
 
 // testStore opens a store for a test: SQLite, or a fresh Postgres database on the server
@@ -172,34 +188,55 @@ func testDatabase(t *testing.T) string {
 	return u.String()
 }
 
-func newOrg(t *testing.T, exts ...extensions.Extension) *org {
+func newOrg(t *testing.T, exts ...extensionapi.Extension) *org {
 	t.Helper()
 	return newOrgOn(t, testStore(t), exts...)
 }
 
 // newOrgOn serves an org from a store, which another server may share.
-func newOrgOn(t *testing.T, store *Store, exts ...extensions.Extension) *org {
+func newOrgOn(t *testing.T, store *Store, exts ...extensionapi.Extension) *org {
+	t.Helper()
+	return builtOn(t, store, "", exts...)
+}
+
+// builtOn is newOrgOn for a server of a named build, as a deploy starts beside the ones it replaces.
+func builtOn(t *testing.T, store *Store, build string, exts ...extensionapi.Extension) *org {
+	t.Helper()
+	return startOrg(t, store, "acme", func(s *Server) {
+		s.Build = build
+		s.Extensions = exts
+	})
+}
+
+// startOrg serves the org named from a store, on a server setup has finished before it takes a call.
+func startOrg(t *testing.T, store *Store, name string, setup func(*Server)) *org {
 	t.Helper()
 	s := New(store, "admin-secret", nil)
 	s.CallTimeout = 5 * time.Second
-	s.Extensions = exts
+	setup(s)
 	mux := http.NewServeMux()
 	s.Register(mux)
 	o := &org{t: t, server: s, srv: httptest.NewServer(mux)}
-	s.PublicURL = o.srv.URL
+	s.PublicURL, s.Loopback, s.HostedScan = o.srv.URL, o.srv.URL, 20*time.Millisecond
 	ctx, stop := context.WithCancel(context.Background())
-	go s.Run(ctx)
-	t.Cleanup(func() {
+	stopped := make(chan struct{})
+	go func() {
+		s.Run(ctx)
+		close(stopped)
+	}()
+	o.stop = sync.OnceFunc(func() {
 		for _, c := range o.cancel {
 			c()
 		}
-		o.srv.Close()
 		stop()
+		<-stopped
+		o.srv.Close()
 	})
+	t.Cleanup(o.stop)
 	if len(store.Orgs()) > 0 { // a second server on a shared store: the org exists
 		return o
 	}
-	body, _ := json.Marshal(map[string]string{"name": "acme"})
+	body, _ := json.Marshal(map[string]string{"name": name})
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/orgs", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer admin-secret")
 	resp, err := http.DefaultClient.Do(req)
@@ -258,7 +295,7 @@ func TestMachinesShareOnePool(t *testing.T) {
 	o.join(devbox)
 	ctx := context.Background()
 
-	var list []pool.Agent
+	var list []pool.Listed
 	waitFor(t, "both machines to report", func() bool {
 		list, _ = c.List(ctx, pool.Selector{})
 		return len(list) == 3
@@ -370,7 +407,18 @@ func TestCredentialOnlyWorksForItsOwnOrg(t *testing.T) {
 	}
 }
 
-func ids(list []pool.Agent) []string {
+func TestACredentialTheServerCannotCheckIsNotRefused(t *testing.T) {
+	o := newOrg(t)
+	c := o.join(&fakeMachine{name: "laptop"})
+	// The store goes away, as Cloud SQL does for a while: a daemon told "unauthorized" would think its
+	// machine was removed.
+	o.server.store.Close()
+	if _, err := c.List(context.Background(), pool.Selector{}); code(err) != "unavailable" {
+		t.Fatalf("a credential checked against a store that is down: %v", err)
+	}
+}
+
+func ids(list []pool.Listed) []string {
 	var out []string
 	for _, a := range list {
 		out = append(out, a.ID)
@@ -416,7 +464,17 @@ func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.Sta
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, in)
-	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1"}, nil
+	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1", Session: in.Session}, nil
+}
+
+func (f *startingMachine) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
+	return pool.SessionsResult{Mux: "tmux", Sessions: []agents.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
+}
+
+func (f *startingMachine) starts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.started)
 }
 
 func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
@@ -462,5 +520,56 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	}
 	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: pool.StartOptions{Timeout: &hour}}); code(err) != "bad_request" {
 		t.Fatalf("start with an hour to appear: %v", err)
+	}
+}
+
+func TestSnapshotCopiesTheDatabaseWhenItChanged(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.CreateOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "copy.db")
+	if wrote, err := store.Snapshot(out, false); err != nil || !wrote {
+		t.Fatalf("first snapshot: %v %v", wrote, err)
+	}
+	if wrote, _ := store.Snapshot(out, false); wrote {
+		t.Fatal("snapshot with nothing changed")
+	}
+	copyStore, err := OpenStore(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyStore.Close()
+	if !copyStore.HasOrg("acme") {
+		t.Fatal("the copy lost the org")
+	}
+}
+
+// A task runs while the server does, is told when the server is told to stop, and the server waits for it.
+func TestATaskStopsWithTheServerAndIsWaitedFor(t *testing.T) {
+	started, finished := make(chan struct{}), make(chan struct{})
+	o := startOrg(t, testStore(t), "acme", func(s *Server) {
+		s.Tasks = append(s.Tasks, func(ctx context.Context) {
+			close(started)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond) // putting away what it was doing
+			close(finished)
+		})
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the task did not start")
+	}
+	o.stop()
+	select {
+	case <-finished:
+	default:
+		t.Fatal("the server stopped before its task had")
 	}
 }

@@ -26,6 +26,14 @@ type Shared struct {
 	// AllowStart is who may start new agents here (StartOrg, StartMine, machine names, people's IDs),
 	// whatever Accept says about messages. Empty, the default, is nobody.
 	AllowStart []string
+	// StartIn returns the folders a hire, by its machine's name (agent-NAME), may start agents
+	// in, as this machine's owner named them: absolute paths, "/" for anywhere. With none named it starts
+	// them in the folders shared by hand, and with none of those, nowhere. It is asked every time.
+	StartIn func(who string) []string
+	// StartArgs reports whether a hire, by its full ID (or, for the agent its name made, its
+	// machine's name), may give the agents it starts here arguments of its own, as this machine's owner said
+	// (`cdrop hire start-here NAME --args`). Nil, or false, is no. It is asked every time.
+	StartArgs func(who string) bool
 }
 
 // Why an agent is shared, as SharedBy reports it.
@@ -101,16 +109,31 @@ func (s Shared) admit(ctx context.Context, session string) error {
 	if s.All {
 		return nil
 	}
-	list, err := s.Agents(ctx)
+	shares := func(ctx context.Context) (bool, error) {
+		list, err := s.Agents(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, a := range list {
+			if _, id, ok := SplitID(a.ID); ok && id == session {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	ok, err := shares(ctx)
+	if err == nil && !ok {
+		// The scan may be a shared one that began before the session started: look once more in one
+		// that began after this call.
+		ok, err = shares(fresh(ctx))
+	}
 	if err != nil {
 		return err
 	}
-	for _, a := range list {
-		if _, id, ok := SplitID(a.ID); ok && id == session {
-			return nil
-		}
+	if !ok {
+		return Errorf("not_found", "no live agent %s on this machine", session)
 	}
-	return Errorf("not_found", "no live agent %s on this machine", session)
+	return nil
 }
 
 // Read reads a shared agent.

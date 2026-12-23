@@ -19,10 +19,48 @@ const (
 	serverTTL = 35 * time.Second
 )
 
-// Beat marks a server alive.
-func (s *Store) Beat(server string) error {
-	_, err := s.db.Exec(`INSERT INTO servers VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seen = excluded.seen`, server, time.Now().UnixMilli())
+// Beat marks a server alive, with the build it runs.
+func (s *Store) Beat(server, build string) error {
+	_, err := s.db.Exec(`INSERT INTO servers (id, seen, build) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET seen = excluded.seen, build = excluded.build`, server, time.Now().UnixMilli(), build)
 	return err
+}
+
+// Built records a build the first time a server of it starts, after every build already recorded: the
+// order builds were deployed in, whatever each server's clock says and whenever it started.
+func (s *Store) Built(build string) error {
+	_, err := s.db.Exec(`INSERT INTO builds (build, seq) SELECT CAST(? AS TEXT), COALESCE(MAX(seq), 0) + 1 FROM builds WHERE true
+		ON CONFLICT (build) DO NOTHING`, build)
+	return err
+}
+
+// Outdated reports whether a server runs a build deployed before this one: a server a deploy is
+// replacing. A server from before builds were recorded names none, which is before them all. A later
+// server of an earlier build (the old revision replacing an instance of its own) is no newer for it,
+// and a build that could not be recorded is not known to be older than any.
+func (s *Store) Outdated(server, build string) bool {
+	var theirs string
+	if build == "" || s.db.QueryRow(`SELECT build FROM servers WHERE id = ?`, server).Scan(&theirs) != nil || theirs == build {
+		return false
+	}
+	seq := func(build string) (n int64) {
+		_ = s.db.QueryRow(`SELECT seq FROM builds WHERE build = ?`, build).Scan(&n)
+		return n
+	}
+	mine, was := seq(build), seq(theirs)
+	return mine > 0 && was < mine && (was > 0 || theirs == "")
+}
+
+// Take makes conn, held by server, a machine's connection in place of from, and reports whether it
+// did: not when the machine's connection is no longer from.
+func (s *Store) Take(org, machine, server, conn, from string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE presence SET server = ?, conn = ?, seen = ? WHERE org = ? AND machine = ? AND conn = ?`,
+		server, conn, time.Now().UnixMilli(), org, machine, from)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // Stopped forgets a server and marks its machines offline, for a clean shutdown.
@@ -43,6 +81,22 @@ func (s *Store) Connected(org, machine, server, conn string) error {
 	return err
 }
 
+// Claim records conn as a hosted machine's connection, held by server, unless another live server holds
+// it: of two servers that find it free at once, one gets it and the other gets false. One that hosted both
+// would give its worker two credentials, and the last written would lock the other server's worker out.
+func (s *Store) Claim(org, machine, server, conn string) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO presence VALUES (?, ?, ?, ?, '[]', ?)
+		ON CONFLICT (org, machine) DO UPDATE SET server = excluded.server, conn = excluded.conn, seen = excluded.seen
+		WHERE presence.conn = '' OR presence.server = excluded.server
+			OR NOT EXISTS (SELECT 1 FROM servers v WHERE v.id = presence.server AND v.seen > ?)`,
+		org, machine, server, conn, time.Now().UnixMilli(), time.Now().Add(-serverTTL).UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // Reclaim records conn as a machine's connection only if no other connection is recorded, for a socket
 // whose presence write failed. It never takes the row from a newer connection.
 func (s *Store) Reclaim(org, machine, server, conn string) error {
@@ -55,6 +109,13 @@ func (s *Store) Reclaim(org, machine, server, conn string) error {
 // Disconnected marks a machine offline, unless a newer connection has replaced conn.
 func (s *Store) Disconnected(org, machine, conn string) error {
 	_, err := s.db.Exec(`UPDATE presence SET server = '', conn = '' WHERE org = ? AND machine = ? AND conn = ?`, org, machine, conn)
+	return err
+}
+
+// Forget drops a machine's presence, with the agents it last reported. A server still holding the
+// machine finds its reports and its disconnection matching no row.
+func (s *Store) Forget(org, machine string) error {
+	_, err := s.db.Exec(`DELETE FROM presence WHERE org = ? AND machine = ?`, org, machine)
 	return err
 }
 
@@ -144,17 +205,20 @@ func (s *Store) Agents(org string) ([]pool.Agent, error) {
 }
 
 // Sweep forgets servers silent for a day, old relay rows and webhook IDs, invites a week past expiry,
-// activity older than 90 days, and expired dashboard sign-ins, machine approvals, and requests for an
+// activity older than 90 days, trend samples older than a week, who started agents a month ago, and expired dashboard sign-ins, machine approvals, and requests for an
 // owner's approval.
 func (s *Store) Sweep() error {
 	now := time.Now()
 	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM mod_instances WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
 		return err
 	}
-	for _, table := range []string{"web_tokens", "user_sessions", "device_codes", "approvals"} {
+	for _, table := range []string{"web_tokens", "user_sessions", "device_codes", "approvals", "revoked_mod_calls"} {
 		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE expires < ?`, now.UnixMilli()); err != nil {
 			return err
 		}
@@ -164,6 +228,15 @@ func (s *Store) Sweep() error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, now.Add(-auditKept).UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM trends WHERE at < ?`, now.Add(-trendKept).UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM agent_starters WHERE at < ?`, now.Add(-starterKept).UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM pending_starts WHERE at < ?`, now.Add(-pendingKept).UnixMilli()); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM extension_once WHERE at < ?`, now.Add(-onceTTL).UnixMilli())

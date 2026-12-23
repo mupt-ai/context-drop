@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/extensionapi"
 )
 
 // DefaultServer is hosted Context Drop.
@@ -179,21 +181,18 @@ func (c Client) call(ctx context.Context, name string, in, out any) error {
 // ApprovalHeader carries a machine's side of asking an owner to approve a change to the org: ApprovalAsk
 // to ask for a request when the change needs one, then the request's Poll secret once it is approved.
 const (
-	ApprovalHeader = "X-Context-Drop-Approval"
+	ApprovalHeader = extensionapi.HeaderApproval
 	ApprovalAsk    = "ask"
 )
 
 // Approval is a request for an owner to approve one change, in the browser.
-type Approval struct {
-	// Code is what the owner checks against the terminal, like ABCD-EFGH, and URL the page they approve on.
-	Code string `json:"code"`
-	URL  string `json:"url"`
-	// Poll is the secret the machine waits with, and then sends the change again with.
-	Poll string `json:"poll"`
-}
+type Approval = extensionapi.Approval
 
 // approvalWait is how long the server lets a request for approval stand.
 const approvalWait = 10 * time.Minute
+
+// ErrUnsupported is a call the org's server does not have: one older than the call.
+var ErrUnsupported = errors.New("the org's server does not have this call")
 
 // do calls an org endpoint. A change an owner has to approve is asked for, waited on, and then made.
 func (c Client) do(ctx context.Context, client *http.Client, path string, in, out any) error {
@@ -232,9 +231,20 @@ func (c Client) do(ctx context.Context, client *http.Client, path string, in, ou
 }
 
 // List returns the org's agents that match sel.
-func (c Client) List(ctx context.Context, sel Selector) ([]Agent, error) {
-	var out []Agent
+func (c Client) List(ctx context.Context, sel Selector) ([]Listed, error) {
+	var out []Listed
 	return out, c.call(ctx, "list", sel, &out)
+}
+
+// ListView returns the agents `cdrop list` shows, picked on the server so a large org sends only
+// those. A server older than the call answers ErrUnsupported; List has every agent.
+func (c Client) ListView(ctx context.Context, q ListQuery) (ListPage, error) {
+	var out ListPage
+	err := c.call(ctx, "list/view", q, &out)
+	if q.StartedBy != "" && (errors.Is(err, ErrUnsupported) || err == nil && out.StartedBy != q.StartedBy) {
+		return ListPage{}, errors.New("update the org server to use --started-by")
+	}
+	return out, err
 }
 
 // Read returns an agent's transcript.
@@ -249,18 +259,31 @@ func (c Client) Read(ctx context.Context, id string, opts ReadOptions) (ReadResu
 // Send delivers a message to the selected agents.
 func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error) {
 	var out SendResponse
-	return out, c.call(ctx, "send", req, &out)
+	err := c.call(ctx, "send", req, &out)
+	// A server from before people takes only a place an extension knows, and says no extension sends to the
+	// person's ID itself. A newer one looks the ID up first, so it names the place it found, if any.
+	var perr *Error
+	if errors.As(err, &perr) && perr.Code == "unsupported" && req.To != "" && !IsPeopleTarget(req.To) &&
+		strings.Contains(perr.Message, fmt.Sprintf("%q", req.To)) {
+		return out, &Error{Code: "unsupported", Message: fmt.Sprintf("the org's server is too old to send to a person (%q): update it, or send to a place its extensions know, such as @their-handle", req.To)}
+	}
+	return out, err
+}
+
+// Peek reads the screen of an agent on a joined machine.
+func (c Client) Peek(ctx context.Context, in PeekRequest) (PeekResult, error) {
+	var out PeekResult
+	return out, c.call(ctx, CallPeek, in, &out)
+}
+
+// Keys sends a single named control key to an agent on a joined machine.
+func (c Client) Keys(ctx context.Context, in KeysRequest) error {
+	return c.call(ctx, CallKeys, in, nil)
 }
 
 // ReportSent tells the org about messages delivered on this machine, from one of its agents to others.
 func (c Client) ReportSent(ctx context.Context, report SentReport) error {
 	return c.call(ctx, "messages", report, nil)
-}
-
-// SlackRead pulls messages from a conversation on the org's Slack.
-func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadResult, error) {
-	var out SlackReadResult
-	return out, c.call(ctx, "slack/read", req, &out)
 }
 
 // Ask has a copy of one agent answer a question, without interrupting it. An answer can take
@@ -291,7 +314,30 @@ func (c Client) Name(ctx context.Context, prompt string) (string, error) {
 // Start starts an agent on another machine, if that machine lets the org start agents.
 func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error) {
 	var out StartResult
-	return out, c.Post(ctx, "start", req, &out)
+	path := "start"
+	if req.Worktree != nil {
+		path = "start/worktree"
+	}
+	return out, c.Post(ctx, path, req, &out)
+}
+
+// Sessions lists the sessions of the multiplexer another machine starts agents in, if it lets the caller
+// start agents there. A server from before the call answers ErrUnsupported.
+func (c Client) Sessions(ctx context.Context, req SessionsRequest) (SessionsResult, error) {
+	var out SessionsResult
+	return out, c.Post(ctx, "start/sessions", req, &out)
+}
+
+// Stop stops agents on other machines, each if its machine lets the caller start agents there. A
+// server from before the call answers ErrUnsupported, and a machine from before it an "unsupported"
+// Error in its agent's result.
+func (c Client) Stop(ctx context.Context, req StopRequest) (StopResponse, error) {
+	var out StopResponse
+	path := "stop"
+	if req.RemoveWorktree {
+		path = "stop/worktree"
+	}
+	return out, c.Post(ctx, path, req, &out)
 }
 
 // Post calls any org endpoint by path, such as "mods/deploy" or "call/standup". Mods can run for up
@@ -327,6 +373,12 @@ type MachineInfo struct {
 	Accept string `json:"accept,omitempty"`
 	// Node is the tailnet device the machine is bound to, on a server inside a tailnet.
 	Node string `json:"node,omitempty"`
+	// Startable is set when the machine that asked for the list may start agents on this one: it is this
+	// one, or this one's daemon said so when it connected (AllowStartHeader). A daemon from before it
+	// said leaves it unset.
+	Startable bool `json:"startable,omitempty"`
+	// AllowStart is the list that daemon gave, which the server reads Startable from.
+	AllowStart []string `json:"-"`
 	// Removable is set when whoever asked for the list may remove the machine.
 	Removable bool `json:"removable,omitempty"`
 	// The console's list says what picture a machine shows: Photo is where the page finds it, empty
@@ -386,6 +438,9 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != nil {
 			return e.Error
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("%w: %s", ErrUnsupported, strings.TrimSpace(string(raw)))
 		}
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(raw)))
 	}

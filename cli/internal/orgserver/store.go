@@ -20,8 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/storage"
 )
 
@@ -87,9 +87,21 @@ CREATE TABLE IF NOT EXISTS extension_once (
 	at BIGINT NOT NULL,
 	PRIMARY KEY (name, id)
 );
+CREATE TABLE IF NOT EXISTS extension_log (
+	name TEXT NOT NULL,
+	org TEXT NOT NULL,
+	seq BIGINT NOT NULL,
+	id TEXT NOT NULL,
+	data TEXT NOT NULL,
+	PRIMARY KEY (name, org, seq)
+);
 CREATE TABLE IF NOT EXISTS servers (
 	id TEXT PRIMARY KEY,
 	seen BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS builds (
+	build TEXT PRIMARY KEY,
+	seq BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS presence (
 	org TEXT NOT NULL,
@@ -115,9 +127,18 @@ CREATE TABLE IF NOT EXISTS relay (
 	done BOOLEAN NOT NULL DEFAULT FALSE,
 	taken BOOLEAN NOT NULL DEFAULT FALSE,
 	created BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS revoked_mod_calls (
+	call_id TEXT PRIMARY KEY,
+	expires BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mod_instances (
+	id TEXT PRIMARY KEY,
+	seen BIGINT NOT NULL,
+	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -135,9 +156,14 @@ var addedColumns = []struct{ table, column, def string }{
 	{"device_codes", "created", "BIGINT NOT NULL DEFAULT 0"},
 	{"machines", "node", "TEXT NOT NULL DEFAULT ''"},
 	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
+	{"machines", "allow_start", "TEXT NOT NULL DEFAULT ''"},
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
+	{"org_members", "prefer", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
+	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
+	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
+	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // migrate makes the tables and adds the columns they lack.
@@ -216,10 +242,6 @@ type legacyState struct {
 	Orgs       []Org                      `json:"orgs"`
 	Machines   []Machine                  `json:"machines"`
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
-	// Slack's state from before Slack became an extension.
-	SlackInstalls json.RawMessage `json:"slack_installs,omitempty"`
-	SlackMembers  json.RawMessage `json:"slack_members,omitempty"`
-	SlackRoutes   json.RawMessage `json:"slack_routes,omitempty"`
 }
 
 // ImportJSON copies the JSON state file older servers kept into the database. Orgs, machines, and
@@ -232,18 +254,6 @@ func (s *Store) ImportJSON(path string) error {
 	var st legacyState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
-	}
-	if st.SlackInstalls != nil || st.SlackMembers != nil || st.SlackRoutes != nil {
-		if _, ok := st.Extensions["slack"]; !ok {
-			b, err := json.Marshal(map[string]json.RawMessage{"installs": st.SlackInstalls, "members": st.SlackMembers, "routes": st.SlackRoutes})
-			if err != nil {
-				return err
-			}
-			if st.Extensions == nil {
-				st.Extensions = map[string]json.RawMessage{}
-			}
-			st.Extensions["slack"] = b
-		}
 	}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		for _, o := range st.Orgs {
@@ -353,6 +363,10 @@ func (s *Store) GetExtension(name, org string, v any) (bool, error) {
 // UpdateExtension reads an org's state into v, runs fn, and writes v back, holding the row so no
 // other server changes it in between. fn must not use the store. An error from fn writes nothing.
 func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn func() error) error {
+	return s.updateExtension(ctx, name, org, v, func(*db.Tx) error { return fn() })
+}
+
+func (s *Store) updateExtension(ctx context.Context, name, org string, v any, fn func(*db.Tx) error) error {
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO extension_state VALUES (?, ?, '{}') ON CONFLICT (name, org) DO NOTHING`, name, org); err != nil {
 			return err
@@ -364,7 +378,7 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		if err := fn(); err != nil {
+		if err := fn(tx); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(v)
@@ -378,6 +392,63 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		s.changed.Store(true)
 	}
 	return err
+}
+
+// RevokeModCall records an ended mod call ID until its token expiry so its signed cdx_ token
+// cannot be reused on any server instance sharing this database. It is idempotent.
+func (s *Store) RevokeModCall(callID string, expiresMS int64) error {
+	if callID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO revoked_mod_calls VALUES (?, ?) ON CONFLICT (call_id) DO NOTHING`, callID, expiresMS)
+	return err
+}
+
+// IsModCallRevoked reports whether callID has been revoked.
+func (s *Store) IsModCallRevoked(callID string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM revoked_mod_calls WHERE call_id = ?`, callID).Scan(&one)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// BeatModInstance records a heartbeat (or graceful stop) for a mods-service instance. Once an
+// instance is marked stopped, subsequent out-of-order heartbeats cannot un-stop it.
+func (s *Store) BeatModInstance(instanceID string, stopped bool) error {
+	if instanceID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO mod_instances (id, seen, stopped) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET
+			seen = excluded.seen,
+			stopped = CASE WHEN mod_instances.stopped THEN mod_instances.stopped ELSE excluded.stopped END`,
+		instanceID, time.Now().UnixMilli(), stopped)
+	return err
+}
+
+// IsModInstanceLive reports whether instanceID is registered, not stopped, and heartbeated within ttl.
+func (s *Store) IsModInstanceLive(instanceID string, ttl time.Duration) (bool, error) {
+	if instanceID == "" {
+		return false, nil
+	}
+	var seen int64
+	var stopped bool
+	err := s.db.QueryRow(`SELECT seen, stopped FROM mod_instances WHERE id = ?`, instanceID).Scan(&seen, &stopped)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if stopped {
+		return false, nil
+	}
+	return time.Since(time.UnixMilli(seen)) <= ttl, nil
 }
 
 // SaveExtension writes an extension's state for one org.
@@ -421,6 +492,117 @@ func (s *Store) KeyOwner(name, key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return org, err == nil, err
+}
+
+// ErrWritten means a log already has an entry at a place.
+var ErrWritten = errors.New("the log has an entry there")
+
+// AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
+// the log has one there, so of two servers writing one log, one finds out.
+func (s *Store) AppendLog(name, org string, e extensionapi.Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrWritten
+	}
+	s.changed.Store(true)
+	return nil
+}
+
+// LogEntries returns a log's entries at from and after, in order.
+func (s *Store) LogEntries(name, org string, from int64) ([]extensionapi.Entry, error) {
+	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []extensionapi.Entry
+	for rows.Next() {
+		var e extensionapi.Entry
+		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// LogPage returns a log's entries from from on, in order, as many as fit in maxBytes of data and no more than
+// maxEntries; the first is returned even when it alone is larger. more says whether the log has entries after the
+// last one returned. The sizes are read first, from the key and each entry's length, so a page never loads more
+// entries' data than it returns. A page whose entries change between the two reads (the log trimmed or deleted
+// meanwhile) is read again, so a page is never shorter than the sizes said without saying so.
+func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+	for range 3 {
+		es, more, want, err := s.logPage(name, org, from, maxBytes, maxEntries)
+		if err != nil || len(es) == want {
+			return es, more, err
+		}
+	}
+	return nil, false, errors.New("the log kept changing while it was read")
+}
+
+func (s *Store) logPage(name, org string, from int64, maxBytes, maxEntries int) (_ []extensionapi.Entry, more bool, taken int, _ error) {
+	size := "length(CAST(data AS BLOB))"
+	if s.db.PG {
+		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
+	}
+	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	var last int64
+	total, seen, full := 0, 0, false
+	for rows.Next() {
+		var seq int64
+		var n int
+		if err := rows.Scan(&seq, &n); err != nil {
+			rows.Close()
+			return nil, false, 0, err
+		}
+		seen++
+		if full = full || taken == maxEntries || (taken > 0 && total+n > maxBytes); !full {
+			taken, total, last = taken+1, total+n, seq
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, 0, err
+	}
+	if taken == 0 {
+		return nil, false, 0, nil
+	}
+	rows, err = s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq <= ? ORDER BY seq`, name, org, from, last)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	defer rows.Close()
+	out := make([]extensionapi.Entry, 0, taken)
+	for rows.Next() {
+		var e extensionapi.Entry
+		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
+			return nil, false, 0, err
+		}
+		out = append(out, e)
+	}
+	return out, seen > taken, taken, rows.Err()
+}
+
+// LogHead returns the place of a log's last entry, or 0 when it has none. It reads the key alone, never an
+// entry's data.
+func (s *Store) LogHead(name, org string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM extension_log WHERE name = ? AND org = ?`, name, org).Scan(&seq)
+	return seq, err
+}
+
+// TrimLog deletes a log's entries before a place.
+func (s *Store) TrimLog(name, org string, before int64) error {
+	return s.exec(`DELETE FROM extension_log WHERE name = ? AND org = ? AND seq < ?`, name, org, before)
 }
 
 // onceTTL is how long Once remembers an ID.
@@ -504,8 +686,8 @@ func (s *Store) RotateJoinToken(id string) (string, error) {
 // Join adds a machine to the org a join token or invite admits to, and returns the machine's credential
 // and, for an invite, who made it. An invite admits one machine: using it spends it.
 func (s *Store) Join(token, machine string) (org, credential, invitedBy string, err error) {
-	if !pool.ValidMachineName(machine) {
-		return "", "", "", ErrBadName
+	if err := joinName(machine); err != nil {
+		return "", "", "", err
 	}
 	credential = "cdm_" + secret()
 	s.mu.Lock()
@@ -549,19 +731,23 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 	return org, credential, invitedBy, nil
 }
 
-// Authenticate returns the machine a credential belongs to.
-func (s *Store) Authenticate(credential string) (Machine, bool) {
+// Authenticate returns the machine a credential belongs to. An error is the store failing to tell,
+// not a refusal.
+func (s *Store) Authenticate(credential string) (Machine, bool, error) {
 	if !strings.HasPrefix(credential, "cdm_") {
-		return Machine{}, false
+		return Machine{}, false, nil
 	}
 	var m Machine
 	var at string
 	err := s.db.QueryRow(`SELECT org, name, cred_hash, joined_at, node FROM machines WHERE cred_hash = ?`, hash(credential)).Scan(&m.Org, &m.Name, &m.CredHash, &at, &m.Node)
+	if db.NoRows(err) {
+		return Machine{}, false, nil
+	}
 	if err != nil {
-		return Machine{}, false
+		return Machine{}, false, err
 	}
 	m.JoinedAt, _ = time.Parse(time.RFC3339Nano, at)
-	return m, true
+	return m, true, nil
 }
 
 // Orgs returns every org's ID.
@@ -620,6 +806,13 @@ func (s *Store) SetAccept(org, machine, accept string) error {
 	return err
 }
 
+// SetAllowStart records who a machine's daemon says may start agents on it, joined with commas
+// (pool.StartNobody for nobody); empty is unknown, from a daemon that does not say.
+func (s *Store) SetAllowStart(org, machine, allow string) error {
+	_, err := s.db.Exec(`UPDATE machines SET allow_start = ? WHERE org = ? AND name = ? AND allow_start <> ?`, allow, org, machine, allow)
+	return err
+}
+
 // SameOwner reports whether one person added both machines.
 func (s *Store) SameOwner(org, a, b string) bool {
 	var n int
@@ -670,3 +863,10 @@ func (s *Store) Snapshot(path string, force bool) (bool, error) {
 // Unsnapshotted marks the database as changed again, so the next Snapshot writes a copy; for when
 // the last copy never reached its backup.
 func (s *Store) Unsnapshotted() { s.changed.Store(true) }
+
+// Owns reports whether a person added a machine.
+func (s *Store) Owns(org, userID, machine string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
+	return err == nil && n > 0
+}

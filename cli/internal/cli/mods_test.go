@@ -4,17 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -46,12 +50,36 @@ func joinModOrg(t *testing.T) {
 	srv.Register(mux)
 	hs := httptest.NewServer(mux)
 	t.Cleanup(hs.Close)
-	rt, err := mods.NewRuntime("")
+	rt, err := modsserver.NewRuntime("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, _ := mods.OpenStore(store.DB())
-	srv.Mods = mods.NewService(ms, rt, hs.URL, nil)
+	mdb, err := db.Open(filepath.Join(t.TempDir(), "mods.db"))
+	if err != nil {
+		_ = rt.Close()
+		t.Fatal(err)
+	}
+	ms, err := modsserver.OpenStore(mdb)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		t.Fatal(err)
+	}
+	const secret = "test-mods-secret"
+	client, stop, err := modsserver.StartLoopback(ms, rt, hs.URL, secret, 20*time.Second, nil)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = stop(ctx)
+		_ = mdb.Close()
+	})
+	srv.ModsSecret = secret
+	srv.Mods = client
 	if _, _, err := executeRoot(t, "join", "--server", hs.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +117,104 @@ func TestDeployThenCallAModLikeACommand(t *testing.T) {
 	if got := ModCallArgs(root, []string{"greet", "--who", "ada"}); strings.Join(got, " ") != "call greet --who ada" {
 		t.Fatalf("rewrite = %v", got)
 	}
+	// `ask` is a command, as it is a built-in tool of the MCP server: no mod takes the name.
+	if got := ModCallArgs(root, []string{"ask", "devbox/cc-1", "ready?"}); got[0] != "ask" {
+		t.Fatalf("ask was rewritten: %v", got)
+	}
+	if !slices.Contains(builtinNames(), "ask") {
+		t.Fatal("the MCP server has no built-in ask")
+	}
 	if got := ModCallArgs(root, []string{"list", "--json"}); got[0] != "list" {
 		t.Fatalf("a built-in was rewritten: %v", got)
 	}
+}
+
+func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTEXT_DROP_HOME", home)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/acme/mods":
+			io.WriteString(w, `[{"name":"land-caller","input":{"type":"object"}}]`)
+		case "/v1/acme/mods/land-caller/call":
+			var request struct{ Agent string }
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"output": request.Agent})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := pool.SaveMembership(home, pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	const a, b, unrelated = "01912345-0000-7000-8000-000000000001", "01912345-0000-7000-8000-000000000002", "01912345-0000-7000-8000-000000000003"
+	withSessions(t)
+	sessions := []agents.Session{
+		{Agent: agents.Codex, NativeID: a, PID: 42},
+		{Agent: agents.Codex, NativeID: b, PID: 42},
+		{Agent: agents.Codex, NativeID: unrelated, PID: 43},
+	}
+	allProviders = func() []agents.Provider { return []agents.Provider{listedProvider{slices.Clone(sessions)}} }
+	baseEnv, basePID := newEnv, selfPID
+	t.Cleanup(func() { newEnv, selfPID = baseEnv, basePID })
+	selfPID = func() int { return 500 }
+	newEnv = func() (*agents.Env, error) {
+		env, err := baseEnv()
+		env.Getenv = os.Getenv
+		env.Processes = func(context.Context) (map[int]agents.Process, error) {
+			return map[int]agents.Process{
+				500: {PID: 500, PPID: 42},
+				42:  {PID: 42, PPID: 1, Command: "codex app-server --managed-daemon"},
+				43:  {PID: 43, PPID: 1, Command: "codex app-server"},
+			}, nil
+		}
+		return env, err
+	}
+	want := func(thread string) string { return agents.MakeID(agents.Codex, thread) }
+	t.Run("CLI", func(t *testing.T) {
+		t.Setenv("CODEX_THREAD_ID", a)
+		out, _, err := executeRoot(t, "call", "land-caller")
+		if err != nil || strings.TrimSpace(out) != want(a) {
+			t.Fatalf("CLI mod caller = %q, %v; want %s", out, err, want(a))
+		}
+	})
+	t.Run("MCP", func(t *testing.T) {
+		t.Setenv("CODEX_THREAD_ID", "") // Codex starts its MCP server without a thread in the environment.
+		var in, out bytes.Buffer
+		for i, thread := range []string{a, b, unrelated, ""} {
+			fmt.Fprintf(&in, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"land-caller","arguments":{},"_meta":{"threadId":%q}}}`+"\n", i+1, thread)
+		}
+		cmd := newMCPCommand()
+		cmd.SetIn(&in)
+		cmd.SetOut(&out)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		wantByID := map[int]string{1: want(a), 2: want(b), 3: "", 4: ""}
+		for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+			var reply struct {
+				ID     int
+				Result struct {
+					Content []struct{ Text string }
+					IsError bool
+				}
+			}
+			if err := json.Unmarshal([]byte(line), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if len(reply.Result.Content) != 1 || reply.Result.Content[0].Text != wantByID[reply.ID] || reply.Result.IsError {
+				t.Errorf("MCP mod caller in %s; want %s", line, wantByID[reply.ID])
+			}
+			delete(wantByID, reply.ID)
+		}
+		if len(wantByID) > 0 {
+			t.Fatalf("missing MCP replies: %v", wantByID)
+		}
+	})
 }
 
 func TestMCPServesBuiltinsAndMods(t *testing.T) {
@@ -106,6 +229,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"greet","arguments":{"who":["ada"]}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"mods"}}`,
 	}, "\n") + "\n"
 	var out bytes.Buffer
 	srv := &mcpServer{client: c, out: &out}
@@ -113,7 +237,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for strings.Count(out.String(), "\n") < 3 && time.Now().Before(deadline) {
+	for strings.Count(out.String(), "\n") < 4 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	byID := map[string]json.RawMessage{}
@@ -128,13 +252,17 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 	if !strings.Contains(string(byID["1"]), `"listChanged":true`) {
 		t.Fatalf("initialize = %s", byID["1"])
 	}
-	for _, tool := range []string{`"name":"list"`, `"name":"read"`, `"name":"send"`, `"name":"greet"`} {
+	for _, tool := range []string{`"name":"list"`, `"name":"read"`, `"name":"send"`, `"name":"start"`, `"name":"stop"`, `"name":"machines"`,
+		`"name":"mods"`, `"name":"upload"`, `"name":"greet"`, `"description":"Org mod (by laptop; can use nothing of the org's): Greets people, as a table"`} {
 		if !strings.Contains(string(byID["2"]), tool) {
 			t.Fatalf("tools/list lacks %s: %s", tool, byID["2"])
 		}
 	}
 	if !strings.Contains(string(byID["3"]), `hi ada`) {
 		t.Fatalf("tools/call = %s", byID["3"])
+	}
+	if mods := string(byID["4"]); !strings.Contains(mods, `greet`) || !strings.Contains(mods, `Greets people`) || !strings.Contains(mods, `author`) {
+		t.Fatalf("mods = %s", mods)
 	}
 }
 

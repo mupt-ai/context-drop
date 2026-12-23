@@ -115,12 +115,12 @@ func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
 		return []byte(`{"data":{"text":" It does. "}}`), nil
 	}
 	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1", Subagent: true}
-	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "avyay"})
+	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "alex"})
 	if err != nil || got != "It does." {
 		t.Fatalf("answer = %q, %v", got, err)
 	}
 	call := strings.Join(ran, "\n")
-	wants(t, call, "opencode\napi\nPOST\n/api/session/ses_1/generate\n-d\n", "avyay has a question for agent oc-1a2b3c4d", "You are a copy of that agent")
+	wants(t, call, "opencode\napi\nPOST\n/api/session/ses_1/generate\n-d\n", "alex has a question for agent oc-1a2b3c4d", "You are a copy of that agent")
 	// It has no tools there, so it is not told to read files.
 	lacks(t, call, "You may read files")
 }
@@ -272,19 +272,19 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 			3:  {PID: 3, PPID: 1, Command: "tmux new-session -d"},
 			4:  {PID: 4, PPID: 3, Command: "muse"},
 			10: {PID: 10, PPID: 3, Command: "claude"},
-			// A copy started by `cdrop send --ask`, and Pi, which shows no arguments, under the daemon.
+			// A copy started by `cdrop ask`, and Pi, which shows no arguments, under the daemon.
 			11: {PID: 11, PPID: 1, Command: "claude -p --resume 0000-claude --fork-session --mcp-config /tmp/" + askMark + "-123/mcp.json"},
 			12: {PID: 12, PPID: 2, Command: "pi"},
 			// Muse Code's launcher starts the program that runs the session.
 			13: {PID: 13, PPID: 4, Command: "muse-bin-1.4.25 exec --prompt-file /tmp/" + askMark + "-456/prompt.txt"},
 			14: {PID: 14, PPID: 3, Command: "pi"},
 			// `cdrop pi` (or `cdrop claude`) runs an agent in its own terminal: that one is a
-			// session, though Context Drop is its parent. A copy under `cdrop send --ask` is not.
+			// session, though Context Drop is its parent. A copy under `cdrop ask` is not.
 			20: {PID: 20, PPID: 3, Command: "/usr/local/bin/cdrop pi --model fast"},
 			21: {PID: 21, PPID: 20, Command: "pi"},
 			22: {PID: 22, PPID: 3, Command: "/usr/local/bin/cdrop claude --continue"},
 			23: {PID: 23, PPID: 22, Command: "claude --continue"},
-			24: {PID: 24, PPID: 3, Command: "cdrop send --ask pi-1 what changed"},
+			24: {PID: 24, PPID: 3, Command: "cdrop ask pi-1 what changed"},
 			25: {PID: 25, PPID: 24, Command: "pi"},
 		}, nil
 	}}
@@ -306,5 +306,45 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 	sort.Strings(listed)
 	if got := strings.Join(listed, ", "); got != "a claude, a claude started here, a pi, a pi started here, an opencode" {
 		t.Fatalf("listed %s", got)
+	}
+}
+
+// An agent a launcher started on this machine's local model is not asked about: every way of answering
+// runs another model on its transcript. One started through the launcher without it is asked as any other.
+func TestAskRefusesAnAgentOnLocalInference(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	for _, tc := range []struct {
+		parent string
+		local  bool
+	}{
+		{"/Users/me/.local/bin/dari pi --private", true},
+		{"dari pi --local inkling-2-mini", true},
+		{"node /opt/dari/bin/dari pi --local", true},
+		{"dari pi", false},
+		{"dari pi --model openai/gpt-5 --local", false}, // Dari reads --local only straight after the agent
+		{"/bin/zsh", false},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			env := fakeCLIs(t, map[string]string{Pi: printsItsRun})
+			env.Processes = func(context.Context) (map[int]Process, error) {
+				return map[int]Process{
+					1:   {PID: 1, Command: "launchd"},
+					50:  {PID: 50, PPID: 1, Command: "tmux new-session -d"},
+					60:  {PID: 60, PPID: 50, Command: tc.parent},
+					700: {PID: 700, PPID: 60, Command: "pi"},
+				}, nil
+			}
+			s := Session{ID: "pi-1a2b3c4d", Agent: Pi, Cwd: dir, PID: 700, Transcript: "/sessions/one.jsonl"}
+			got, err := Ask(context.Background(), env, said(Pi), s, "what changed?", SendOptions{})
+			if tc.local {
+				if err == nil || !strings.Contains(err.Error(), "local model") || got != "" {
+					t.Fatalf("Ask = %q, %v; want it refused", got, err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(got, "--fork\n/sessions/one.jsonl") {
+				t.Fatalf("Ask = %q, %v; want the copy's answer", got, err)
+			}
+		})
 	}
 }

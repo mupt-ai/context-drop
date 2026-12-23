@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,20 +53,10 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	f.mu.Unlock()
 	var first string
 	argv := agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		org.lists("laptop", "laptop/"+first)
 		// /clear while it runs: still the same agent.
-		second := f.claude(t, 51, "22222222-bbbb", "/work/app")
-		f.mu.Lock()
-		p = f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		second := f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app")
 		org.lists("laptop", "laptop/"+second)
 	})
 
@@ -624,12 +616,7 @@ func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 901
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 901, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
 				return
@@ -732,12 +719,7 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		// The agent answers and exits; no daemon scans in that time.
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
@@ -773,12 +755,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 	f.mu.Unlock()
 	var first, next string
 	agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		waitFor := func(id string) bool {
 			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 				if slices.Contains(pool.AddedIDs(home)(), id) {
@@ -800,12 +777,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 			t.Error(err)
 		}
 		// Then a /clear: the same agent, a new session.
-		next = f.claude(t, 51, "22222222-bbbb", "/work/app")
-		f.mu.Lock()
-		p = f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		next = f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app")
 		if waitFor(next) {
 			t.Errorf("%s was shared after %s was taken off", next, first)
 		}
@@ -840,13 +812,7 @@ func launchedClaude(t *testing.T, gap time.Duration) (f *fakeMachine, home strin
 	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	return f, home, func(native string) string {
-		id := f.claude(t, 51, native, "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
-		return id
+		return f.claudeUnder(t, 51, 900, native, "/work/app")
 	}
 }
 
@@ -944,12 +910,7 @@ func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
 		}
 		// No check that the entry is gone: the launcher writes it back at its next look, which can come
 		// before any check here.
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
 				return
@@ -1120,13 +1081,6 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 	f.mu.Lock()
 	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
-	under := func() {
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
-	}
 	waitAdded := func(id string) {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), id) {
@@ -1136,11 +1090,9 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 		t.Errorf("%s was not added: %v", id, pool.AddedIDs(home)())
 	}
 	agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		under()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		waitAdded(first)
-		second = f.claude(t, 51, "22222222-bbbb", "/work/app") // /clear
-		under()
+		second = f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app") // /clear
 		waitAdded(second)
 	})
 	_, stderr, err := executeRoot(t, "claude")
@@ -1336,5 +1288,216 @@ func TestALauncherIsKnownByItsCommand(t *testing.T) {
 		if got := isLauncher(command); got != want {
 			t.Errorf("isLauncher(%q) = %v, want %v", command, got, want)
 		}
+	}
+}
+
+// quietHere sets up a joined machine where this command is process 900, looks quickly, and takes the
+// daemon to be running while follows says so. It returns the machine, the Context Drop home, a function
+// that runs Claude Code session native as the command's child, and one that scans as the daemon does.
+func quietHere(t *testing.T, follows func() bool) (home string, run func(native string) string, daemonScan func()) {
+	t.Helper()
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	oldQuiet, oldEvery, oldFollows, oldTerminal := hereQuietEvery, hereDaemonEvery, hereDaemonFollows, errIsTerminal
+	hereQuietEvery, hereDaemonEvery, hereDaemonFollows = 5*time.Millisecond, 20*time.Millisecond, follows
+	errIsTerminal = func(*cobra.Command) bool { return false }
+	t.Cleanup(func() {
+		hereQuietEvery, hereDaemonEvery, hereDaemonFollows, errIsTerminal = oldQuiet, oldEvery, oldFollows, oldTerminal
+	})
+	_ = f
+	daemonScan = func() {
+		ctx := context.Background()
+		env, err := newEnv()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		providers := allProviders()
+		if err := pool.Follow(ctx, env, providers, agents.Discover(ctx, env, providers), home, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	return home, run, daemonScan
+}
+
+func waitAddedIn(home, id string, within time.Duration) bool {
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if slices.Contains(pool.AddedIDs(home)(), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// With the daemon running, the command stops scanning once its agent's session is added: the daemon
+// follows the agent to its next conversation, and the command names the one it ended on from what the
+// daemon recorded.
+func TestAHarnessStartedHereLeavesFollowingToARunningDaemon(t *testing.T) {
+	home, run, daemonScan := quietHere(t, func() bool { return true })
+	var first, second string
+	agentRuns(t, 0, func() {
+		first = run("11111111-aaaa")
+		if !waitAddedIn(home, first, 5*time.Second) {
+			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			return
+		}
+		daemonScan()                  // the daemon notes the agent's own process
+		second = run("22222222-bbbb") // /clear
+		if waitAddedIn(home, second, 300*time.Millisecond) {
+			t.Errorf("the command added %s itself while the daemon was running", second)
+		}
+		daemonScan()
+		if !waitAddedIn(home, second, time.Second) {
+			t.Errorf("the daemon did not add %s: %v", second, pool.AddedIDs(home)())
+		}
+		time.Sleep(50 * time.Millisecond) // a quiet look reads what the daemon recorded
+	})
+	_, stderr, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, j := strings.Index(stderr, "Shared as laptop/"+first+"\n"), strings.Index(stderr, "Shared as laptop/"+second+"\n")
+	if i < 0 || j < i {
+		t.Fatalf("stderr = %q, want %s, then %s", stderr, first, second)
+	}
+}
+
+// When the daemon stops while the agent runs, the command looks for itself again, so a /clear after
+// that is still shared.
+func TestAHarnessStartedHereLooksAgainWhenTheDaemonStops(t *testing.T) {
+	var running atomic.Bool
+	running.Store(true)
+	home, run, daemonScan := quietHere(t, running.Load)
+	var second string
+	agentRuns(t, 0, func() {
+		first := run("11111111-aaaa")
+		if !waitAddedIn(home, first, 5*time.Second) {
+			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			return
+		}
+		daemonScan()
+		running.Store(false)
+		second = run("22222222-bbbb") // /clear
+		if !waitAddedIn(home, second, 5*time.Second) {
+			t.Errorf("%s was not added after the daemon stopped: %v", second, pool.AddedIDs(home)())
+		}
+	})
+	if _, _, err := executeRoot(t, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pool.AddedIDs(home)(), second) {
+		t.Fatalf("added %v, want %s", pool.AddedIDs(home)(), second)
+	}
+}
+
+// The daemon records the session a quiet command's agent moved on to on the agent's own process, or,
+// when it cannot tie that process to one session (an app's, or one running two), on the command's own
+// launcher entry, and either may lag behind the other. A quiet look takes the one added last, and never
+// goes back to a session added before the one the agent is on.
+func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := func(minute int) time.Time { return time.Date(2026, 12, 1, 10, minute, 0, 0, time.UTC) }
+	cases := []struct {
+		name            string
+		agent, launcher string // the session recorded on each entry; "" for no entry
+		cur             string // the session the command last named
+		want            string
+	}{
+		{name: "on the agent's process", agent: "cc-2", launcher: "cc-1", cur: "cc-1", want: "cc-2"},
+		{name: "on the launcher only", launcher: "cc-2", cur: "cc-1", want: "cc-2"},
+		{name: "on the launcher, agent entry behind", agent: "cc-1", launcher: "cc-2", cur: "cc-1", want: "cc-2"},
+		{name: "two moves between looks, agent entry behind", agent: "cc-2", launcher: "cc-3", cur: "cc-1", want: "cc-3"},
+		{name: "two moves between looks, launcher behind", agent: "cc-3", launcher: "cc-2", cur: "cc-1", want: "cc-3"},
+		{name: "never back to an earlier session", agent: "cc-3", launcher: "cc-2", cur: "cc-3", want: ""},
+		{name: "nothing new", agent: "cc-1", launcher: "cc-1", cur: "cc-1", want: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			var procs []pool.SharedProcess
+			if c.agent != "" {
+				procs = append(procs, pool.SharedProcess{PID: 51, Started: started, Session: c.agent})
+			}
+			if c.launcher != "" {
+				procs = append(procs, pool.SharedProcess{PID: 900, Started: started, Session: c.launcher, Launcher: true})
+			}
+			data, err := json.Marshal(map[string]any{
+				"agents":    []pool.AddedAgent{{ID: "cc-1", Added: at(1)}, {ID: "cc-2", Added: at(2)}, {ID: "cc-3", Added: at(3)}},
+				"processes": procs,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pool.AddedPath(home), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
+				self: pool.SharedProcess{PID: 900, Started: started}}
+			l.saw(c.cur)
+			if got := l.quietLook(); got != c.want {
+				t.Fatalf("quietLook = %q, want %q", got, c.want)
+			}
+			if got := l.quietLook(); got != "" {
+				t.Fatalf("a second look = %q, want nothing new", got)
+			}
+		})
+	}
+}
+
+// countingProvider is a Codex whose sessions are list, and which counts the scans that read them.
+type countingProvider struct {
+	mu    sync.Mutex
+	list  []agents.Session
+	scans int
+}
+
+func (p *countingProvider) Kind() string { return agents.Codex }
+func (p *countingProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scans++
+	return slices.Clone(p.list), nil
+}
+func (p *countingProvider) Transcript(context.Context, *agents.Env, agents.Session) ([]agents.Message, error) {
+	return nil, nil
+}
+func (p *countingProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) error {
+	return nil
+}
+
+// A command that started a server-held agent looks for its sessions for as long as the agent runs.
+// When the daemon has just scanned, it claims from that scan instead of scanning the machine again;
+// with no recent scan, or one that could not read this harness, it scans for itself.
+func TestAServerHeldAgentClaimsFromTheDaemonsScan(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	codex := &countingProvider{}
+	oldEnv, oldProviders := newEnv, allProviders
+	newEnv = func() (*agents.Env, error) { return env, nil }
+	allProviders = func() []agents.Provider { return []agents.Provider{codex} }
+	t.Cleanup(func() { newEnv, allProviders = oldEnv, oldProviders })
+	writeScan := func(at time.Time, failed []string, idx agents.Index) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"at": at, "sessions": idx.Sessions, "failed": failed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pool.ScanPath(l.home), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeScan(time.Now(), nil, threads("/work/app", "cx-old", "cx-first"))
+	if id := followHereOnce(ctx, l); id != "cx-first" || codex.scans != 0 {
+		t.Fatalf("from a recent scan: claimed %q with %d scans of its own, want cx-first and none", id, codex.scans)
+	}
+	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second").Sessions
+	writeScan(time.Now().Add(-time.Minute), nil, threads("/work/app", "cx-old", "cx-first"))
+	if id := followHereOnce(ctx, l); id != "cx-second" || codex.scans != 1 {
+		t.Fatalf("from an old scan: claimed %q with %d scans of its own, want cx-second and one", id, codex.scans)
+	}
+	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third").Sessions
+	writeScan(time.Now(), []string{agents.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
+	if id := followHereOnce(ctx, l); id != "cx-third" || codex.scans != 2 {
+		t.Fatalf("from a scan that could not read Codex: claimed %q with %d scans of its own, want cx-third and two", id, codex.scans)
 	}
 }

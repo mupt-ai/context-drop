@@ -1,6 +1,7 @@
 {
   "name": "context-drop-docs",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "mint dev",
     "broken-links": "mint broken-links",

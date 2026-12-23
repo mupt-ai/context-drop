@@ -1,7 +1,9 @@
 # Binaries
 /cli/bin/
+/cli/cdrop
 /cli/context-drop
 /cli/context-drop-server
+/dist/
 
 # Local env/secrets
 .env
@@ -9,6 +11,7 @@
 !.env.example
 *.credentials.json
 *gcp-service-account*.json
+*.key
 
 # Local dev storage
 /cli/.data/

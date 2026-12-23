@@ -3,9 +3,12 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Multiplexers Context Drop can start agents in, locate them in, and type into.
@@ -37,6 +40,148 @@ type Placement struct {
 
 // IsZero reports whether no place is named.
 func (p Placement) IsZero() bool { return p.Session == "" && p.Window == "" && p.Pane == "" }
+
+// MuxSession is a place a Placement's Session can name: a tmux or rex session, or a herdr workspace.
+type MuxSession struct {
+	// Name is what people call it: a tmux session's name, or a rex session's or herdr workspace's label.
+	Name string `json:"name,omitempty"`
+	ID   string `json:"id,omitempty"`
+}
+
+// SessionWord is what a multiplexer calls the place a Placement's Session names.
+func SessionWord(mux string) string {
+	if mux == MuxHerdr {
+		return "workspace"
+	}
+	return "session"
+}
+
+// DefaultPlace says, to finish a sentence, where a multiplexer opens an agent that is started with no place named.
+func DefaultPlace(mux string) string {
+	switch mux {
+	case MuxTmux:
+		return "a new window of the session " + tmuxDefaultSession + ", which is made when there is none"
+	case MuxRex:
+		return "a new window of the session labelled like the folder the agent starts in (or a folder above it, or the repository its git worktree belongs to); " +
+			"with no such session, of the starter's own when it runs in a rex block, and otherwise of the session " + rexDefaultSession + ", which is made when there is none"
+	}
+	return "a new tab of herdr's active workspace, or of a workspace " + herdrDefaultWorkspace + ", which is made when herdr has none"
+}
+
+// Where names a pane and the session it is in, like "rex session context-drop, pane block:1".
+func Where(mux, session, pane string) string {
+	if session == "" {
+		return mux + " pane " + pane
+	}
+	return fmt.Sprintf("%s %s %s, pane %s", mux, SessionWord(mux), session, pane)
+}
+
+// Sessions lists the sessions of a multiplexer (herdr: its workspaces), which `start --session` opens a
+// new window in. It starts no server: a multiplexer that is not running has none.
+func Sessions(ctx context.Context, env *Env, mux string) ([]MuxSession, error) {
+	m, err := muxFor(mux)
+	if err != nil {
+		return nil, err
+	}
+	return m.sessions(ctx, env)
+}
+
+// SessionNames lists sessions for a sentence, each by its name. One with no name goes by its ID, and ones
+// that share a name (rex labels and herdr's can repeat) get their IDs beside it, since only the ID tells
+// them apart.
+func SessionNames(sessions []MuxSession) string {
+	names := make([]string, len(sessions))
+	for i, s := range sessions {
+		names[i] = firstNonEmpty(s.Name, s.ID)
+		if s.Name != "" && s.ID != "" && len(sessionsNamed(sessions, s.Name)) > 1 {
+			names[i] = fmt.Sprintf("%s (%s)", s.Name, s.ID)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// sessionsNamed are the sessions that go by a name, whatever its case.
+func sessionsNamed(sessions []MuxSession, name string) []MuxSession {
+	var out []MuxSession
+	for _, s := range sessions {
+		if strings.EqualFold(s.Name, name) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// noSuchSession is why opening a pane in a named session failed, when the reason is that the multiplexer
+// has no such session, or several by that name: it names the ones there are, for the caller to pick from.
+// Any other failure is returned as it is, and one in a session whose name repeats keeps its own words.
+func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session string, failure error) error {
+	sessions, err := m.sessions(ctx, env)
+	if err != nil {
+		return failure
+	}
+	if same := sessionsNamed(sessions, session); len(same) > 1 {
+		ids := make([]string, len(same))
+		for i, s := range same {
+			ids[i] = s.ID
+		}
+		// The failure may have another cause than the name, so it is still told.
+		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), SessionWord(mux), session, strings.Join(ids, " or "), failure)
+	}
+	for _, s := range sessions {
+		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
+		if nameMatches(session, s.Name, s.ID) || strings.HasPrefix(strings.ToLower(s.Name), strings.ToLower(session)) {
+			return failure
+		}
+	}
+	word := SessionWord(mux)
+	if len(sessions) == 0 {
+		return fmt.Errorf("%s has no %s %q: it has none at all; leave the %s out and one is picked", mux, word, session, word)
+	}
+	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, SessionNames(sessions), word)
+}
+
+// folderNames are the names a folder goes by, nearest first: its own and those of the folders above it,
+// short of home and of the root, and then the same for the checkout a git worktree belongs to. A
+// multiplexer session labelled with one of them is where the folder's agents belong.
+func folderNames(dir, home string) []string {
+	var names []string
+	walk := func(d string) {
+		for d = filepath.Clean(d); d != filepath.Clean(home) && d != filepath.Dir(d); d = filepath.Dir(d) {
+			names = append(names, filepath.Base(d))
+		}
+	}
+	walk(dir)
+	if repo := worktreeRepo(dir); repo != "" {
+		walk(repo)
+	}
+	return names
+}
+
+// worktreeRepo is the main checkout of the git worktree dir is in, or "" when it is in none. A worktree's
+// .git is a file that points into its repository's .git/worktrees.
+func worktreeRepo(dir string) string {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		dotGit := filepath.Join(d, ".git")
+		if info, err := os.Stat(dotGit); err == nil {
+			if info.IsDir() {
+				return ""
+			}
+			data, _ := os.ReadFile(dotGit)
+			line, _, _ := strings.Cut(string(data), "\n")
+			gitDir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+			if !filepath.IsAbs(gitDir) {
+				gitDir = filepath.Join(d, gitDir)
+			}
+			if repo, _, ok := strings.Cut(filepath.Clean(gitDir), filepath.FromSlash("/.git/worktrees/")); ok {
+				return repo
+			}
+			return ""
+		}
+		if d == filepath.Dir(d) {
+			return ""
+		}
+	}
+}
 
 // Location is the pane a process runs in.
 type Location struct {
@@ -118,13 +263,16 @@ func shortRexID(id string) string {
 type multiplexer interface {
 	// open starts argv in a new pane at the placement.
 	open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error)
+	// sessions lists the places a Placement's Session can name, without starting a server.
+	sessions(ctx context.Context, env *Env) ([]MuxSession, error)
 	// locate finds the pane that runs pid (or owns tty).
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
-	// capture returns about the last lines of the pane's screen.
+	// capture requests recent screen text. Some multiplexers return additional history.
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
-	// submit types text into the pane as one line and presses Enter.
-	submit(ctx context.Context, env *Env, at Location, text string) error
-	// press presses a key: "enter", "down", or "alt+m".
+	// paste puts text into the pane as one bracketed paste, which the program in it takes whole
+	// rather than as a key press for every character. The text has no control characters (pasteLine).
+	paste(ctx context.Context, env *Env, at Location, text string) error
+	// press sends one named key, including the internal delivery key alt+m.
 	press(ctx context.Context, env *Env, at Location, key string) error
 	// close closes the pane and ends what runs in it.
 	close(ctx context.Context, env *Env, at Location) error
@@ -192,12 +340,13 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 	if err != nil {
 		return "", err
 	}
-	return m.capture(ctx, env, *s.Location, lines)
+	screen, err := m.capture(ctx, env, *s.Location, lines)
+	return lastLines(screen, lines), err
 }
 
-// typeMessage types text into the pane s runs in, presses Enter, then presses
+// typeMessage pastes text into the pane s runs in, presses Enter, then presses
 // each key of after: the keys an agent's terminal UI needs to take a message
-// mid-turn rather than hold it until the turn ends. It types nothing while s
+// mid-turn rather than hold it until the turn ends. It pastes nothing while s
 // waits at a permission prompt, where the keys would answer the prompt.
 func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
 	if s.Status == StatusBlocked {
@@ -207,7 +356,19 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err != nil {
 		return err
 	}
-	if err := m.submit(ctx, env, *s.Location, text); err != nil {
+	if line := pasteLine(text); line != "" {
+		if err := m.paste(ctx, env, *s.Location, line); err != nil {
+			return err
+		}
+	}
+	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
+	// Enter in it and never submit, so the UI gets a moment to take the paste first.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(submitPause):
+	}
+	if err := m.press(ctx, env, *s.Location, "enter"); err != nil {
 		return err
 	}
 	// The message is in once Enter is pressed: the keys after it only hurry it along, so a key that
@@ -247,11 +408,32 @@ func ancestorPane(ctx context.Context, env *Env, pid int, panes map[int]Location
 	return Location{}, false
 }
 
-// singleLine joins a message into one line: a newline would submit early in
-// most terminal UIs.
-func singleLine(text string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(text, "\r\n", "\n")), " ")
+// submitPause is the time between pasting a message into a pane and pressing Enter.
+var submitPause = 300 * time.Millisecond
+
+// pasteLine is a message as it is pasted into a pane: its lines joined with spaces, since a newline would
+// submit early in a UI that takes the paste unbracketed, keeping the spacing within each line. Control
+// characters are dropped, so nothing in the message can end the paste early (ESC [201~), start an
+// escape sequence, or act as a key such as Ctrl-C; invalid UTF-8, which could hold a C1 control such as
+// the 8-bit CSI, becomes U+FFFD.
+func pasteLine(text string) string {
+	line := lineBreaks.Replace(text)
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
 }
+
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+// Bracketed paste marks: a program that turned bracketed paste on reads what comes between them as
+// one paste.
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
 
 // lastLines keeps the last n lines of s, without trailing blank lines.
 func lastLines(s string, n int) string {

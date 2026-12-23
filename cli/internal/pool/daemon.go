@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,30 +23,52 @@ type Daemon struct {
 	Local Local
 	// Accept is whose messages Local accepts (see AcceptOrg), told to the server for the console.
 	Accept string
-	Log    *slog.Logger
+	// AllowStart is who may start agents on this machine (Shared.AllowStart), told to the server so it
+	// can tell each machine whether a start from it would be let through.
+	AllowStart []string
+	Log        *slog.Logger
 	// ScanEvery is how often agents are rediscovered (default 2s); a changed
 	// list is sent at once, an unchanged one every Heartbeat (default 30s).
 	ScanEvery time.Duration
 	Heartbeat time.Duration
+	// Answering, when set, counts the calls being answered, so whoever runs the daemon can restart it
+	// between them.
+	Answering *atomic.Int64
 }
 
 // ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.
 // The error Run returns for it is a *RemovedError.
 var ErrRevoked = errors.New("the org no longer accepts this machine")
 
-// Run connects and reconnects until ctx ends or the machine is no longer in the org.
+// refusedRetry caps the wait between tries while the server refuses the credential.
+const refusedRetry = 5 * time.Minute
+
+// Run connects and reconnects until ctx ends or the server says it took the machine out of the org.
+// A credential the server only refuses is tried again, less often: a server that cannot reach its
+// store for a while refuses credentials it would take.
 func (d Daemon) Run(ctx context.Context) error {
 	backoff := time.Second
+	refused := false
 	for {
 		connected, err := d.session(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrRevoked) {
+		var removed *RemovedError
+		if errors.As(err, &removed) && removed.Reason != "" {
 			return err
 		}
 		if connected {
-			backoff = time.Second
+			backoff, refused = time.Second, false
+		}
+		limit := 30 * time.Second
+		if removed != nil {
+			limit = refusedRetry
+			if !refused {
+				d.log().Error(err.Error())
+				d.log().Warn("trying again, in case the server only failed to check the credential", "max_wait", refusedRetry)
+				refused = true
+			}
 		}
 		d.log().Warn("disconnected from org; retrying", "err", err, "in", backoff)
 		select {
@@ -53,7 +76,7 @@ func (d Daemon) Run(ctx context.Context) error {
 			return nil
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 30*time.Second)
+		backoff = min(backoff*2, limit)
 	}
 }
 
@@ -72,6 +95,7 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	if d.Accept != "" {
 		header.Set(AcceptHeader, d.Accept)
 	}
+	header.Set(AllowStartHeader, firstNonEmpty(strings.Join(d.AllowStart, ","), StartNobody))
 	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
@@ -104,7 +128,15 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 			return true, err
 		}
 		if f.Type == "call" {
-			go d.answer(ctx, conn, f)
+			if d.Answering != nil {
+				d.Answering.Add(1)
+			}
+			go func() {
+				if d.Answering != nil {
+					defer d.Answering.Add(-1)
+				}
+				d.answer(ctx, conn, f)
+			}()
 		}
 	}
 }
@@ -158,41 +190,105 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call Frame) {
 }
 
 func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
-	switch call.Name {
+	return Dispatch(ctx, d.Local, call.Name, call.Input)
+}
+
+// Dispatch answers one call the server relays to a machine: a read, a send, or an ask.
+func Dispatch(ctx context.Context, local Local, name string, input json.RawMessage) (any, error) {
+	switch name {
 	case "read":
 		var in LocalRead
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Read(ctx, in)
+		return local.Read(ctx, in)
 	case "send":
 		var in LocalSend
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Send(ctx, in)
+		return local.Send(ctx, in)
 	case "ask":
 		var in LocalAsk
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Ask(ctx, in)
+		return local.Ask(ctx, in)
 	case "seen":
 		var in LocalSeen
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Seen(ctx, in)
-	case CallStart, CallStartWith:
+		return local.Seen(ctx, in)
+	case CallStart, CallStartWith, CallStartLaunch, CallStartWorktree, CallStartWorktreeScoped:
 		var in LocalStart
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		starter, ok := d.Local.(Starter)
+		if name == CallStartWorktreeScoped {
+			checked, ok := local.(interface {
+				startScoped(context.Context, LocalStart) (StartResult, error)
+			})
+			if !ok {
+				return nil, Errorf("unsupported", "this daemon cannot verify a worktree repository")
+			}
+			return checked.startScoped(ctx, in)
+		}
+		starter, ok := local.(Starter)
 		if !ok {
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
 		}
 		return starter.Start(ctx, in)
+	case CallStartsIn:
+		var in LocalStartsIn
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		placer, ok := local.(StartPlacer)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot say where agents start")
+		}
+		return placer.StartsIn(ctx, in)
+	case CallPeek:
+		var in PeekRequest
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, Errorf("bad_request", "%v", err)
+		}
+		p, ok := local.(PaneControl)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot read agent screens")
+		}
+		return p.Peek(ctx, in)
+	case CallKeys:
+		var in LocalKeys
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, Errorf("bad_request", "%v", err)
+		}
+		p, ok := local.(PaneControl)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot send keys to agents")
+		}
+		return struct{}{}, p.Keys(ctx, in)
+	case CallStop, CallStopWorktree:
+		var in LocalStop
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		stopper, ok := local.(Stopper)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot stop agents")
+		}
+		return stopper.Stop(ctx, in)
+	case CallSessions:
+		var in LocalSessions
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		lister, ok := local.(SessionLister)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot list its sessions")
+		}
+		return lister.Sessions(ctx, in)
 	}
-	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", call.Name)
+	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", name)
 }

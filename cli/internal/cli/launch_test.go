@@ -21,12 +21,31 @@ func TestStartOpensAnAgentTheChosenAppCannotStartInAMultiplexer(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	t.Setenv("CONTEXT_DROP_LAUNCH_IN", "conductor") // what `setup launcher` saves for Conductor
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
-	if _, said, err := executeRoot(t, "start", "pi", "--cwd", t.TempDir()); err != nil || !strings.Contains(said, "tmux pane %77") {
+	if _, said, err := executeRoot(t, "start", "pi", "--name", "Check Pi", "--cwd", t.TempDir()); err != nil || !strings.Contains(said, "in tmux session context-drop, pane %77") {
 		t.Fatalf("start pi with Conductor as the default: %q, %v", said, err)
 	}
 	// Asked for by name, the app is not swapped for something else.
 	if _, _, err := executeRoot(t, "start", "pi", "--in", "conductor", "--cwd", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude and codex") {
 		t.Fatalf("start pi --in conductor: %v", err)
+	}
+}
+
+// An agent opened in a multiplexer has a tab that says what it does: start opens none without a name, and
+// a name of blanks or dashes is none. An app has no tab, so a start there needs none.
+func TestStartInAMultiplexerNeedsAName(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	for _, args := range [][]string{
+		{"start", "claude", "--in", "tmux"},
+		{"start", "pi", "--in", "rex", "--session", "work"},
+		{"start", "codex", "--in", "herdr", "--name", " -- "},
+	} {
+		_, _, err := executeRoot(t, append(args, "--cwd", t.TempDir())...)
+		if err == nil || !strings.Contains(err.Error(), "--name is required: a short Title Case name for the task, shown as the tab's label") {
+			t.Errorf("%q: %v, want --name asked for", args, err)
+		}
+	}
+	if ran := f.commands(); strings.Contains(ran, "new-window") || strings.Contains(ran, "rex run") || strings.Contains(ran, "tab create") {
+		t.Errorf("opened a tab with no name:\n%s", ran)
 	}
 }
 
@@ -48,7 +67,7 @@ func TestListFiltersByTheAppHostingASession(t *testing.T) {
 		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = agents.MakeID(agents.Claude, native)
 	}
 	for in, want := range map[string][]string{"t3": {ids["t3"]}, "conductor": {ids["conductor"]}, "desktop": {ids["t3"], ids["conductor"]}} {
-		out, _, err := executeRoot(t, "list", "--local", "--in", in)
+		out, _, err := executeRoot(t, "list", "--all", "--local", "--in", in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,8 +150,17 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown}
 	if !r.ignores {
 		res.Applied = in.Names()
+		// With none named, the machine picks the session and says which.
+		res.Session = firstNonEmptyString(in.Session, "context-drop")
 	}
 	return res, nil
+}
+
+func (r *startingRemote) Sessions(_ context.Context, in pool.LocalSessions) (pool.SessionsResult, error) {
+	if in.In == "rex" {
+		return pool.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
+	}
+	return pool.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
 }
 
 func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
@@ -172,7 +200,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	t.Cleanup(func() { orgWaitEvery = old })
 	orgWaitEvery = 10 * time.Millisecond
 
-	args := []string{"start", "codex", "--machine", "devbox", "--command", "dari codex", "--session", "work", "--share",
+	args := []string{"start", "codex", "--name", "Fix The Build", "--machine", "devbox", "--worktree-branch", "fix", "--worktree-base", "main", "--command", "dari codex", "--session", "work", "--share",
 		"--prompt", "fix the build", "--wait", "--wait-timeout", "5s", "--timeout", "2m", "--", "--model", "fast"}
 	var id, said string
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -185,23 +213,27 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("start = %q, %v\n%s", id, err, said)
 	}
 	appear := 2 * time.Minute
-	want := pool.StartOptions{Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
+	want := pool.StartOptions{Worktree: &agents.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
 	devbox.mu.Lock()
 	started := devbox.started
 	devbox.mu.Unlock()
-	if len(started) != 1 || !reflect.DeepEqual(started[0].StartOptions, want) || started[0].Prompt != "fix the build" {
+	if len(started) != 1 || !reflect.DeepEqual(started[0].StartOptions, want) || started[0].Prompt != "fix the build" || started[0].Name != "Fix The Build" {
 		t.Fatalf("devbox was asked to start %+v", started)
 	}
 
+	// Its tab there says what it does, so another machine is not asked for one that would not.
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox"); err == nil || !strings.Contains(err.Error(), "--name is required") {
+		t.Fatalf("start --machine without --name: %v", err)
+	}
 	// An app needs someone at that machine, and the server waits only so long.
 	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--in", "desktop"); err == nil || !strings.Contains(err.Error(), "opens an app") {
 		t.Fatalf("--in desktop: %v", err)
 	}
-	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "1h"); err == nil || !strings.Contains(err.Error(), "at most 10m") {
+	if _, _, err := executeRoot(t, "start", "claude", "--name", "Long Wait", "--machine", "devbox", "--timeout", "1h"); err == nil || !strings.Contains(err.Error(), "at most 10m") {
 		t.Fatalf("--timeout 1h: %v", err)
 	}
 	// --timeout 0 goes as asked (do not wait), not as the machine's own minute.
-	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "0"); err != nil {
+	if _, _, err := executeRoot(t, "start", "claude", "--name", "No Wait", "--machine", "devbox", "--timeout", "0"); err != nil {
 		t.Fatalf("--timeout 0: %v", err)
 	}
 	devbox.mu.Lock()
@@ -211,11 +243,52 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("--timeout 0 reached devbox as %v", last)
 	}
 
+	// An agent asks a machine for its sessions and names one, through the tools it has; the machine says
+	// where the agent opened, as it does when it picked the session itself.
+	member, err := orgMembership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &mcpServer{client: pool.Client{Membership: member}}
+	listed, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "devbox"}))
+	if err != nil || !strings.Contains(listed, "devbox starts agents in tmux") || !strings.Contains(listed, "evals") || !strings.Contains(listed, "With no --session") {
+		t.Fatalf("machines for devbox = %q, %v, want its sessions and where an agent opens with none named", listed, err)
+	}
+	// Sessions of a multiplexer devbox does not start agents in are not passed off as where a start opens one.
+	other, _, err := executeRoot(t, "machines", "sessions", "devbox", "--in", "rex")
+	if err != nil || !strings.Contains(other, "devbox starts agents in tmux; with --in rex they open in rex") || !strings.Contains(other, "`cdrop start --in rex --session NAME`") {
+		t.Fatalf("machines sessions devbox --in rex = %q, %v, want it to say a start needs --in rex to open there", other, err)
+	}
+	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), "cannot list its sessions") {
+		t.Fatalf("machines for a machine from before the call: %v", err)
+	}
+	out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Run Evals", "machine": "devbox", "session": "evals", "cwd": "/work"}))
+	devbox.mu.Lock()
+	named := devbox.started[len(devbox.started)-1]
+	devbox.mu.Unlock()
+	if err != nil || !reflect.DeepEqual(named.StartOptions, pool.StartOptions{Session: "evals"}) || named.Name != "Run Evals" || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
+		t.Fatalf("the start tool with a session = %q, %v; devbox was asked for %+v", out, err, named.StartOptions)
+	}
+	devbox.mu.Lock()
+	asked := len(devbox.started)
+	devbox.mu.Unlock()
+	if _, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "machine": "devbox", "name": " - "})); err == nil || !strings.Contains(err.Error(), "shown as the tab's label") {
+		t.Fatalf("the start tool with no name left: %v", err)
+	}
+	devbox.mu.Lock()
+	if len(devbox.started) != asked {
+		t.Fatalf("devbox was asked to start an agent with no name: %+v", devbox.started[asked:])
+	}
+	devbox.mu.Unlock()
+	if out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Anywhere", "machine": "devbox"})); err != nil || !strings.Contains(out, "tmux session context-drop") {
+		t.Fatalf("the start tool with no session = %q, %v, want the session the machine picked", out, err)
+	}
+
 	// A machine that cannot tell what a resumed session held says so, and the wait does not guess.
 	devbox.mu.Lock()
 	devbox.unknown = true
 	devbox.mu.Unlock()
-	_, _, err = executeRoot(t, "start", "codex", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
+	_, _, err = executeRoot(t, "start", "codex", "--name", "Again", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
 	if err == nil || !strings.Contains(err.Error(), "one its arguments resumed") {
 		t.Fatalf("start --wait on a session that may be resumed: %v", err)
 	}
@@ -227,17 +300,30 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	devbox.mu.Lock()
 	devbox.ignores = true
 	devbox.mu.Unlock()
-	id, _, err = executeRoot(t, "start", "claude", "--machine", "devbox", "--command", "dari claude")
+	id, _, err = executeRoot(t, "start", "claude", "--name", "Dari Claude", "--machine", "devbox", "--command", "dari claude")
 	if err == nil || !strings.Contains(err.Error(), "without --command") || !strings.Contains(err.Error(), "update cdrop on devbox") || strings.TrimSpace(id) != "devbox/cx-00000003" {
 		t.Fatalf("start where --command was dropped = %q, %v", id, err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		_, _, err = executeRoot(t, "start", "claude", "--machine", "mini", "--command", "dari claude")
+		_, _, err = executeRoot(t, "start", "claude", "--name", "Dari Claude", "--machine", "mini", "--command", "dari claude")
 		if err == nil || !strings.Contains(err.Error(), "not connected") || time.Now().After(deadline) {
 			break
 		}
 	}
 	if err == nil || !strings.Contains(err.Error(), "update cdrop on mini") {
 		t.Fatalf("start on an old daemon: %v", err)
+	}
+}
+
+func TestWorktreeStartRejectsEffectiveApp(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	t.Setenv("CONTEXT_DROP_LAUNCH_IN", "conductor")
+	for _, flag := range []string{"--worktree-detach", "--worktree-branch", "--worktree-base"} {
+		if _, _, err := executeRoot(t, "start", "claude", "--cwd", t.TempDir(), flag, "topic"); err == nil || !strings.Contains(err.Error(), "require a multiplexer") {
+			t.Fatal(err)
+		}
+	}
+	if strings.Contains(f.commands(), "open ") {
+		t.Fatal(f.commands())
 	}
 }

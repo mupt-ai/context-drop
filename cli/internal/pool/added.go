@@ -63,6 +63,9 @@ type SharedProcess struct {
 	// Launcher marks a command that started an agent itself (FollowProcess), not an agent: what is
 	// shared is the agent it started, the nearest session running under it.
 	Launcher bool `json:"launcher,omitempty"`
+	// Agent is the harness a launcher started (agents.Codex, ...). The daemon publishes its scan for
+	// a launcher of a server-held harness (publishScan).
+	Agent string `json:"agent,omitempty"`
 }
 
 // RemovedAgent is a session a person took off the network. It is kept so that nothing puts the session
@@ -90,6 +93,12 @@ type addedFile struct {
 	// started an agent does not follow itself again (FollowProcess). Each is forgotten once it ends.
 	Stopped []SharedProcess `json:"stopped,omitempty"`
 	Folders []AddedFolder   `json:"folders,omitempty"`
+	// Starts are the folders each hire may start agents in, by the name the machine's list
+	// of who may start agents knows it by (agent-NAME): absolute paths, "/" for anywhere.
+	Starts map[string][]string `json:"starts,omitempty"`
+	// StartArgs are the hires, by the same names, that may give the agents they start here
+	// arguments of their own (`cdrop hire start-here NAME --args`).
+	StartArgs []string `json:"start_args,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -246,6 +255,59 @@ func SetFolders(home string, paths []string, now time.Time) error {
 			return false
 		}
 		f.Folders = kept
+		return true
+	})
+}
+
+// StartFolders returns the folders a hire may start agents in on this machine, as its owner
+// named them (`cdrop hire start-here NAME DIR`). Like the shared folders it is read every time, so naming
+// one takes effect at once.
+func StartFolders(home string) func(who string) []string {
+	return func(who string) []string {
+		f, _ := loadAddedFile(home)
+		return f.Starts[who]
+	}
+}
+
+// SetStartFolders names the folders a hire may start agents in; none forgets them.
+func SetStartFolders(home, who string, paths []string) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		if slices.Equal(f.Starts[who], paths) {
+			return false
+		}
+		if len(paths) == 0 {
+			delete(f.Starts, who)
+			return true
+		}
+		if f.Starts == nil {
+			f.Starts = map[string][]string{}
+		}
+		f.Starts[who] = slices.Clone(paths)
+		return true
+	})
+}
+
+// StartArgs is the StartArgs of a Shared: whether a hire may give the agents it starts on
+// this machine arguments of their own. It is read every time, like StartFolders.
+func StartArgs(home string) func(who string) bool {
+	return func(who string) bool {
+		f, _ := loadAddedFile(home)
+		return slices.Contains(f.StartArgs, who)
+	}
+}
+
+// SetStartArgs lets a hire give the agents it starts here arguments of their own, or with on
+// false stops it.
+func SetStartArgs(home, who string, on bool) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		if slices.Contains(f.StartArgs, who) == on {
+			return false
+		}
+		if on {
+			f.StartArgs = append(f.StartArgs, who)
+		} else {
+			f.StartArgs = slices.DeleteFunc(f.StartArgs, func(w string) bool { return w == who })
+		}
 		return true
 	})
 }

@@ -11,67 +11,39 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-func TestBriefingNamesTheOtherSessionsInThisDirectoryAndCountsTheRest(t *testing.T) {
+// A machine or an org can run thousands of sessions, so the briefing names none of them, not even
+// the ones in the session's own directory: a session finds the ones it needs with `list`.
+func TestBriefingSaysWhatContextDropIsForAndNamesNoSession(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
-	me, elsewhere, here := f.agent(11, "/work/app"), f.agent(12, "/work/other"), f.agent(13, "/work/app/api")
+	f.agent(11, "/work/app")
+	others := []string{f.agent(12, "/work/other"), f.agent(13, "/work/app")}
 	f.inside(11)
 
 	out, _, err := executeRoot(t, "briefing", "--cwd", "/work/app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out, briefingAbout+"\n") {
-		t.Errorf("the briefing does not open by saying what Context Drop is for:\n%s", out)
+	if out != briefingAbout+"\n" {
+		t.Errorf("briefing:\n%s\nwant only:\n%s", out, briefingAbout)
 	}
-	if strings.Contains(out, me) {
-		t.Errorf("the briefing lists the session it briefs:\n%s", out)
-	}
-	if !strings.Contains(out, here) || strings.Contains(out, elsewhere) {
-		t.Errorf("want %s (in this directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
-	}
-	if !strings.Contains(out, "in this directory when this one started (1):") ||
-		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `cdrop list` shows them all.\n") {
-		t.Errorf("the briefing does not say how many sessions there are, here and elsewhere:\n%s", out)
+	for _, id := range others {
+		if strings.Contains(out, id) {
+			t.Errorf("the briefing names %s:\n%s", id, out)
+		}
 	}
 }
 
-func TestBriefingAsAHookTakesTheSessionsDirectoryFromTheHarness(t *testing.T) {
-	f := newFakeMachine(t, "darwin")
-	elsewhere, here := f.agent(12, "/work/other"), f.agent(13, "/work/app")
-
-	run := func(stdin string) string {
-		t.Helper()
+func TestBriefingAsAHookNeverFails(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	for _, stdin := range []string{`{"session_id":"abc","cwd":"/work/app","hook_event_name":"SessionStart","source":"startup"}`, "not json"} {
 		var out bytes.Buffer
 		cmd := NewRootCommand(BuildInfo{Version: "test"})
 		cmd.SetOut(&out)
 		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetArgs([]string{"briefing", "--hook"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
+		if err := cmd.Execute(); err != nil || out.String() != briefingAbout+"\n" {
+			t.Errorf("briefing --hook with %q: %v\n%s", stdin, err, out.String())
 		}
-		return out.String()
-	}
-	out := run(`{"session_id":"abc","cwd":"/work/app","hook_event_name":"SessionStart","source":"startup"}`)
-	if !strings.Contains(out, here) || strings.Contains(out, elsewhere) {
-		t.Errorf("want %s (in the hook's directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
-	}
-	// A harness that gives the hook nothing it understands still gets a briefing, for the directory
-	// the hook runs in.
-	if out := run("not json"); !strings.HasPrefix(out, briefingAbout) || !strings.Contains(out, "2 were running elsewhere on this machine") {
-		t.Errorf("the briefing without the harness's JSON:\n%s", out)
-	}
-}
-
-func TestBriefingOnAMachineWithNoOtherSessionSaysSo(t *testing.T) {
-	f := newFakeMachine(t, "darwin")
-	f.agent(11, "/work/app")
-	f.inside(11)
-	out, _, err := executeRoot(t, "briefing")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, briefingAbout) || !strings.Contains(out, "No other agent session was running on this machine") {
-		t.Errorf("briefing:\n%s", out)
 	}
 }
 
@@ -107,7 +79,7 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 	os.WriteFile(f.path(".config/opencode/AGENTS.md"), []byte("Use tabs.\n\n"+block("An older note.")+"\nNever force-push.\n"), 0o600)
 
 	for range 2 { // the second run finds everything in place
-		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		if out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes"); err != nil {
 			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 		}
 	}
@@ -132,7 +104,7 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 
 func TestSetupAgentsTellsWhoeverRunsItThatCodexMustBeToldToTrustTheHook(t *testing.T) {
 	newFakeMachine(t, "darwin", "codex")
-	out, _, err := executeRoot(t, "setup", "agents", "--yes")
+	out, _, err := executeRoot(t, "setup", "agents", "--briefing", "--yes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +134,7 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	config := "model = \"gpt\"\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"say done\"\n"
 	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
 
-	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
 	if err == nil || !strings.Contains(out+stderr, "/opt/bin/cdrop briefing --hook") {
 		t.Errorf("want a failure that names the command to add; got %v:\n%s%s", err, out, stderr)
 	}
@@ -176,9 +148,30 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	// Once the person has added it there, setup finds it and has nothing left to do.
 	added := config + "\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/cdrop briefing --hook\"\n"
 	os.WriteFile(f.path(".codex/config.toml"), []byte(added), 0o600)
-	out, stderr, err = executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	out, stderr, err = executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
 		t.Errorf("setup after the hook was added inline: %v\n%s%s", err, out, stderr)
+	}
+}
+
+// Codex keeps which hooks.json hooks a person trusted under [hooks.state] in config.toml. That table
+// declares no hooks, so the briefing goes into hooks.json beside the trusted ones.
+func TestSetupAddsTheCodexHookWhenConfigOnlyRecordsTrustedHooks(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	os.MkdirAll(f.path(".codex"), 0o755)
+	config := "model = \"gpt\"\n\n[hooks.state]\n\n[hooks.state.\"" + f.path(".codex/hooks.json") + ":session_start:0:0\"]\ntrusted_hash = \"sha256:abc\"\n"
+	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
+	os.WriteFile(f.path(".codex/hooks.json"), []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"}]}]}}`), 0o600)
+
+	out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp", "--no-reply")
+	if err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	if got := strings.Join(sessionStartCommands(t, f.read(t, ".codex/hooks.json")), " | "); got != "~/mine.sh | /opt/bin/cdrop briefing --hook" {
+		t.Errorf("Codex's session-start hooks = %s", got)
+	}
+	if got := f.read(t, ".codex/config.toml"); got != config {
+		t.Errorf("config.toml changed:\n%s", got)
 	}
 }
 
@@ -213,7 +206,7 @@ func TestTheNoteInARulesFileStartsAFileThatIsNotThereAndEndsOneThatIs(t *testing
 
 func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "muse", "agy")
-	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp"); err != nil {
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 	}
 	// Each harness is handed a folder to install, the way it installs any plugin.
@@ -240,7 +233,7 @@ func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *test
 	os.CopyFS(f.path(".gemini/config/plugins/context-drop"), os.DirFS(agy))
 	os.CopyFS(f.path(".local/share/muse/plugins/cache/local/context-drop/abc/package"), os.DirFS(muse))
 	os.WriteFile(f.path(".local/share/muse/plugins/installed.json"), []byte(`{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`), 0o644)
-	out, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp")
+	out, _, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
 		t.Errorf("setup agents with both plugins installed: %v\n%s", err, out)
 	}
@@ -280,7 +273,7 @@ func TestBriefingForAntigravityIsTheJSONItsHooksHandASession(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got.InjectSteps) != 1 {
 		t.Fatalf("%v:\n%s", err, out.String())
 	}
-	if text := got.InjectSteps[0].SystemMessage.SystemMessage; !strings.HasPrefix(text, briefingAbout) || !strings.Contains(text, other) || !strings.Contains(text, "in this directory when this one started (1):") {
+	if text := got.InjectSteps[0].SystemMessage.SystemMessage; text != briefingAbout || strings.Contains(text, other) {
 		t.Errorf("the text Antigravity gives the session:\n%s", text)
 	}
 }
@@ -398,7 +391,7 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	}
 }
 
-func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) {
+func TestBriefingNamesTheToolsForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	f.agent(12, "/work/other")
 	os.MkdirAll(f.path(".gemini/config"), 0o755)
@@ -412,20 +405,17 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 		return out
 	}
 	// The server only runs on a machine in an org; until then the session has no tools to be pointed at.
-	if out := run(); !strings.Contains(out, "`cdrop list` finds them") {
+	if out := run(); !strings.Contains(out, "`cdrop list`") || !strings.Contains(out, "`cdrop upload`") {
 		t.Errorf("the briefing on a machine in no org:\n%s", out)
 	}
 	server, token := orgToJoin(t)
 	if out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--no-agents", "--yes", token); err != nil {
 		t.Fatalf("join: %v\n%s%s", err, out, stderr)
 	}
-	// The server's instructions say when its tools are the ones to use, so the briefing does not again.
+	// The server's instructions say how its tools are used, so the briefing only names them.
 	out := run()
-	if !strings.Contains(out, "Context Drop's tools (`list`, `read`, `ask`, `send`)") || strings.Contains(out, "a subagent you start") {
+	if !strings.Contains(out, "(`list`, `read`, `ask`, `send`)") || !strings.Contains(out, "`start`") || strings.Contains(out, "cdrop") {
 		t.Errorf("the briefing where the MCP server runs:\n%s", out)
-	}
-	if !strings.Contains(out, "1 was running elsewhere on this machine; `list` shows them all.") {
-		t.Errorf("the briefing does not point at the list tool for the session elsewhere:\n%s", out)
 	}
 }
 

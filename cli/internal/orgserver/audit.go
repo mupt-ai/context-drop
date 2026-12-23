@@ -38,6 +38,7 @@ const (
 	evMachineJoined   = "machine.joined"   // target joined; detail is how, actor who let it in
 	evMachineLeft     = "machine.left"     // actor left by itself
 	evMachineRemoved  = "machine.removed"  // actor removed target; for a machine, detail is the person who added it
+	evMachineClaimed  = "machine.claimed"  // actor said target, a machine nobody had added, is theirs
 	evInviteCreated   = "invite.created"   // detail is the kind
 	evInviteRevoked   = "invite.revoked"   // target made it; detail is the kind
 	evPersonJoined    = "person.joined"    // actor joined; target made the link they used
@@ -49,7 +50,11 @@ const (
 	evSignIn          = "console.signin"   // actor opened the console
 	evConnected       = "connection.added" // target is Slack or Linear; detail its workspace
 	evDisconnected    = "connection.removed"
-	evMessage         = "message" // actor sent target a message; detail is its kind, and whether it was refused
+	evModDeployed     = "mod.deployed"    // actor replaced the mod target in the console
+	evModRemoved      = "mod.removed"     // actor removed the mod target in the console
+	evChanged         = "console.changed" // actor changed target, such as a hire, in the console
+	evToolCalled      = "tool.called"     // actor called a tool of the MCP server target; detail is the tool, and who a hire did it for
+	evMessage         = "message"         // actor sent target a message; detail is its kind, and whether it was refused
 	joinedByInvite    = "invite"
 	joinedByApproval  = "approval"
 	joinedByInit      = "init"
@@ -124,6 +129,7 @@ func (s *Server) record(r *http.Request, org string, e Event) {
 	if err := s.store.Record(org, e); err != nil {
 		s.log.Warn("activity log", "org", org, "event", e.Event, "err", err)
 	}
+	s.track(r, org, e)
 }
 
 // nameOf is what the log calls whoever an ID names: a person by their name, a machine by its own.
