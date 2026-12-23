@@ -394,7 +394,7 @@ details[open] summary {
   background: #202428;
   border-color: #40464a;
 }
-.manager .dc-manager .dc-primary {
+.manager .dc-manager button.dc-primary {
   background: var(--mint);
 }
 @media (max-width: 870px) {
