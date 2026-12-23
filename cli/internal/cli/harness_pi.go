@@ -19,7 +19,7 @@ func piSteps(pi, home, exe string) []harnessStep {
 	}
 	path, brief := env.PiExtensionPath(), env.PiBriefingPath()
 	return append(steps, harnessStep{
-		Kind: "pi", Part: partTools, What: "extension in " + shortPath(path), Done: fileHas(path, string(agents.PiExtension)),
+		Kind: "pi", Part: partTools, localDelivery: true, What: "extension in " + shortPath(path), Done: fileHas(path, string(agents.PiExtension)),
 		apply: func() error { return writeFile(path, agents.PiExtension, 0o644) },
 	}, harnessStep{
 		Kind: "pi", Part: partBriefing, What: "briefing extension in " + shortPath(brief), Done: fileHas(brief, string(agents.PiBriefing)),

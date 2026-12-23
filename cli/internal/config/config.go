@@ -34,6 +34,7 @@ type CLIConfig struct {
 	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
+	LocalOnly bool // local setup disables uploads until this machine joins an org
 	// NoAutoUpdate stops the daemon installing new releases of cdrop as they come out: the file's
 	// auto_update = false. CONTEXT_DROP_AUTO_UPDATE overrides it, read by the daemon, not here.
 	NoAutoUpdate bool
@@ -119,6 +120,7 @@ type configFile struct {
 	LaunchIn       *string           `toml:"launch_in"`
 	LaunchCommand  *string           `toml:"launch_command"`
 	LaunchCommands map[string]string `toml:"launch_commands"`
+	LocalOnly      bool              `toml:"local_only"`
 	SetupDone      *bool             `toml:"setup_done"`
 	AutoUpdate     *bool             `toml:"auto_update"`
 }
@@ -150,6 +152,7 @@ func loadCLIConfigFile(path string, cfg *CLIConfig) error {
 	if f.Clipboard != nil {
 		cfg.Clipboard = *f.Clipboard
 	}
+	cfg.LocalOnly = f.LocalOnly
 	if f.SetupDone != nil {
 		cfg.SetupDone = *f.SetupDone
 	}
@@ -202,10 +205,11 @@ func SaveCLIConfig(cfg CLIConfig) error {
 		Clipboard      bool              `toml:"clipboard"`
 		LaunchIn       string            `toml:"launch_in,omitempty"`
 		LaunchCommand  string            `toml:"launch_command,omitempty"`
+		LocalOnly      bool              `toml:"local_only,omitempty"`
 		SetupDone      bool              `toml:"setup_done,omitempty"`
 		AutoUpdate     *bool             `toml:"auto_update,omitempty"`
 		LaunchCommands map[string]string `toml:"launch_commands,omitempty"`
-	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.SetupDone, autoUpdate, commands}
+	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.LocalOnly, cfg.SetupDone, autoUpdate, commands}
 	var buf bytes.Buffer
 	enc := toml.NewEncoder(&buf)
 	enc.Indent = ""

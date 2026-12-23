@@ -112,4 +112,5 @@ if ! command -v cdrop >/dev/null 2>&1; then
   echo "Add ${install_dir} to your PATH to run 'cdrop' from anywhere."
 fi
 "${install_dir}/cdrop" version
-echo "To set this machine up, run: cdrop setup"
+echo "For this device only, run: cdrop setup --local"
+echo "To connect to an org, run: cdrop setup"
