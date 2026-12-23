@@ -10,7 +10,7 @@ import { type ContextDrop, mod, z } from "@contextdrop/mod"
 type Post = { id: number; channel: string; at: string; by: string; text: string; evidence?: string; thread?: number; until: number }
 
 const DAY = 24 * 60 * 60
-// Together these keep a full board inside a mod's 10 MB.
+// Together these keep a full board under 10 MB, of the 50 a mod may store.
 const MAX_BYTES = 4096
 const MAX_POSTS = 2000
 const MAX_PINS = 50

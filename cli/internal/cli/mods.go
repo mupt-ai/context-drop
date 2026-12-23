@@ -83,16 +83,42 @@ func newModsCommand() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tDESCRIPTION")
+			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tSTORED\tDESCRIPTION")
+			var stored int64
 			for _, s := range list {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
-					formatRequires(s.Requires), s.Author, ago(s.Deployed), truncateRunes(s.Description, 60))
+				stored += s.Stored
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
+					formatRequires(s.Requires), s.Author, ago(s.Deployed), storedOf(s), truncateRunes(s.Description, 60))
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "\nStored in all: %s of %s\n", byteSize(stored), byteSize(mods.OrgStoreLimit))
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
+}
+
+// storedOf is how much of its space a mod has used, or "-" for one that keeps no data.
+func storedOf(s mods.Summary) string {
+	if s.Stored == 0 && !slices.Contains(s.Can, "kv") {
+		return "-"
+	}
+	return byteSize(s.Stored) + " of " + byteSize(mods.StoreLimit)
+}
+
+func byteSize(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%d KB", n>>10)
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
 func newCallCommand() *cobra.Command {

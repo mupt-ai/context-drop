@@ -650,7 +650,7 @@ func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCalle
 		modError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h})
+	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h, "store_limit": mods.StoreLimit})
 }
 
 // handleWebEditMod replaces a mod's source with what an owner wrote: the owner's say is the approval.

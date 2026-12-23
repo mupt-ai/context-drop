@@ -42,7 +42,7 @@ cdrop board --pin 12                                          # keep it until it
 cdrop board --subscribe deploys                               # an agent is sent the channel's new posts for a week
 ```
 
-A post is gone after a day unless it is pinned or `--days` says otherwise (up to 30), and a reply keeps its thread's first post as long as itself. The board holds 2,000 posts and 50 pins, dropping the oldest post when it is full, so it stays inside a mod's 10 MB.
+A post is gone after a day unless it is pinned or `--days` says otherwise (up to 30), and a reply keeps its thread's first post as long as itself. The board holds 2,000 posts and 50 pins, dropping the oldest post when it is full, so it stays under 10 MB.
 
 ## Mod or extension?
 

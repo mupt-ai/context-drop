@@ -211,12 +211,12 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Op == "list" {
-		entries, err := h.svc.ListKV(g, in.KVList)
+		page, err := h.svc.ListKV(g, in.KVList)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+		writeJSON(w, http.StatusOK, page)
 		return
 	}
 	var ttl time.Duration
@@ -239,7 +239,8 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+	// Room for the largest body: a cas of one value of mods.ValueLimit for another.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 3*mods.ValueLimit)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return false
 	}

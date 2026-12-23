@@ -229,6 +229,17 @@ export default mod({ name: "notes", description: "", input: z.object({ ttl: z.nu
 	if out, err := call(c, "notes", nil); err != nil || string(out) != `["n/3=kept,n/2=cas","n/3=kept"]` {
 		t.Fatalf("notes = %s, %v", out, err)
 	}
+	// A list too big for one response still comes whole.
+	if _, err := deploy(t, c, `import { mod } from "@contextdrop/mod"
+export default mod({ name: "big", description: "", can: ["kv"], async run(_, cd) {
+  for (let i = 0; i < 6; i++) await cd.kv.set("b/" + i, "x".repeat(1024 * 1024 - 2))
+  return (await cd.kv.list("b/", { limit: 5 })).map((e) => e.key).join()
+} })`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := call(c, "big", nil); err != nil || string(out) != `"b/0,b/1,b/2,b/3,b/4"` {
+		t.Fatalf("big = %s, %v", out, err)
+	}
 	if _, err := call(c, "notes", map[string]any{"ttl": 0}); err == nil || !strings.Contains(err.Error(), "ttl must be") {
 		t.Fatalf("a ttl of 0: %v", err)
 	}

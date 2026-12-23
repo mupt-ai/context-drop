@@ -8,24 +8,30 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/mods"
 )
 
 const (
-	// kvLimit bounds one mod's key-value data in one org, in bytes of keys and values.
-	kvLimit = 10 << 20
 	// kvMinTTL and kvMaxTTL bound how long a mod may set a value to live; without a TTL it is kept until
 	// deleted.
 	kvMinTTL = time.Second
 	kvMaxTTL = 10 * 365 * 24 * time.Hour
-	// kvListDefault and kvListMax are how many entries one list returns.
-	kvListDefault = 100
-	kvListMax     = 1000
+	// kvListMax is the most entries one list returns.
+	kvListMax = 1000
+	// kvPageBytes is about how much of them one response carries; the runner asks for the rest.
+	kvPageBytes = 4 << 20
 )
 
 // KVEntry is one key and its value.
 type KVEntry struct {
 	Key   string          `json:"key"`
 	Value json.RawMessage `json:"value"`
+}
+
+// KVPage is entries a list found. More says that it stopped short of the limit for their size.
+type KVPage struct {
+	Entries []KVEntry `json:"entries"`
+	More    bool      `json:"more"`
 }
 
 // KVList is which of a mod's keys to list, in byte order.
@@ -63,7 +69,11 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 	var result json.RawMessage
 	var ok bool
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		used, err := lockSize(tx, org, name)
+		// A mod's first write makes its size, so that there is one to lock.
+		if _, err := tx.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, 0) ON CONFLICT (org, mod) DO NOTHING`, org, name); err != nil {
+			return err
+		}
+		used, total, err := lockSizes(tx, org, name)
 		if err != nil {
 			return err
 		}
@@ -71,6 +81,10 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 		var curExpires int64
 		err = tx.QueryRow(`SELECT value, expires_at FROM mod_kv WHERE org = ? AND mod = ? AND key = ?`+tx.ForUpdate(), org, name, key).Scan(&cur, &curExpires)
 		if err != nil && !db.NoRows(err) {
+			return err
+		}
+		grow := func(by int64) error {
+			_, err := tx.Exec(`UPDATE mod_kv_size SET bytes = bytes + ? WHERE org = ? AND mod = ?`, by, org, name)
 			return err
 		}
 		var held int64 // what the key takes up now, though its value may have expired
@@ -92,27 +106,37 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 				return err
 			}
 			result, ok = value, true
-			return setSize(tx, org, name, used-held)
+			return grow(-held)
+		}
+		if len(value) > mods.ValueLimit {
+			return errors.New("a stored value is limited to 1 MB; upload a file and store its link")
 		}
 		size := int64(len(key) + len(value))
-		if used-held+size > kvLimit {
+		over := func() bool { return used-held+size > mods.StoreLimit || total-held+size > mods.OrgStoreLimit }
+		if over() {
 			// What has expired makes room before a write is refused.
-			if used, err = dropExpired(tx, org, name, now); err != nil {
+			if _, err := dropExpired(tx, org, now); err != nil {
 				return err
 			}
 			if !found {
 				held = 0 // it was dropped too
 			}
-			if used-held+size > kvLimit {
-				return errors.New("a mod's key-value store is limited to 10 MB")
+			if used, total, err = lockSizes(tx, org, name); err != nil {
+				return err
 			}
+		}
+		if over() {
+			if used-held+size > mods.StoreLimit {
+				return errors.New("a mod is limited to 50 MB of stored data")
+			}
+			return errors.New("an org's mods are limited to 100 MB of stored data between them")
 		}
 		if _, err := tx.Exec(`INSERT INTO mod_kv (org, mod, key, value, expires_at) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (org, mod, key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`, org, name, key, string(value), expires); err != nil {
 			return err
 		}
 		result, ok = value, true
-		return setSize(tx, org, name, used-held+size)
+		return grow(size - held)
 	})
 	if err != nil {
 		return nil, false, err
@@ -121,12 +145,10 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 }
 
 // ListKV returns the mod's live entries whose key starts with a prefix, a page at a time.
-func (s *Store) ListKV(org, name string, in KVList) ([]KVEntry, error) {
-	if in.Limit == 0 {
-		in.Limit = kvListDefault
-	}
-	if in.Limit < 0 || in.Limit > kvListMax {
-		return nil, fmt.Errorf("limit must be 1 to %d", kvListMax)
+func (s *Store) ListKV(org, name string, in KVList) (KVPage, error) {
+	page := KVPage{Entries: []KVEntry{}}
+	if in.Limit < 1 || in.Limit > kvListMax {
+		return page, fmt.Errorf("limit must be 1 to %d", kvListMax)
 	}
 	key := s.orderedKey()
 	q := `SELECT key, value FROM mod_kv WHERE org = ? AND mod = ? AND (expires_at = 0 OR expires_at > ?)`
@@ -146,101 +168,118 @@ func (s *Store) ListKV(org, name string, in KVList) ([]KVEntry, error) {
 	}
 	rows, err := s.db.Query(q+` ORDER BY `+key+` `+dir+` LIMIT ?`, append(args, in.Limit)...)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	defer rows.Close()
-	out := []KVEntry{}
+	size := 0
 	for rows.Next() {
+		if size >= kvPageBytes {
+			page.More = true
+			return page, nil
+		}
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
-			return nil, err
+			return page, err
 		}
-		out = append(out, KVEntry{Key: k, Value: json.RawMessage(v)})
+		size += len(k) + len(v)
+		page.Entries = append(page.Entries, KVEntry{Key: k, Value: json.RawMessage(v)})
 	}
-	return out, rows.Err()
+	return page, rows.Err()
 }
 
-// SweepKV deletes every mod's expired entries and returns how many there were. Reads already skip
+// SweepKV deletes every org's expired entries and returns how many there were. Reads already skip
 // them; this frees their space in the database.
 func (s *Store) SweepKV(ctx context.Context) (int, error) {
 	now := time.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT org, mod, COUNT(*) FROM mod_kv WHERE expires_at > 0 AND expires_at <= ? GROUP BY org, mod`, now.UnixMilli())
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT org FROM mod_kv WHERE expires_at > 0 AND expires_at <= ?`, now.UnixMilli())
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
-	type owner struct {
-		org, mod string
-		expired  int
-	}
-	var owners []owner
+	var orgs []string
 	for rows.Next() {
-		var o owner
-		if err := rows.Scan(&o.org, &o.mod, &o.expired); err != nil {
+		var org string
+		if err := rows.Scan(&org); err != nil {
 			return 0, err
 		}
-		owners = append(owners, o)
+		orgs = append(orgs, org)
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	rows.Close() // the transactions below need its connection
-	n := 0
-	for _, o := range owners {
+	total := 0
+	for _, org := range orgs {
 		err := s.db.InTx(ctx, func(tx *db.Tx) error {
-			if _, err := lockSize(tx, o.org, o.mod); err != nil {
+			if _, _, err := lockSizes(tx, org, ""); err != nil {
 				return err
 			}
-			used, err := dropExpired(tx, o.org, o.mod, now)
-			if err != nil {
-				return err
-			}
-			return setSize(tx, o.org, o.mod, used)
+			n, err := dropExpired(tx, org, now)
+			total += n
+			return err
 		})
 		if err != nil {
-			return n, err
+			return total, err
 		}
-		n += o.expired
 	}
-	return n, nil
+	return total, nil
 }
 
-// lockSize returns how many bytes a mod stores, and keeps its other writes waiting until the
-// transaction ends, so that two of them cannot both take the last of its space.
-func lockSize(tx *db.Tx, org, name string) (int64, error) {
-	q := `SELECT bytes FROM mod_kv_size WHERE org = ? AND mod = ?` + tx.ForUpdate()
-	var used int64
-	err := tx.QueryRow(q, org, name).Scan(&used)
-	if !db.NoRows(err) {
-		return used, err
+// Stored returns how many bytes each of the org's mods stores, by name.
+func (s *Store) Stored(org string) (map[string]int64, error) {
+	rows, err := s.db.Query(`SELECT mod, bytes FROM mod_kv_size WHERE org = ?`, org)
+	if err != nil {
+		return nil, err
 	}
-	// Its first write since sizes were kept, or ever: count what is there.
-	stored, err := countKV(tx, org, name)
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var n int64
+		if err := rows.Scan(&name, &n); err != nil {
+			return nil, err
+		}
+		out[name] = n
+	}
+	return out, rows.Err()
+}
+
+// lockSizes returns how many bytes a mod stores and how many all of its org's do, and keeps the org's
+// other writes waiting until the transaction ends, so that two of them cannot both take the last of the
+// space.
+func lockSizes(tx *db.Tx, org, name string) (used, total int64, err error) {
+	// In one order, so that two transactions locking an org's rows never each hold one the other wants.
+	rows, err := tx.Query(`SELECT mod, bytes FROM mod_kv_size WHERE org = ? ORDER BY mod`+tx.ForUpdate(), org)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mod string
+		var n int64
+		if err := rows.Scan(&mod, &n); err != nil {
+			return 0, 0, err
+		}
+		if mod == name {
+			used = n
+		}
+		total += n
+	}
+	return used, total, rows.Err()
+}
+
+// dropExpired deletes an org's expired entries and counts again what its mods store. The org's sizes
+// must be locked.
+func dropExpired(tx *db.Tx, org string, now time.Time) (int, error) {
+	res, err := tx.Exec(`DELETE FROM mod_kv WHERE org = ? AND expires_at > 0 AND expires_at <= ?`, org, now.UnixMilli())
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, ?) ON CONFLICT (org, mod) DO NOTHING`, org, name, stored); err != nil {
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
 		return 0, err
 	}
-	err = tx.QueryRow(q, org, name).Scan(&used)
-	return used, err
-}
-
-func setSize(tx *db.Tx, org, name string, used int64) error {
-	_, err := tx.Exec(`UPDATE mod_kv_size SET bytes = ? WHERE org = ? AND mod = ?`, used, org, name)
-	return err
-}
-
-// dropExpired deletes a mod's expired entries and returns the bytes left. The mod's size must be locked.
-func dropExpired(tx *db.Tx, org, name string, now time.Time) (int64, error) {
-	if _, err := tx.Exec(`DELETE FROM mod_kv WHERE org = ? AND mod = ? AND expires_at > 0 AND expires_at <= ?`, org, name, now.UnixMilli()); err != nil {
-		return 0, err
-	}
-	return countKV(tx, org, name)
-}
-
-func countKV(tx *db.Tx, org, name string) (int64, error) {
-	var n int64
-	err := tx.QueryRow(`SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0) FROM mod_kv WHERE org = ? AND mod = ?`, org, name).Scan(&n)
-	return n, err
+	_, err = tx.Exec(`UPDATE mod_kv_size SET bytes = (SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0)
+		FROM mod_kv WHERE mod_kv.org = mod_kv_size.org AND mod_kv.mod = mod_kv_size.mod) WHERE org = ?`, org)
+	return int(n), err
 }

@@ -45,7 +45,7 @@ cdrop call stuck --json '{"machine": "devbox"}'
 
 ## The key-value store
 
-Each mod has a store of its own in each org, up to 10 MB of keys and values. Every agent and machine that calls the mod shares it, and no other mod can read it.
+Each mod has a store of its own in each org. Every agent and machine that calls the mod shares it, and no other mod can read it.
 
 ```ts
 await cd.kv.set("post/0012", { text: "staging is down" }, { ttl: 86400 }) // gone after a day
@@ -57,6 +57,8 @@ const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key
 - `ttl` is how many seconds a value lives, from 1 second to 10 years. After that the key is absent and its space is free. Without one, a value is kept until it is deleted, and setting a key again without one keeps it.
 - `cas` writes only if the key still holds `expected` (`undefined` = absent), and returns whether it wrote: use it for locks and counters.
 - `list` returns the entries whose key starts with `prefix`, in the byte order of their keys, or the last first with `reverse`. It returns `limit` of them (100 unless you say, at most 1,000); for the next page, pass the last key as `after`. Pad numbers in keys (`0012`) so they sort.
+
+A value is limited to 1 MB, a mod to 50 MB, and an org's mods to 100 MB between them; a write past a limit fails. `cdrop mods` shows how much each mod stores.
 
 ## A longer example
 

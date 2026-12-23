@@ -51,7 +51,15 @@ function client(inv: Invocation): ContextDrop {
       get: async (key) => (await kvPost({ op: "get", key })).value,
       set: async (key, value, options = {}) => void (await kvPost({ op: "set", key, value, ttl: options.ttl })),
       cas: async (key, expected, value, options = {}) => (await kvPost({ op: "cas", key, expected, value, ttl: options.ttl })).written,
-      list: async (prefix = "", options = {}) => (await kvPost({ op: "list", prefix, ...options })).entries,
+      list: async (prefix = "", { after, reverse, limit = 100 } = {}) => {
+        const entries: { key: string; value: unknown }[] = []
+        for (;;) {
+          const page = await kvPost({ op: "list", prefix, after, reverse, limit: limit - entries.length })
+          entries.push(...page.entries)
+          if (!page.more) return entries
+          after = entries[entries.length - 1].key
+        }
+      },
     },
   }
 }

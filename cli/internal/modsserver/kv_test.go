@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"strconv"
@@ -76,12 +77,15 @@ func get(t *testing.T, s *Store, key string) string {
 
 func listed(t *testing.T, s *Store, in KVList) string {
 	t.Helper()
-	entries, err := s.ListKV("acme", "board", in)
+	if in.Limit == 0 {
+		in.Limit = 100
+	}
+	page, err := s.ListKV("acme", "board", in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var keys []string
-	for _, e := range entries {
+	for _, e := range page.Entries {
 		keys = append(keys, e.Key)
 	}
 	return strings.Join(keys, " ")
@@ -146,46 +150,87 @@ func TestListPagesAPrefixInByteOrder(t *testing.T) {
 	})
 }
 
-func TestAModStoresAtMostItsLimit(t *testing.T) {
+// fill stores MB values of 1 MB each for a mod, one row at a time, past the checks KV makes.
+func fill(t *testing.T, d *db.DB, org, mod string, mb int, expires time.Time) {
+	t.Helper()
+	var at int64
+	if !expires.IsZero() {
+		at = expires.UnixMilli()
+	}
+	for i := range mb {
+		if _, err := d.Exec(`INSERT INTO mod_kv (org, mod, key, value, expires_at) VALUES (?, ?, ?, ?, ?)`, org, mod, fmt.Sprintf("%03d", i), text(1<<20-3), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Exec(sizeUncounted); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageLimits(t *testing.T) {
 	databases(t, func(t *testing.T, d *db.DB) {
 		s := openStore(t, d)
-		// Many writers of different keys at once: only as many as fit get in.
+		set := func(org, mod, key, value string) error {
+			_, _, err := s.KV(org, mod, "set", key, json.RawMessage(value), nil, 0)
+			return err
+		}
+		refused := func(what string, err error, want string) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: %v, want %q", what, err, want)
+			}
+		}
+		refused("a value over 1 MB", set("acme", "board", "k", text(1<<20+1)), "1 MB")
+
+		// Many writers of different keys at once get only the space that is left: 2 MB, for 2 values.
+		fill(t, d, "acme", "board", 48, time.Time{})
 		var stored atomic.Int32
 		var wg sync.WaitGroup
-		for i := range 14 {
+		for i := range 6 {
 			wg.Go(func() {
-				if _, ok, err := s.KV("acme", "board", "set", "k"+strconv.Itoa(i), json.RawMessage(text(1<<20)), nil, 0); err == nil && ok {
+				if set("acme", "board", "w"+strconv.Itoa(i), text(1<<20-2)) == nil {
 					stored.Add(1)
 				}
 			})
 		}
 		wg.Wait()
-		if stored.Load() != 9 { // nine and their keys; a tenth is over by its key
-			t.Fatalf("%d values of 1 MB were stored in 10 MB", stored.Load())
+		if stored.Load() != 2 {
+			t.Fatalf("%d of 6 values fit in the last 2 MB", stored.Load())
 		}
-		if _, _, err := s.KV("acme", "board", "set", "more", json.RawMessage(text(2<<20)), nil, 0); err == nil || !strings.Contains(err.Error(), "10 MB") {
-			t.Fatalf("a write past the limit: %v", err)
-		}
-		// Another org's mod of the same name has its own space.
-		if _, _, err := s.KV("other", "board", "set", "k", json.RawMessage(text(2<<20)), nil, 0); err != nil {
-			t.Fatal(err)
-		}
-		// Writing over a value and deleting one give their space back.
-		for _, k := range strings.Fields(listed(t, s, KVList{})) {
-			put(t, s, k, `null`, 0)
-		}
-		put(t, s, "big", text(9<<20), 0)
-		put(t, s, "big", text(9<<20), 0)
-		put(t, s, "big", text(8<<20), time.Millisecond)
-		time.Sleep(5 * time.Millisecond)
-		// So does an expired one, before it is swept.
-		put(t, s, "next", text(9<<20), 0)
+		refused("a full mod", set("acme", "board", "more", `1`), "50 MB")
+		// Writing over a value and deleting one do not need, or give back, their space.
+		put(t, s, "000", text(1<<20-3), 0)
+		put(t, s, "000", `null`, 0)
+		put(t, s, "new", text(1<<20-3), 0)
 		// Text counts in bytes, not characters.
-		if _, _, err := s.KV("acme", "accents", "set", "a", json.RawMessage(`"`+strings.Repeat("é", 3<<20)+`"`), nil, 0); err != nil {
+		put(t, s, "new", `null`, 0)
+		refused("two-byte letters", set("acme", "board", "é", `"`+strings.Repeat("é", 1<<19-1)+`"`), "50 MB")
+
+		// The org's other mods have what is left of 100 MB, and another org its own.
+		fill(t, d, "acme", "lock", 50, time.Now().Add(-time.Second))
+		fill(t, d, "acme", "land", 1, time.Time{})
+		if err := set("acme", "land", "k", text(1<<20)); err != nil {
+			t.Fatalf("an org full of expired values: %v", err)
+		}
+		fill(t, d, "acme", "bench", 48, time.Time{})
+		refused("a full org", set("acme", "land", "k2", text(1<<20)), "100 MB")
+		if err := set("other", "land", "k2", text(1<<20)); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.KV("acme", "accents", "set", "b", json.RawMessage(text(5<<20)), nil, 0); err == nil {
-			t.Fatal("6 MB of two-byte letters and 5 MB more fit in 10 MB")
+
+		// What each mod is said to store is what it does.
+		said, err := s.Stored("acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mod := range []string{"board", "lock", "land", "bench"} {
+			var bytes int64
+			if err := d.QueryRow(`SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0) FROM mod_kv WHERE org = 'acme' AND mod = ?`, mod).Scan(&bytes); err != nil {
+				t.Fatal(err)
+			}
+			if said[mod] != bytes {
+				t.Errorf("%s is said to store %d bytes, and stores %d", mod, said[mod], bytes)
+			}
 		}
 	})
 }
@@ -216,7 +261,7 @@ func TestDataFromBeforeExpiryIsKeptAndCounted(t *testing.T) {
 		if err := d.Migrate(`CREATE TABLE mod_kv (org TEXT NOT NULL, mod TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (org, mod, key))`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.Exec(`INSERT INTO mod_kv VALUES ('acme', 'board', 'old', ?)`, text(9<<20)); err != nil {
+		if _, err := d.Exec(`INSERT INTO mod_kv VALUES ('acme', 'board', 'old', '"kept"')`); err != nil {
 			t.Fatal(err)
 		}
 		// Copied to a mods service's own database, and upgraded in place.
@@ -225,11 +270,11 @@ func TestDataFromBeforeExpiryIsKeptAndCounted(t *testing.T) {
 			t.Fatalf("copied %d rows, %v", n, err)
 		}
 		for _, s := range []*Store{copied, openStore(t, d)} {
-			if got := get(t, s, "old"); len(got) != 9<<20 {
-				t.Fatalf("old value has %d bytes", len(got))
+			if v := get(t, s, "old"); v != `"kept"` {
+				t.Fatalf("old value = %s", v)
 			}
-			if _, _, err := s.KV("acme", "board", "set", "new", json.RawMessage(text(2<<20)), nil, 0); err == nil {
-				t.Fatal("what was already stored did not count toward the limit")
+			if stored, err := s.Stored("acme"); err != nil || stored["board"] != int64(len(`old"kept"`)) {
+				t.Fatalf("stored = %v, %v", stored, err)
 			}
 		}
 	})

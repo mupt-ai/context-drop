@@ -412,7 +412,8 @@ func (s *Service) Put(_ context.Context, org, author, source string, meta mods.M
 		return mods.Summary{}, err
 	}
 	s.log.Info("mod deployed", "org", org, "mod", meta.Name, "author", author)
-	return summaryOf(&m), nil
+	stored, err := s.store.Stored(org)
+	return summaryOf(&m, stored[meta.Name]), err
 }
 
 // Get returns a deployed mod and its source.
@@ -434,6 +435,10 @@ func (s *Service) History(ctx context.Context, org, name string) (mods.History, 
 	if err != nil {
 		return mods.History{}, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return mods.History{}, err
+	}
 	versions, err := s.store.Versions(org, name, 50)
 	if err != nil {
 		return mods.History{}, err
@@ -441,7 +446,7 @@ func (s *Service) History(ctx context.Context, org, name string) (mods.History, 
 	if len(versions) == 0 {
 		versions = []mods.Version{{Author: m.Author, Deployed: m.Deployed, Source: src}}
 	}
-	return mods.History{Detail: mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[name]}, Versions: versions}, nil
+	return mods.History{Detail: mods.Detail{Summary: summaryOf(m, stored[name]), Source: src, Usage: usage[name]}, Versions: versions}, nil
 }
 
 // Delete removes the org's mod of that name and its stored data.
@@ -466,19 +471,23 @@ func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) 
 	if err != nil {
 		return nil, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return nil, err
+	}
 	out := []mods.Detail{}
 	for _, m := range list {
 		_, src, err := s.store.Get(org, m.Name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[m.Name]})
+		out = append(out, mods.Detail{Summary: summaryOf(m, stored[m.Name]), Source: src, Usage: usage[m.Name]})
 	}
 	return out, nil
 }
 
-func summaryOf(m *mods.Mod) mods.Summary {
-	return mods.Summary{Name: m.Name, Description: m.Description, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+func summaryOf(m *mods.Mod, stored int64) mods.Summary {
+	return mods.Summary{Stored: stored, Name: m.Name, Description: m.Description, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
 
 // DeleteOrg removes every mod an org has and all of their data. It is idempotent.
@@ -492,9 +501,13 @@ func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	stored, err := s.store.Stored(org)
+	if err != nil {
+		return nil, err
+	}
 	out := []mods.Summary{}
 	for _, m := range list {
-		out = append(out, summaryOf(m))
+		out = append(out, summaryOf(m, stored[m.Name]))
 	}
 	return out, nil
 }
@@ -602,7 +615,7 @@ func (s *Service) KV(g mods.Grant, op, key string, value, expected json.RawMessa
 }
 
 // ListKV lists the key-value entries of the mod a verified token belongs to.
-func (s *Service) ListKV(g mods.Grant, in KVList) ([]KVEntry, error) {
+func (s *Service) ListKV(g mods.Grant, in KVList) (KVPage, error) {
 	return s.store.ListKV(g.Org, g.Mod, in)
 }
 

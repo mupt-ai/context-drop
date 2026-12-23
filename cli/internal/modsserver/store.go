@@ -77,13 +77,19 @@ func OpenStore(d *db.DB) (*Store, error) {
 			return err
 		}
 		return m.Exec(`CREATE INDEX IF NOT EXISTS mod_kv_expires ON mod_kv (expires_at) WHERE expires_at > 0;
-			CREATE INDEX IF NOT EXISTS mod_kv_order ON mod_kv (org, mod, ` + s.orderedKey() + `)`)
+			CREATE INDEX IF NOT EXISTS mod_kv_order ON mod_kv (org, mod, ` + s.orderedKey() + `);` + sizeUncounted)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
 }
+
+// sizeUncounted records how much each mod stores that has data from before sizes were kept, or copied in
+// from elsewhere.
+const sizeUncounted = `INSERT INTO mod_kv_size SELECT org, mod, SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)) FROM mod_kv
+	WHERE NOT EXISTS (SELECT 1 FROM mod_kv_size s WHERE s.org = mod_kv.org AND s.mod = mod_kv.mod)
+	GROUP BY org, mod ON CONFLICT (org, mod) DO NOTHING`
 
 // orderedKey is the key column compared byte by byte, as SQLite does unasked: a Postgres database's own
 // order is its locale's, where "a/2" and "a-1" need not sort by prefix.
@@ -243,6 +249,9 @@ func (s *Store) Usage(org string) (map[string]mods.Usage, error) {
 // It is idempotent: deleting an org with no mods succeeds.
 func (s *Store) DeleteOrg(ctx context.Context, org string) error {
 	return s.db.InTx(ctx, func(tx *db.Tx) error {
+		if _, _, err := lockSizes(tx, org, ""); err != nil { // writes that are under way finish first
+			return err
+		}
 		for _, table := range []string{"mods", "mod_kv_size", "mod_kv", "mod_calls", "mod_versions"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 				return err
@@ -413,6 +422,9 @@ func (s *Store) MigrateFrom(ctx context.Context, src *db.DB) (int, error) {
 				copied += int(n)
 			}
 		}
+		if _, err := tx.Exec(sizeUncounted); err != nil {
+			return err
+		}
 		for _, r := range verRows {
 			res, err := tx.Exec(`INSERT INTO mod_versions VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, mod, deployed) DO NOTHING`,
 				r.org, r.mod, r.deployed, r.author, r.source)
@@ -492,6 +504,9 @@ func (s *Store) ImportDir(dir string) (int, error) {
 			}
 			n++
 		}
+	}
+	if _, err := s.db.Exec(sizeUncounted); err != nil {
+		return n, err
 	}
 	return n, nil
 }
