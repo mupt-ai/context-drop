@@ -410,7 +410,7 @@ type heard struct {
 }
 
 // transcript is the hire's conversation. A worker with no copy of the log, as after it scaled to
-// nothing, is sent the whole log and runs it, which takes seconds for a long conversation. So the runner keeps
+// nothing, is sent it all (see log.go), which takes seconds for a long conversation. So the runner keeps
 // the last transcript with the log's place it was read at, and asks the worker again only once the log has moved
 // on; reads that come at once wait for one and share it.
 func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
@@ -441,7 +441,7 @@ func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message
 }
 
 // warm reads the conversation before anyone asks, so the next read is answered here: as this server takes the
-// hire, and after each message, while the worker still has the log open.
+// hire, and after each message, while the worker still has the log open. The worker makes a long log's checkpoint in it.
 func (r *runner) warm(ctx context.Context) {
 	r.mu.Lock()
 	token := r.token

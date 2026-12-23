@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 // than its number of entries; an entry larger than a page is a page by itself.
 func TestALogIsReadAPageAtATime(t *testing.T) {
 	store := testStore(t)
-	if es, more, err := store.LogPage("log", "acme", 0, 100, 5); err != nil || len(es) != 0 || more {
+	if es, more, err := store.LogPage("log", "acme", 0, math.MaxInt64, 100, 5); err != nil || len(es) != 0 || more {
 		t.Fatalf("an empty log's page: %v more=%v err=%v", es, more, err)
 	}
 	sizes := []string{
@@ -35,7 +36,7 @@ func TestALogIsReadAPageAtATime(t *testing.T) {
 	}
 	page := func(from int64, maxBytes, maxEntries int) (seqs []int64, more bool) {
 		t.Helper()
-		es, more, err := store.LogPage("log", "acme", from, maxBytes, maxEntries)
+		es, more, err := store.LogPage("log", "acme", from, math.MaxInt64, maxBytes, maxEntries)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -256,5 +257,181 @@ func TestAWorkerCutsItsLogBeforeAnEntryOfIts(t *testing.T) {
 	}
 	if got := open(); len(got) != 4 {
 		t.Fatalf("the log after a second cut: %d entries", len(got))
+	}
+}
+
+// asWorker reaches the org server as the worker does for ops, with the credential of the last message it was given.
+func asWorker(t *testing.T, o *staffed, worker *fakeWorker) pool.Client {
+	t.Helper()
+	waitFor(t, "the hire to finish the message", func() bool { return waiting(o.c) == 0 })
+	turns := worker.given()
+	return pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
+}
+
+// A checkpoint's parts are kept, read a page at a time and replaced apart from the log's commits: the log is as it was,
+// for a worker from before checkpoints too, and no part is ever taken for a commit.
+func TestAHiresCheckpointIsKeptApartFromItsCommits(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	worker := fakeWorkerOf(t, ext)
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	ops := o.ops(t)
+	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	said(t, o.c, ops, "hello")
+	as := asWorker(t, o, worker)
+	open := func(path string, in map[string]any) openedLog {
+		t.Helper()
+		var out openedLog
+		if err := as.Post(ctx, path, in, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const log, checkpoint = "agents/log/", "agents/log/checkpoint/"
+	commit := func(seq int64, id, data string) error {
+		return as.Post(ctx, checkpoint+"commit", map[string]any{"seq": seq, "id": id, "data": data}, nil)
+	}
+	places := func(es []extensionapi.Entry) (out []string) {
+		for _, e := range es {
+			out = append(out, fmt.Sprintf("%d %s", e.Seq, e.ID))
+		}
+		return out
+	}
+	if got := open(checkpoint+"open", map[string]any{"seq": 0, "page": true}); len(got.Entries) != 0 || got.More || got.Reset {
+		t.Fatalf("a hire with no checkpoint has one: %+v", got)
+	}
+	paged, whole := open(log+"open", map[string]any{"seq": 0, "page": true}), open(log+"open", map[string]any{"seq": 0})
+
+	// Two checkpoints, with places between them, each part of the second too large to share a page.
+	for i := range int64(2) {
+		if err := commit(1025+i, fmt.Sprintf("a/%d", i+1), "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range int64(3) {
+		if err := commit(9217+i, fmt.Sprintf("b/%d", i+1), strings.Repeat("b", 3<<20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := commit(9217, "c/1", "c"); err == nil || !strings.Contains(err.Error(), "already has an entry") {
+		t.Fatalf("a part where there is one: %v", err)
+	}
+	for _, seq := range []int64{0, -1, 1 << 62, 1<<62 + 1} {
+		if err := commit(seq, "x", "x"); err == nil || !strings.Contains(err.Error(), "has a place") {
+			t.Fatalf("a part at %d: %v", seq, err)
+		}
+	}
+	read := func() (got []extensionapi.Entry, pages int) {
+		t.Helper()
+		for seq, id := int64(0), ""; ; seq, id = got[len(got)-1].Seq, got[len(got)-1].ID {
+			page := open(checkpoint+"open", map[string]any{"seq": seq, "id": id})
+			pages++
+			if page.Reset {
+				t.Fatalf("the page after %d is a reset", seq)
+			}
+			if got = append(got, page.Entries...); !page.More {
+				return got, pages
+			}
+		}
+	}
+	got, pages := read()
+	if want := "[1025 a/1 1026 a/2 9217 b/1 9218 b/2 9219 b/3]"; fmt.Sprint(places(got)) != want || pages != 3 {
+		t.Fatalf("the checkpoints: %v in %d pages, want %s in 3", places(got), pages, want)
+	}
+	if got := open(checkpoint+"open", map[string]any{"seq": 1025, "id": "another"}); !got.Reset {
+		t.Fatalf("after a part that is not there: %+v", got)
+	}
+
+	// The older one goes once the newer is whole, and only before a part that is there.
+	if err := as.Post(ctx, checkpoint+"trim", map[string]any{"seq": 9217, "id": "a/1"}, nil); err == nil {
+		t.Fatal("a cut before a part that is not there")
+	}
+	if err := as.Post(ctx, checkpoint+"trim", map[string]any{"seq": 9217, "id": "b/1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := read(); fmt.Sprint(places(got)) != "[9217 b/1 9218 b/2 9219 b/3]" {
+		t.Fatalf("the checkpoints after the cut: %v", places(got))
+	}
+
+	// The commits are as they were, however they are read, and the log goes on where it did.
+	for what, c := range map[string]struct {
+		in   map[string]any
+		want openedLog
+	}{"a page": {map[string]any{"seq": 0, "page": true}, paged}, "whole": {map[string]any{"seq": 0}, whole}} {
+		if got := open(log+"open", c.in); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Fatalf("the log read %s changed: %v, want %v", what, places(got.Entries), places(c.want.Entries))
+		}
+	}
+	last := whole.Entries[len(whole.Entries)-1]
+	if err := as.Post(ctx, log+"commit", map[string]any{"seq": last.Seq, "id": "x", "data": "{}"}, nil); err == nil || !strings.Contains(err.Error(), "already has an entry") {
+		t.Fatalf("a commit where there is one: %v", err)
+	}
+	if err := as.Post(ctx, log+"commit", map[string]any{"seq": last.Seq + 1, "id": "next", "data": "{}"}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Removing a hire deletes its checkpoint with its conversation, by the one delete a server from before checkpoints
+// makes too, so none is left behind whichever server removes it. One made again under the name has none.
+func TestARemovedHireLeavesNoCheckpoint(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	worker := fakeWorkerOf(t, ext)
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	hello := func(id string) pool.Client {
+		t.Helper()
+		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: id}, Text: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		said(t, o.c, id, "hello")
+		return asWorker(t, o, worker)
+	}
+	left := func(like string) (n int) {
+		t.Helper()
+		if err := o.server.store.db.QueryRow(`SELECT count(*) FROM extension_log WHERE org = ? AND data LIKE ?`, "acme", like).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	keep := func(as pool.Client) {
+		t.Helper()
+		if err := as.Post(ctx, "agents/log/checkpoint/commit", map[string]any{"seq": 1025, "id": "old/1", "data": "the old conversation"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := hello(o.ops(t))
+	keep(old)
+	if n := left("the old%"); n != 1 {
+		t.Fatalf("%d parts kept, want 1", n)
+	}
+	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := left("%"); n != 0 {
+		t.Fatalf("a removed hire left %d entries behind", n)
+	}
+	if err := old.Post(ctx, "agents/log/checkpoint/commit", map[string]any{"seq": 1026, "id": "old/2", "data": "late"}, nil); err == nil {
+		t.Fatal("a removed hire's worker kept a part of a checkpoint")
+	}
+
+	as := hello(o.ops(t))
+	var got openedLog
+	if err := as.Post(ctx, "agents/log/checkpoint/open", map[string]any{"seq": 0}, &got); err != nil || len(got.Entries) != 0 {
+		t.Fatalf("a hire made again under the name was sent %d parts of a checkpoint: %v", len(got.Entries), err)
+	}
+
+	// A server from before checkpoints removes a hire by this delete alone, whose name for the log is the one below.
+	keep(as)
+	var name string
+	if err := o.server.store.db.QueryRow(`SELECT DISTINCT name FROM extension_log WHERE org = ?`, "acme").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.server.store.TrimLog(name, "acme", math.MaxInt64); err != nil {
+		t.Fatal(err)
+	}
+	if n := left("%"); n != 0 {
+		t.Fatalf("an older server's delete left %d entries behind", n)
 	}
 }

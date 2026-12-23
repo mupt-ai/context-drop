@@ -3,9 +3,10 @@ import { describe, test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { type ConversationId, MemoryStorage, SessionFailed, type Storage } from "@earendil-works/pi-durable";
 import { createStorageConformance, STORAGE_READ_BENCHMARKS, seedStorageBenchmark } from "@earendil-works/pi-durable/testing";
-import { type Batch, type Copy, FORMAT, JournalStorage, keep, openCopy, take } from "../src/journal.ts";
+import { Held } from "../src/held.ts";
+import { type Batch, checkpoint, type Copy, FORMAT, JournalStorage, keep, openCopy, take } from "../src/journal.ts";
 import { type Entry, Written, writtenIn } from "../src/store.ts";
-import { dump, LogFake } from "./testlog.ts";
+import { CheckpointFake, dump, LogFake } from "./testlog.ts";
 
 const copyOf = (log: LogFake, copy?: Copy) => openCopy(log, copy);
 
@@ -21,6 +22,20 @@ async function assertSame(log: LogFake, copy: Copy, message?: string) {
 	assert.deepEqual(again.at, copy.at, message);
 	const last = lastSeqOf(log);
 	assert.deepEqual(await dump(new JournalStorage(again), last), await dump(new JournalStorage(copy), last), message);
+}
+
+// assertCheckpoint says a copy made from a checkpoint of copy holds what copy holds, sent none of the log before it.
+async function assertCheckpoint(log: LogFake, copy: Copy) {
+	const from = new LogFake(log.entries);
+	from.checkpoint = new CheckpointFake();
+	await checkpoint(from, copy, 0);
+	const again = await copyOf(from);
+	assert.deepEqual(from.opens, [copy.at], "the log was not read from the checkpoint on");
+	assert.deepEqual(again.at, copy.at);
+	const last = lastSeqOf(log);
+	assert.deepEqual(await dump(new JournalStorage(again), last), await dump(new JournalStorage(copy), last), "a copy made from a checkpoint is not the storage it was made of");
+	assert.deepEqual([...again.held.batches()].map(plain), [...copy.held.batches()].map(plain), "the next checkpoint would not hold the same");
+	return from;
 }
 
 // node:assert as the conformance suite's assertions: toEqual and toMatchObject ignore what is undefined.
@@ -55,6 +70,7 @@ describe("pi-durable's storage conformance, on a copy and the log", () => {
 			const copy = await copyOf(log);
 			await use(new JournalStorage(copy, log));
 			await assertSame(log, copy, "a copy made from the log is not the storage that wrote it");
+			await assertCheckpoint(log, copy);
 		},
 	});
 	for (const c of cases) test(c.name, () => c.run());
@@ -271,8 +287,147 @@ test("a reader's storage writes nothing", async () => {
 	assert.equal(log.entries.length, 0);
 });
 
+// write commits n entries of about size characters each to the conversation storage has.
+async function write(copy: Copy, log: LogFake, n: number, size = 10) {
+	const storage = new JournalStorage(copy, log);
+	const conversationId = (await storage.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	for (let index = 0; index < n; index++) {
+		const value = { id: await storage.mintId(), conversationId, kind: "more", data: { text: String(index).padEnd(size, "x") } };
+		await storage.commit([[{ type: "entry", value: value as never }]], () => {}, ctx);
+	}
+}
+
+test("a cold copy is made from the checkpoint and the log after it, and another instance's commits follow", async () => {
+	const { log, copy } = await seeded();
+	const from = await assertCheckpoint(log, copy);
+	const at = copy.at;
+	await write(copy, log, 5);
+	from.opens.length = 0;
+	from.pageSize = 2;
+	const cold = await copyOf(from);
+	assert.deepEqual(from.opens[0], at);
+	assert.equal(from.opens.length, 3);
+	await assertSame(log, cold);
+	// It writes the log's next place, as any copy does.
+	await write(cold, log, 1);
+	assert.equal(log.entries.at(-1)!.seq, copy.at.seq + 1);
+	await assertSame(log, cold);
+});
+
+test("a checkpoint holds only what nothing later took the place of, and goes on from the last commit's seq", async () => {
+	const log = new LogFake();
+	const copy = await copyOf(log);
+	const storage = new JournalStorage(copy, log);
+	const id = await storage.mintId<ConversationId>();
+	const task = await storage.mintId();
+	const running = (n: number) => ({ type: "task" as const, value: { id: task, conversationId: id, kind: "t", state: { status: "running", input: { n } } } as never });
+	await storage.commit([[{ type: "conversation", value: { id } as never }]], () => {}, ctx);
+	for (let n = 0; n < 20; n++) await storage.commit([[running(n)]], () => {}, ctx);
+	await storage.commit([[]], () => {}, ctx);
+	assert.deepEqual([...copy.held.batches()].map((b) => [b.seq, b.writes.length]), [[1, 1], [21, 1], [22, 0]]);
+	const from = await assertCheckpoint(log, copy);
+	const cold = await copyOf(from);
+	await write(cold, log, 1);
+	assert.equal(lastSeqOf(log), 23);
+});
+
+test("a long conversation's checkpoint is in parts, a commit longer than one going on in the next", async () => {
+	const { log, copy } = await seeded();
+	const storage = new JournalStorage(copy, log);
+	const conversationId = (await storage.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	const writes = [];
+	for (let i = 0; i < 5; i++) writes.push({ type: "entry" as const, value: { id: await storage.mintId(), conversationId, kind: "big", data: { text: String(i).repeat(2 << 20) } } as never });
+	await storage.commit([writes], () => {}, ctx);
+	const from = await assertCheckpoint(log, copy);
+	assert.ok(from.checkpoint!.parts.length >= 5, `${from.checkpoint!.parts.length} parts`);
+});
+
+test("a checkpoint is made again only once the log has grown enough, and the older one is then deleted", async () => {
+	const { log, copy } = await seeded();
+	const kept = (log.checkpoint = new CheckpointFake());
+	const every = copy.bytes + 10_000;
+	await checkpoint(log, copy, every);
+	assert.equal(kept.parts.length, 0, "one was made of a short log");
+	await write(copy, log, 1, 10_000);
+	await checkpoint(log, copy, every);
+	const first = kept.parts;
+	assert.ok(first.length > 0);
+	await write(copy, log, 1);
+	await checkpoint(log, copy, every);
+	assert.deepEqual(kept.parts, first, "one was made again at once");
+	// A copy made from it counts from it, not from the log's beginning.
+	const cold = await copyOf(log);
+	assert.deepEqual(cold.saved, { bytes: cold.saved.bytes, size: first[0].data.length });
+	await write(cold, log, 1, every);
+	await checkpoint(log, cold, every);
+	assert.ok(kept.parts.length > 0 && kept.parts.every((p) => p.seq > first[0].seq), "the older one is still there");
+	await assertSame(log, await copyOf(log));
+	// One that hardly compresses waits for the log to grow by its own size.
+	cold.saved = { bytes: cold.bytes, size: 1 << 20 };
+	const last = kept.parts;
+	await write(cold, log, 1, every);
+	await checkpoint(log, cold, every);
+	assert.deepEqual(kept.parts, last);
+});
+
+test("with a checkpoint that can't be used, the log is read whole, and the next one takes its place", async () => {
+	const { log, copy } = await seeded();
+	await write(copy, log, 3, 2 << 20);
+	const { parts } = (await assertCheckpoint(log, copy)).checkpoint!;
+	assert.ok(parts.length > 1);
+	const other = (await assertCheckpoint(...(Object.values(await seeded()).slice(0, 2) as [LogFake, Copy]))).checkpoint!.parts;
+	const bad: Record<string, Entry[]> = {
+		"cut short": parts.slice(0, -1),
+		"without its first part": parts.slice(1),
+		"not compressed": [{ ...parts[0], data: "{}" }, ...parts.slice(1)],
+		"damaged": [{ ...parts[0], data: `${parts[0].data.slice(0, 400)}AAAA${parts[0].data.slice(404)}` }, ...parts.slice(1)],
+		"another log's": other,
+	};
+	for (const [what, kept] of Object.entries(bad)) {
+		const from = new LogFake(log.entries);
+		from.checkpoint = new CheckpointFake(kept);
+		const cold = await copyOf(from);
+		assert.ok(from.opens.some((o) => o.seq === 0), `${what}: the log was not read from its beginning`);
+		assert.deepEqual(cold.at, copy.at, what);
+		assert.equal((await dump(new JournalStorage(cold), 0)).entries.length, (await dump(new JournalStorage(copy), 0)).entries.length, what);
+		await write(cold, from, 1);
+		await checkpoint(from, cold, 0);
+		from.opens.length = 0;
+		assert.deepEqual((await copyOf(from)).at, cold.at, what);
+		assert.deepEqual(from.opens, [cold.at], `${what}: the next checkpoint was not used`);
+		log.entries.splice(copy.at.seq);
+	}
+	// A whole one with the beginning of a later one after it, whose instance stopped, is used.
+	const from = new LogFake(log.entries);
+	const later = parts.slice(0, 1).map((p) => ({ ...p, seq: p.seq + 1024 * 5 }));
+	from.checkpoint = new CheckpointFake([...parts, ...later]);
+	assert.deepEqual((await copyOf(from)).at, copy.at);
+	assert.deepEqual(from.opens, [copy.at]);
+});
+
+test("a checkpoint that can't be kept fails nothing, and is not tried again at once", async () => {
+	const { log, copy } = await seeded();
+	const kept = (log.checkpoint = new CheckpointFake());
+	let tries = 0;
+	kept.commit = async () => {
+		tries++;
+		throw new Error("the server answered 404 to the log");
+	};
+	await checkpoint(log, copy, 1);
+	await checkpoint(log, copy, 1);
+	assert.equal(tries, 1);
+	await assertSame(log, copy);
+	// Two instances making one at the same entry: one is kept, whole.
+	log.checkpoint = new CheckpointFake();
+	const [a, b] = [await copyOf(log), await copyOf(log)];
+	await Promise.all([checkpoint(log, a, 1), checkpoint(log, b, 1)]);
+	log.opens.length = 0;
+	assert.deepEqual((await copyOf(log)).at, copy.at);
+	assert.deepEqual(log.opens, [copy.at]);
+});
+
 test("copies are kept until they hold more than the cap, the least recently used dropped first", () => {
-	const copy = (bytes: number): Copy => ({ memory: new MemoryStorage(), at: { seq: 1, id: "x" }, bytes });
+	const copy = (bytes: number): Copy => ({ memory: new MemoryStorage(), at: { seq: 1, id: "x" }, bytes, held: new Held(), saved: { bytes: 0, size: 0 } });
 	const big = copy(1 << 30);
 	keep("test\0a", copy(1));
 	keep("test\0b", copy(1));

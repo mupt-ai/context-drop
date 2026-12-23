@@ -17,7 +17,7 @@ import { authorize, poll } from "./steer.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
+import { checkpoint, FORMAT, drop, JournalStorage, keep, openCopy, take } from "./journal.ts";
 import { logClient, serverUrl } from "./store.ts";
 
 // What a Harness is opened with, beyond its storage and models. Retries, restarts and turns are bounded so a model that
@@ -272,12 +272,15 @@ async function transcript(storage: durable.Storage, limit?: number): Promise<Lin
 }
 
 // read returns an agent's latest entries, in the middle of a message too. It reads a copy of the log kept apart from
-// the one messages run on, and changes neither the copy nor the log.
+// the one messages run on, and changes neither the copy nor the log. The server asks for one after each message, before
+// anyone waits for it, so this is also where a long log's checkpoint is made: no message is kept waiting for that.
 export function read(req: ReadRequest): Promise<Line[]> {
 	const key = `read\0${keyOf(req.org, req.agent)}`;
 	return exclusive(key, async () => {
-		const copy = await openCopy(logClient(req), take(key));
+		const log = logClient(req);
+		const copy = await openCopy(log, take(key));
 		const lines = await transcript(copy.memory, req.limit);
+		await checkpoint(log, copy);
 		keep(key, copy);
 		return lines;
 	});

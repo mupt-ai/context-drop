@@ -2,6 +2,7 @@
 // follows a script, both in memory.
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { CheckpointFake } from "./testlog.ts";
 
 // A request body as the fakes read it: whatever JSON the worker sent.
 // biome-ignore lint: test fakes read untyped JSON
@@ -37,6 +38,8 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	const log: { seq: number; id: string; data: string }[] = [];
 	const calls: Body[] = [];
 	const opens: Body[] = [];
+	const checkpoint = new CheckpointFake();
+	let checkpoints = true;
 	let failCommits = 0;
 	let hidden = false;
 	const steers: SteerMessage[] = [];
@@ -58,6 +61,16 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			const rest = log.slice(at + 1);
 			if (!body.page) return send(200, { entries: rest });
 			return send(200, { entries: rest.slice(0, pageSize), ...(rest.length > pageSize && { more: true }) });
+		}
+		const part = /\/agents\/log\/checkpoint\/(open|commit|trim)$/.exec(req.url ?? "")?.[1];
+		if (part && checkpoints) {
+			try {
+				if (part === "commit") await checkpoint.commit({ seq: body.seq, id: body.id, data: body.data });
+				if (part === "trim") await checkpoint.trim(body.seq, body.id);
+				return send(200, part === "open" ? await checkpoint.open(body.seq, body.id) : {});
+			} catch {
+				return send(409, { error: { message: "written" } });
+			}
 		}
 		if ((req.url ?? "").endsWith("/agents/log/commit")) {
 			if (failCommits > 0) {
@@ -93,6 +106,9 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		failNextCommits: (n: number) => (failCommits = n),
 		hideFromOpen: () => (hidden = true),
 		noSteering: () => (steering = false),
+		checkpoint,
+		/** A server from before checkpoints has no such calls. */
+		noCheckpoints: () => (checkpoints = false),
 		/** Whether the log holds text: what a submission admitted the conversation wrote there. */
 		holds: (text: string) => log.some((e) => e.data.includes(text)),
 	};
