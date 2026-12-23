@@ -104,7 +104,8 @@ func (c *Client) StartOAuth(ctx context.Context, in SignIn) (OAuth, error) {
 }
 
 // register finds the client to sign in as, in the order the spec gives: one an owner gave, this server's
-// metadata document, then registering one.
+// metadata document, then registering one. A server on a private network registers instead where it can,
+// since no authorization server out there could read its document.
 func (c *Client) register(ctx context.Context, in SignIn, meta *oauthex.AuthServerMeta, out OAuth) (OAuth, error) {
 	methods := meta.TokenEndpointAuthMethodsSupported
 	out.Basic = !slices.Contains(methods, "client_secret_post") && (len(methods) == 0 || slices.Contains(methods, "client_secret_basic"))
@@ -117,7 +118,7 @@ func (c *Client) register(ctx context.Context, in SignIn, meta *oauthex.AuthServ
 		}
 		out.ClientID, out.ClientSecret, out.Given = last.ClientID, last.ClientSecret, true
 		return out, nil
-	case meta.ClientIDMetadataDocumentSupported && in.Metadata != "":
+	case meta.ClientIDMetadataDocumentSupported && in.Metadata != "" && (meta.RegistrationEndpoint == "" || publicURL(ctx, in.Metadata)):
 		out.ClientID = in.Metadata
 		return out, nil
 	case last.ClientID != "" && last.ClientID != in.Metadata && last.Issuer == out.Issuer && last.Redirect == out.Redirect:

@@ -224,7 +224,8 @@ func (s *Server) authServer(mux *http.ServeMux) {
 		u := s.Server.URL
 		reply(w, 200, map[string]any{"issuer": u, "authorization_endpoint": u + "/authorize", "token_endpoint": u + "/token", "registration_endpoint": u + "/register",
 			"revocation_endpoint": u + "/revoke", "code_challenge_methods_supported": []string{"S256"}, "response_types_supported": []string{"code"},
-			"token_endpoint_auth_methods_supported": []string{"none"}, "authorization_response_iss_parameter_supported": true})
+			"token_endpoint_auth_methods_supported": []string{"none"}, "authorization_response_iss_parameter_supported": true,
+			"client_id_metadata_document_supported": true})
 	}))
 	mux.HandleFunc("POST /register", only(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

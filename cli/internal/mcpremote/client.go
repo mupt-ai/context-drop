@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -124,6 +125,16 @@ func public(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// publicURL reports whether at's host has only public addresses.
+func publicURL(ctx context.Context, at string) bool {
+	u, err := url.Parse(at)
+	if err != nil {
+		return false
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
+	return err == nil && len(ips) > 0 && !slices.ContainsFunc(ips, func(ip netip.Addr) bool { return !public(ip) })
 }
 
 // CheckURL reports why endpoint cannot be a remote MCP server's URL. A plain http one is allowed only on

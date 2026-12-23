@@ -139,3 +139,18 @@ func TestSignInRefreshAndRevoke(t *testing.T) {
 		t.Fatalf("signed in again as %q, %v; want %q", again.ClientID, err, o.ClientID)
 	}
 }
+
+func TestAServerOnAPrivateNetworkRegistersAClient(t *testing.T) {
+	s, c, ctx := server(t), mcpremote.NewClient(true), context.Background()
+	s.NeedSignIn()
+	const private, public = "https://100.71.0.1:8000/oauth/mcp-client.json", "https://8.8.8.8/oauth/mcp-client.json"
+	in := mcpremote.SignIn{Endpoint: s.Endpoint(), Redirect: "https://core.example/ext/oauth/mcp", Metadata: public}
+	if o, err := c.StartOAuth(ctx, in); err != nil || o.ClientID != public {
+		t.Fatalf("signs in as %q, %v; want its document", o.ClientID, err)
+	}
+	in.Metadata = private
+	in.Last = mcpremote.OAuth{Issuer: s.Server.URL, Redirect: in.Redirect, ClientID: private}
+	if o, err := c.StartOAuth(ctx, in); err != nil || o.ClientID == "" || o.ClientID == private {
+		t.Fatalf("signs in as %q, %v; want a client it registered", o.ClientID, err)
+	}
+}
