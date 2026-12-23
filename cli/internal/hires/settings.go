@@ -182,6 +182,7 @@ func (e *Ext) apply(org string, c *hire, in Settings, fresh bool) error {
 		if fresh {
 			c.setAppDefaults(tools)
 		}
+		in.Allow, in.Deny = tools.expandTools(in.Allow), tools.expandTools(in.Deny)
 		names := tools.names()
 		var unknown []string
 		for _, n := range append(slices.Clone(in.Allow), in.Deny...) {
@@ -245,6 +246,48 @@ func (c *hire) setAppDefaults(tools []extensionapi.RegisteredTool) {
 			c.Denied = append(c.Denied, rt.Tool.Name)
 		}
 	}
+}
+
+// expandTools writes the tools a person named as the tools' own names: an extension's name is every tool
+// it has now, and "<name>:read" the ones that change nothing. A tool it gets later is not among them.
+func (tools toolCatalog) expandTools(given []string) []string {
+	var out []string
+	names := tools.names()
+	for _, g := range given {
+		ext, reads := strings.CutSuffix(g, ":read")
+		n := len(out)
+		if !slices.Contains(names, g) {
+			for _, rt := range tools {
+				if rt.Extension == ext && (rt.Tool.Safe || !reads) {
+					out = append(out, rt.Tool.Name)
+				}
+			}
+		}
+		if len(out) == n {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// DropTools takes tools that are no longer what they were back from every hire that was given them.
+func (e *Ext) DropTools(_ context.Context, org string, tools []string) error {
+	gone := func(t string) bool { return slices.Contains(tools, t) }
+	return e.change(org, func(st *orgState) error {
+		changed := false
+		for _, c := range st.Agents {
+			if !slices.ContainsFunc(c.EnabledWrites, gone) && !slices.ContainsFunc(c.Denied, gone) {
+				continue
+			}
+			c.EnabledWrites = slices.DeleteFunc(slices.Clone(c.EnabledWrites), gone)
+			c.Denied = slices.DeleteFunc(slices.Clone(c.Denied), gone)
+			changed = true
+		}
+		if !changed {
+			return errNoChange
+		}
+		return nil
+	})
 }
 
 func applyToolChanges(c *hire, in Settings, defDenied map[string]bool) {
@@ -792,7 +835,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		moved = !(err1 == nil && err2 == nil && was == now)
 	}
-	defDenied := cur.defaultDeniedTools(e.catalog(r.Context(), org))
+	tools := e.catalog(r.Context(), org)
+	in.Allow, in.Deny = tools.expandTools(in.Allow), tools.expandTools(in.Deny)
+	defDenied := cur.defaultDeniedTools(tools)
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	if in.sharedPayer != "" {

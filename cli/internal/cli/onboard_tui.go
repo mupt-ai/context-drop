@@ -72,6 +72,9 @@ func runSetupPages(cmd *cobra.Command, p *setupPlan) error {
 	subtitle := "Setting up this machine"
 	if p.flags.agentsOnly {
 		subtitle = "Setting up your agents"
+		if p.flags.local {
+			subtitle = "Local messaging on this device only"
+		}
 	}
 	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle), fresh: !p.state.joined && !p.flags.agentsOnly}
 	if s.fresh {
@@ -155,7 +158,13 @@ func (s *setupPages) steps() []pageStep {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.mcp && !f.agents.briefing && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
-		{"launch", before(func() bool { _, values, apps := launchChoices(); return again() && (len(values) > 2 || apps != "") }), s.askLaunch},
+		{"launch", before(func() bool {
+			if f.local {
+				return false
+			}
+			_, values, apps := launchChoices()
+			return again() && (len(values) > 2 || apps != "")
+		}), s.askLaunch},
 		{"review", before(again), s.review},
 		{"apply", before(func() bool { return true }), s.apply},
 		{"add", func() bool {
@@ -894,7 +903,9 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			s.harness.items = append(s.harness.items, it)
 		}
 		s.mcp = &checkItem{heading: "Options", label: "Add MCP server", note: "optional", checked: p.tools, uncounted: true}
-		if slices.Contains(kinds, "pi") {
+		if s.p.flags.local && slices.Contains(kinds, "pi") {
+			s.mcp.note = "optional; Pi messaging works without MCP"
+		} else if slices.Contains(kinds, "pi") {
 			s.mcp.note = "optional; includes Pi's messaging extension"
 		}
 		s.harness.items = append(s.harness.items, s.mcp)
@@ -1168,7 +1179,13 @@ func (s *setupPages) finish() {
 	m := p.state.member
 	var body []string
 	var next [][2]string
+	noteWidth := s.t.width() - 3 // flowNote adds three cells on each side; width already excludes the left gutter.
 	switch {
+	case p.flags.local:
+		s.t.outroTitle = "Local messaging is set up"
+		for _, line := range p.afterLines() {
+			body = append(body, wrapWords(line, noteWidth)...)
+		}
 	case p.flags.agentsOnly || !p.state.joined:
 		s.t.outroTitle = "Your agents are set up"
 	case !p.connected:
@@ -1183,7 +1200,7 @@ func (s *setupPages) finish() {
 		}
 	}
 	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
-		body = append(body, "Restart running agents to pick up the changes.")
+		body = append(body, wrapWords(sessionHint, noteWidth)...)
 	}
 	if p.state.joined && !p.flags.agentsOnly {
 		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})

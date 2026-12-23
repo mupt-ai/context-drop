@@ -103,8 +103,9 @@ type harnessStep struct {
 	Done bool // already in place
 	// needsTools is set on a step that changes the harness's Context Drop tools, so it applies only
 	// where they are set up or are being set up in the same run.
-	needsTools bool
-	apply      func() error
+	needsTools    bool
+	localDelivery bool // install even without MCP in local setup
+	apply         func() error
 }
 
 // mcpFile is the file a harness keeps its MCP servers in.

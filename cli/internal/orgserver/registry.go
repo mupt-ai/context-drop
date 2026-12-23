@@ -159,19 +159,21 @@ func scanOrgExtensions(rows rowScanner) ([]StoredOrgExtension, error) {
 
 // ExtensionInfo is one row returned by `POST /v1/{org}/extensions` (`cdrop extension list`).
 type ExtensionInfo struct {
-	Name        string                     `json:"name"`
-	Version     string                     `json:"version"`
-	Title       string                     `json:"title"`
-	Description string                     `json:"description,omitempty"`
-	Remote      bool                       `json:"remote"`
-	URL         string                     `json:"url,omitempty"`
-	Connected   bool                       `json:"connected"`
-	Detail      string                     `json:"detail,omitempty"`
-	Features    []extensionapi.Feature     `json:"features,omitempty"`
-	Needs       []extensionapi.Need        `json:"needs,omitempty"`
-	Targets     []extensionapi.TargetSpec  `json:"targets,omitempty"`
-	Commands    []extensionapi.CommandSpec `json:"commands,omitempty"`
-	Tools       []extensionapi.ToolSpec    `json:"tools,omitempty"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Remote      bool   `json:"remote"`
+	// Kind is "mcp" for an MCP server, which may share its name with another extension.
+	Kind      string                     `json:"kind,omitempty"`
+	URL       string                     `json:"url,omitempty"`
+	Connected bool                       `json:"connected"`
+	Detail    string                     `json:"detail,omitempty"`
+	Features  []extensionapi.Feature     `json:"features,omitempty"`
+	Needs     []extensionapi.Need        `json:"needs,omitempty"`
+	Targets   []extensionapi.TargetSpec  `json:"targets,omitempty"`
+	Commands  []extensionapi.CommandSpec `json:"commands,omitempty"`
+	Tools     []extensionapi.ToolSpec    `json:"tools,omitempty"`
 }
 
 // ExtensionCatalog is returned by `POST /v1/{org}/extensions/catalog` for MCP servers and agents.
@@ -292,6 +294,9 @@ func (s *Server) registerExtensions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/extensions", s.authed(s.handleExtensionsList))
 	mux.HandleFunc("POST /v1/{org}/extensions/add", s.authed(s.handleExtensionsAdd))
 	mux.HandleFunc("POST /v1/{org}/extensions/remove", s.authed(s.handleExtensionsRemove))
+	mux.HandleFunc("POST /v1/{org}/extensions/refresh", s.authed(s.handleMCPRefresh))
+	mux.HandleFunc("POST /v1/{org}/extensions/edit", s.authed(s.handleMCPEdit))
+	mux.HandleFunc("GET "+mcpClientPath, s.handleMCPClient)
 	mux.HandleFunc("POST /v1/{org}/extensions/catalog", s.authed(s.handleExtensionsCatalog))
 	mux.HandleFunc("POST /v1/{org}/extensions/tools/{tool}/call", s.authed(s.handleExtensionToolCall))
 	mux.HandleFunc("POST /v1/{org}/extensions/{name}/command", s.authed(s.handleExtCommand))
@@ -374,6 +379,7 @@ func (s *Server) syncOrgExtensions(org string) {
 	if org == "" || s.store == nil {
 		return
 	}
+	defer s.syncMCP(org) // after the extensions, whose tools' names it keeps clear of
 	stored, err := s.store.OrgExtensions(org)
 	if err != nil {
 		return
@@ -394,6 +400,9 @@ func (s *Server) syncOrgExtensions(org string) {
 		_ = reg.Register(org, s.newRemoteBinding(rec.URL, sec, rec.Manifest, rec.Needs))
 	}
 	for _, b := range reg.All(org) {
+		if _, server := b.(*mcpBinding); server {
+			continue
+		}
 		if b.Remote() && !keep[b.Manifest().Name] {
 			// Only unregister if it's org-scoped (not server-wide).
 			if _, isGlobal := reg.Get("", b.Manifest().Name); !isGlobal {
@@ -414,8 +423,22 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 	for _, b := range list {
 		m := b.Manifest()
 		sum, _ := b.Summary(r.Context(), c.org)
+		kind := ""
+		if _, server := b.(*mcpBinding); server {
+			kind = "mcp"
+		}
+		// Two that share a name are one command, so each says the commands of both.
+		commands := []extensionapi.CommandSpec{}
+		for _, same := range s.registry().Named(c.org, m.Name) {
+			for _, cmd := range same.Manifest().Commands {
+				if !slices.ContainsFunc(commands, func(have extensionapi.CommandSpec) bool { return have.Name == cmd.Name }) {
+					commands = append(commands, cmd)
+				}
+			}
+		}
 		out = append(out, ExtensionInfo{
 			Name:        m.Name,
+			Kind:        kind,
 			Version:     m.Version,
 			Title:       m.DisplayTitle(),
 			Description: m.Description,
@@ -426,7 +449,7 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 			Features:    m.Features,
 			Needs:       m.Needs,
 			Targets:     m.Targets,
-			Commands:    m.Commands,
+			Commands:    commands,
 			Tools:       m.Tools,
 		})
 	}
@@ -441,18 +464,27 @@ func (s *Server) handleExtensionsAdd(w http.ResponseWriter, r *http.Request, c c
 		return
 	}
 	var in struct {
-		URL    string `json:"url"`
+		mcpAdd
 		Secret string `json:"secret"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	if in.onlyMCP() && in.Secret == "" {
+		s.addMCP(w, r, c, in.mcpAdd, nil)
+		return
+	}
+	given := in.mcpAdd
 	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
 	if in.URL == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "extension url is required")
 		return
 	}
 	m, err := extensionapi.FetchManifest(r.Context(), s.ExtHTTP, in.URL, in.Secret)
+	if err != nil && in.Secret == "" {
+		s.addMCP(w, r, c, given, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -464,6 +496,19 @@ func (s *Server) handleExtensionsAdd(w http.ResponseWriter, r *http.Request, c c
 	if slices.Contains(mods.Reserved, m.Name) || extensionapi.CoreName(m.Name) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("extension name %q is reserved", m.Name))
 		return
+	}
+
+	for _, b := range s.registry().Servers(c.org) {
+		if b.Manifest().Name == m.Name {
+			writeError(w, http.StatusConflict, "exists", fmt.Sprintf("%s has an MCP server named %q; remove it first", c.org, m.Name))
+			return
+		}
+		for _, name := range b.(*mcpBinding).names() {
+			if slices.ContainsFunc(m.Tools, func(t extensionapi.ToolSpec) bool { return t.Name == name }) {
+				writeError(w, http.StatusConflict, "exists", fmt.Sprintf("the MCP server %q has a tool named %s already", b.Manifest().Name, name))
+				return
+			}
+		}
 	}
 
 	// Build a human-readable approval subject showing name, version, URL, and requested `needs`,
@@ -558,7 +603,10 @@ func (s *Server) handleExtensionsRemove(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.syncOrgExtensions(c.org)
-	b, ok := s.registry().Get(c.org, name)
+	b, ok := s.registry().Server(c.org, name)
+	if !ok {
+		b, ok = s.registry().Get(c.org, name)
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("org %s has no extension named %q", c.org, name))
 		return
@@ -568,6 +616,15 @@ func (s *Server) handleExtensionsRemove(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !s.approved(w, r, c.org, c.machine, change{action: actExtensionRemove, subject: name}) {
+		return
+	}
+	if m, server := b.(*mcpBinding); server {
+		if _, err := m.Disconnect(r.Context(), c.org); err != nil {
+			storeError(w, err)
+			return
+		}
+		s.record(r, c.org, Event{Event: evDisconnected, Actor: c.machine, Target: m.row.Title})
+		writeJSON(w, http.StatusOK, map[string]bool{"removed": true})
 		return
 	}
 	if _, err := b.Disconnect(r.Context(), c.org); err != nil {
@@ -646,6 +703,10 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 	if !decode(w, r, &in) {
 		return
 	}
+	s.syncOrgExtensions(c.org)
+	if bt, ok := s.registry().FindTool(c.org, toolName, ""); ok && !mayCall(w, bt.Binding, c) {
+		return
+	}
 	extCaller := c.ext()
 	if in.Agent != "" && c.mod == nil {
 		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
@@ -707,8 +768,8 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 	}
 	name := r.PathValue("name")
 	s.syncOrgExtensions(c.org)
-	b, ok := s.registry().Get(c.org, name)
-	if !ok {
+	named := s.registry().Named(c.org, name)
+	if len(named) == 0 {
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 		return
 	}
@@ -721,6 +782,16 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 		Poll         bool              `json:"poll"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	b := named[0]
+	for _, same := range named {
+		if len(in.Command) > 0 && slices.ContainsFunc(same.Manifest().Commands, func(cmd extensionapi.CommandSpec) bool { return cmd.Name == in.Command[0] }) {
+			b = same
+			break
+		}
+	}
+	if !mayCall(w, b, c) {
 		return
 	}
 	ctx := extensionapi.WithApprovalHeader(r.Context(), r.Header.Get(pool.ApprovalHeader))

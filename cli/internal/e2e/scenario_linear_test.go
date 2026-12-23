@@ -19,16 +19,9 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 	inv := owner.createOrgAndMachineInvite("linear-org")
 	laptop, laptopLocal := s.joinMachine(t, inv, "laptop", "cc-33333333")
 
-	// 1. Before connecting Linear, none of the linear_* tools appear in MCP tools/list.
 	mcp := laptop.startMCP()
-	beforeTools := mcp.listTools()
-	for _, name := range beforeTools {
-		if strings.HasPrefix(name, "linear_") {
-			t.Fatalf("linear tool %q should not be exposed before Linear is connected (tools=%v)", name, beforeTools)
-		}
-	}
 
-	// 2. Connect Linear via fake OAuth through real context-drop-server (in-process Linear) -> fakeLinearAPI!
+	// 1. Connect Linear via fake OAuth through real context-drop-server (in-process Linear) -> fakeLinearAPI!
 	var connResp struct {
 		URL string `json:"url"`
 	}
@@ -60,19 +53,14 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		t.Fatalf("fakeLinearAPI oauth calls: grants=%v codes=%v", grants, codes)
 	}
 
-	// 3. Connected! MCP tools/list now exposes linear_* tools and linear_issues queries fakeLinearAPI.
-	afterTools := mcp.listTools()
-	for _, want := range []string{"linear_issues", "linear_issue", "linear_read", "linear_teams", "linear_api"} {
-		if !slices.Contains(afterTools, want) {
-			t.Fatalf("expected %q in MCP tools/list after connecting Linear, got %v", want, afterTools)
+	// 2. Connected, Linear adds no tools of its own: those come from its MCP server (see the MCP scenario).
+	for _, name := range mcp.listTools() {
+		if strings.HasPrefix(name, "linear_") {
+			t.Fatalf("the Linear extension still lists %q", name)
 		}
 	}
-	issuesText, isErr := mcp.callTool("linear_issues", map[string]any{"team": "ENG"})
-	if isErr || !strings.Contains(issuesText, "ENG-42") {
-		t.Fatalf("MCP linear_issues failed: isErr=%v text=%q", isErr, issuesText)
-	}
 
-	// 4. Agent comments on linear:ENG-42 -> routed through in-process Linear -> fakeLinearAPI GraphQL commentCreate.
+	// 3. Agent comments on linear:ENG-42 -> routed through in-process Linear -> fakeLinearAPI GraphQL commentCreate.
 	sendRes, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{
 		To: "linear:ENG-42", Text: "Which cluster should we deploy to?", Agent: "cc-33333333",
 	})
@@ -84,7 +72,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		t.Fatalf("fakeLinearAPI did not record comment: %v", comments)
 	}
 
-	// 5. Human replies on Linear -> signed webhook to /v1/linear/events -> in-process Linear -> laptop agent!
+	// 4. Human replies on Linear -> signed webhook to /v1/linear/events -> in-process Linear -> laptop agent!
 	// First verify bad signature is refused (401).
 	badBody, badHdrs := s.linear.signCommentEvent("wrong-webhook-secret", "lin-reply-bad", "Sam", "should be rejected")
 	badReq, _ := http.NewRequest(http.MethodPost, s.coreURL+"/v1/linear/events", bytes.NewReader(badBody))
@@ -124,14 +112,11 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		return false
 	})
 
-	// 6. Disconnect Linear via real `cdrop linear uninstall` with owner approval -> linear_* tools disappear!
+	// 5. Disconnect Linear via real `cdrop linear uninstall` with owner approval -> no more comments.
 	if out, stderr, code, err := laptop.runWithOwnerApproval(owner, "linear", "uninstall"); err != nil || code == "" {
 		t.Fatalf("cdrop linear uninstall: err=%v code=%q out=%s stderr=%s", err, code, out, stderr)
 	}
-	disconnTools := mcp.listTools()
-	for _, name := range disconnTools {
-		if strings.HasPrefix(name, "linear_") {
-			t.Fatalf("linear tool %q still exposed after disconnect (tools=%v)", name, disconnTools)
-		}
+	if _, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{To: "linear:ENG-42", Text: "Anyone?", Agent: "cc-33333333"}); err == nil {
+		t.Fatal("a comment was sent after Linear was disconnected")
 	}
 }

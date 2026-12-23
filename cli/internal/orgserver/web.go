@@ -808,7 +808,7 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 		if _, err := b.Disconnect(r.Context(), org); err != nil {
 			s.log.Warn("org deletion: not disconnected", "org", org, "extension", b.Manifest().Name, "err", err)
 		}
-		if b.Remote() {
+		if _, server := b.(*mcpBinding); b.Remote() && !server {
 			s.registry().Unregister(org, b.Manifest().Name)
 		}
 	}
@@ -873,7 +873,7 @@ func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c w
 	}
 	name := r.PathValue("name")
 	s.syncOrgExtensions(org)
-	b, found := s.registry().Get(org, name)
+	b, _, found := s.connection(org, name)
 	if !found || !b.Manifest().HasFeature(extensionapi.FeatureDisconnect) {
 		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
 		return
@@ -1021,7 +1021,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	s.syncOrgExtensions(org)
 	for _, b := range s.registry().All(org) {
 		if sum, ok := b.Summary(r.Context(), org); ok {
-			sum.Name = b.Manifest().Name
+			sum.Name = connectionID(b)
 			out.Integrations = append(out.Integrations, sum)
 		}
 	}

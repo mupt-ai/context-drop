@@ -452,6 +452,16 @@ type Summary struct {
 	Facts []Fact    `json:"facts,omitempty"`
 	Since time.Time `json:"since,omitzero"`
 	By    string    `json:"by,omitempty"`
+	// Server is set for an org's MCP server, which the console offers its own controls for.
+	Server *ServerSummary `json:"server,omitempty"`
+}
+
+// ServerSummary is what is particular to an MCP server's connection.
+type ServerSummary struct {
+	URL   string `json:"url"`
+	Tools int    `json:"tools"`
+	// Machines says that the org's machines and the agents on them may call its tools.
+	Machines bool `json:"machines"`
 }
 
 // Field is one thing a setup form asks for.
@@ -529,7 +539,9 @@ type Caller struct {
 	Machine       string // empty for a mod
 	Mod           string // the mod's name, empty for a machine
 	ReplyTo       string // sending agent's org ID, when acting on behalf of an agent
-	can           map[string]bool
+	// Requester is the ID of the person whose message a hire is working on, for the activity log.
+	Requester string `json:"-"`
+	can       map[string]bool
 }
 
 // NewCaller makes a caller. A mod may use only the capabilities in can; a machine may use them all.

@@ -54,7 +54,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from: owner (only you) or org (anyone) (default: owner when known)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
-	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools")
+	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {

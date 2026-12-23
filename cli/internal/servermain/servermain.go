@@ -24,6 +24,7 @@ import (
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/inbox"
 	"contextdrop.dev/context-drop/internal/llm"
+	"contextdrop.dev/context-drop/internal/mcpremote"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -87,6 +88,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_MODS_DIR              legacy on-disk mods directory imported once on startup (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored extension secrets (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_HOST_SECRET           optional signing secret for remote extensions' cde_ Host API tokens
+  CONTEXT_DROP_MCP_PRIVATE           true lets owners add MCP servers at private and loopback addresses
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
   CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
   CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
@@ -343,6 +345,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if cfg.HostSecret != "" {
 		s.ExtSecret = cfg.HostSecret
 	}
+	s.MCP = mcpremote.NewClient(cfg.MCPPrivate)
 	var stopMods func(context.Context) error
 	if cfg.ModsURL != "" {
 		if cfg.ModsSecret == "" {

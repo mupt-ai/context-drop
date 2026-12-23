@@ -139,6 +139,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 			caller := extensionapi.NewCaller(org, Machine(ch.Name), "", nil)
 			caller.OriginHost = hostOf(auth)
 			caller.ReplyTo = ch.id(org)
+			caller.Requester = e.toolCaller(org, ch).Requester
 			return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
 		}
 	}

@@ -26,13 +26,15 @@ func newExtensionCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "extension",
 		Aliases: []string{"ext", "extensions"},
-		Short:   "Add, list, remove, and run org extensions",
-		Long: "Manage remote and bundled extensions for the org. Adding or removing a remote extension\n" +
-			"fetches its manifest, shows its requested host permissions (needs), and asks an org owner to approve.",
+		Short:   "Add, list, remove, and run org extensions and MCP servers",
+		Long: "Manage the org's extensions: the bundled ones, remote ones, and remote MCP servers, whose tools\n" +
+			"hires, mods and people use as they do an extension's. An org owner approves adding or removing one.",
 	}
 	cmd.AddCommand(
 		newExtensionAddCommand(),
 		newExtensionListCommand(),
+		newExtensionRefreshCommand(),
+		newExtensionEditCommand(),
 		newExtensionRemoveCommand(),
 		newExtensionRunCommand(),
 	)
@@ -40,34 +42,47 @@ func newExtensionCommand() *cobra.Command {
 }
 
 func newExtensionAddCommand() *cobra.Command {
-	var secret string
-	var asJSON bool
+	var secret, name, header, clientID, clientSecret string
+	var machines, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "add URL",
-		Short: "Add a remote extension to the org",
-		Long: "Fetch the manifest at URL/manifest, ask an org owner to approve the extension and its requested\n" +
-			"host permissions (needs), and register it for the org.",
+		Short: "Add a remote extension or MCP server to the org",
+		Long: "Add what is at URL to the org, once an org owner approves: an extension, which serves a manifest at\n" +
+			"URL/manifest, or a remote MCP server. An MCP server that has people sign in opens the browser for\n" +
+			"an owner to connect it.",
+		Example: "  cdrop extension add https://mcp.linear.app/mcp\n" +
+			"  cdrop extension add https://mcp.example.com/mcp --header 'Authorization: Bearer KEY'",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()
 			if err != nil {
 				return err
 			}
+			c := orgClient(cmd, m)
 			var res struct {
-				Name          string              `json:"name"`
-				Version       string              `json:"version"`
-				Title         string              `json:"title"`
-				URL           string              `json:"url"`
-				Needs         []extensionapi.Need `json:"needs"`
-				HostToken     string              `json:"host_token"`
+				orgserver.AddedServer
+				Version       string              `json:"version,omitempty"`
+				Needs         []extensionapi.Need `json:"needs,omitempty"`
+				HostToken     string              `json:"host_token,omitempty"`
 				SigningSecret string              `json:"signing_secret,omitempty"`
 			}
-			req := map[string]string{"url": args[0], "secret": secret}
-			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/add", req, &res); err != nil {
+			req := map[string]any{"url": args[0], "secret": secret, "name": name, "header": header,
+				"client_id": clientID, "client_secret": clientSecret, "machines": machines}
+			if err := c.Post(cmd.Context(), "extensions/add", req, &res); err != nil {
+				var perr *pool.Error
+				if errors.As(err, &perr) && perr.Code == "needs_key" {
+					return fmt.Errorf("%w; give it with --header 'Authorization: Bearer KEY'", err)
+				} else if errors.As(err, &perr) && perr.Code == "needs_name" {
+					return fmt.Errorf("%w (--name)", err)
+				}
 				return err
 			}
+			if res.Kind == "mcp" {
+				return addedServer(cmd, c, res.AddedServer, asJSON)
+			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"name": res.Name, "version": res.Version, "title": res.Title, "url": res.URL,
+					"needs": res.Needs, "host_token": res.HostToken, "signing_secret": res.SigningSecret})
 			}
 			needs := "none"
 			if len(res.Needs) > 0 {
@@ -88,7 +103,128 @@ func newExtensionAddCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&secret, "secret", "", "shared HMAC signing secret configured on the extension")
+	fs := cmd.Flags()
+	fs.StringVar(&secret, "secret", "", "an extension's shared HMAC signing secret")
+	fs.StringVar(&name, "name", "", "an MCP server's name (default: from its URL)")
+	fs.StringVar(&header, "header", "", "the header an MCP server takes its key in, such as 'Authorization: Bearer KEY'")
+	fs.StringVar(&clientID, "client-id", "", "an OAuth client registered beforehand with an MCP server")
+	fs.StringVar(&clientSecret, "client-secret", "", "that client's secret")
+	fs.BoolVar(&machines, "machines", false, "let the org's machines, and the agents on them, call an MCP server's tools")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	return cmd
+}
+
+// signInWait is how long add waits for an owner to connect a server in the browser.
+const signInWait = 5 * time.Minute
+
+// addedServer finishes adding an MCP server: where people sign in to it, it opens the console for an
+// owner to, and waits.
+func addedServer(cmd *cobra.Command, c pool.Client, at orgserver.AddedServer, asJSON bool) error {
+	if at.ConnectURL != "" && !at.Connected {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Added %s. An owner of the org connects it here:\n", at.Name)
+		clikit.ShowLink(cmd, at.ConnectURL, true)
+		deadline := time.Now().Add(signInWait)
+		for !at.Connected {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("%s was added but nobody has connected it yet: %s", at.Name, at.ConnectURL)
+			}
+			select {
+			case <-cmd.Context().Done():
+				return cmd.Context().Err()
+			case <-time.After(2 * time.Second):
+			}
+			list, err := listExtensions(cmd.Context(), c)
+			if err != nil {
+				return err
+			}
+			i := slices.IndexFunc(list, func(e orgserver.ExtensionInfo) bool { return e.Kind == "mcp" && e.Name == at.Name })
+			if i < 0 {
+				return fmt.Errorf("%s was removed before anyone connected it", at.Name)
+			}
+			// It is connected a moment before its tools are listed.
+			if e := list[i]; e.Connected && len(e.Tools) > 0 {
+				at.Connected, at.ConnectURL = true, ""
+				for _, t := range e.Tools {
+					at.Tools = append(at.Tools, orgserver.AddedTool{Name: t.Name, ReadOnly: t.Safe})
+				}
+			}
+		}
+	}
+	return printServer(cmd, "Added", at, asJSON)
+}
+
+func printServer(cmd *cobra.Command, did string, at orgserver.AddedServer, asJSON bool) error {
+	w := cmd.OutOrStdout()
+	if asJSON {
+		return writeJSON(w, at)
+	}
+	fmt.Fprintf(w, "%s the MCP server %s (%s), with %d tools:\n", did, at.Name, at.URL, len(at.Tools))
+	for _, t := range at.Tools {
+		kind := "write"
+		if t.ReadOnly {
+			kind = "read "
+		}
+		fmt.Fprintf(w, "  %s  %s\n", kind, t.Name)
+	}
+	fmt.Fprintf(w, "Give them to a hire: cdrop hire edit NAME --allow %s:read (or %s, for the writes too)\n", at.Name, at.Name)
+	if !at.Machines {
+		fmt.Fprintf(w, "Let machines and their agents use them: cdrop extension edit %s --machines\n", at.Name)
+	}
+	return nil
+}
+
+func newExtensionRefreshCommand() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "refresh NAME",
+		Short: "List an MCP server's tools again",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			m, err := orgMembership()
+			if err != nil {
+				return err
+			}
+			var res orgserver.AddedServer
+			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/refresh", map[string]string{"name": args[0]}, &res); err != nil {
+				return err
+			}
+			return printServer(cmd, "Refreshed", res, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return cmd
+}
+
+func newExtensionEditCommand() *cobra.Command {
+	var machines, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "edit NAME",
+		Short: "Choose whether the org's machines may call an MCP server's tools",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("machines") {
+				return errors.New("nothing to change; give --machines or --machines=false")
+			}
+			m, err := orgMembership()
+			if err != nil {
+				return err
+			}
+			var res orgserver.AddedServer
+			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/edit", map[string]any{"name": args[0], "machines": machines}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			if res.Machines {
+				fmt.Fprintf(cmd.OutOrStdout(), "The org's machines and their agents can now call %s's tools: cdrop %s --help\n", res.Title, res.Name)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "Only hires and mods can now call %s's tools.\n", res.Title)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&machines, "machines", false, "let the org's machines, and the agents on them, call its tools")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
 }
@@ -98,7 +234,7 @@ func newExtensionListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List bundled and remote extensions for the org",
+		Short:   "List the org's extensions and MCP servers",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()
@@ -113,14 +249,16 @@ func newExtensionListCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			if len(list) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no clikit.\n", m.Org)
+				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no extensions.\n", m.Org)
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "EXTENSION\tVERSION\tKIND\tCONNECTED\tNEEDS\tTARGETS\tURL")
+			fmt.Fprintln(w, "EXTENSION\tVERSION\tKIND\tCONNECTED\tTOOLS\tNEEDS\tTARGETS\tURL")
 			for _, e := range list {
 				kind := "bundled"
-				if e.Remote {
+				if e.Kind != "" {
+					kind = e.Kind
+				} else if e.Remote {
 					kind = "remote"
 				}
 				conn := "no"
@@ -155,7 +293,7 @@ func newExtensionListCommand() *cobra.Command {
 				if e.URL != "" {
 					u = e.URL
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Version, kind, conn, needs, targets, u)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", e.Name, e.Version, kind, conn, len(e.Tools), needs, targets, u)
 			}
 			return w.Flush()
 		},
@@ -169,7 +307,7 @@ func newExtensionRemoveCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},
-		Short:   "Remove a remote extension from the org",
+		Short:   "Remove a remote extension or MCP server from the org",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()

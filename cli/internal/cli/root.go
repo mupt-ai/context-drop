@@ -50,6 +50,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
+			"`cdrop setup --local` sets up messaging on this device without an account or daemon.\n" +
 			"`cdrop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
 			"`cdrop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
 			"your org's network; what follows the name goes to the agent. `cdrop WRAPPER claude` starts it through\n" +
@@ -139,10 +140,23 @@ func addUploadFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().BoolVar(&opts.json, "json", false, "print JSON response")
 }
 
+// Membership is saved before setup finishes. If setup was interrupted, a
+// successful join takes precedence over the old config. Fail closed on errors.
+func localUploadsDisabled(cfg config.CLIConfig) bool {
+	if !cfg.LocalOnly {
+		return false
+	}
+	_, ok, err := joined()
+	return err != nil || !ok
+}
+
 func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []string) error {
 	cfg, err := config.LoadCLIConfig()
 	if err != nil {
 		return err
+	}
+	if localUploadsDisabled(cfg) {
+		return fmt.Errorf("uploads are disabled in local mode; use cdrop send ID MESSAGE --file /absolute/path")
 	}
 	if opts.endpoint != "" {
 		cfg.SetUploadEndpoint(opts.endpoint)

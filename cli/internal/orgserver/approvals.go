@@ -54,6 +54,7 @@ const (
 	// Adding or removing a remote extension for the org.
 	actExtensionAdd    = "extension.add"
 	actExtensionRemove = "extension.remove"
+	actExtensionEdit   = "extension.edit" // subject is an MCP server and what its machines may do
 	// A hire's start of an agent on a machine for someone other than its owner, which the
 	// machine's owner approves, not the org's (see start_approvals.go): machine is the hire's,
 	// subject the machine it starts on, and binding a hash of the start and whose it is.
@@ -85,6 +86,8 @@ func (c change) phrase() string {
 		return "adding extension " + c.subject
 	case actExtensionRemove:
 		return "removing extension " + c.subject
+	case actExtensionEdit:
+		return "changing extension " + c.subject
 	case actAgentStart:
 		return "starting an agent on " + c.subject
 	}

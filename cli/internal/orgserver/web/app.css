@@ -574,6 +574,9 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-get:hover, .conn-get:focus-visible { color: hsl(var(--foreground)); }
 .conn-get .icon { width: 12px; height: 12px; }
 .conn-form-go { display: flex; }
+/* An MCP server's controls, each at the end of its line. */
+.conn-server { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; }
+label.conn-server { cursor: pointer; }
 /* The way out, apart from everything else. */
 .conn-off { display: flex; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 #dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
