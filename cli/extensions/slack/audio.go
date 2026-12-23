@@ -17,12 +17,16 @@ var (
 	errNotAudio = errors.New("it is not a supported audio recording")
 )
 
-// mediaType normalizes the event and files.info independently. Never treat a
-// declared video as a voice message just because it shares a container.
+// mediaType normalizes the event and files.info independently. Slack may give a
+// clip recorded in it a video type, and says it is audio in its subtype. Never
+// treat any other declared video as a voice message just because it shares a container.
 func (f file) mediaType() string {
 	typ, _, err := mime.ParseMediaType(f.Mimetype)
 	if err != nil && f.Mimetype != "" {
 		return ""
+	}
+	if f.Subtype == "slack_audio" && (typ == "video/mp4" || typ == "video/webm") {
+		typ = "audio/" + strings.TrimPrefix(typ, "video/")
 	}
 	switch typ {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":

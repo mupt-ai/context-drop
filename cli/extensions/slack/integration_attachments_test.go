@@ -93,10 +93,13 @@ func TestVoiceMessageFromABotDM(t *testing.T) {
 		f["url_private"] = f["url_private_download"]
 		delete(f, "url_private_download")
 	})
-	dm := func(i int) workerTurn {
+	recorded := func(f map[string]any) { f["mimetype"], f["subtype"] = "video/mp4", "slack_audio" }
+	dm := func(i int, change ...func(map[string]any)) workerTurn {
 		ts := slackTS(i)
 		ev := clipEvent(ts)
-		clipInfo(ev["files"].([]any)[0].(map[string]any))
+		for _, c := range append(change, clipInfo) {
+			c(ev["files"].([]any)[0].(map[string]any))
+		}
 		o.botEvent(t, app, "own-signing", fmt.Sprintf("E%d", i), ev)
 		return turnOf(t, w, "ts: "+ts)
 	}
@@ -110,12 +113,15 @@ func TestVoiceMessageFromABotDM(t *testing.T) {
 			t.Fatalf("want the receiving bot's token, got %v", auth)
 		}
 	}
+	// Slack gives a clip recorded in it a video type.
+	o.upload("FVOICE", "D0000ALX", "video/mp4", len(clip), fakeDownload{Body: clip}, clipInfo, recorded)
+	wantVoice(t, dm(2, recorded))
 	o.slack.mu.Lock()
 	o.slack.noFiles = "xoxb-own"
 	o.slack.mu.Unlock()
-	got = dm(2)
+	got = dm(3)
 	if !strings.Contains(got.Text, "approved again in Slack") || !bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0].Outdated ||
-		calls.Load() != 1 || len(o.fetched()) != 1 {
+		calls.Load() != 2 || len(o.fetched()) != 2 {
 		t.Fatalf("missing files:read should prompt for reapproval without fetching: %q", got.Text)
 	}
 }

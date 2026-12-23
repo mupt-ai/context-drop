@@ -22,7 +22,13 @@ func TestAudioTypesAndSignatures(t *testing.T) {
 			}
 		}
 	}
-	if (file{Name: "bad.m4a", Mimetype: "video/mp4"}).mediaType() != "" ||
+	for _, typ := range []string{"mp4", "webm"} {
+		if got := (file{Subtype: "slack_audio", Mimetype: "video/" + typ}).mediaType(); got != "audio/"+typ {
+			t.Errorf("a clip recorded in Slack as video/%s is %q, want audio", typ, got)
+		}
+	}
+	if (file{Name: "bad.m4a", Mimetype: "video/mp4"}).mediaType() != "" || (file{Subtype: "slack_video", Mimetype: "video/mp4"}).mediaType() != "" ||
+		audioMatches([]byte("\x00\x00\x00\x18ftypmp42mdathdlr\x00\x00\x00\x00\x00\x00\x00\x00sounhdlr\x00\x00\x00\x00\x00\x00\x00\x00vide"), "audio/mp4") ||
 		audioMatches([]byte("OggS\x00theora"), "audio/ogg") || audioMatches([]byte("\x1a\x45\xdf\xa3webmV_VP9A_OPUS"), "audio/webm") {
 		t.Fatal("video accepted as audio")
 	}

@@ -31,6 +31,7 @@ type file struct {
 	Name       string `json:"name"`
 	Title      string `json:"title"`
 	Mimetype   string `json:"mimetype"`
+	Subtype    string `json:"subtype"` // slack_audio for a clip recorded in Slack
 	Size       int64  `json:"size"`
 	DurationMS int64  `json:"duration_ms"`
 	UserTeam   string `json:"user_team"`
