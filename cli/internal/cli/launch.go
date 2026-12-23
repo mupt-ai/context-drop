@@ -17,7 +17,7 @@ import (
 )
 
 func newStartCommand() *cobra.Command {
-	var dir, name, in, command, prompt, machine string
+	var dir, name, in, command, prompt, machine, requestedGroup string
 	var tree agents.WorktreeSpec
 	var at agents.Placement
 	var wait, asJSON, trust, share bool
@@ -67,8 +67,17 @@ func newStartCommand() *cobra.Command {
 			"             arguments after -- go to `t3 thread start` (--model, --provider, --worktree, …)\n" +
 			"The Claude desktop app and Conductor do not send a prompt by themselves, nor does Codex without\n" +
 			"--prompt: send it in the app, and start waits (default 5m) for the session to appear and prints its ID.",
-		Args: cobra.MinimumNArgs(1),
+		Args:    cobra.MinimumNArgs(1),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			group, err := launchGroup(pool.Task(cmd.Context()), requestedGroup, cmd.Flags().Changed("group"))
+			if err != nil {
+				return err
+			}
+			if group != "" {
+				wait = wait && prompt != ""
+				prompt = groupNotice(group, prompt)
+			}
 			kind := strings.ToLower(args[0])
 			var agentArgs []string
 			if at := cmd.ArgsLenAtDash(); at >= 0 {
@@ -95,7 +104,7 @@ func newStartCommand() *cobra.Command {
 				}
 				if machine != m.Machine {
 					// Only what is named here goes: that machine's own config picks the rest, not this one's.
-					opts := pool.StartOptions{Worktree: worktree, In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
+					opts := pool.StartOptions{Group: group, Worktree: worktree, In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
 					if cmd.Flags().Changed("timeout") {
 						// Set, even to zero (do not wait), it is this command's, not that machine's minute.
 						opts.Timeout = &timeout
@@ -126,6 +135,9 @@ func newStartCommand() *cobra.Command {
 				app, in = "", ""
 			}
 			if app != "" {
+				if group != "" {
+					return fmt.Errorf("task groups require a multiplexer")
+				}
 				if worktree != nil {
 					return fmt.Errorf("worktree flags require a multiplexer, not --in %s", app)
 				}
@@ -142,7 +154,7 @@ func newStartCommand() *cobra.Command {
 			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
 			atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
-				Kind: kind, Dir: abs, Worktree: worktree, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
+				Group: group, Kind: kind, Dir: abs, Worktree: worktree, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
 				Prompt: prompt, Trust: trust, Timeout: timeout, StartedBy: callerStarter(cmd.Context()),
 				OnScreen: func(screen string, at agents.Location) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s pane %s is %s; still waiting up to %s\n", kind, at.Mux, at.Pane, screenAdvice(screen, trust), timeout)
@@ -230,6 +242,7 @@ func newStartCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&requestedGroup, "group", "", "launch in a named task group (agents inherit theirs)")
 	cmd.Flags().StringVar(&tree.Branch, "worktree-branch", "", "start in a managed checkout of this branch (with --worktree-base, create the branch)")
 	cmd.Flags().StringVar(&tree.Base, "worktree-base", "", "start the new worktree branch at this ref or commit")
 	cmd.Flags().StringVar(&tree.Detach, "worktree-detach", "", "start in a managed checkout detached at this ref or commit")
@@ -282,6 +295,9 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	if len(asked) > 0 && errors.As(err, &perr) && perr.Code == "unsupported" {
 		// A daemon from before StartOptions refuses the call that carries them, and starts nothing.
 		return fmt.Errorf("%s runs a cdrop that cannot start agents with %s: update cdrop on %s", req.Machine, optionWords(asked), req.Machine)
+	}
+	if req.Group != "" && errors.Is(err, pool.ErrUnsupported) {
+		return fmt.Errorf("update the org server to start grouped agents")
 	}
 	if req.Worktree != nil && errors.Is(err, pool.ErrUnsupported) {
 		return fmt.Errorf("the org server cannot start an agent in a worktree; update the server")

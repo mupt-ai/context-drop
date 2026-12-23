@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -30,7 +31,9 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 		return nil, nil, agents.Index{}, err
 	}
 	providers := allProviders()
-	return env, providers, agents.Discover(ctx, env, providers), nil
+	idx := agents.Discover(ctx, env, providers)
+	idx.Sessions = visibleSessions(ctx, idx.Sessions)
+	return env, providers, idx, nil
 }
 
 func printWarnings(w io.Writer, idx agents.Index) {
@@ -41,7 +44,7 @@ func printWarnings(w io.Writer, idx agents.Index) {
 
 func newListCommand() *cobra.Command {
 	var asJSON, topLevelOnly bool
-	var startedBy string
+	var startedBy, group string
 	var filter sessionFilter
 	var org orgFlags
 	var all bool
@@ -66,8 +69,15 @@ func newListCommand() *cobra.Command {
 			"an org the offline. SEARCH keeps the agents whose ID,\n" +
 			"name, machine, directory, agent kind, or WHERE has every word in it, ignoring case. List prints at most\n" +
 			"1000 agents: past that, search or filter for the ones you want.",
-		Args: cobra.ArbitraryArgs,
+		Args:    cobra.ArbitraryArgs,
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("group") && !agents.ValidGroup(group) {
+				return fmt.Errorf("invalid task group")
+			}
+			if scope := pool.Task(cmd.Context()); scope != "" && !scope.Allows("") && !asJSON {
+				fmt.Fprintf(cmd.OutOrStdout(), "Task group: %s\n", strings.TrimPrefix(string(scope), "agent:"))
+			}
 			if cmd.Flags().Changed("started-by") && (strings.TrimSpace(startedBy) == "" || startedBy == "me") {
 				return fmt.Errorf("--started-by takes an explicit agent ID, hire name, or machine name")
 			}
@@ -82,6 +92,7 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
+					sel.Group = group
 					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy}, asJSON)
 				}
 			}
@@ -98,6 +109,9 @@ func newListCommand() *cobra.Command {
 			printWarnings(cmd.ErrOrStderr(), idx)
 			agents.Locate(cmd.Context(), env, idx.Sessions)
 			sessions := filter.apply(cmd.Context(), env, idx.Sessions)
+			if group != "" {
+				sessions = slices.DeleteFunc(sessions, func(s agents.Session) bool { return s.Group != group })
+			}
 			if org.cwd != "" {
 				dir, err := filepath.Abs(org.cwd)
 				if err != nil {
@@ -156,6 +170,10 @@ func newListCommand() *cobra.Command {
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+			hasGroup := slices.ContainsFunc(sessions, func(s agents.Session) bool { return s.Group != "" })
+			if hasGroup {
+				header += "\tGROUP"
+			}
 			if net != nil {
 				header += "\tNETWORK"
 			}
@@ -166,6 +184,9 @@ func newListCommand() *cobra.Command {
 					id = "└ " + id
 				}
 				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s))
+				if hasGroup {
+					row += "\t" + firstNonEmptyString(s.Group, "-")
+				}
 				if net != nil {
 					row += "\t" + firstNonEmptyString(net.by(s), "-")
 				}
@@ -179,6 +200,7 @@ func newListCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().StringVar(&group, "group", "", "only list this task group")
 	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, hire name, or machine in the org")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
@@ -201,7 +223,8 @@ func newReadCommand() *cobra.Command {
 			"An org agent ID (<machine>/<session>) reads that agent wherever it runs. It shows the current context\n" +
 			"run, from the last compaction on; --all shows every run, and --after shows only entries newer than the\n" +
 			"cursor a previous `read --json` returned.",
-		Args: cobra.ExactArgs(1),
+		Args:    cobra.ExactArgs(1),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, machine, session, isOrg, err := orgID(args[0])
 			if err != nil {
@@ -283,7 +306,8 @@ func newReplyCommand() *cobra.Command {
 			"target (such as #channel, @person, or scheme:target).\n" +
 			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents, so a harness\n" +
 			"can let agents run it without asking: `cdrop setup agents` allows it.",
-		Args: cobra.MinimumNArgs(2),
+		Args:    cobra.MinimumNArgs(2),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !pool.IsPeopleTarget(args[0]) && !pool.IsPersonID(args[0]) {
 				if pool.MayBePerson(args[0]) {
@@ -327,7 +351,8 @@ func newSendCommand() *cobra.Command {
 			"over the first way the org's extensions reach them, when no agent here has that ID; an extension's own\n" +
 			"target (#channel, @person, scheme:target) reaches a place there.\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
-		Args: cobra.MinimumNArgs(1),
+		Args:    cobra.MinimumNArgs(1),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if filter.set() && !all {
 				return fmt.Errorf("--agent, --in, --session, --window, and --pane need --all")
@@ -648,7 +673,8 @@ func newAskCommand() *cobra.Command {
 			"from stdin.\n\n" +
 			"Use it for what the agent knows or has done; anything it must agree to or act on is a message (`cdrop send`).\n" +
 			"An agent on another machine in the org is answered for on that machine.",
-		Args: cobra.MinimumNArgs(2),
+		Args:    cobra.MinimumNArgs(2),
+		PreRunE: taskCommand,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pool.IsPeopleTarget(args[0]) {
 				return fmt.Errorf("ask is for agents; `cdrop send PERSON-ID QUESTION` asks a person, and their answer comes back to the agent that sent it")

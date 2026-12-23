@@ -99,6 +99,9 @@ func (m Machine) paneSession(ctx context.Context, id string) (*agents.Env, agent
 	if err != nil {
 		return nil, agents.Session{}, err
 	}
+	if !Task(ctx).Allows(s.Group) {
+		return nil, agents.Session{}, Errorf("not_found", "no live agent %s", id)
+	}
 	for _, other := range idx.Sessions {
 		if other.ID == id || other.Subagent {
 			continue

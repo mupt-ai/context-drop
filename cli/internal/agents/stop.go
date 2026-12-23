@@ -17,6 +17,7 @@ import (
 // The session's process is part of the key: pane IDs (tmux "%3") are reused
 // after a restart, and a resumed session keeps its ID but not its process.
 type launchRecord struct {
+	Group    string    `json:"group,omitempty"`
 	Session  string    `json:"session"`
 	Agent    string    `json:"agent,omitempty"`
 	PID      int       `json:"pid,omitempty"`
@@ -61,6 +62,11 @@ func (e *Env) saveLaunch(r launchRecord) error {
 		records = append(records, r)
 		if len(records) > maxLaunchRecords {
 			i := slices.IndexFunc(records, func(r launchRecord) bool {
+				if r.Group != "" {
+					if p, ok := e.Alive(context.Background(), r.PID); ok && p.Start.Equal(r.Started) {
+						return false
+					}
+				}
 				if r.Worktree == "" {
 					return true
 				}
@@ -84,6 +90,7 @@ func (e *Env) bindLaunch(s Session, at Location, w checkout) error {
 	return updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, old := range records {
 			if old.Session == "" && old.Worktree == r.Worktree && old.Mux == r.Mux && old.Pane == r.Pane && old.Scope == r.Scope {
+				r.Group = old.Group
 				r.StartedBy, r.StarterPID, r.StarterStarted = old.StartedBy, old.StarterPID, old.StarterStarted
 				records[i] = r
 				return true, nil

@@ -114,7 +114,7 @@ func (s *Server) people(ctx context.Context, org, asker string) ([]pool.Person, 
 		out[i].You = asker != "" && slices.Contains(known[i].Machines, asker)
 	}
 	who := s.owners(org)
-	for _, a := range s.agents(org) {
+	for _, a := range taskAgents(pool.Task(ctx), s.agents(org)) {
 		if a.Role != pool.RoleMain {
 			continue
 		}
@@ -245,7 +245,7 @@ func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	people, err := s.people(r.Context(), c.org, c.machine)
+	people, err := s.people(pool.WithTask(r.Context(), taskScope(r)), c.org, c.machine)
 	if err != nil {
 		storeError(w, err)
 		return

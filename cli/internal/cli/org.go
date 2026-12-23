@@ -644,6 +644,10 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	hasGroup := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Group != "" })
+	if hasGroup {
+		header += "\tGROUP"
+	}
 	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
 	if hasOwner {
 		header += "\tOWNER"
@@ -668,6 +672,9 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		}
 		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
 			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		if hasGroup {
+			row += "\t" + firstNonEmptyString(a.Group, "-")
+		}
 		if hasOwner {
 			owner := "-"
 			if a.Owner != nil {

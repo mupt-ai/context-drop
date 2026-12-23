@@ -85,6 +85,24 @@ cdrop upload ./report.txt --ttl 1h               # an expiring link, for a perso
 
 `send` delivers a message as the session's next prompt; `--file PATH` points the agent at a local file. A session is found from its harness's own state and running process, wherever it runs: tmux, herdr, Rex, a plain terminal, the Claude Code and Codex desktop apps, Conductor, T3 Code.
 
+### Run several task groups in one repo
+
+From your own terminal, give each swarm a name. Reuse that name on another machine to include its agents. Names are case-sensitive and not tied to a folder.
+
+```sh
+cdrop start codex --name 'Fix checkout' --group checkout --prompt 'Fix checkout retries'
+cdrop start claude --name 'Test checkout' --group checkout --machine devbox
+cdrop start pi --name 'Check search' --group search
+cdrop list --group checkout --all
+cdrop list --all --json
+```
+
+Your list shows all groups, including agents without one. An agent gets a short notice naming its group even without `--prompt`. Its `cdrop list`, `read`, `ask` and `send` (including MCP, direct IDs and broadcasts) stay within the group. Agents outside groups reach each other as before. A `cdrop start` from an agent inherits its group; only a person chooses `--group`. Group names never grant sharing, messaging or launch permission.
+
+Use matching, updated CLI, daemon and org server versions. Groups need a multiplexer, a positive registration timeout and a session with its own process (not OpenCode or desktop apps). Membership starts at registration and ends with the process. If registration fails, close the pane and retry. A session may appear ungrouped while registering or until a daemon refreshes. If the launch journal is unreadable, people see `?` for unknown membership and agents cannot target those sessions until the journal is repaired.
+
+This is a coordination aid, **not access control**. The CLI infers the caller from local processes and the launch environment. An unrecognized CLI caller looks like a person; unidentified MCP callers default to ungrouped. Shared OS accounts, credentials, direct API calls, old clients, independent launches, mods, extensions and the web console are not isolated. Use separate accounts and machines for untrusted work.
+
 ## Org commands (mods)
 
 A mod is one TypeScript file the org's server runs for each call, with only the capabilities it declares. Deploy it and every machine and agent gets it as a command and a tool.

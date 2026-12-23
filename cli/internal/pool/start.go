@@ -51,9 +51,13 @@ const (
 	CallStartLaunch = "start_launch"
 )
 
+const CallStartGroup = "start_group"
+
 // StartCall selects the oldest wire method that cannot silently drop a requested option.
 func StartCall(asker string, o StartOptions) string {
 	switch {
+	case o.Group != "":
+		return CallStartGroup
 	case o.Worktree != nil:
 		return CallStartWorktree
 	case o.Launcher != "" || len(o.LauncherArgs) > 0 || IsAgentMachine(asker) && len(o.Args) > 0:
@@ -100,6 +104,7 @@ type StartPlacer interface {
 // on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
 // window, no arguments, and a minute to appear.
 type StartOptions struct {
+	Group    string               `json:"group,omitempty"`
 	Worktree *agents.WorktreeSpec `json:"worktree,omitempty"`
 	// In is the multiplexer: tmux, herdr, or rex. The apps need a person there to start an agent.
 	In string `json:"in,omitempty"`
@@ -130,7 +135,7 @@ func (o StartOptions) Names() []string {
 		name string
 		set  bool
 	}{
-		{"worktree", o.Worktree != nil}, {"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
+		{"group", o.Group != ""}, {"worktree", o.Worktree != nil}, {"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
 		{"session", o.Session != ""}, {"window", o.Window != ""},
 		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
 	} {
@@ -730,7 +735,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	}
 	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
+		Group: in.Group, Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
 		Prompt: in.Prompt, ReplyTo: in.ReplyTo, Trust: in.Trust, Timeout: timeout,
 		// An agent that asked for it, from another machine or the org's server, has it as its helper.

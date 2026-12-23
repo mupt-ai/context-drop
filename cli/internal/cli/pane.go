@@ -37,6 +37,9 @@ func newPeekCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := taskCommand(cmd, args); err != nil {
+				return err
+			}
 			var out pool.PeekResult
 			if client != nil {
 				out, err = client.Peek(cmd.Context(), in)
@@ -64,6 +67,9 @@ func newKeysCommand() *cobra.Command {
 			}
 			client, err := paneClient(in.ID)
 			if err != nil {
+				return err
+			}
+			if err := taskCommand(cmd, args); err != nil {
 				return err
 			}
 			if client != nil {

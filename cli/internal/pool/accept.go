@@ -29,6 +29,7 @@ const AcceptHeader = "X-Context-Drop-Accept"
 // Origin is where a message comes from, as the server vouches for it: the server takes the sending
 // machine from its credential, so no machine can claim to be another.
 type Origin struct {
+	Task TaskScope `json:"task_scope,omitempty"`
 	// Machine is the machine that sent it; empty when a person via an extension, or a mod, did.
 	Machine string `json:"machine,omitempty"`
 	// Person names the person whose personal agent sent it, signed in to the org as them.

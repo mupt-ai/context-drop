@@ -13,6 +13,7 @@ import (
 
 // LaunchOptions describe a new agent to start in a multiplexer.
 type LaunchOptions struct {
+	Group    string
 	Worktree *WorktreeSpec
 	// AllowRepo checks the source checkout before any fetch or creation.
 	AllowRepo func(string) error
@@ -219,6 +220,12 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		return LaunchResult{}, err
 	}
 	awaitCommand(ctx, env, argv[0])
+	if opts.Group != "" {
+		if !ValidGroup(opts.Group) || opts.Timeout <= 0 || opts.Kind == OpenCode {
+			return LaunchResult{}, fmt.Errorf("task groups require a valid group, a positive timeout and an agent with its own process")
+		}
+		argv = append([]string{"env", "CDROP_TASK_GROUP=" + opts.Group}, argv...)
+	}
 	provider, err := ProviderFor(providers, opts.Kind)
 	if err != nil {
 		return LaunchResult{}, err
@@ -253,6 +260,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	if w.Worktree != "" {
 		if err == nil {
 			pending := env.launchIdentity(Session{Agent: opts.Kind}, res.Location).startedBy(ctx, env, opts.StartedBy)
+			pending.Group = opts.Group
 			pending.RepoRoot, pending.Worktree = w.root, w.Worktree
 			err = env.saveLaunch(pending)
 		}
@@ -297,10 +305,18 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 				}
 			}
 			if s, ok := pickLaunched(ctx, env, mux, fresh, res.Location, launchedAt); ok {
+				s.Group = opts.Group
 				res.Session, res.Registered = s, true
+				record := env.launchIdentity(s, res.Location).startedBy(ctx, env, opts.StartedBy)
+				record.Group = opts.Group
+				if opts.Group != "" && (s.PID <= 0 || record.Started.IsZero()) {
+					return res, fmt.Errorf("cannot bind group to a session without a live process")
+				}
 				// Remember the pane is ours, so `stop` may close it.
 				if w.Worktree == "" {
-					_ = env.saveLaunch(env.launchIdentity(s, res.Location).startedBy(ctx, env, opts.StartedBy))
+					if err := env.saveLaunch(record); err != nil && opts.Group != "" {
+						return res, fmt.Errorf("record task group: %w", err)
+					}
 				} else if err := env.bindLaunch(s, res.Location, w); err != nil {
 					return res, fmt.Errorf("record session for worktree %s: %w", w.Worktree, err)
 				}
@@ -340,6 +356,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		if time.Now().After(deadline) {
 			if !res.Registered && (res.Status == LaunchNotRegistered || res.Status == LaunchWaitingForSetup) {
 				res.Screen = paneText(lastScreen, res.Pane, startScreenLines, startScreenBytes)
+			}
+			if opts.Group != "" && !res.Registered {
+				return res, fmt.Errorf("could not register group %s in %s pane %s; close the pane before retrying", opts.Group, res.Mux, res.Pane)
 			}
 			return res, nil
 		}

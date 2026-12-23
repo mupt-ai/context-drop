@@ -47,6 +47,7 @@ const (
 
 // Session is one live agent session or subagent.
 type Session struct {
+	Group string `json:"group,omitempty"`
 	// ID is deterministic: the same agent session always gets the same ID.
 	ID       string `json:"id"`
 	Agent    string `json:"agent"`

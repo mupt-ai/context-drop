@@ -34,6 +34,12 @@ func (s *Server) handlePeek(w http.ResponseWriter, r *http.Request, c caller) {
 	if !paneCaller(w, c) || !decode(w, r, &in) {
 		return
 	}
+	if taskScope(r) != "" {
+		if _, _, _, err := s.taskTarget(r, c.org, in.ID); err != nil {
+			writeAgentError(w, err)
+			return
+		}
+	}
 	machine, session, err := paneAgent(in.ID)
 	if err != nil {
 		writeAgentError(w, err)
@@ -63,6 +69,12 @@ func (s *Server) handleKeys(w http.ResponseWriter, r *http.Request, c caller) {
 	var in pool.KeysRequest
 	if !paneCaller(w, c) || !decode(w, r, &in) {
 		return
+	}
+	if taskScope(r) != "" {
+		if _, _, _, err := s.taskTarget(r, c.org, in.ID); err != nil {
+			writeAgentError(w, err)
+			return
+		}
 	}
 	machine, session, err := paneAgent(in.ID)
 	if err != nil {

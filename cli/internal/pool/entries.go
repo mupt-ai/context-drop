@@ -9,7 +9,7 @@ import (
 
 // FromSession describes a local session as an org agent on machine.
 func FromSession(machine string, s agents.Session) Agent {
-	a := Agent{
+	a := Agent{Group: s.Group,
 		ID:         machine + "/" + s.ID,
 		Machine:    machine,
 		Kind:       s.Agent,

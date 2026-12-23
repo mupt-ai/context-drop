@@ -115,6 +115,9 @@ func (s Shared) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if err := s.starts(in.Origin, "stop"); err != nil {
 		return StopResult{}, err
 	}
+	if in.Origin != nil && in.Origin.Task != "" {
+		ctx = WithTask(ctx, in.Origin.Task)
+	}
 	if err := s.admit(ctx, in.ID); err != nil {
 		return StopResult{}, err
 	}

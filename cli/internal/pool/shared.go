@@ -106,7 +106,7 @@ func (s Shared) Agents(ctx context.Context) ([]Agent, error) {
 
 // admit fails unless the session is a shared agent.
 func (s Shared) admit(ctx context.Context, session string) error {
-	if s.All {
+	if s.All && Task(ctx) == "" {
 		return nil
 	}
 	shares := func(ctx context.Context) (bool, error) {
@@ -115,7 +115,7 @@ func (s Shared) admit(ctx context.Context, session string) error {
 			return false, err
 		}
 		for _, a := range list {
-			if _, id, ok := SplitID(a.ID); ok && id == session {
+			if _, id, ok := SplitID(a.ID); ok && id == session && Task(ctx).Allows(a.Group) {
 				return true, nil
 			}
 		}
@@ -138,6 +138,9 @@ func (s Shared) admit(ctx context.Context, session string) error {
 
 // Read reads a shared agent.
 func (s Shared) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
+	if in.Origin != nil && in.Origin.Task != "" {
+		ctx = WithTask(ctx, in.Origin.Task)
+	}
 	if err := s.admit(ctx, in.ID); err != nil {
 		return ReadResult{}, err
 	}
@@ -149,6 +152,9 @@ func (s Shared) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 func (s Shared) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {
 		return AskResult{}, err
+	}
+	if in.Origin != nil && in.Origin.Task != "" {
+		ctx = WithTask(ctx, in.Origin.Task)
 	}
 	if err := s.admit(ctx, in.ID); err != nil {
 		return AskResult{}, err
@@ -168,6 +174,9 @@ func (s Shared) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
 func (s Shared) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {
 		return SendResult{}, err
+	}
+	if in.Origin != nil && in.Origin.Task != "" {
+		ctx = WithTask(ctx, in.Origin.Task)
 	}
 	if err := s.admit(ctx, in.ID); err != nil {
 		return SendResult{}, err
