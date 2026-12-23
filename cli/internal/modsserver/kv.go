@@ -69,11 +69,10 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 	var result json.RawMessage
 	var ok bool
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		// A mod's first write makes its size, so that there is one to lock.
-		if _, err := tx.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, 0) ON CONFLICT (org, mod) DO NOTHING`, org, name); err != nil {
+		if err := s.lockOrg(tx, org); err != nil {
 			return err
 		}
-		used, total, err := lockSizes(tx, org, name)
+		used, total, err := sizes(tx, org, name)
 		if err != nil {
 			return err
 		}
@@ -84,7 +83,8 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 			return err
 		}
 		grow := func(by int64) error {
-			_, err := tx.Exec(`UPDATE mod_kv_size SET bytes = bytes + ? WHERE org = ? AND mod = ?`, by, org, name)
+			_, err := tx.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, ?)
+				ON CONFLICT (org, mod) DO UPDATE SET bytes = mod_kv_size.bytes + excluded.bytes`, org, name, by)
 			return err
 		}
 		var held int64 // what the key takes up now, though its value may have expired
@@ -112,7 +112,10 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 			return errors.New("a stored value is limited to 1 MB; upload a file and store its link")
 		}
 		size := int64(len(key) + len(value))
-		over := func() bool { return used-held+size > mods.StoreLimit || total-held+size > mods.OrgStoreLimit }
+		// A write that takes no more space than before is never refused, even in an org that is over.
+		over := func() bool {
+			return size > held && (used-held+size > mods.StoreLimit || total-held+size > mods.OrgStoreLimit)
+		}
 		if over() {
 			// What has expired makes room before a write is refused.
 			if _, err := dropExpired(tx, org, now); err != nil {
@@ -121,7 +124,7 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 			if !found {
 				held = 0 // it was dropped too
 			}
-			if used, total, err = lockSizes(tx, org, name); err != nil {
+			if used, total, err = sizes(tx, org, name); err != nil {
 				return err
 			}
 		}
@@ -211,7 +214,7 @@ func (s *Store) SweepKV(ctx context.Context) (int, error) {
 	total := 0
 	for _, org := range orgs {
 		err := s.db.InTx(ctx, func(tx *db.Tx) error {
-			if _, _, err := lockSizes(tx, org, ""); err != nil {
+			if err := s.lockOrg(tx, org); err != nil {
 				return err
 			}
 			n, err := dropExpired(tx, org, now)
@@ -244,32 +247,26 @@ func (s *Store) Stored(org string) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// lockSizes returns how many bytes a mod stores and how many all of its org's do, and keeps the org's
-// other writes waiting until the transaction ends, so that two of them cannot both take the last of the
-// space.
-func lockSizes(tx *db.Tx, org, name string) (used, total int64, err error) {
-	// In one order, so that two transactions locking an org's rows never each hold one the other wants.
-	rows, err := tx.Query(`SELECT mod, bytes FROM mod_kv_size WHERE org = ? ORDER BY mod`+tx.ForUpdate(), org)
-	if err != nil {
-		return 0, 0, err
+// lockOrg keeps an org's other writes waiting until the transaction ends, so that two of them cannot both
+// take the last of its space. It is not a lock on the org's rows, since a mod's first write has none.
+// SQLite already runs one transaction at a time.
+func (s *Store) lockOrg(tx *db.Tx, org string) error {
+	if !s.db.PG {
+		return nil
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var mod string
-		var n int64
-		if err := rows.Scan(&mod, &n); err != nil {
-			return 0, 0, err
-		}
-		if mod == name {
-			used = n
-		}
-		total += n
-	}
-	return used, total, rows.Err()
+	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, org)
+	return err
 }
 
-// dropExpired deletes an org's expired entries and counts again what its mods store. The org's sizes
-// must be locked.
+// sizes returns how many bytes a mod stores, and how many all of its org's do.
+func sizes(tx *db.Tx, org, name string) (used, total int64, err error) {
+	err = tx.QueryRow(`SELECT COALESCE(SUM(CASE WHEN mod = ? THEN bytes ELSE 0 END), 0), COALESCE(SUM(bytes), 0)
+		FROM mod_kv_size WHERE org = ?`, name, org).Scan(&used, &total)
+	return used, total, err
+}
+
+// dropExpired deletes an org's expired entries and counts again what its mods store. The org must be
+// locked.
 func dropExpired(tx *db.Tx, org string, now time.Time) (int, error) {
 	res, err := tx.Exec(`DELETE FROM mod_kv WHERE org = ? AND expires_at > 0 AND expires_at <= ?`, org, now.UnixMilli())
 	if err != nil {

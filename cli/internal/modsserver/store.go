@@ -178,19 +178,24 @@ func (s *Store) Put(org string, meta mods.Meta, source, author string) (mods.Mod
 
 // Delete removes a mod and what it stored.
 func (s *Store) Delete(org, name string) error {
-	res, err := s.db.Exec(`DELETE FROM mods WHERE org = ? AND name = ?`, org, name)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return mods.ErrNotFound
-	}
-	for _, table := range []string{"mod_kv", "mod_kv_size", "mod_calls", "mod_versions"} {
-		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE org = ? AND mod = ?`, org, name); err != nil {
+	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		if err := s.lockOrg(tx, org); err != nil { // writes that are under way finish first
 			return err
 		}
-	}
-	return nil
+		res, err := tx.Exec(`DELETE FROM mods WHERE org = ? AND name = ?`, org, name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return mods.ErrNotFound
+		}
+		for _, table := range []string{"mod_kv", "mod_kv_size", "mod_calls", "mod_versions"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND mod = ?`, org, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Versions returns a mod's earlier and current sources, newest first.
@@ -249,10 +254,10 @@ func (s *Store) Usage(org string) (map[string]mods.Usage, error) {
 // It is idempotent: deleting an org with no mods succeeds.
 func (s *Store) DeleteOrg(ctx context.Context, org string) error {
 	return s.db.InTx(ctx, func(tx *db.Tx) error {
-		if _, _, err := lockSizes(tx, org, ""); err != nil { // writes that are under way finish first
+		if err := s.lockOrg(tx, org); err != nil { // writes that are under way finish first
 			return err
 		}
-		for _, table := range []string{"mods", "mod_kv_size", "mod_kv", "mod_calls", "mod_versions"} {
+		for _, table := range []string{"mods", "mod_kv", "mod_kv_size", "mod_calls", "mod_versions"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 				return err
 			}

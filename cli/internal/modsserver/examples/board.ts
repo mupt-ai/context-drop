@@ -86,7 +86,8 @@ async function dropOldest(cd: ContextDrop, newest: number) {
   if (cut <= 0) return
   for await (const p of posts(cd)) {
     if (p.id > cut) return
-    if ((p.last ?? p.id) <= cut) await cd.kv.set(key("post", p.id), null)
+    // cas, not set: it may have been replied to since it was read.
+    if ((p.last ?? p.id) <= cut) await cd.kv.cas(key("post", p.id), p, null)
   }
 }
 

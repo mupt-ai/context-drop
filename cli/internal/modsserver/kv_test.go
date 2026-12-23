@@ -218,6 +218,27 @@ func TestStorageLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// An org that is over, as one from before the limits may be, can still write what takes no more space.
+		fill(t, d, "over", "lock", 101, time.Time{})
+		refused("more in an org that is over", set("over", "board", "k", `1`), "100 MB")
+		if err := set("over", "lock", "000", `"released"`); err != nil {
+			t.Fatalf("a smaller value in an org that is over: %v", err)
+		}
+		// Mods writing for the first time, at once, also get only the space that is left.
+		fill(t, d, "new", "bench", 99, time.Time{})
+		stored.Store(0)
+		for i := range 6 {
+			wg.Go(func() {
+				if set("new", "mod"+strconv.Itoa(i), "k", text(1<<20-1)) == nil {
+					stored.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if stored.Load() != 1 {
+			t.Fatalf("%d of 6 mods' first values fit in the org's last 1 MB", stored.Load())
+		}
+
 		// What each mod is said to store is what it does.
 		said, err := s.Stored("acme")
 		if err != nil {
