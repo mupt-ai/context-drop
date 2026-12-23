@@ -18,10 +18,10 @@
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];
   // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
-  const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model & Computer"]];
+  const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model"], ["computer", "Computer"]];
   const LAST = [["permissions", "Permissions"]];
   // Tabs that were once their own, for a link kept from then.
-  const MOVED = { overview: "activity", computer: "model", machines: "permissions", access: "permissions", tools: "permissions" };
+  const MOVED = { overview: "activity", machines: "permissions", access: "permissions", tools: "permissions" };
 
   let list = null; // what the server last said: the agents, and what any of them can be given
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
@@ -514,7 +514,9 @@
             el("div", { class: "hire-model-name" }, bone(w), bone(w + 32, 8)),
             el("span", { class: "hire-price" }, bone(36)), el("span", { class: "hire-price" }, bone(40)))),
           el("div", { class: "hire-model other" }, el("span", { class: "hire-model-pick" }, bone(16, 16), bone(88))),
-          field("API Key")), card("Computer", { side: control(188) })];
+          field("API Key"))];
+      case "computer":
+        return [card("Computer", { side: control(188) })];
       case "messaging":
         return [card("Messaging", { side: control(100) }, line(128), line(84))];
       case "api":
@@ -530,10 +532,11 @@
 
   hireHooks.pending = () => {
     if (onCreds()) {
-      const scope = (name, titles) => el("section", { class: "hire-scope" }, el("h2", {}, name),
-        el("div", { class: "hire-credentials" }, titles.map(title => card(title, { side: bone(92, 28) }))));
+      delete $("hire-saved").dataset.key;
       return pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
-        scope("Personal", ["Subscriptions"]), scope("Organization", ["API Keys", "Sandboxes"]));
+        credentialSection("Subscriptions", bone(96, 32)),
+        credentialSection("Model Keys", bone(92, 32)),
+        credentialSection("Sandboxes", bone(124, 32)));
     }
     if (!onPage()) return;
     const [name, tab] = at();
@@ -676,7 +679,7 @@
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
-    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
+    const draws = { activity, prompt, model, computer, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
     const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.creator_edits, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
@@ -960,9 +963,7 @@
   }
 
   function model(a) {
-    // What is saved for it: its model may be put on it, and its computer.
     const onSaved = a.can_edit ? savedKind(false, a.provider, a.org_keys) : null;
-    const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
     const kinds = a.can_edit ? savedFor(false, a.org_keys).map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
@@ -1021,7 +1022,12 @@
       return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again." + sharing,
         side: fields.side, form: submit }, onSub ? row("Current subscription", a.own_key ? whose : "Not authorized") : null,
         onSub ? row("Current model", modelLabel(a)) : null, ...fields.nodes, ...foot.nodes);
-    }), part(a, "computer", [a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
+    })];
+  }
+
+  function computer(a) {
+    const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
+    return [part(a, "computer", [a.agent, a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
       // Whose E2B account its computer is in is one choice, as its model's provider is: where it is now, the
@@ -1888,7 +1894,58 @@
     };
   }
 
-  // Show the two scopes together, with actions only where the viewer can make changes.
+  const credentialTips = {
+    "Subscriptions": "These are your personal subscriptions. Connect a plan, then choose it explicitly when creating a hire.",
+    "Legacy Keys": "These are your personal keys from an earlier version. You can remove them here.",
+    "Model Keys": "These API keys are saved for the organization’s hires.",
+    "Sandboxes": "These accounts provide computers for the organization’s hires.",
+  };
+
+  // Keep help in the layout until a click lands, so the next button doesn't
+  // move on pointerdown. WebKit may not send a click for a tap on plain text.
+  let credentialTip;
+  function hideCredentialHelp() {
+    if (credentialTip) credentialTip.hidden = true;
+    credentialTip = null;
+  }
+  document.addEventListener("pointerdown", e => {
+    if (credentialTip && !e.target.closest("button, a, .tip")) hideCredentialHelp();
+  });
+  document.addEventListener("click", hideCredentialHelp, true);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" || e.key === "Tab") hideCredentialHelp();
+  });
+
+  // Keep the action available without drawing an empty panel for it.
+  function credentialSection(title, action, rows = [], error = null) {
+    const info = help(title, credentialTips[title]);
+    const button = info.querySelector("button"), tip = info.querySelector(".tip");
+    tip.hidden = true;
+    tip.addEventListener("touchend", e => {
+      e.preventDefault(); // Don't synthesize a click on whatever moves into the tip's place.
+      hideCredentialHelp();
+    });
+    // Escape dismisses the pinned tip without moving keyboard focus. A later
+    // hover is temporary even if this button still has focus.
+    let hoverOnly;
+    const showTip = (fromHover = false) => {
+      if (fromHover && credentialTip === tip) return;
+      hideCredentialHelp();
+      hoverOnly = fromHover;
+      credentialTip = tip;
+      tip.hidden = false;
+    };
+    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showTip(true); });
+    button.addEventListener("pointerleave", e => {
+      if (e.pointerType === "mouse" && credentialTip === tip && hoverOnly) hideCredentialHelp();
+    });
+    button.addEventListener("click", () => { button.focus(); showTip(); });
+    button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });
+    return el("section", { class: "hire-credentials", "aria-label": title },
+      el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), info), action || null),
+      tip, rows.length ? el("div", { class: "hire-card" }, rows) : null, error);
+  }
+
   function drawCreds() {
     const box = $("hire-saved"), key = keyOf(creds);
     if (box.dataset.key === key) return;
@@ -1900,7 +1957,7 @@
     };
     const more = (label, actions) => el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
       onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
-    const personal = [], cards = [];
+    const sections = [];
     const mine = (creds.mine || []).filter((i) => i.subscription);
     if (mine.length || subKinds().length) {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
@@ -1922,12 +1979,11 @@
         onclick: () => left.length === 1 ? working(go, () => signIn(left[0], error))
           : itemMenu(go, "", left.map((k) => ({ icon: "plus", label: k.name, run: () => signIn(k, error) })), "Connect a subscription") },
         icon("plus"), "Connect") : null;
-      personal.push(card("Subscriptions", { tip: "Connect a plan, then choose it explicitly when creating a hire.", side: go },
-        ...rows, error));
+      sections.push(credentialSection("Subscriptions", go, rows, error));
     }
 
     const legacy = (creds.mine || []).filter((i) => !i.subscription);
-    if (legacy.length) personal.push(card("Legacy Keys", {}, ...legacy.map((i) => {
+    if (legacy.length) sections.push(credentialSection("Legacy Keys", null, legacy.map((i) => {
       const name = sandboxFor(i)?.name || keyName(i.kind);
       return el("div", { class: "hire-row hire-saved-key" }, name,
         more("More for your legacy " + name + " key", [{ icon: "remove", label: "Remove…", run: () => remove(i, "Remove Your Legacy " + name + " Key?", "Remove Key") }]));
@@ -1935,8 +1991,8 @@
 
     const items = savedFor(false, true);
     const keys = items.filter((i) => !sandboxFor(i));
-    cards.push(card("Model Keys", { side: creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id, creds?.can_org)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key") },
-      ...keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
+    const addKey = creds.can_org && shownProviders(true).some((p) => !savedKind(false, p.id, creds?.can_org)) && el("button", { type: "button", class: "btn outline sm", onclick: () => saveKey() }, icon("plus"), "Add Key");
+    sections.push(credentialSection("Model Keys", addKey, keys.map((i) => el("div", { class: "hire-row hire-saved-key" },
         el("span", { class: "hire-identity" }, keyName(i.kind), i.base_url ? el("code", { class: "id" }, i.base_url) : null),
         creds.can_org ? more("More for the " + keyName(i.kind) + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveKey(i) }, null,
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + keyName(i.kind) + " Key?", "Remove Key") }]) : null))));
@@ -1944,17 +2000,15 @@
     const saved = items.filter(sandboxFor);
     const available = sandboxes.filter((p) => !saved.some((i) => i.kind === p.kind));
     const add = creds.can_org && available.length ? el("button", { type: "button", class: "btn outline sm", onclick: () => saveSandbox(available) }, icon("plus"), "Add Sandbox") : null;
-    cards.push(card("Sandboxes", { side: add }, ...saved.map((i) => {
+    sections.push(credentialSection("Sandboxes", add, saved.map((i) => {
       const p = sandboxFor(i);
       return el("div", { class: "hire-row hire-saved-key" }, el("span", { class: "hire-identity" }, p.name),
         creds.can_org ? more("More for the " + p.name + " key", [{ icon: "pencil", label: "Replace Key", run: () => saveSandbox([p], i) }, null,
           { icon: "remove", label: "Remove…", run: () => remove(i, "Remove the " + p.name + " Key?", "Remove Key") }]) : null);
     })));
 
-    const group = (title, sections) => el("section", { class: "hire-scope", "aria-label": title },
-      el("h2", {}, title), el("div", { class: "hire-credentials" }, ...sections));
-    box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
-      ...(personal.length ? [group("Personal", personal)] : []), group("Organization", cards));
+    hideCredentialHelp();
+    box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")), ...sections);
   }
 
   $("hire-new").addEventListener("click", newAgent);

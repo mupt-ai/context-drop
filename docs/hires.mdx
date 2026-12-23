@@ -81,7 +81,7 @@ Saving a key does not save a model. Providers with a standard model use it for a
 
 An agent on saved credentials holds no copy of them. A key saved again reaches every agent on it with its next message, and one removed stops them, each saying why, until it is given another. An agent's computer is in the E2B account of the key it is on: saving a key to another account gives each agent on it a new computer there and throws away the one it had, another key to the same account changes nothing, and removing the E2B key throws their computers away. `cdrop hire edit NAME --key saved` puts an agent that has a key of its own, or runs on the server's model, on the saved one, and `--e2b-key saved` does the same for its computer, which is made anew when that is another E2B account. When a person leaves the org, their saved credentials are deleted, their subscriptions' sign-ins with them.
 
-Under **Setup → Credentials**, connect subscriptions in **Personal**. Owners can use **Add Key** or **Add Sandbox** in **Organization**. Keys are tried, sealed on the server, and never displayed again.
+Under **Setup → Credentials**, use **Connect** beside **Subscriptions** for a personal plan. Owners can use **Add Key** beside **Model Keys** or **Add Sandbox** beside **Sandboxes** for the organization. Keys are tried, sealed on the server, and never displayed again.
 
 ## A Dari router
 
@@ -92,7 +92,7 @@ cdrop hire create ops --key dari_...                                            
 cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router, by its endpoint
 ```
 
-A router's endpoint is on its page in the dashboard, and `dari router get` prints it. The agent asks the router for `dari/routing`, and sends its conversation's session ID with each request, as Dari's setup for coding agents does. A router is given by its key: it is not one of the providers `create` asks about or **New Hire** lists. In the console, **Add Key** on the **Credentials** page takes a Dari key and its router's endpoint, and an agent on a router shows **Dari** on its **Model & Computer** tab.
+A router's endpoint is on its page in the dashboard, and `dari router get` prints it. The agent asks the router for `dari/routing`, and sends its conversation's session ID with each request, as Dari's setup for coding agents does. A router is given by its key: it is not one of the providers `create` asks about or **New Hire** lists. In the console, **Add Key** on the **Credentials** page takes a Dari key and its router's endpoint, and an agent on a router shows **Dari** on its **Model** tab.
 
 ## Bring your own subscription
 
@@ -108,7 +108,7 @@ cdrop hire credentials remove openai_codex
 
 Under **New Hire → Provider**, choose **Subscription**, select your plan and model, then click **Make Agent**. This authorizes your plan for every request the hire accepts. You can connect a plan there or in **Credentials**. Connecting alone never selects it. If enabled, **Each sender uses their own subscription** instead requires each sender to confirm their own plan for each console message.
 
-For an existing hire, open **Model & Computer → Subscription**, select your plan and model, then click **Save** to authorize payment. On a shared hire, an org owner can offer their own plan in the console. This covers everyone the hire accepts, including integrations. Other owners can still edit the hire. Switching preserves history and permissions. Wait for outstanding messages to finish before switching to or from a subscription. Signing in again on a shared hire requires selecting your plan and saving again. To stop paying, switch to an API key or disconnect the plan under **Credentials**.
+For an existing hire, open **Model → Subscription**, select your plan and model, then click **Save** to authorize payment. On a shared hire, an org owner can offer their own plan in the console. This covers everyone the hire accepts, including integrations. Other owners can still edit the hire. Switching preserves history and permissions. Wait for outstanding messages to finish before switching to or from a subscription. Signing in again on a shared hire requires selecting your plan and saving again. To stop paying, switch to an API key or disconnect the plan under **Credentials**.
 
 - **The server keeps your sign-in.** What the provider gives back when you approve, which is enough to use your plan until you end it, is sealed on the Context Drop server like a saved key, and is never shown again. No other service holds it. Each message of an agent on it goes to the hires' worker with it, and the worker calls the provider with Dari's SDK, which keeps nothing.
 - **Only your sign-in is offered.** Naming a subscription provider in the CLI authorizes that plan for all accepted messages, including any other senders or integrations you allow. Reconnecting replaces that sign-in.
@@ -244,7 +244,8 @@ Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-
 | --- | --- | --- |
 | Activity | Its conversation, and a box to message it in. Its answer shows there. Messaging and history access are separate | `read`, `send` |
 | Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
-| Model & Computer | Its provider and model, picked from a list with each model's price per million tokens, the API key for it, and the E2B account its computer is on. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key`, `--e2b-key` |
+| Model | Its provider and model, picked from a list with each model's price per million tokens, and its API key. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key` |
+| Computer | The E2B account its computer runs on. Switching accounts discards the current computer and its files | `--e2b-key` |
 | Messaging | A small card for each place people message it, starting with Slack. In the card's title bar, whether its bot is installed, or that Slack isn't connected to the org. Under it, the bot: the picture people see in Slack, its name, **Install in Slack** until it is installed (**Approve in Slack** for a bot made before bots could open images), and a menu to change its icon, edit it in Slack, or remove it; or, with no bot, the button to make one or to connect Slack. It is given a channel by inviting its bot there, in Slack; the channels it was given otherwise are set at a terminal. Which agent answers the org's own Slack app (what people say to it when no other agent is waiting on them) an owner picks on the Slack connection page, under **Who Answers** | `--channels`, `cdrop hire app`, `--front` |
 | Permissions | Machine access, where the hire can start agents, and the tools it can use. Search by machine or owner, or choose **Granted** to see only machines it reaches. Only a machine's owner can allow starts there. | `--machines`, `cdrop hire start-here`, `--allow`, `--deny` |
 

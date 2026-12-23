@@ -2170,6 +2170,7 @@ function describe(e) {
     }
     case "console.signin": return [a, " signed in to the console"];
     case "org.renamed": return e.detail ? [a, " renamed the org to ", e.detail] : [a, " reset the org's name"];
+    case "org.drop_policy": return [a, " changed file link access to ", e.detail];
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
