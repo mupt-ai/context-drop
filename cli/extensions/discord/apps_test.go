@@ -220,7 +220,7 @@ func TestPersonalOwnerLinkAndPrivateReplies(t *testing.T) {
 		t.Fatal(u)
 	}
 	end := orgtest.ProviderReturns(t, l.Bob, l.Srv.URL+callback, url.Values{"state": {u.Query().Get("state")}, "code": {"identity"}})
-	if end.Fragment != "hires/bob/messaging=connected" {
+	if end.Fragment != "hires/bob/messaging/discord=connected" {
 		t.Fatal(end)
 	}
 	if l.Bob.Call("POST", path, true, nil, nil) != 403 {
@@ -314,7 +314,7 @@ func TestRenamedAgentKeepsItsBot(t *testing.T) {
 	}
 	u, _ := url.Parse(out.URL)
 	end := orgtest.ProviderReturns(t, l.Bob, l.Srv.URL+callback, url.Values{"state": {u.Query().Get("state")}, "code": {"identity"}})
-	if end.Fragment != "hires/bob/messaging=connected" { // The console follows an old name to its agent.
+	if end.Fragment != "hires/bob/messaging/discord=connected" { // The console follows an old name to its agent.
 		t.Fatal(end)
 	}
 	policy(t, l, "22", "13", channelID, "33", "", 200)

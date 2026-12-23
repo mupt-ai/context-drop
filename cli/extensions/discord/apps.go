@@ -336,9 +336,11 @@ func (e *Ext) ConnectItem(_ context.Context, c extensionapi.WebCaller, item, sta
 	return "https://discord.com/oauth2/authorize?" + q.Encode(), nil
 }
 
+// ItemPage ends in a part of its own because the host appends "=OUTCOME" to it,
+// and the console opens the Messaging tab only by its exact name.
 func (e *Ext) ItemPage(item string) string {
 	name, _, _ := strings.Cut(item, ".")
-	return "hires/" + url.PathEscape(name) + "/messaging"
+	return "hires/" + url.PathEscape(name) + "/messaging/" + Name
 }
 
 func (e *Ext) FinishItem(r *http.Request, c extensionapi.WebCaller, item, nonce, code string) string {
