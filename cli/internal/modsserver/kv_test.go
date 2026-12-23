@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/mods"
 )
 
 // databases runs fn on an empty SQLite database, and on a Postgres one when CONTEXT_DROP_TEST_POSTGRES
@@ -150,29 +150,18 @@ func TestListPagesAPrefixInByteOrder(t *testing.T) {
 	})
 }
 
-// fill stores MB values of 1 MB each for a mod, one row at a time, past the checks KV makes.
-func fill(t *testing.T, d *db.DB, org, mod string, mb int, expires time.Time) {
-	t.Helper()
-	var at int64
-	if !expires.IsZero() {
-		at = expires.UnixMilli()
-	}
-	for i := range mb {
-		if _, err := d.Exec(`INSERT INTO mod_kv (org, mod, key, value, expires_at) VALUES (?, ?, ?, ?, ?)`, org, mod, fmt.Sprintf("%03d", i), text(1<<20-3), at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := d.Exec(sizeUncounted); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestStorageLimits(t *testing.T) {
 	databases(t, func(t *testing.T, d *db.DB) {
 		s := openStore(t, d)
-		set := func(org, mod, key, value string) error {
-			_, _, err := s.KV(org, mod, "set", key, json.RawMessage(value), nil, 0)
+		set := func(org, mod, key, value string, ttl time.Duration) error {
+			_, _, err := s.KV(org, mod, "set", key, json.RawMessage(value), nil, ttl)
 			return err
+		}
+		ok := func(what string, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
 		}
 		refused := func(what string, err error, want string) {
 			t.Helper()
@@ -180,79 +169,66 @@ func TestStorageLimits(t *testing.T) {
 				t.Fatalf("%s: %v, want %q", what, err, want)
 			}
 		}
-		refused("a value over 1 MB", set("acme", "board", "k", text(1<<20+1)), "1 MB")
-
-		// Many writers of different keys at once get only the space that is left: 2 MB, for 2 values.
-		fill(t, d, "acme", "board", 48, time.Time{})
-		var stored atomic.Int32
-		var wg sync.WaitGroup
-		for i := range 6 {
-			wg.Go(func() {
-				if set("acme", "board", "w"+strconv.Itoa(i), text(1<<20-2)) == nil {
-					stored.Add(1)
-				}
-			})
+		// leave records that a mod stores all but free bytes of limit, without writing them all.
+		leave := func(org, mod string, limit, free int) {
+			t.Helper()
+			_, err := d.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, ?) ON CONFLICT (org, mod) DO UPDATE SET bytes = excluded.bytes`, org, mod, limit-free)
+			ok("record a size", err)
 		}
-		wg.Wait()
-		if stored.Load() != 2 {
-			t.Fatalf("%d of 6 values fit in the last 2 MB", stored.Load())
-		}
-		refused("a full mod", set("acme", "board", "more", `1`), "50 MB")
-		// Writing over a value and deleting one do not need, or give back, their space.
-		put(t, s, "000", text(1<<20-3), 0)
-		put(t, s, "000", `null`, 0)
-		put(t, s, "new", text(1<<20-3), 0)
-		// Text counts in bytes, not characters.
-		put(t, s, "new", `null`, 0)
-		refused("two-byte letters", set("acme", "board", "é", `"`+strings.Repeat("é", 1<<19-1)+`"`), "50 MB")
-
-		// The org's other mods have what is left of 100 MB, and another org its own.
-		fill(t, d, "acme", "lock", 50, time.Now().Add(-time.Second))
-		fill(t, d, "acme", "land", 1, time.Time{})
-		if err := set("acme", "land", "k", text(1<<20)); err != nil {
-			t.Fatalf("an org full of expired values: %v", err)
-		}
-		fill(t, d, "acme", "bench", 48, time.Time{})
-		refused("a full org", set("acme", "land", "k2", text(1<<20)), "100 MB")
-		if err := set("other", "land", "k2", text(1<<20)); err != nil {
-			t.Fatal(err)
-		}
-
-		// An org that is over, as one from before the limits may be, can still write what takes no more space.
-		fill(t, d, "over", "lock", 101, time.Time{})
-		refused("more in an org that is over", set("over", "board", "k", `1`), "100 MB")
-		if err := set("over", "lock", "000", `"released"`); err != nil {
-			t.Fatalf("a smaller value in an org that is over: %v", err)
-		}
-		// Mods writing for the first time, at once, also get only the space that is left.
-		fill(t, d, "new", "bench", 99, time.Time{})
-		stored.Store(0)
-		for i := range 6 {
-			wg.Go(func() {
-				if set("new", "mod"+strconv.Itoa(i), "k", text(1<<20-1)) == nil {
-					stored.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-		if stored.Load() != 1 {
-			t.Fatalf("%d of 6 mods' first values fit in the org's last 1 MB", stored.Load())
-		}
-
-		// What each mod is said to store is what it does.
-		said, err := s.Stored("acme")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, mod := range []string{"board", "lock", "land", "bench"} {
-			var bytes int64
-			if err := d.QueryRow(`SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0) FROM mod_kv WHERE org = 'acme' AND mod = ?`, mod).Scan(&bytes); err != nil {
-				t.Fatal(err)
+		// together has six writers at once, and returns how many got their value in.
+		together := func(write func(i int) error) int {
+			var wg sync.WaitGroup
+			var stored atomic.Int32
+			for i := range 6 {
+				wg.Go(func() {
+					if write(i) == nil {
+						stored.Add(1)
+					}
+				})
 			}
-			if said[mod] != bytes {
-				t.Errorf("%s is said to store %d bytes, and stores %d", mod, said[mod], bytes)
-			}
+			wg.Wait()
+			return int(stored.Load())
 		}
+
+		// What a mod is said to store is the bytes of its keys and values, through every kind of write.
+		ok("set", set("sized", "board", "a", text(100), 0))
+		ok("set again", set("sized", "board", "a", text(50), 0))
+		ok("letters of two bytes", set("sized", "board", "é", `"éé"`, 0))
+		ok("set", set("sized", "board", "gone", text(100), 0))
+		ok("delete", set("sized", "board", "gone", `null`, 0))
+		ok("delete what is not there", set("sized", "board", "never", `null`, 0))
+		if said, err := s.Stored("sized"); err != nil || said["board"] != 1+50+2+6 {
+			t.Fatalf("stored = %v, %v; want 59", said, err)
+		}
+
+		refused("a value over 1 MB", set("acme", "board", "k", text(1<<20+1), 0), "1 MB")
+
+		// Writers of different keys at once get only the space that is left.
+		leave("acme", "board", mods.StoreLimit, 200)
+		if n := together(func(i int) error { return set("acme", "board", "w"+strconv.Itoa(i), text(98), 0) }); n != 2 {
+			t.Fatalf("%d values of 100 bytes fit in a mod's last 200", n)
+		}
+		refused("a full mod", set("acme", "board", "more", `1`, 0), "50 MB")
+		ok("another mod of the org", set("acme", "lock", "k", `1`, 0))
+		ok("the same mod of another org", set("other", "board", "k", `1`, 0))
+		// So do mods writing for the first time, of the space their org has left.
+		leave("new", "bench", mods.OrgStoreLimit, 200)
+		if n := together(func(i int) error { return set("new", "mod"+strconv.Itoa(i), "k", text(99), 0) }); n != 2 {
+			t.Fatalf("%d mods' first 100 bytes fit in an org's last 200", n)
+		}
+		refused("a full org", set("new", "lock", "more", `1`, 0), "100 MB")
+
+		// An org that is over can still write what takes no more space.
+		ok("set", set("over", "lock", "k", text(100), 0))
+		leave("over", "bench", mods.OrgStoreLimit, 0)
+		refused("more in an org that is over", set("over", "lock", "k", text(101), 0), "100 MB")
+		ok("a smaller value in an org that is over", set("over", "lock", "k", text(99), 0))
+
+		// What another of the org's mods stored makes room once it expires.
+		ok("set", set("stale", "board", "k", `1`, time.Millisecond))
+		leave("stale", "board", mods.OrgStoreLimit, 0)
+		time.Sleep(5 * time.Millisecond)
+		ok("an org full of expired values", set("stale", "lock", "k", `1`, 0))
 	})
 }
 
