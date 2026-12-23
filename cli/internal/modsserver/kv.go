@@ -2,6 +2,7 @@ package modsserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,9 +83,9 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 		if err != nil && !db.NoRows(err) {
 			return err
 		}
-		grow := func(by int64) error {
+		record := func(size int64) error {
 			_, err := tx.Exec(`INSERT INTO mod_kv_size VALUES (?, ?, ?)
-				ON CONFLICT (org, mod) DO UPDATE SET bytes = mod_kv_size.bytes + excluded.bytes`, org, name, by)
+				ON CONFLICT (org, mod) DO UPDATE SET bytes = excluded.bytes`, org, name, max(size, 0))
 			return err
 		}
 		var held int64 // what the key takes up now, though its value may have expired
@@ -106,7 +107,7 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 				return err
 			}
 			result, ok = value, true
-			return grow(-held)
+			return record(used - held)
 		}
 		if len(value) > mods.ValueLimit {
 			return errors.New("a stored value is limited to 1 MB; upload a file and store its link")
@@ -139,7 +140,7 @@ func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage, t
 			return err
 		}
 		result, ok = value, true
-		return grow(size - held)
+		return record(used - held + size)
 	})
 	if err != nil {
 		return nil, false, err
@@ -242,7 +243,7 @@ func (s *Store) Stored(org string) (map[string]int64, error) {
 		if err := rows.Scan(&name, &n); err != nil {
 			return nil, err
 		}
-		out[name] = max(n, 0) // a server from before sizes were kept may have written beside this one
+		out[name] = n
 	}
 	return out, rows.Err()
 }
@@ -260,9 +261,15 @@ func (s *Store) lockOrg(tx *db.Tx, org string) error {
 
 // sizes returns how many bytes a mod stores, and how many all of its org's do.
 func sizes(tx *db.Tx, org, name string) (used, total int64, err error) {
-	err = tx.QueryRow(`SELECT COALESCE(SUM(CASE WHEN mod = ? THEN bytes ELSE 0 END), 0), COALESCE(SUM(bytes), 0)
-		FROM mod_kv_size WHERE org = ?`, name, org).Scan(&used, &total)
-	return used, total, err
+	var recorded sql.NullInt64
+	err = tx.QueryRow(`SELECT SUM(CASE WHEN mod = ? THEN bytes END), COALESCE(SUM(bytes), 0)
+		FROM mod_kv_size WHERE org = ?`, name, org).Scan(&recorded, &total)
+	if err != nil || recorded.Valid {
+		return recorded.Int64, total, err
+	}
+	// This is its first write, or its first since a server from before sizes were kept wrote for it.
+	err = tx.QueryRow(`SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0) FROM mod_kv WHERE org = ? AND mod = ?`, org, name).Scan(&used)
+	return used, total + used, err
 }
 
 // dropExpired deletes an org's expired entries and counts again what its mods store. The org must be
