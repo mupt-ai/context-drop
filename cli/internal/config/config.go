@@ -292,6 +292,8 @@ type ServerConfig struct {
 	TokenKey string
 	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
 	HostSecret string
+	// MCPPrivate lets the MCP servers owners add be at private and loopback addresses.
+	MCPPrivate bool
 	// OpenAIAPIKey gives the server a small model (internal/llm); LLMModel picks it.
 	OpenAIAPIKey string
 	LLMModel     string
@@ -418,6 +420,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		MaxBytes:       envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		HostSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
+		MCPPrivate:         envBool("CONTEXT_DROP_MCP_PRIVATE"),
 		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		LLMModel:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
 		GitHubClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),

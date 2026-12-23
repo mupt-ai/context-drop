@@ -59,6 +59,7 @@ type webExtTool struct {
 	Label         string `json:"label,omitempty"`
 	RequiresRepos bool   `json:"requires_repos,omitempty"`
 	DefaultDenied bool   `json:"default_denied,omitempty"`
+	Safe          bool   `json:"safe,omitempty"`
 	Connected     bool   `json:"connected"`
 }
 
@@ -160,6 +161,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 			Label:         rt.Tool.Label,
 			RequiresRepos: rt.Tool.RequiresRepos,
 			DefaultDenied: rt.Tool.DefaultDenied,
+			Safe:          rt.Tool.Safe,
 			Connected:     rt.Connected,
 		})
 	}

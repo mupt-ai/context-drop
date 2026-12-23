@@ -45,7 +45,7 @@ function client(inv: Invocation): ContextDrop {
           ? { to: target, text }
           : { target: typeof target === "string" ? { id: target } : target, text },
       ),
-    ext,
+    ext: ext as ContextDrop["ext"],
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
       get: async (key) => (await kvPost({ op: "get", key })).value,
