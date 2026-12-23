@@ -113,6 +113,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notListener)
 		return
 	}
+	app := ""
+	if bot != nil {
+		app = bot.AppID
+	}
+	release, _ := e.hold(ctx, org, app, ev, false)
+	defer release()
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
@@ -122,10 +128,6 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
 	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
 	// ended first.
-	app := ""
-	if bot != nil {
-		app = bot.AppID
-	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, app)}
 	var queued sync.Once
 	var wg sync.WaitGroup

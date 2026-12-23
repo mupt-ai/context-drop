@@ -1386,6 +1386,10 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 		}
 		return
 	}
+	if len(agents) > 0 {
+		release, _ := e.hold(ctx, org, "", ev, false)
+		defer release()
+	}
 	notice := func(text string) {
 		args := map[string]any{"channel": ev.Channel, "text": text}
 		if threaded {

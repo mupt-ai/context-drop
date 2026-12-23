@@ -1180,10 +1180,18 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
+	held := false
 	if ev.Type == "message" && ev.Subtype == changed {
 		now, ok := ev.revised()
 		if !ok {
 			return
+		}
+		var release func()
+		if release, held = e.hold(ctx, org, appID, now, true); held {
+			defer release()
+			var cancel context.CancelFunc
+			ctx, cancel = afresh(ctx)
+			defer cancel()
 		}
 		if !e.mentionedByEdit(org, b, now) {
 			e.deliverEditToBot(ctx, org, b, env, now)
@@ -1250,6 +1258,10 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			e.overhear(ctx, org, cl, ev, &b)
 		}
 		return
+	}
+	if !held {
+		release, _ := e.hold(ctx, org, appID, ev, false)
+		defer release()
 	}
 	root := ev.TS
 	if threaded {

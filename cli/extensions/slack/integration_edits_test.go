@@ -364,7 +364,7 @@ func TestAnEditMadeBeforeTheMessageArrivesFollowsIt(t *testing.T) {
 	}
 }
 
-// Of two hires a message is for, one has it before the other: an edit reaches each once the message has.
+// Of two hires a message is for, one has it before the other: an edit reaches both once both have it.
 func TestAnEditReachesAnAgentThatGetsTheMessageLate(t *testing.T) {
 	o := staffedOrg(t)
 	read := make(chan struct{})
@@ -384,10 +384,81 @@ func TestAnEditReachesAnAgentThatGetsTheMessageLate(t *testing.T) {
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "the deploy is failing", "channel": "C0000DEP", "channel_type": "channel", "ts": ts})
 	waitFor(t, "the first hire's answer", func() bool { return len(o.posts()) == 1 })
 	o.slackEvent(t, "E2", edit("U0000ALX", "the deploy is failing", "the deploy to prod is failing", "C0000DEP", "channel", ts, ""))
-	said(t, o.c, quick, "the deploy to prod is failing")
+	time.Sleep(100 * time.Millisecond)
 	close(read)
-	if got := said(t, o.c, slow, "the deploy to prod is failing"); !strings.Contains(got, "already given (ts "+ts+")") {
-		t.Fatalf("the second hire was told %q, want the edit", got)
+	for _, id := range []string{quick, slow} {
+		if got := said(t, o.c, id, "the deploy to prod is failing"); !strings.Contains(got, "already given (ts "+ts+")") {
+			t.Fatalf("%s was told %q, want the edit", id, got)
+		}
+	}
+}
+
+// Two edits of one message reach the agent in the order they were made, though the first takes longer to hand
+// over (Slack is slow to name whom it mentions); one that comes after a later one is dropped.
+func TestEditsOfAMessageArriveInOrder(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	out, err := c.Send(context.Background(), pool.SendRequest{To: "#deploys", Text: "Which region?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
+	say(t, o, laptop, "E1", "U0000ALX", "us-east", "C0000DEP", "channel", "1700000020.000000", thread, 1)
+	waitFor(t, "the message to be marked", func() bool { return len(fs.called("reactions.add")) == 1 })
+	edited := func(id, was, now, at string) {
+		o.slackEvent(t, id, with(edit("U0000ALX", was, now, "C0000DEP", "channel", "1700000020.000000", thread), func(now map[string]any) {
+			now["edited"] = map[string]any{"user": "U0000ALX", "ts": at}
+		}))
+	}
+	fs.mu.Lock() // Slack answers nothing for a moment
+	edited("E2", "us-east", "us-west, as <@U0000BOB> said", "1700000901.000000")
+	time.Sleep(200 * time.Millisecond)
+	edited("E3", "us-west, as <@U0000BOB> said", "eu-west", "1700000903.000000")
+	time.Sleep(300 * time.Millisecond)
+	fs.mu.Unlock()
+	waitFor(t, "both edits", func() bool { return laptop.SentCount() == 3 })
+	edited("E4", "us-east", "eu-central", "1700000902.000000")
+	time.Sleep(500 * time.Millisecond)
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if len(laptop.Sent) != 3 || !strings.Contains(laptop.Sent[1].Text, "now says:\n\nus-west") || !strings.Contains(laptop.Sent[2].Text, "now says:\n\neu-west") {
+		t.Fatalf("agent got %+v, want the two edits in order and not the late one", laptop.Sent)
+	}
+}
+
+// An edit that puts a mention of a bot into a message a model is still reading for its agent waits to see
+// what comes of it: an edit of the message when the agent overheard it, and else a mention.
+func TestAnEditThatMentionsABotWaitsForWhatItsAgentMayOverhear(t *testing.T) {
+	o := newStaffed(t, false)
+	reading, read := make(chan struct{}, 2), make(chan struct{})
+	o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
+		reading <- struct{}{}
+		<-read
+		return strings.Contains(text, "deploy"), "", nil
+	}
+	prompt := "You watch deploys."
+	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+	app := o.ownBot(t, "ops")
+	said1, said2 := slackTS(1), slackTS(2)
+	for id, m := range map[string][2]string{"E1": {"the deploy is failing", said1}, "E2": {"lunch?", said2}} {
+		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": m[0], "channel": "C0000DEP", "channel_type": "channel", "ts": m[1]})
+		<-reading
+	}
+	o.botEvent(t, app, "own-signing", "E3", edit("U0000ALX", "the deploy is failing", "<@U0000BOT> the deploy to prod is failing", "C0000DEP", "channel", said1, ""))
+	o.botEvent(t, app, "own-signing", "E4", edit("U0000ALX", "lunch?", "<@U0000BOT> lunch at noon?", "C0000DEP", "channel", said2, ""))
+	time.Sleep(200 * time.Millisecond)
+	if got := o.posts(); len(got) != 0 {
+		t.Fatalf("it answered %v before the message was read", got)
+	}
+	close(read)
+	if got := said(t, o.c, ops, "@Ops the deploy to prod is failing"); !strings.Contains(got, "already given (ts "+said1+")") {
+		t.Fatalf("it was told %q, want an edit of what it overheard", got)
+	}
+	if got := said(t, o.c, ops, "@Ops lunch at noon?"); strings.Contains(got, "already given") {
+		t.Fatalf("it was told %q, want a mention", got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := o.posts(); len(got) != 3 {
+		t.Fatalf("it posted %v, want answers to what it overheard, its edit, and the mention", got)
 	}
 }
 
