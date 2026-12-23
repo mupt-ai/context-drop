@@ -242,7 +242,7 @@ func (s *Store) Stored(org string) (map[string]int64, error) {
 		if err := rows.Scan(&name, &n); err != nil {
 			return nil, err
 		}
-		out[name] = n
+		out[name] = max(n, 0) // a server from before sizes were kept may have written beside this one
 	}
 	return out, rows.Err()
 }
