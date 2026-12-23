@@ -324,9 +324,17 @@ func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 
 	must(asBob(map[string]any{"pin": 1}))
 	is("with a pin", ids(asAda(nil)), "1* 2 3 4")
+	is("after, with a pin", ids(asAda(map[string]any{"after": 0, "limit": 3})), "1* 2 3")
 	is("thread of a pinned post", ids(asAda(map[string]any{"thread": 1})), "1 3 4")
 	must(asBob(map[string]any{"unpin": 1}))
 	is("after unpinning", ids(asAda(nil)), "1 2 3 4")
+	// A pinned reply keeps the thread's first post.
+	is("pinning a reply", must(asBob(map[string]any{"pin": 3})), `"pinned post 1 and 3"`)
+	if _, err := asBob(map[string]any{"unpin": 1}); err == nil || !strings.Contains(err.Error(), "unpin 3 first") {
+		t.Fatalf("unpinning the first post of a pinned reply: %v", err)
+	}
+	must(asBob(map[string]any{"unpin": 3}))
+	must(asBob(map[string]any{"unpin": 1}))
 
 	must(asBob(map[string]any{"unsubscribe": "deploys"}))
 	must(asAda(map[string]any{"post": "staging is back", "channel": "deploys"}))
@@ -355,6 +363,55 @@ func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 	waitFor(t, "the short post to expire", func() bool { return !strings.Contains(" "+ids(asAda(nil))+" ", " "+brief+" ") })
 	time.Sleep(4 * time.Second)
 	is("thread kept by its reply", ids(asAda(map[string]any{"thread": asked})), strconv.Itoa(asked)+" "+strconv.Itoa(asked+1))
+}
+
+func TestAFullBoardDropsItsOldestPostsButNotALiveThread(t *testing.T) {
+	c := withMods(t).join(&fakeMachine{name: "laptop"})
+	src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", "board.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = "MAX_POSTS = 2000"
+	if !strings.Contains(string(src), size) {
+		t.Fatalf("board.ts has no %q to make smaller", size)
+	}
+	if _, err := deploy(t, c, strings.Replace(string(src), size, "MAX_POSTS = 3", 1)); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		out, err := call(c, "board", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var posts []struct{ Text string }
+		_ = json.Unmarshal(out, &posts)
+		var texts []string
+		for _, p := range posts {
+			texts = append(texts, p.Text)
+		}
+		return strings.Join(texts, " ")
+	}
+	post := func(input map[string]any) {
+		t.Helper()
+		if _, err := call(c, "board", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, text := range []string{"a", "b", "c"} {
+		post(map[string]any{"post": text})
+	}
+	post(map[string]any{"post": "re-a", "thread": 1, "days": 1.0 / (24 * 60 * 60)}) // a second, less than a's day
+	post(map[string]any{"post": "d"})
+	if got := read(); got != "a c re-a d" && got != "a c d" {
+		t.Fatalf("a full board = %q", got)
+	}
+	for _, text := range []string{"e", "f"} {
+		post(map[string]any{"post": text})
+	}
+	if got := read(); got != "d e f" {
+		t.Fatalf("after the thread went quiet = %q", got)
+	}
 }
 
 func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {

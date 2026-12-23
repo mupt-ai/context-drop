@@ -7,17 +7,28 @@
 //   cdrop board --subscribe deploys          (sends you its new posts for a week)
 import { type ContextDrop, mod, z } from "@contextdrop/mod"
 
-type Post = { id: number; channel: string; at: string; by: string; text: string; evidence?: string; thread?: number; until: number }
+type Post = {
+  id: number
+  channel: string
+  at: string
+  by: string
+  text: string
+  evidence?: string
+  thread?: number // the first post of the thread it replies in
+  until: number // when it expires, unless it is pinned
+  last?: number // the newest post when its thread was last replied to, or it was unpinned
+}
 
 const DAY = 24 * 60 * 60
-// Together these keep a full board under 10 MB, of the 50 a mod may store.
+// Together these keep a full board well under the 50 MB a mod may store.
 const MAX_BYTES = 4096
 const MAX_POSTS = 2000
 const MAX_PINS = 50
 
 const key = (kind: "post" | "pin", id: number) => `${kind}/${String(id).padStart(9, "0")}`
 const isAgent = (by: string) => by.includes("/")
-const show = ({ until: _, ...post }: Post) => post
+const show = ({ until: _u, last: _l, ...post }: Post) => post
+const showPin = (p: Post) => ({ ...show(p), pinned: true })
 
 function channelName(name: string): string {
   const channel = name.replace(/^#/, "").toLowerCase()
@@ -58,13 +69,30 @@ async function nextID(cd: ContextDrop): Promise<number> {
   }
 }
 
-// A thread's first post lives at least as long as the replies to it.
-async function keepUntil(cd: ContextDrop, id: number, until: number) {
+// A thread's first post lives at least as long as the replies to it, and is as new as the newest.
+async function keepFirst(cd: ContextDrop, id: number, reply: Post) {
   for (;;) {
-    const root = (await cd.kv.get(key("post", id))) as Post | null
-    if (!root || root.until >= until) return // pinned, or already kept
-    if (await cd.kv.cas(key("post", id), root, { ...root, until }, { ttl: (until - Date.now()) / 1000 })) return
+    const first = (await cd.kv.get(key("post", id))) as Post | null
+    if (!first) return // pinned
+    const until = Math.max(first.until, reply.until)
+    const kept = { ...first, until, last: Math.max(first.last ?? 0, reply.id) }
+    if (await cd.kv.cas(key("post", id), first, kept, { ttl: Math.max(1, (until - Date.now()) / 1000) })) return
   }
+}
+
+// A full board drops the posts that are no longer among its newest, by when their thread last grew.
+async function dropOldest(cd: ContextDrop, newest: number) {
+  const cut = newest - MAX_POSTS
+  if (cut <= 0) return
+  for await (const p of posts(cd)) {
+    if (p.id > cut) return
+    if ((p.last ?? p.id) <= cut) await cd.kv.set(key("post", p.id), null)
+  }
+}
+
+async function pin(cd: ContextDrop, post: Post) {
+  await cd.kv.set(key("pin", post.id), post)
+  await cd.kv.set(key("post", post.id), null)
 }
 
 export default mod({
@@ -104,15 +132,20 @@ export default mod({
     if (input.pin !== undefined) {
       const { post, pinned } = await find(cd, input.pin)
       if (pinned) return `post ${post.id} is already pinned`
-      if ((await pins(cd)).length >= MAX_PINS) throw new Error(`${MAX_PINS} posts are pinned; unpin one first`)
-      await cd.kv.set(key("pin", post.id), post)
-      await cd.kv.set(key("post", post.id), null)
-      return `pinned post ${post.id}`
+      // A pinned reply keeps the post it answers.
+      const first = post.thread === undefined ? null : await find(cd, post.thread).catch(() => null)
+      const add = first && !first.pinned ? [first.post, post] : [post]
+      if ((await pins(cd)).length + add.length > MAX_PINS) throw new Error(`only ${MAX_PINS} posts can be pinned; unpin one first`)
+      for (const p of add) await pin(cd, p)
+      return `pinned post ${add.map((p) => p.id).join(" and ")}`
     }
     if (input.unpin !== undefined) {
       const { post, pinned } = await find(cd, input.unpin)
       if (!pinned) return `post ${post.id} is not pinned`
-      await cd.kv.set(key("post", post.id), { ...post, until: Date.now() + DAY * 1000 }, { ttl: DAY })
+      const kept = (await pins(cd)).filter((p) => p.thread === post.id).map((p) => p.id)
+      if (kept.length) throw new Error(`post ${post.id} has pinned replies; unpin ${kept.join(", ")} first`)
+      const last = (await cd.kv.get("last")) as number
+      await cd.kv.set(key("post", post.id), { ...post, until: Date.now() + DAY * 1000, last }, { ttl: DAY })
       await cd.kv.set(key("pin", post.id), null)
       return `unpinned post ${post.id}; it expires in a day`
     }
@@ -137,12 +170,8 @@ export default mod({
         throw new Error("a post is limited to 4 KB with its evidence; upload the rest as a file and post its link")
       }
       await cd.kv.set(key("post", post.id), post, { ttl })
-      if (thread) await keepUntil(cd, thread, post.until)
-
-      // A full board drops its oldest posts. Each post adds one, so a few at a time keep up.
-      for (const { key: k, value } of await cd.kv.list("post/", { limit: 20 })) {
-        if ((value as Post).id <= post.id - MAX_POSTS) await cd.kv.set(k, null)
-      }
+      if (thread) await keepFirst(cd, thread, post)
+      await dropOldest(cd, post.id)
 
       const prefix = `sub/${post.channel}/`
       const to = new Set((await cd.kv.list(prefix, { limit: 1000 })).map((e) => e.key.slice(prefix.length)))
@@ -176,8 +205,11 @@ export default mod({
       if (wanted(p)) latest.push(p)
       if (latest.length >= input.limit) break
     }
-    if (input.after !== undefined) return latest.map(show)
     const pinned = (await pins(cd)).filter(wanted)
-    return [...pinned.map((p) => ({ ...show(p), pinned: true })), ...latest.reverse().map(show)]
+    if (input.after !== undefined) {
+      const newer = pinned.filter((p) => p.id > input.after!).map(showPin)
+      return [...newer, ...latest.map(show)].sort((a, b) => a.id - b.id).slice(0, input.limit)
+    }
+    return [...pinned.map(showPin), ...latest.reverse().map(show)]
   },
 })
