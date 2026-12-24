@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,33 @@ func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 	}
 	if got := id("cc-0000000a"); got != other {
 		t.Errorf("the other agent is now %s, not %s", got, other)
+	}
+
+	// A machine that could not say which process holds an agent for a while does not leave two IDs that
+	// follow one process.
+	third := id("cc-00000003")
+	desk.run(in("cc-00000004", ""))
+	fourth := id("cc-00000004")
+	desk.run(in("cc-00000004", "30-1"))
+	waitFor(t, "the process", func() bool {
+		l.apiAgents(key, "")
+		rows, err := l.server.store.apiAgentRows("lab")
+		return err == nil && slices.ContainsFunc(rows, func(r *apiAgentRow) bool { return r.id == fourth && r.process == "30-1" })
+	})
+	desk.run(in("cc-00000005", "30-1"))
+	if got := id("cc-00000005"); got != fourth || got == third {
+		t.Errorf("after /clear it is %s, not %s", got, fourth)
+	}
+
+	// An agent gone for long gives its ID up, and one still running never does.
+	if _, err := l.server.store.db.Exec(`UPDATE api_agents SET seen = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if got := id("cc-00000005"); got != fourth {
+		t.Errorf("a running agent's ID was given up: %s, not %s", got, fourth)
+	}
+	if rows, err := l.server.store.apiAgentRows("lab"); err != nil || len(rows) != 1 {
+		t.Errorf("%d IDs are kept, %v", len(rows), err)
 	}
 }
 
