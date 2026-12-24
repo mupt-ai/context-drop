@@ -101,8 +101,20 @@ func (s *Store) APIAgentIDs(org string, agents []pool.Agent) (map[string]string,
 				AND NOT EXISTS (SELECT 1 FROM api_agents o WHERE o.org = ? AND o.machine = ? AND o.session = ? AND o.id <> ?)`,
 				session, process, now.UnixMilli(), r.id, r.session, org, machine, session, r.id)
 		}
+		if err == nil && a.Process != "" && (r == nil || r.process != a.Process) {
+			// It holds this agent now, and no other: an ID it once held does not follow it.
+			err = exec(`UPDATE api_agents SET process = '' WHERE org = ? AND machine = ? AND process = ? AND session <> ?`, org, machine, a.Process, session)
+		}
 		if err != nil {
 			return nil, err
+		}
+	}
+	for _, r := range rows {
+		if !live[r.machine+"/"+r.session] && now.Sub(time.UnixMilli(r.seen)) > apiAgentKept {
+			// Not if it was moved to another session just now, which noted it as seen.
+			if err := exec(`DELETE FROM api_agents WHERE id = ? AND seen = ?`, r.id, r.seen); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if wrote {

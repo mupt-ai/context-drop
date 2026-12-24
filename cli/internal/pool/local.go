@@ -103,7 +103,8 @@ func (m Machine) look(ctx context.Context, full bool) *scan {
 }
 
 // nameProcesses fills in the process that holds each main session of list, which is sessions as org agents.
-// A process that serves several, such as a Codex app-server, names none of them.
+// Only an agent in a terminal of its own is one for as long as its process runs: a server (a Codex app-server,
+// OpenCode's service) and an app go from one conversation to another that is not the same work.
 func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Session, list []Agent) {
 	procs, err := env.Procs(ctx)
 	if err != nil {
@@ -116,7 +117,7 @@ func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Sessi
 		}
 	}
 	for i, s := range sessions {
-		if p, ok := procs[s.PID]; ok && s.PID > 0 && !s.Subagent && held[s.PID] == 1 && !p.Start.IsZero() && !agents.SharedServer(p.Command) {
+		if p, ok := procs[s.PID]; ok && s.TTY != "" && s.App == "" && s.Agent != agents.OpenCode && !s.Subagent && held[s.PID] == 1 && !p.Start.IsZero() && !agents.SharedServer(p.Command) {
 			list[i].Process = fmt.Sprintf("%d-%d", p.PID, p.Start.Unix())
 		}
 	}

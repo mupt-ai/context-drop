@@ -10,6 +10,7 @@
   let of = ""; // the org they are for
   let on = false; // whether the page is on screen
   let seq = 0; // the latest read: an older answer is dropped
+  let visit = 0; // counts the times the page was left: a key made on an earlier one is not shown
 
   const box = $("api-key-name");
   const make = $("api-key-make");
@@ -58,19 +59,23 @@
     e.preventDefault();
     const label = box.value.trim();
     if (!label) return box.focus();
+    const now = visit;
     working(make, async () => {
       try {
-        made = await api("POST", inOrg("keys"), { label, can: can.value });
+        const k = await api("POST", inOrg("keys"), { label, can: can.value });
+        if (now !== visit) return;
+        made = k;
         box.value = "";
         can.value = "read";
       } catch (err) {
-        return problem(err.message);
+        return now === visit && problem(err.message);
       }
       await load();
     });
   });
 
   function reset() {
+    visit++;
     keys = made = null;
     of = box.value = "";
     problem("");
