@@ -26,11 +26,9 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 	for file, content := range map[string]string{
 		".claude.json":                                    `{"mcpServers":{"context-drop":{}}}`,
 		".codex/config.toml":                              "[mcp_servers.context-drop]\ncommand = \"/opt/bin/cdrop\"\n",
-		".config/muse/settings.json":                      `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/mcp_config.json":                  `{"mcpServers":{"context-drop":{}}}`,
 		".pi/agent/mcp.json":                              `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/plugins/context-drop/plugin.json": `{}`,
-		".local/share/muse/plugins/installed.json":        `{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`,
 	} {
 		os.MkdirAll(f.path(file[:strings.LastIndex(file, "/")+1]), 0o755)
 		os.WriteFile(f.path(file), []byte(content), 0o600)
@@ -41,7 +39,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	// Every file setup writes or edits in a harness's config.
 	files := []string{".claude/settings.json", ".codex/hooks.json", ".codex/rules/context-drop.rules", ".config/opencode/opencode.json",
 		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts",
-		".gemini/antigravity-cli/settings.json", ".config/muse/approval-policy.json"}
+		".gemini/antigravity-cli/settings.json"}
 	mine := `{"hooks":[{"type":"command","command":"~/mine.sh"}]}`
 	for name, c := range map[string]struct{ before, want map[string]string }{
 		"a person with config of their own keeps all of it": {
@@ -53,7 +51,6 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				".config/opencode/opencode.json":        `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
 				".config/opencode/AGENTS.md":            "Use tabs.\n\nNever force-push.\n",
 				".gemini/antigravity-cli/settings.json": `{"colorScheme":"dark","permissions":{"allow":["command(git)"]},"trustedWorkspaces":["/work"]}`,
-				".config/muse/approval-policy.json":     `{"schema_version":2,"rules":[{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}]}`,
 			},
 			want: map[string]string{".codex/hooks.json": `{"hooks":{"SessionStart":[` + mine + `]}}`},
 		},
@@ -68,7 +65,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "muse", "agy")
+			f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "agy")
 			for file, content := range c.before {
 				if strings.HasSuffix(file, ".json") {
 					content = asWritten(t, content)
@@ -104,8 +101,8 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				}
 			}
 			// What a harness's own CLI added, that CLI removes.
-			for _, want := range []string{"claude mcp remove --scope user context-drop", "codex mcp remove context-drop", "muse mcp remove context-drop",
-				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop", "pi mcp remove context-drop"} {
+			for _, want := range []string{"claude mcp remove --scope user context-drop", "codex mcp remove context-drop",
+				"agy mcp remove context-drop", "agy plugin uninstall context-drop", "pi mcp remove context-drop"} {
 				if !strings.Contains(f.commands(), want) {
 					t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 				}
@@ -167,7 +164,7 @@ func TestUninstallCleansUpAfterAHarnessWhoseCLIIsGone(t *testing.T) {
 		t.Errorf("Antigravity's MCP config is still there: %v", statErr)
 	}
 	// What only the harness can undo is named, with what to do about it, and the command fails.
-	if want := "run `muse plugins remove context-drop` once it is"; err == nil || !strings.Contains(out, want) {
+	if want := "run `agy plugin uninstall context-drop` once it is"; err == nil || !strings.Contains(out, want) {
 		t.Errorf("want a failure that says %q; got %v:\n%s", want, err, out)
 	}
 	if f.commands() != "" {

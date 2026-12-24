@@ -41,7 +41,7 @@ type Env struct {
 	OpenFiles func(ctx context.Context, paths []string) (map[string][]int, error)
 	// Cwds returns the working directories of the given PIDs.
 	Cwds func(ctx context.Context, pids []int) (map[int]string, error)
-	// Getenv reads configuration such as XDG_DATA_HOME and binary overrides.
+	// Getenv reads configuration such as CODEX_HOME and binary overrides.
 	Getenv func(string) string
 	// LookPath finds a command on the PATH agents are started with. Nil looks for none.
 	LookPath func(file string) (string, error)

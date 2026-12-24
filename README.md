@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>A lightweight CLI for running a swarm of coding agents.</strong><br>
-  Your Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity sessions can message each other, hand each other files, and be overseen by an orchestrator agent that reads what every one of them is doing.
+  Your Claude Code, Codex, Pi, OpenCode, and Antigravity sessions can message each other, hand each other files, and be overseen by an orchestrator agent that reads what every one of them is doing.
 </p>
 
 <p align="center">
@@ -48,7 +48,7 @@ Agents can reply with the `cdrop send` command in the message. No account, serve
 cdrop setup
 ```
 
-`setup` joins your org (your browser opens [app.cdrop.dev](https://app.cdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity) a skill for the `cdrop` CLI. It allows Context Drop commands and tools without approval prompts. MCP (`--mcp`) and session-start briefings (`--briefing`) are separate opt-ins, even with `--yes`. Setup shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
+`setup` joins your org (your browser opens [app.cdrop.dev](https://app.cdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Antigravity) a skill for the `cdrop` CLI. It allows Context Drop commands and tools without approval prompts. MCP (`--mcp`) and session-start briefings (`--briefing`) are separate opt-ins, even with `--yes`. Setup shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
 
 ```sh
 cdrop list

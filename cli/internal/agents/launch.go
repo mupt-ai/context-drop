@@ -114,7 +114,7 @@ func AgentArgv(env *Env, opts LaunchOptions) ([]string, error) { return agentArg
 // agentArgv builds the command that starts an agent.
 func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	switch opts.Kind {
-	case Claude, Codex, Pi, OpenCode, Muse, Antigravity:
+	case Claude, Codex, Pi, OpenCode, Antigravity:
 	default:
 		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(Kinds, ", "))
 	}

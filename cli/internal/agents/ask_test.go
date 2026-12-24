@@ -186,12 +186,8 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 			map[string]string{Codex: writes(failsToCopy("fork"))}, Session{Agent: Codex, NativeID: "0000-codex"},
 			[]string{"exec\n--ephemeral", `sandbox_mode="read-only"`}, nil,
 		},
-		// Neither Muse Code nor Antigravity can run without the MCP servers it is set up with, so neither
-		// answers, even for its own session.
-		"a Muse Code session": {
-			map[string]string{Muse: printsItsRun, Claude: printsItsRun}, Session{Agent: Muse, NativeID: "0000-muse"},
-			[]string{"--model\n" + askModel}, []string{"--prompt-file"},
-		},
+		// Antigravity cannot run without the MCP servers it is set up with, so it does not answer, even for
+		// its own session.
 		"an Antigravity session": {
 			map[string]string{Antigravity: printsItsRun, Pi: printsItsRun}, Session{Agent: Antigravity, NativeID: "0000-agy"},
 			[]string{"-p\n--session-dir", "--no-mcp"}, []string{"--mode"},
@@ -270,13 +266,10 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 		return map[int]Process{
 			2:  {PID: 2, PPID: 1, Command: "/usr/local/bin/cdrop daemon --share-all"},
 			3:  {PID: 3, PPID: 1, Command: "tmux new-session -d"},
-			4:  {PID: 4, PPID: 3, Command: "muse"},
 			10: {PID: 10, PPID: 3, Command: "claude"},
 			// A copy started by `cdrop ask`, and Pi, which shows no arguments, under the daemon.
 			11: {PID: 11, PPID: 1, Command: "claude -p --resume 0000-claude --fork-session --mcp-config /tmp/" + askMark + "-123/mcp.json"},
 			12: {PID: 12, PPID: 2, Command: "pi"},
-			// Muse Code's launcher starts the program that runs the session.
-			13: {PID: 13, PPID: 4, Command: "muse-bin-1.4.25 exec --prompt-file /tmp/" + askMark + "-456/prompt.txt"},
 			14: {PID: 14, PPID: 3, Command: "pi"},
 			// `cdrop pi` (or `cdrop claude`) runs an agent in its own terminal: that one is a
 			// session, though Context Drop is its parent. A copy under `cdrop ask` is not.
@@ -292,7 +285,6 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 		{Agent: Claude, NativeID: "a claude", PID: 10},
 		{Agent: Claude, NativeID: "its copy", PID: 11},
 		{Agent: Pi, NativeID: "a copy of pi", PID: 12},
-		{Agent: Muse, NativeID: "muse reading", PID: 13},
 		{Agent: Pi, NativeID: "a pi", PID: 14},
 		{Agent: Pi, NativeID: "a pi started here", PID: 21},
 		{Agent: Claude, NativeID: "a claude started here", PID: 23},

@@ -204,43 +204,33 @@ func TestTheNoteInARulesFileStartsAFileThatIsNotThereAndEndsOneThatIs(t *testing
 	}
 }
 
-func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "muse", "agy")
+func TestAntigravityGetsTheBriefingAsAPluginItInstallsItself(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "agy")
 	if out, stderr, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 	}
-	// Each harness is handed a folder to install, the way it installs any plugin.
-	muse, agy := f.path(".context-drop/plugins/muse/context-drop"), f.path(".context-drop/plugins/agy/context-drop")
-	for _, want := range []string{"muse plugins install " + muse + " --scope user", "agy plugin install " + agy} {
-		if !strings.Contains(f.commands(), want) {
-			t.Errorf("did not run %q; ran:\n%s", want, f.commands())
-		}
-	}
-	if got := strings.Join(sessionStartCommands(t, f.read(t, ".context-drop/plugins/muse/context-drop/hooks/hooks.json")), " | "); got != "/opt/bin/cdrop briefing --hook" {
-		t.Errorf("Muse Code's plugin runs %q at session start", got)
+	// It is handed a folder to install, the way it installs any plugin.
+	agy := f.path(".context-drop/plugins/agy/context-drop")
+	if want := "agy plugin install " + agy; !strings.Contains(f.commands(), want) {
+		t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 	}
 	if got := f.read(t, ".context-drop/plugins/agy/context-drop/hooks.json"); got != `{"briefing":{"SessionStart":[{"command":"/opt/bin/cdrop briefing --as antigravity --hook","timeout":10,"type":"command"}]}}`+"\n" {
 		t.Errorf("Antigravity's plugin hooks:\n%s", got)
 	}
-	for _, manifest := range []string{".context-drop/plugins/muse/context-drop/.claude-plugin/plugin.json", ".context-drop/plugins/agy/context-drop/plugin.json"} {
-		if got := f.read(t, manifest); !strings.Contains(got, `"name":"context-drop"`) || !strings.Contains(got, `"version":"1.0.0"`) {
-			t.Errorf("%s:\n%s", manifest, got)
-		}
+	if got := f.read(t, ".context-drop/plugins/agy/context-drop/plugin.json"); !strings.Contains(got, `"name":"context-drop"`) || !strings.Contains(got, `"version":"1.0.0"`) {
+		t.Errorf("the plugin's manifest:\n%s", got)
 	}
 
-	// Once each harness has its copy (Antigravity in its plugins folder, Muse Code in the cache its
-	// record of installed plugins names), there is nothing left to do.
+	// Once Antigravity has its copy in its plugins folder, there is nothing left to do.
 	os.CopyFS(f.path(".gemini/config/plugins/context-drop"), os.DirFS(agy))
-	os.CopyFS(f.path(".local/share/muse/plugins/cache/local/context-drop/abc/package"), os.DirFS(muse))
-	os.WriteFile(f.path(".local/share/muse/plugins/installed.json"), []byte(`{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`), 0o644)
 	out, _, err := executeRoot(t, "setup", "agents", "--briefing", "--yes", "--no-mcp")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
-		t.Errorf("setup agents with both plugins installed: %v\n%s", err, out)
+		t.Errorf("setup agents with the plugin installed: %v\n%s", err, out)
 	}
 }
 
 func TestNoBriefingInstallsNoPlugin(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "muse", "agy")
+	f := newFakeMachine(t, "darwin", "agy")
 	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-briefing"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 	}
@@ -416,66 +406,5 @@ func TestBriefingNamesTheToolsForASessionWhoseHarnessRunsTheMCPServer(t *testing
 	out := run()
 	if !strings.Contains(out, "(`list`, `read`, `ask`, `send`)") || !strings.Contains(out, "`start`") || strings.Contains(out, "cdrop") {
 		t.Errorf("the briefing where the MCP server runs:\n%s", out)
-	}
-}
-
-// Muse Code checks each MCP tool call, and its rules name one tool each. Setup writes one for each of
-// Context Drop's tools, as Muse Code's own "Always allow this MCP tool" does, keeping the person's.
-func TestSetupAllowsContextDropsToolsInMuseCode(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "muse")
-	path := ".config/muse/approval-policy.json"
-	os.MkdirAll(f.path(".config/muse"), 0o755)
-	mine := `{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}`
-	os.WriteFile(f.path(path), []byte(`{"schema_version":2,"rules":[`+mine+`]}`), 0o600)
-	// Muse Code's MCP server is in place already, so only the permission is left to do.
-	os.WriteFile(f.path(".config/muse/settings.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
-
-	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
-		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
-	}
-	var got struct {
-		SchemaVersion int `json:"schema_version"`
-		Rules         []struct {
-			Effect, Durability string
-			Rule               struct {
-				Kind     string `json:"kind"`
-				ToolName string `json:"tool_name"`
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, r := range got.Rules {
-		if r.Effect != "allow" || r.Durability != "local_persistent" || r.Rule.Kind != "tool_action" {
-			t.Fatalf("rule %+v is not in the form Muse Code writes", r)
-		}
-		names = append(names, r.Rule.ToolName)
-	}
-	// One rule for each tool the MCP server has, in its order, after the person's own.
-	want := []string{"mcp__linear__get_issue"}
-	for _, tool := range builtinTools {
-		want = append(want, "mcp__context_drop__"+tool["name"].(string))
-	}
-	if len(want) < 7 || !slices.Contains(want, "mcp__context_drop__send") {
-		t.Fatalf("the server's tools are %v", want)
-	}
-	if got.SchemaVersion != 2 || !slices.Equal(names, want) {
-		t.Fatalf("policy = %+v, want schema 2 and rules for %v", got, want)
-	}
-	// Again: nothing is added twice.
-	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(f.read(t, path), "mcp__context_drop__send"); n != 1 {
-		t.Fatalf("send is allowed %d times after a second setup", n)
-	}
-	// uninstall takes Context Drop's rules out and leaves the person's.
-	if out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes"); err != nil {
-		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
-	}
-	if after := f.read(t, path); strings.Contains(after, "context_drop") || !strings.Contains(after, "mcp__linear__get_issue") {
-		t.Fatalf("after uninstall:\n%s", after)
 	}
 }

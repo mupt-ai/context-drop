@@ -161,8 +161,7 @@ func TestAgentArgv(t *testing.T) {
 		{LaunchOptions{Kind: Antigravity, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "agy|--model|fast|--prompt-interactive|fix it"},
 		{LaunchOptions{Kind: Antigravity, Args: []string{"conversations", "list"}, Prompt: "fix it"}, "agy|conversations|list"},
 		{LaunchOptions{Kind: Antigravity, Args: []string{"--print=yes"}, Prompt: "fix it"}, "agy|--print=yes"},
-		// Muse Code makes its session as it starts, so the prompt is sent to it.
-		{LaunchOptions{Kind: Muse, Prompt: "fix it"}, "muse"},
+		// Claude Code makes its session as it starts, so the prompt is sent to it.
 		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
 		// A launcher comes first, then the kind, then its own flags (Dari reads --local only straight after
 		// the kind), then the agent's arguments. Every word stays one argument, as written: a space, a quote,

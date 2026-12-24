@@ -52,7 +52,6 @@ var harnesses = []harness{
 	{"codex", "Codex", codexSteps, codexRemovals},
 	{"opencode", "OpenCode", openCodeSteps, openCodeRemovals},
 	{"pi", "Pi", piSteps, piRemovals},
-	{"muse", "Muse Code", museSteps, museRemovals},
 	{"agy", "Antigravity", agySteps, agyRemovals},
 }
 
@@ -119,8 +118,6 @@ func mcpFile(kind, home string) string {
 		return filepath.Join(firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex")), "config.toml")
 	case "opencode":
 		return filepath.Join(xdg, "opencode", "opencode.json")
-	case "muse":
-		return filepath.Join(xdg, "muse", "settings.json")
 	case "agy":
 		return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 	case "pi":
@@ -133,7 +130,7 @@ func mcpFile(kind, home string) string {
 func hasMCP(kind, home string) bool {
 	file := mcpFile(kind, home)
 	switch kind {
-	case "claude", "muse", "agy", "pi":
+	case "claude", "agy", "pi":
 		return hasKey(file, "mcpServers", "context-drop")
 	case "codex":
 		return codexHasMCP(file)
@@ -255,12 +252,12 @@ func setMCPCommand(kind, home, exe string) error {
 	})
 }
 
-// pluginName is the plugin Muse Code and Antigravity are given.
+// pluginName is the plugin Antigravity is given.
 const pluginName = "context-drop"
 
 // pluginSource is where Context Drop keeps its own copy of a harness's plugin, which it hands the
-// harness to install; "" when Context Drop has no home. Muse Code and Antigravity run something as a
-// session starts only from a plugin.
+// harness to install; "" when Context Drop has no home. Antigravity runs something as a session starts
+// only from a plugin.
 func pluginSource(kind string) string {
 	root, err := localhome.Root()
 	if err != nil {
@@ -276,9 +273,6 @@ func pluginManifest() string {
 
 // pluginIn reports whether dir holds the plugin's files as they are now.
 func pluginIn(dir string, files map[string]string) bool {
-	if dir == "" {
-		return false
-	}
 	for name, want := range files {
 		if !fileHas(filepath.Join(dir, name), want) {
 			return false

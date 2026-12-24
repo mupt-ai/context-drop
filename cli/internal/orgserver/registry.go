@@ -182,9 +182,6 @@ type ExtensionCatalog struct {
 	Tools []extensionapi.RegisteredTool `json:"tools"`
 	// SendTargets describes every connected send-capable extension for building the MCP `send` tool.
 	SendTargets []extensionapi.SendTargetInfo `json:"send_targets"`
-	// AllToolNames lists every tool name declared by registered extensions for the audience,
-	// connected or not, so harnesses like Muse Code can allow-list them from the tool list.
-	AllToolNames []string `json:"all_tool_names"`
 }
 
 // registry returns the server's extension Registry, lazily initializing an empty MemoryRegistry if needed.
@@ -640,8 +637,8 @@ func (s *Server) handleExtensionsRemove(w http.ResponseWriter, r *http.Request, 
 }
 
 // handleExtensionsCatalog handles POST /v1/{org}/extensions/catalog.
-// Returns the currently connected extensions' tools (for the requested audience), send target
-// descriptions, and all declared tool names (connected or not) for Muse Code allow-listing.
+// Returns the currently connected extensions' tools (for the requested audience) and send target
+// descriptions.
 func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Audience extensionapi.ToolAudience `json:"audience"`
@@ -659,29 +656,26 @@ func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) extensionCatalog(ctx context.Context, org string, audience extensionapi.ToolAudience) ExtensionCatalog {
 	cat := ExtensionCatalog{
-		Tools:        []extensionapi.RegisteredTool{},
-		SendTargets:  []extensionapi.SendTargetInfo{},
-		AllToolNames: []string{},
+		Tools:       []extensionapi.RegisteredTool{},
+		SendTargets: []extensionapi.SendTargetInfo{},
 	}
 	for _, b := range s.registry().All(org) {
 		m := b.Manifest()
-		sum, hasSummary := b.Summary(ctx, org)
-		// Extensions without a Summary (no connect lifecycle) count as connected if they declare tools.
-		connected := !hasSummary || sum.Connected
+		// Extensions without a Summary (no connect lifecycle) count as connected.
+		if sum, ok := b.Summary(ctx, org); ok && !sum.Connected {
+			continue
+		}
 		for _, t := range m.Tools {
 			if audience != "" && !t.HasAudience(audience) {
 				continue
 			}
-			cat.AllToolNames = append(cat.AllToolNames, t.Name)
-			if connected {
-				cat.Tools = append(cat.Tools, extensionapi.RegisteredTool{
-					Extension: m.Name,
-					Connected: true,
-					Tool:      t,
-				})
-			}
+			cat.Tools = append(cat.Tools, extensionapi.RegisteredTool{
+				Extension: m.Name,
+				Connected: true,
+				Tool:      t,
+			})
 		}
-		if connected && (len(m.Targets) > 0 || m.HasFeature(extensionapi.FeatureSend)) && (len(m.Targets) > 0 || m.SendWording != nil) {
+		if (len(m.Targets) > 0 || m.HasFeature(extensionapi.FeatureSend)) && (len(m.Targets) > 0 || m.SendWording != nil) {
 			cat.SendTargets = append(cat.SendTargets, extensionapi.SendTargetInfo{
 				Name:        m.Name,
 				Title:       m.DisplayTitle(),

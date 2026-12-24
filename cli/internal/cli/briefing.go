@@ -46,7 +46,7 @@ func newBriefingCommand() *cobra.Command {
 			"the server says the rest. It reads only this machine, so it is quick and needs no org.\n\n" +
 			"Agent harnesses run it from a session-start hook, which `cdrop setup agents --briefing` adds. With --hook it\n" +
 			"reads the JSON a harness gives its hooks on standard input (for the session's ID) and never fails, so a\n" +
-			"session always starts. Claude Code, Codex, and Muse Code take the text as it is; --as antigravity\n" +
+			"session always starts. Claude Code and Codex take the text as it is; --as antigravity\n" +
 			"prints it the way Antigravity's hooks hand a session text.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
@@ -87,8 +87,8 @@ func briefingFor(ctx context.Context, as string, hook bool, stdin io.Reader) str
 	if as == "antigravity" {
 		return briefingText(agents.Antigravity)
 	}
-	// Harnesses name the session their own ways: session_id in Claude Code, Codex, and Muse Code,
-	// conversationId in Antigravity.
+	// Harnesses name the session their own ways: session_id in Claude Code and Codex, conversationId in
+	// Antigravity.
 	var in struct {
 		SessionID    string `json:"session_id"`
 		Conversation string `json:"conversationId"`

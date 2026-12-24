@@ -158,7 +158,7 @@ func (o StartOptions) At() agents.Placement {
 type StartRequest struct {
 	// Machine is the machine to start it on.
 	Machine string `json:"machine"`
-	// Kind is claude, codex, pi, opencode, muse, or agy.
+	// Kind is claude, codex, pi, opencode, or agy.
 	Kind string `json:"kind"`
 	// Dir is an absolute directory on that machine; empty is its owner's home directory.
 	Dir    string `json:"dir,omitempty"`

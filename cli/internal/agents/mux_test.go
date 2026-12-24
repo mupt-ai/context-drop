@@ -304,21 +304,17 @@ const (
   2. No, quit
 
   Press enter to continue`
-	museTrust = `
-Do you trust this workspace?
+	codexFolderAccess = `
+  Folder access
+  /private/tmp/x
 
-Workspace:
-/tmp/x
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code
+  automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.
 
-Trusting allows project-local skills, rules, hooks, and plugin config to load
-before the model runs.
+› 1. Trust and continue
+  2. Back to Agent Command Center
 
-Only trust this workspace when you trust its contents.
-
-⟩ 1  Trust and continue
-  2  Quit
-
-Use Up/Down or 1/2, then Enter. Esc quits.`
+  enter continue · esc back · ⌃c quit`
 	codexReady = `
   >_ OpenAI Codex (v0.167.1)
 
@@ -334,10 +330,9 @@ func TestFirstRunScreens(t *testing.T) {
 		{claudeTrustNo, ScreenTrust, "down"},
 		{claudeTrustYes, ScreenTrust, "enter"},
 		{codexTrust, ScreenTrust, "enter"},
+		{codexFolderAccess, ScreenTrust, "enter"},
 		{"Do you trust the files in this folder?\n❯ 1. Yes, allow Codex to work in this folder without asking for approval", ScreenTrust, ""},
 		{"Select login method:\n❯ 1. Claude account with subscription", ScreenSetup, ""},
-		{museTrust, ScreenTrust, "enter"},
-		{strings.Replace(museTrust, "⟩ 1  Trust and continue\n  2  Quit", "  1  Trust and continue\n⟩ 2  Quit", 1), ScreenTrust, "down"},
 		{codexReady, "", ""},
 		{"", "", ""},
 	}

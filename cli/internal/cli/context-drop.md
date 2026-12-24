@@ -1,6 +1,6 @@
 ---
 name: context-drop
-description: Reach coding-agent sessions that are already running, and the people you work with. Use whenever your user mentions another agent or session ("the other session", "the codex one", "my agent on the laptop", a session name, or an ID like cc-6a79295a), or asks you to coordinate with, hand off to, check on, or ask one, instead of starting a subagent, which has none of that session's context. Finds agents in any harness (Claude Code, Codex, Pi, OpenCode, Muse Code, Antigravity, and the ones inside apps such as Conductor and T3 Code) on this machine or in the org, reads what they are doing, messages or asks them, hands them a file, and messages a person on Slack (a channel, a DM, or a thread) and gets their reply back.
+description: Reach coding-agent sessions that are already running, and the people you work with. Use whenever your user mentions another agent or session ("the other session", "the codex one", "my agent on the laptop", a session name, or an ID like cc-6a79295a), or asks you to coordinate with, hand off to, check on, or ask one, instead of starting a subagent, which has none of that session's context. Finds agents in any harness (Claude Code, Codex, Pi, OpenCode, Antigravity, and the ones inside apps such as Conductor and T3 Code) on this machine or in the org, reads what they are doing, messages or asks them, hands them a file, and messages a person on Slack (a channel, a DM, or a thread) and gets their reply back.
 ---
 
 # Context Drop

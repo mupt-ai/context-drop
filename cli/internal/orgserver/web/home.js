@@ -162,7 +162,7 @@ for (const button of document.querySelectorAll(".command")) {
   if (!root) return;
   const machines = [
     { name: "laptop", icon: "monitor", agents: [["claude", "cc-6a79295a"], ["codex", "cx-1f04c2d9"]] },
-    { name: "devbox", icon: "server", agents: [["codex", "cx-739b53b2"], ["muse", "mu-0b9d88cf"], ["pi", "pi-52ae10b7"]] },
+    { name: "devbox", icon: "server", agents: [["codex", "cx-739b53b2"], ["claude", "cc-0b9d88cf"], ["pi", "pi-52ae10b7"]] },
     { name: "ci", icon: "cloud", agents: [["agy", "ag-079ea5e4"], ["opencode", "oc-3c81e0aa"]] },
   ];
   const lines = [
@@ -275,11 +275,11 @@ for (const button of document.querySelectorAll(".command")) {
   const logo = win.querySelector("[data-win-logo]");
   const status = win.querySelector("[data-win-status]");
   // A multiplexer start names its tab. An app has no pane: `where` is the app, and the message goes by
-  // the agent's own channel (`via`), as it does for Claude Code in any terminal.
+  // the agent's own channel (`via`), as it does for Claude Code and Pi in any terminal.
   const named = " --name 'Fix API Tests'";
   const scenes = {
     tmux: { logo: "/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", flags: named, where: "tmux pane %7", via: "claude peer socket", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
-    herdr: { logo: "/logos/herdr.png", kind: "muse", id: "mu-0b9d88cf", from: "devbox", flags: named, where: "herdr pane w9N:p2", status: [["app", true], ["muse"], ["shell"]] },
+    herdr: { logo: "/logos/herdr.png", kind: "pi", id: "pi-52ae10b7", from: "devbox", flags: named, where: "herdr pane w9N:p2", via: "pi extension socket", status: [["app", true], ["pi"], ["shell"]] },
     rex: { logo: "/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", flags: named, where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
     // Conductor opens its composer, and the agent starts once a person sends the first message there.
     conductor: { title: "Conductor", logo: "/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", flags: "", opening: "opening conductor; send the first message there to start it", where: "conductor", via: "claude peer socket", cwd: "~/conductor/workspaces/api/denver", status: [["Conductor", true], ["api"], ["denver"]] },

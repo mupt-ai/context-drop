@@ -48,7 +48,7 @@ var accessLevels = []string{AccessReadMine, AccessRead, AccessSendMine, AccessSe
 // Caller is who calls the org's tools.
 type Caller struct {
 	Org string
-	// Name is what the caller is called, such as "Muse".
+	// Name is what the caller is called, such as "Claude".
 	Name string
 	// UserID is the person it speaks for, or else Machine the machine. For names whoever that is, as
 	// agents and the activity log see it.
@@ -365,7 +365,7 @@ var orgTools = []map[string]any{
 			"started_by": prop("string", "only descendants of this agent ID, current agent-NAME, or machine name (me for the calling hire)"),
 			"machine":    prop("string", "only agents on this machine"),
 			"cwd":        prop("string", "only agents working in this folder or below it"),
-			"kind":       prop("string", "only this harness: claude, codex, pi, opencode, muse, or agy")})},
+			"kind":       prop("string", "only this harness: claude, codex, pi, opencode, or agy")})},
 	{"name": "ask_agent", "title": "Ask About an Agent", "annotations": reads,
 		"description": "Ask a question about one agent and get the answer from its transcript: what it is working on, what it decided, whether it is stuck. The agent is not interrupted and never sees the question. This is the quickest way to find out what an agent is doing. It can take a minute.",
 		"inputSchema": object(map[string]any{

@@ -28,9 +28,8 @@ paths such as `~/.context-drop` keep their names.
 Setup allows every Context Drop tool and every `cdrop` command in each harness that
 would ask, auto mode included. A new tool, mod or command must not bring an approval prompt back.
 
-Muse Code's rules name one tool each and take no wildcard, so its rules are written from the tools
-themselves: `builtinTools` in `cli/internal/cli/mcp.go` is the one list of built-in tools, and the MCP
-server adds a rule for every tool it lists, mods included (`museAllowListed`). Do not write the tool
+A harness's rules cover the whole MCP server, so a new tool or mod needs no rule of its own.
+`builtinTools` in `cli/internal/cli/mcp.go` is the one list of built-in tools. Do not write the tool
 names out anywhere else.
 
 ## Each harness in its own file
@@ -44,7 +43,7 @@ session-start hooks, marked blocks) is in `harness_files.go`.
 ## Where an agent's code is
 
 `cli/internal/agents` is one package, and a file's name says which part it is. `harness_<kind>*.go` is
-one agent program (claude, codex, pi, opencode, muse, antigravity), `mux_*.go` the terminal multiplexers
+one agent program (claude, codex, pi, opencode, antigravity), `mux_*.go` the terminal multiplexers
 (tmux, herdr, rex), and `app_*.go` the desktop apps that run agents. `doc.go` there says what every other
 file is. A test sits beside the file it tests, under the same name, and what the tests share (`fakeHost`)
 is in `testkit_test.go`. A new file keeps to these names.

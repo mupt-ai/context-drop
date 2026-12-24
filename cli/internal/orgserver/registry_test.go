@@ -285,16 +285,13 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 		t.Fatalf("state get = %d %s", st, body)
 	}
 
-	// 9. When disconnected, catalog hides tools & send targets while keeping AllToolNames for Muse.
+	// 9. When disconnected, catalog hides tools & send targets.
 	connected = false
 	if err := c.Post(context.Background(), "extensions/catalog", map[string]string{"audience": "agents"}, &cat); err != nil {
 		t.Fatalf("catalog while disconnected: %v", err)
 	}
 	if len(cat.Tools) != 0 || len(cat.SendTargets) != 0 {
 		t.Fatalf("disconnected catalog should hide active tools/targets: %+v", cat)
-	}
-	if len(cat.AllToolNames) != 1 || cat.AllToolNames[0] != "pd_incidents" {
-		t.Fatalf("disconnected catalog AllToolNames = %v", cat.AllToolNames)
 	}
 
 	// 10. Remove remote extension.

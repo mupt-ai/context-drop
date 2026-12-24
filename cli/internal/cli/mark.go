@@ -6,6 +6,5 @@ var harnessMarks = map[string]string{
 	"codex":    "\x1b[38;5;255m◎" + ansiReset,
 	"pi":       "\x1b[38;5;141mπ" + ansiReset,
 	"opencode": "\x1b[38;5;215m▣" + ansiReset,
-	"muse":     "\x1b[38;5;75m◈" + ansiReset,
 	"agy":      "\x1b[38;5;111m▲" + ansiReset,
 }

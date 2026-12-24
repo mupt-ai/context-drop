@@ -138,7 +138,7 @@ func chatID(at time.Time) string { return fmt.Sprintf("%016x%s", at.UnixNano(), 
 
 // kindOfSession is the agent kind each session ID prefix stands for, for an agent presence no longer
 // lists.
-var kindOfSession = map[string]string{"cc": "claude", "cx": "codex", "pi": "pi", "oc": "opencode", "mu": "muse", "ag": "agy"}
+var kindOfSession = map[string]string{"cc": "claude", "cx": "codex", "pi": "pi", "oc": "opencode", "ag": "agy"}
 
 // chatAgents returns how to describe an org's agents in a message: by what their machines report now.
 func (s *Server) chatAgents(org string) func(id string) ChatAgent {

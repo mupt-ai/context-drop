@@ -136,9 +136,9 @@ func TestEveryArgumentAfterAHarnessNameIsTheHarnesss(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Start Claude Code right here") || *argv != nil {
 		t.Fatalf("help claude: %q, ran %q, %v", out, *argv, err)
 	}
-	// The root's help names them in one line, and does not list six more commands.
+	// The root's help names them in one line, and does not list five more commands.
 	out, _, _ = executeRoot(t, "--help")
-	if !strings.Contains(out, "`cdrop claude` (or codex, pi, opencode, muse, agy)") || strings.Contains(out, "Start Codex in this terminal") {
+	if !strings.Contains(out, "`cdrop claude` (or codex, pi, opencode, agy)") || strings.Contains(out, "Start Codex in this terminal") {
 		t.Fatalf("root help:\n%s", out)
 	}
 }

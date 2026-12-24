@@ -146,9 +146,9 @@ func TestAncestorIDsSaysHowEachStepWasTaken(t *testing.T) {
 	}
 }
 
-// Codex, Pi and Muse Code each say in a fork's own file which session it came from. Each link is a
-// fork, and a fork of a fork leads back through both.
-func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
+// Codex and Pi each say in a fork's own file which session it came from. Each link is a fork, and a
+// fork of a fork leads back through both.
+func TestForksOfCodexPiAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 	home := t.TempDir()
 	write := func(rel, first string) string {
 		t.Helper()
@@ -207,12 +207,6 @@ func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 	write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-00-cx-a.jsonl", `{"type":"session_meta","payload":{"id":"cx-a","forked_from_id":"cx-b"}}`)
 	cxB := write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-01-cx-b.jsonl", `{"type":"session_meta","payload":{"id":"cx-b","forked_from_id":"cx-a"}}`)
 	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "cx-b", Transcript: cxB}), "cx-a")
-
-	// Muse Code: a session.fork.created record first, naming its source.
-	write(".local/share/muse/sessions/2026/12/01/muse-root/session.jsonl", `{"record_type":"session.created","payload":{}}`)
-	museFork := write(".local/share/muse/sessions/2026/12/01/muse-fork/session.jsonl",
-		`{"record_type":"session.fork.created","payload":{"fork_session_id":"muse-fork","source_session_id":"muse-root"}}`)
-	forks(museProvider{}.Ancestors(env, Session{Agent: Muse, NativeID: "muse-fork", Transcript: museFork}), "muse-root")
 
 	// OpenCode: fork.sessionID in the session's info. Discover remembers what the list said; a
 	// session not in it is asked for. A subagent has parentID and no fork.

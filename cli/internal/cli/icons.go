@@ -36,7 +36,6 @@ var (
 		"codex":    {"codex", 0x434402, 2, 1},
 		"pi":       {"pi", 0x434403, 2, 1},
 		"opencode": {"opencode", 0x434404, 2, 1},
-		"muse":     {"muse", 0x434405, 2, 1},
 		"agy":      {"agy", 0x434406, 2, 1},
 	}
 )

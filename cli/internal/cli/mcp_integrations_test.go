@@ -237,9 +237,7 @@ func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/acme/extensions/catalog":
-			cat := extensionCatalog{
-				AllToolNames: []string{"chat_read"},
-			}
+			var cat extensionCatalog
 			if connected {
 				cat.Tools = []extensionapi.RegisteredTool{{
 					Extension: "chat",

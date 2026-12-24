@@ -250,7 +250,7 @@ func TestSetupLeavesAServiceOnAnotherBinaryNamedContextDrop(t *testing.T) {
 // Harnesses set up before the CLI was named cdrop run its MCP server through the context-drop link.
 // Setup points each at cdrop, changing nothing else in the entry.
 func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "muse", "agy", "pi")
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "agy", "pi")
 	os.MkdirAll(f.path("bin"), 0o755)
 	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
 	if err := os.Symlink("cdrop", f.path("bin/context-drop")); err != nil {
@@ -261,7 +261,6 @@ func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
 	q := strconv.Quote
 	files := map[string]string{
 		".claude.json":                          `{"numStartups": 3, "mcpServers": {"context-drop": {"type": "stdio", "command": ` + q(old) + `, "args": ["mcp"], "env": {}}}}`,
-		".config/muse/settings.json":            `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
 		".gemini/config/mcp_config.json":        `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
 		".pi/agent/mcp.json":                    `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
 		".config/opencode/opencode.json":        `{"$schema": "https://opencode.ai/config.json", "mcp": {"context-drop": {"type": "local", "command": [` + q(old) + `, "mcp"], "enabled": true}}}`,
@@ -279,7 +278,7 @@ func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
 			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
 		}
 	}
-	for _, kind := range []string{"claude", "codex", "opencode", "muse", "agy", "pi"} {
+	for _, kind := range []string{"claude", "codex", "opencode", "agy", "pi"} {
 		if got := mcpCommand(kind, f.home); got != exe {
 			t.Errorf("%s runs %q, want %s", kind, got, exe)
 		}

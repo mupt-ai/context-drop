@@ -25,7 +25,7 @@ func newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start AGENT --name NAME [-- AGENT_ARGS...]",
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
-		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
+		Long: "Start claude, codex, pi, opencode, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
 			"appears in `cdrop list`, and print its ID.\n\n" +
 			"--name is required in a multiplexer: " + nameHelp + ".\n" +
 			"It labels the tmux window, the herdr tab, or the rex window start opens and the agent's block in it;\n" +
