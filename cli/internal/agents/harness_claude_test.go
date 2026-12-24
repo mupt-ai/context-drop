@@ -122,3 +122,52 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		t.Fatalf("user frame = %v", user)
 	}
 }
+
+// A teammate in an agent team is never marked finished, so whether it works comes from how its transcript
+// ends: it waits for a message once a reply ended its turn.
+func TestClaudeTeammateIsIdleOnceItsTurnEnds(t *testing.T) {
+	row := func(typ, stop string, blocks ...any) map[string]any {
+		msg := map[string]any{"content": blocks}
+		if stop != "" {
+			msg["stop_reason"] = stop
+		}
+		return map[string]any{"type": typ, "message": msg}
+	}
+	text := func(s string) any { return map[string]any{"type": "text", "text": s} }
+	prompt := row("user", "", text("build the scenes"))
+	call := row("assistant", "tool_use", map[string]any{"type": "tool_use", "id": "t1", "name": "Bash"})
+	result := row("user", "", map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "ok"})
+	done := row("assistant", "end_turn", text("Done."))
+	request := map[string]any{"type": "api-request"}
+	for name, c := range map[string]struct {
+		rows []any
+		want string
+	}{
+		"just started":             {[]any{prompt}, StatusWorking},
+		"running a tool":           {[]any{prompt, call}, StatusWorking},
+		"thinking after a tool":    {[]any{prompt, call, result, request}, StatusWorking},
+		"turn over":                {[]any{prompt, call, result, request, done}, StatusIdle},
+		"turn over, then a record": {[]any{prompt, done, map[string]any{"type": "system"}}, StatusIdle},
+		"given more to do":         {[]any{prompt, done, prompt}, StatusWorking},
+		"stopped by an API error":  {[]any{prompt, row("assistant", "stop_sequence", text("API Error: 500"))}, StatusIdle},
+		"interrupted":              {[]any{prompt, call, row("user", "", text("[Request interrupted by user for tool use]"))}, StatusIdle},
+		"mid-turn, ending in a request longer than the tail": {[]any{prompt, done, prompt,
+			map[string]any{"type": "api-request-blob", "body": strings.Repeat("x", claudeTurnTail)}}, StatusWorking},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.procs[41] = Process{PID: 41, Command: "claude"}
+			h.write(".claude/sessions/41.json", `{"pid":41,"sessionId":"lead","cwd":"/work/app","status":"idle"}`)
+			h.write(".claude/projects/-work-app/lead.jsonl", jsonl(prompt))
+			h.write(".claude/projects/-work-app/lead/subagents/agent-atry-1.meta.json", `{"agentType":"try","taskKind":"in_process_teammate"}`)
+			h.write(".claude/projects/-work-app/lead/subagents/agent-atry-1.jsonl", jsonl(c.rows...))
+			idx := Discover(context.Background(), h.env(), []Provider{claudeProvider{}})
+			if len(idx.Sessions) != 2 || !idx.Sessions[1].Subagent {
+				t.Fatalf("sessions = %+v", idx.Sessions)
+			}
+			if got := idx.Sessions[1].Status; got != c.want {
+				t.Fatalf("status = %s, want %s", got, c.want)
+			}
+		})
+	}
+}

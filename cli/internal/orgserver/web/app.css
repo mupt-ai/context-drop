@@ -315,7 +315,7 @@ button.nav-item { width: 100%; border: 0; background: none; font-family: inherit
 .tile dt, .tile .detail { font-size: 12px; color: hsl(var(--muted-foreground)); }
 .tile dd { margin-top: 6px; font-size: 24px; line-height: 32px; font-weight: 550; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .tile .detail { margin-top: 2px; min-height: 18px; }
-.tile .detail.warn { color: hsl(var(--warning)); }
+.tile .detail .warn { color: hsl(var(--warning)); }
 
 /* Panels and tables: square, ruled. */
 .panel { border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
@@ -432,9 +432,7 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 tr.agent { cursor: pointer; }
 tr.agent td { transition: background-color .15s; }
 tr.agent:hover td, tr.agent.open td { background: hsl(var(--accent)); }
-/* A subagent is set in under the agent that started it. */
-.agents { --step: 24px; }
-tr.agent td:first-child { padding-left: calc(8px + var(--depth, 0) * var(--step)); }
+tr.agent td:first-child { padding-left: 8px; }
 /* A row's ID, folder, and name copy when pressed; a border on hover says so. */
 .copy-cell { display: inline-block; max-width: 100%; margin: -2px -4px; padding: 1px 3px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
 .copy-cell:hover { border-color: hsl(var(--input)); }
@@ -450,7 +448,8 @@ tr.agent td:first-child { padding-left: calc(8px + var(--depth, 0) * var(--step)
 .agent-id .chip { margin: 0; }
 /* Only an agent has an arrow, before its mark: it turns down while the agent's messages are open. */
 .agent-toggle .icon { transition: transform .15s; }
-tr.agent.open .agent-toggle .icon { transform: rotate(90deg); color: hsl(var(--foreground)); }
+tr.agent.open .agent-toggle .icon { color: hsl(var(--foreground)); }
+tr.agent.open:not(.sub) .agent-toggle .icon { transform: rotate(90deg); }
 .id { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
 .path { font-family: var(--mono); font-size: 12px; color: hsl(var(--muted-foreground)); }
 /* An open agent's latest messages. */
@@ -667,7 +666,6 @@ dialog.intro-dialog { max-width: 680px; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4), .agents th:nth-child(5), .agents td:nth-child(5) { display: none; }
   .agents thead th:nth-child(1) { width: auto; }
-  .agents { --step: 12px; }
   .wide { display: none; }
   .page-head { flex-wrap: wrap; }
   .solo { padding-top: 32px; }

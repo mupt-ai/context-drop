@@ -123,9 +123,10 @@ func claudeSubagents(env *Env, parent Session) []Session {
 		if !parent.StartedAt.IsZero() && updated.Before(parent.StartedAt) {
 			continue // left over from an earlier run of the parent
 		}
-		// Finished subagents stay addressable: SendMessage resumes them.
+		// Finished subagents stay addressable: SendMessage resumes them. A teammate in an agent team is never
+		// marked finished: it ends its turn and waits for the next message.
 		status := StatusWorking
-		if meta.Finished {
+		if meta.Finished || claudeTurnOver(transcript) {
 			status = StatusIdle
 		}
 		agentID := strings.TrimPrefix(filepath.Base(strings.TrimSuffix(metaPath, ".meta.json")), "agent-")
@@ -149,6 +150,31 @@ func claudeSubagents(env *Env, parent Session) []Session {
 		})
 	}
 	return subs
+}
+
+// claudeTurnTail bounds what claudeTurnOver reads: a transcript that ends a turn ends with its last
+// reply, while one mid-turn can end with a request of any size.
+const claudeTurnTail = 256 << 10
+
+// claudeTurnOver reports whether a transcript's last message ended its turn: a reply that asks for no
+// tool, or an interruption. When the tail has no message, the agent is mid-turn.
+func claudeTurnOver(transcript string) bool {
+	rows, err := readJSONLTail(transcript, claudeTurnTail)
+	if err != nil {
+		return false
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		msg := obj(rows[i], "message")
+		switch str(rows[i], "type") {
+		case "assistant":
+			// An API error that ends a turn is written as a reply that stopped at a stop sequence.
+			reason := str(msg, "stop_reason")
+			return reason == "end_turn" || reason == "stop_sequence"
+		case "user":
+			return strings.HasPrefix(blockText(msg["content"], "text"), "[Request interrupted by user")
+		}
+	}
+	return false
 }
 
 func claudeTranscriptPath(env *Env, cwd, sessionID string) string {
