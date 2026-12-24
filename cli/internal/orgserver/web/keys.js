@@ -60,7 +60,7 @@
     working(make, async () => {
       try {
         const k = await api("POST", inOrg("keys"), { label });
-        if (now !== visit) return;
+        if (now !== visit) return on && load(); // back again: the list may be from before it
         made = k;
         box.value = "";
       } catch (err) {

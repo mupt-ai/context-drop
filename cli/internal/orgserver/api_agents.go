@@ -1,8 +1,10 @@
 package orgserver
 
 import (
+	"slices"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -34,8 +36,11 @@ type apiAgentRow struct {
 	seen                          int64
 }
 
-func (s *Store) apiAgentRows(org string) ([]*apiAgentRow, error) {
-	rows, err := s.db.Query(`SELECT id, machine, session, process, seen FROM api_agents WHERE org = ?`, org)
+// at is the ID the row's machine gives the agent.
+func (r *apiAgentRow) at() string { return r.machine + "/" + r.session }
+
+func apiAgentRows(q querier, org string) ([]*apiAgentRow, error) {
+	rows, err := q.Query(`SELECT id, machine, session, process, seen FROM api_agents WHERE org = ? ORDER BY seen, id`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -51,81 +56,113 @@ func (s *Store) apiAgentRows(org string) ([]*apiAgentRow, error) {
 	return out, rows.Err()
 }
 
-// APIAgentIDs is the API's ID of each of an org's agents, by the ID its machine gives it. Agents it has not
-// met get one.
-func (s *Store) APIAgentIDs(org string, agents []pool.Agent) (map[string]string, error) {
-	rows, err := s.apiAgentRows(org)
-	if err != nil {
-		return nil, err
-	}
-	bySession, byProcess := map[string]*apiAgentRow{}, map[string]*apiAgentRow{}
-	for _, r := range rows {
-		bySession[r.machine+"/"+r.session] = r
-		if r.process != "" {
-			byProcess[r.machine+"/"+r.process] = r
+// APIAgents is the agents the API tells of, the most recently active first, with the API's ID of each by the
+// ID its machine gives it. They are the ones people's machines share, without their subagents.
+func (s *Store) APIAgents(org string) ([]pool.Agent, map[string]string, error) {
+	var list []pool.Agent
+	var ids map[string]string
+	read := func(q querier) (changed, gone []*apiAgentRow, err error) {
+		all, err := agentsOf(q, org)
+		if err != nil {
+			return nil, nil, err
 		}
+		list = slices.DeleteFunc(byLastActive(all), func(a pool.Agent) bool {
+			return a.Role != pool.RoleMain || pool.IsAgentMachine(a.Machine)
+		})
+		rows, err := apiAgentRows(q, org)
+		if err != nil {
+			return nil, nil, err
+		}
+		ids, changed, gone = settleIDs(list, rows, time.Now())
+		return changed, gone, nil
 	}
+	changed, gone, err := read(s.db)
+	if err != nil || len(changed)+len(gone) == 0 {
+		return list, ids, err
+	}
+	// One server at a time writes what changed, from what the machines report by then: an older report never
+	// undoes what a newer one said.
+	err = s.inOrg(org, func(tx *db.Tx) error {
+		changed, gone, err := read(tx)
+		if err != nil {
+			return err
+		}
+		for _, r := range gone {
+			if _, err := tx.Exec(`DELETE FROM api_agents WHERE id = ?`, r.id); err != nil {
+				return err
+			}
+		}
+		for _, r := range changed {
+			if _, err := tx.Exec(`INSERT INTO api_agents (id, org, machine, session, process, seen) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT (id) DO UPDATE SET session = excluded.session, process = excluded.process, seen = excluded.seen`,
+				r.id, org, r.machine, r.session, r.process, r.seen); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return list, ids, err
+}
+
+// settleIDs matches agents to the IDs given out, by session and then by process, and makes one for each agent
+// that has none. It returns each agent's ID, the rows that are new or differ, and the ones to forget.
+func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[string]string, changed, gone []*apiAgentRow) {
 	live := map[string]bool{}
-	for _, a := range agents {
+	for _, a := range list {
 		live[a.ID] = true
 	}
-	now, wrote := time.Now(), false
-	exec := func(query string, args ...any) error {
-		wrote = true
-		_, err := s.db.Exec(query, args...)
-		return err
+	touched := map[*apiAgentRow]bool{}
+	change := func(r *apiAgentRow) {
+		if !touched[r] {
+			touched[r] = true
+			changed = append(changed, r)
+		}
 	}
-	for _, a := range agents {
+	ids = map[string]string{}
+	for _, a := range list {
 		machine, session, ok := pool.SplitID(a.ID)
 		if !ok {
 			continue
 		}
-		r := bySession[a.ID]
-		if r == nil && a.Process != "" {
+		var r *apiAgentRow
+		for _, o := range rows {
+			if o.machine != machine {
+				continue
+			}
+			if o.session == session {
+				r = o
+				break
+			}
 			// The same process on another session, unless its last one runs elsewhere now.
-			if p := byProcess[machine+"/"+a.Process]; p != nil && !live[machine+"/"+p.session] {
-				r = p
+			if a.Process != "" && o.process == a.Process && !live[o.at()] {
+				r = o
 			}
 		}
-		switch {
-		case r == nil:
-			err = exec(`INSERT INTO api_agents (id, org, machine, session, process, seen) VALUES (?, ?, ?, ?, ?, ?)
-				ON CONFLICT (org, machine, session) DO NOTHING`, "agent_"+newID()[:12], org, machine, session, a.Process, now.UnixMilli())
-		case r.session != session || a.Process != "" && r.process != a.Process || now.Sub(time.UnixMilli(r.seen)) > apiAgentSeenEvery:
-			process := a.Process
-			if process == "" {
-				process = r.process
-			}
-			// Only from the session it was read on: another server may have moved it already.
-			err = exec(`UPDATE api_agents SET session = ?, process = ?, seen = ? WHERE id = ? AND session = ?
-				AND NOT EXISTS (SELECT 1 FROM api_agents o WHERE o.org = ? AND o.machine = ? AND o.session = ? AND o.id <> ?)`,
-				session, process, now.UnixMilli(), r.id, r.session, org, machine, session, r.id)
+		if r == nil {
+			r = &apiAgentRow{id: "agent_" + newID()[:12], machine: machine}
+			rows = append(rows, r)
 		}
-		if err == nil && a.Process != "" && (r == nil || r.process != a.Process) {
+		if a.Process != "" && r.process != a.Process {
 			// It holds this agent now, and no other: an ID it once held does not follow it.
-			err = exec(`UPDATE api_agents SET process = '' WHERE org = ? AND machine = ? AND process = ? AND session <> ?`, org, machine, a.Process, session)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, r := range rows {
-		if !live[r.machine+"/"+r.session] && now.Sub(time.UnixMilli(r.seen)) > apiAgentKept {
-			// Not if it was moved to another session just now, which noted it as seen.
-			if err := exec(`DELETE FROM api_agents WHERE id = ? AND seen = ?`, r.id, r.seen); err != nil {
-				return nil, err
+			for _, o := range rows {
+				if o.machine == machine && o.process == a.Process {
+					o.process = ""
+					change(o)
+				}
 			}
+			r.process = a.Process
+			change(r)
 		}
-	}
-	if wrote {
-		// What the table says now, whoever wrote it.
-		if rows, err = s.apiAgentRows(org); err != nil {
-			return nil, err
+		if r.session != session || now.Sub(time.UnixMilli(r.seen)) > apiAgentSeenEvery {
+			r.session, r.seen = session, now.UnixMilli()
+			change(r)
 		}
+		ids[a.ID] = r.id
 	}
-	out := map[string]string{}
 	for _, r := range rows {
-		out[r.machine+"/"+r.session] = r.id
+		if !live[r.at()] && now.Sub(time.UnixMilli(r.seen)) > apiAgentKept {
+			gone = append(gone, r)
+		}
 	}
-	return out, nil
+	return ids, slices.DeleteFunc(changed, func(r *apiAgentRow) bool { return slices.Contains(gone, r) }), gone
 }
