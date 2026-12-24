@@ -289,3 +289,25 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
 	}
 }
+
+// The console's policy (contentPolicy) allows no inline styles, so a style attribute does nothing in a
+// browser: subagents' rows lost their indent that way. Its scripts set styles as properties instead.
+func TestTheConsoleSetsNoStyleAttributes(t *testing.T) {
+	if p := contentPolicy(); !strings.Contains(p, "style-src 'self';") {
+		t.Fatalf("the policy's styles changed: %s", p)
+	}
+	js, err := webFiles.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `k === "style") node.style.cssText = v`) {
+		t.Error("app.js: el() sets a style prop as an attribute, which the policy drops")
+	}
+	page, err := webFiles.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(page), ` style="`) {
+		t.Error("index.html has a style attribute, which the policy drops")
+	}
+}

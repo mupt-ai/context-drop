@@ -24,6 +24,7 @@ function el(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (k === "class") node.className = v;
+    else if (k === "style") node.style.cssText = v; // the page's policy (contentPolicy) drops a style attribute
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v);
   }
@@ -549,6 +550,23 @@ function withParents(list) {
     }
   }
   return out;
+}
+
+// listedAgents are the agents the Agents page has rows for. A subagent shows while it is recent; finished
+// ones would bury the sessions people care about.
+function listedAgents() {
+  const now = Date.now();
+  return withParents(machineAgents().filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3));
+}
+
+const plural = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
+
+// tally says how many agents rows hold and how many of them are working. It counts main agents only, as
+// the tiles and the server's trend do, so the machines' headings add up to the tiles above them.
+function tally(rows) {
+  const mains = rows.filter((a) => a.role === "main");
+  const working = mains.filter((a) => a.status === "working").length;
+  return plural(mains.length, "agent") + (working ? " · " + working + " working" : "");
 }
 
 // agentTree orders one machine's agents with each subagent right under the agent that started it, as
@@ -1157,7 +1175,7 @@ function foldOnClick(head, fold, key) {
   });
 }
 
-function machineCard(card, name, rows, running, machine, filtered) {
+function machineCard(card, name, rows, machine, filtered) {
   const key = "m:" + name;
   if (!card) {
     card = el("div", { class: "agent-card", "data-machine": name, "data-key": key }, $("agents-table-template").content.cloneNode(true));
@@ -1177,7 +1195,7 @@ function machineCard(card, name, rows, running, machine, filtered) {
   headingFold(card.querySelector(".fold"), key, folded, filtered);
   setTools(card, key);
   card.querySelector(".agent-group-name").textContent = name;
-  card.querySelector(".agent-group-detail").textContent = rows.length + (rows.length === 1 ? " agent" : " agents") + (running ? " · " + running + " working" : "");
+  card.querySelector(".agent-group-detail").textContent = tally(rows);
   card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
   const body = card.querySelector("tbody");
   body.hidden = folded;
@@ -1185,7 +1203,7 @@ function machineCard(card, name, rows, running, machine, filtered) {
   return card;
 }
 
-function groupSection(section, id, n, cards, counts, folded, filtered) {
+function groupSection(section, id, n, cards, rows, folded, filtered) {
   const key = "g:" + id;
   if (!section) {
     const head = el("div", { class: "machine-group-head" }, el("span", { class: "machine-group-icon" }, icon("layers")),
@@ -1200,8 +1218,7 @@ function groupSection(section, id, n, cards, counts, folded, filtered) {
   headingFold(section.querySelector(".fold"), key, folded, filtered);
   setTools(section, key);
   section.querySelector(".machine-group-name").textContent = g.name;
-  section.querySelector(".machine-group-detail").textContent = n + (n === 1 ? " machine · " : " machines · ") +
-    counts.agents + (counts.agents === 1 ? " agent" : " agents") + (counts.working ? " · " + counts.working + " working" : "");
+  section.querySelector(".machine-group-detail").textContent = plural(n, "machine") + " · " + tally(rows);
   const body = section.querySelector(".machine-group-body");
   body.hidden = folded;
   sync(body, folded ? [] : cards);
@@ -1211,9 +1228,7 @@ function groupSection(section, id, n, cards, counts, folded, filtered) {
 function renderAgents(loadTranscripts = true) {
   if (dragging) return; // the page is drawn again when the item is let go
   const focused = document.activeElement?.dataset.agent;
-  // A subagent shows while it is recent; finished ones would bury the sessions people care about.
-  const now = Date.now();
-  const eligible = withParents(machineAgents().filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3));
+  const eligible = listedAgents();
   const ids = new Set(eligible.map((a) => a.id));
   for (const id of open.keys()) if (!ids.has(id)) open.delete(id);
   updateAgentFilters(eligible);
@@ -1224,7 +1239,9 @@ function renderAgents(loadTranscripts = true) {
   // The count shows only while a search or filter hides some agents; each group names its own.
   show("agents-summary", filtered);
   show("agents-clear", filtered);
-  const count = (filtered ? matched.length + " of " + eligible.length : matched.length) + (eligible.length === 1 ? " agent" : " agents");
+  const mains = (list) => list.filter((a) => a.role === "main").length;
+  const subagents = matched.length - mains(matched);
+  const count = mains(matched) + " of " + plural(mains(eligible), "agent") + (subagents ? " + " + plural(subagents, "subagent") : "");
   if ($("agents-count").textContent !== count) $("agents-count").textContent = count;
   show("agents-panel", shown.length > 0);
   show("agents-empty", shown.length === 0);
@@ -1251,9 +1268,8 @@ function renderAgents(loadTranscripts = true) {
 
   const panel = $("agents-panel");
   const machines = new Map(state.machines.map((machine) => [machine.name, machine]));
-  const busy = (name) => byMachine.get(name).rows.reduce((n, a) => n + working(a), 0);
   const card = (name) => {
-    const node = machineCard(drawnNodes.get("m:" + name), name, byMachine.get(name).rows, busy(name), machines.get(name), filtered);
+    const node = machineCard(drawnNodes.get("m:" + name), name, byMachine.get(name).rows, machines.get(name), filtered);
     drawnNodes.set("m:" + name, node);
     return node;
   };
@@ -1272,13 +1288,9 @@ function renderAgents(loadTranscripts = true) {
     if (!inside.length) continue;
     drawn.top.push(key);
     drawn.groups[id] = inside;
-    const counts = { agents: 0, working: 0 };
-    for (const name of inside) {
-      counts.agents += byMachine.get(name).rows.length;
-      counts.working += busy(name);
-    }
+    const rows = inside.flatMap((name) => byMachine.get(name).rows);
     const folded = !filtered && isFolded(key);
-    const node = groupSection(drawnNodes.get(key), id, inside.length, folded ? [] : inside.map(card), counts, folded, filtered);
+    const node = groupSection(drawnNodes.get(key), id, inside.length, folded ? [] : inside.map(card), rows, folded, filtered);
     drawnNodes.set(key, node);
     nodes.push(node);
   }
@@ -1597,7 +1609,8 @@ function renderTiles() {
   };
   const online = state.machines.filter((m) => m.online).length;
   tile("t-agents", mains.length, count("idle") + " idle");
-  tile("t-working", count("working"), blocked + " blocked", blocked > 0);
+  const subagents = listedAgents().filter((a) => a.role !== "main" && a.status === "working").length;
+  tile("t-working", count("working"), (subagents ? "+ " + plural(subagents, "subagent") + " · " : "") + blocked + " blocked", blocked > 0);
   tile("t-machines", online, "of " + state.machines.length);
   const now = Date.now();
   drawTrend("t-agents", trendHours("agents", mains.length, now), "agents");
