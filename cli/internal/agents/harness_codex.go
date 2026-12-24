@@ -110,7 +110,9 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 			}
 		}
 	}
-	return codexOpenThreads(ctx, env, procs, candidates), nil
+	sessions := codexOpenThreads(ctx, env, procs, candidates)
+	codexLiveStatus(ctx, env, procs, sessions)
+	return sessions, nil
 }
 
 // codexOpenThreads drops threads that are only loaded in the shared app-server
