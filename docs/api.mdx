@@ -129,7 +129,7 @@ curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/messages \
 
 The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. A busy agent takes the message in without dropping what it is doing.
 
-To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once, and the second answer has `"duplicate": true`. While the first try is still on its way, or if its machine never answered, the second gets `409` `unconfirmed`: look at the agent before sending it again with a new key.
+To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once within a day, and the second answer has `"duplicate": true`. While the first try is still on its way, or if its machine never answered, the second gets `409` `unconfirmed`: look at the agent before sending it again with a new key. A key used for one message is refused for another, with `409` `conflict`.
 
 ## Stop an agent
 

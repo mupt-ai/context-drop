@@ -25,11 +25,34 @@ const (
 	maxAPIText = 256 << 10
 	// apiAppear is how long a start waits for the agent it started to be on the org's list.
 	apiAppear = 5 * time.Second
-	// onceAPI is the store's name for the messages sent with an Idempotency-Key.
-	onceAPI = "api"
-	// deliveredMark ends the ID that says such a message arrived.
-	deliveredMark = ":delivered"
+	// apiSendKept is how long a message sent with an Idempotency-Key is not sent again.
+	apiSendKept = 24 * time.Hour
 )
+
+const apiSendSchema = `
+CREATE TABLE IF NOT EXISTS api_sends (
+	id TEXT PRIMARY KEY,
+	org TEXT NOT NULL,
+	text_hash TEXT NOT NULL,
+	delivered BOOLEAN NOT NULL DEFAULT FALSE,
+	at BIGINT NOT NULL
+)`
+
+// claimSend takes a message's Idempotency-Key, as id. When it is taken already, mine is false, same says
+// whether by a message with this text, and delivered whether that one is known to have arrived.
+func (s *Store) claimSend(id, org, text string) (mine, same, delivered bool, err error) {
+	res, err := s.db.Exec(`INSERT INTO api_sends (id, org, text_hash, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		id, org, hash(text), time.Now().UnixMilli())
+	if err != nil {
+		return false, false, false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err == nil, true, false, err
+	}
+	var was string
+	err = s.db.QueryRow(`SELECT text_hash, delivered FROM api_sends WHERE id = ?`, id).Scan(&was, &delivered)
+	return false, was == hash(text), delivered, err
+}
 
 // apiStarting is the status of an agent that was just started and has not reported one yet.
 const apiStarting = "starting"
@@ -98,12 +121,21 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	once := ""
 	if k := r.Header.Get("Idempotency-Key"); k != "" {
 		once = hash(c.key + "\x00" + id + "\x00" + k)
-		if !s.store.Once(onceAPI, once) {
-			if s.store.happened(onceAPI, once+deliveredMark) {
-				writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
-			} else {
-				writeError(w, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
-			}
+		mine, same, delivered, err := s.store.claimSend(once, c.org, in.Text)
+		switch {
+		case err != nil:
+			s.log.Warn("claiming an Idempotency-Key", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again")
+			return
+		case mine:
+		case !same:
+			writeError(w, http.StatusConflict, "conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message")
+			return
+		case delivered:
+			writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
+			return
+		default:
+			writeError(w, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
 			return
 		}
 	}
@@ -113,13 +145,13 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	if perr != nil {
 		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
 		if once != "" && perr.Code != "timeout" {
-			s.store.forgetOnce(onceAPI, once)
+			_, _ = s.store.db.Exec(`DELETE FROM api_sends WHERE id = ?`, once)
 		}
 		apiFail(w, a.Machine, perr)
 		return
 	}
 	if once != "" {
-		s.store.Once(onceAPI, once+deliveredMark)
+		_, _ = s.store.db.Exec(`UPDATE api_sends SET delivered = TRUE WHERE id = ?`, once)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"agent": id, "status": "delivered"})
 }

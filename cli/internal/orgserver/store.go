@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema + ";" + apiKeySchema + ";" + apiAgentSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema + ";" + apiKeySchema + ";" + apiAgentSchema + ";" + apiSendSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -621,17 +621,6 @@ func (s *Store) Once(name, id string) bool {
 	}
 	n, _ := res.RowsAffected()
 	return n == 1
-}
-
-// happened reports whether an ID was taken with Once.
-func (s *Store) happened(name, id string) bool {
-	var n int
-	return s.db.QueryRow(`SELECT count(*) FROM extension_once WHERE name = ? AND id = ?`, name, id).Scan(&n) == nil && n > 0
-}
-
-// forgetOnce lets an ID Once took be taken again, for what it was for did not happen.
-func (s *Store) forgetOnce(name, id string) {
-	_, _ = s.db.Exec(`DELETE FROM extension_once WHERE name = ? AND id = ?`, name, id)
 }
 
 func (s *Store) exec(q string, args ...any) error {

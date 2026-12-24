@@ -139,9 +139,15 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 		return status == http.StatusAccepted
 	})
 
+	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Something else"}, "Idempotency-Key", "a"); status != http.StatusConflict || code != "conflict" {
+		t.Errorf("another message under a used key: %d %s", status, code)
+	}
+
 	// A try whose answer never came is not said to have arrived.
 	slow := hash(strings.Join([]string{l.keyID(key), l.idOn(key, "desk"), "c"}, "\x00"))
-	l.server.store.Once(onceAPI, slow)
+	if mine, _, _, err := l.server.store.claimSend(slow, "lab", "Slow"); !mine || err != nil {
+		t.Fatal(mine, err)
+	}
 	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Slow"}, "Idempotency-Key", "c"); status != http.StatusConflict || code != "unconfirmed" {
 		t.Errorf("again while the first is on its way: %d %s", status, code)
 	}

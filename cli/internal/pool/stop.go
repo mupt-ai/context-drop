@@ -153,6 +153,11 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if errors.Is(err, agents.ErrUncommitted) {
 		return out, Errorf(CodeUncommitted, "%v", err)
 	}
+	if errors.Is(err, agents.ErrLeftUncommitted) {
+		// It ended by itself. Only its checkout is left.
+		out.How, out.Stopped, out.WorktreeError = "process already exited", true, err.Error()
+		return out, nil
+	}
 	if err != nil {
 		return out, Errorf("stop_failed", "%v", err)
 	}
