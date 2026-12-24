@@ -30,8 +30,8 @@ const (
 	trendKept  = 7 * 24 * time.Hour
 )
 
-// TrendPoint is one sample of an org's counts, counted as the Agents page counts them: main agents
-// only, so an agent's subagents do not add to it.
+// TrendPoint is one sample of an org's counts, counted as the Agents page counts them: the agents it
+// lists, with subagents and without hires, which have a page of their own.
 type TrendPoint struct {
 	At      int64 `json:"at"` // Unix milliseconds, the start of the sample's slot
 	Agents  int   `json:"agents"`
@@ -39,11 +39,21 @@ type TrendPoint struct {
 	Online  int   `json:"online"`
 }
 
+// listed reports whether a is on the Agents page and in its counts: a main agent, or a subagent that did
+// something lately. A finished subagent would bury the sessions people ask about.
+func listed(a pool.Agent) bool {
+	if a.Role == pool.RoleMain {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, a.LastActive)
+	return err == nil && time.Since(t) <= subagentShown
+}
+
 // countTrend counts an org's agents and machines for its trend.
 func countTrend(agents []pool.Agent, machines []pool.MachineInfo) TrendPoint {
 	var p TrendPoint
 	for _, a := range agents {
-		if a.Role != "main" {
+		if !listed(a) || pool.IsHireID(a.ID) {
 			continue
 		}
 		p.Agents++

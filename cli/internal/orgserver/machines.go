@@ -120,7 +120,7 @@ func startable(by string, machines []pool.MachineInfo, m pool.MachineInfo) bool 
 	return pool.MayStart(m.AllowStart, m.Name, origin)
 }
 
-// machinesFor lists an org's machines for by, with how many of the org's main agents each runs,
+// machinesFor lists an org's machines for by, with how many of the org's listed agents each runs,
 // whether by may remove it, and whether by, a machine, may start agents on it.
 func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]pool.MachineInfo, error) {
 	list, err := s.store.Machines(org)
@@ -129,7 +129,7 @@ func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]poo
 	}
 	count := map[string]int{}
 	for _, a := range agents {
-		if a.Role == pool.RoleMain {
+		if listed(a) {
 			count[a.Machine]++
 		}
 	}

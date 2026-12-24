@@ -943,8 +943,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 		main := a.Role == pool.RoleMain
 		group := &mains
 		if !main {
-			// A finished subagent would bury the sessions people ask about.
-			if t, err := time.Parse(time.RFC3339Nano, a.LastActive); err != nil || time.Since(t) > subagentShown {
+			if !listed(a) {
 				continue
 			}
 			group = &subs
