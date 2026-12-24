@@ -308,7 +308,7 @@ func MayStart(allow []string, machine string, o *Origin) bool {
 		case who == StartOrg:
 			return true
 		case who == StartMine:
-			if o.Machine == machine || o.SameOwner {
+			if o.Machine != "" && o.Machine == machine || o.SameOwner {
 				return true
 			}
 		case IsPersonID(who):
@@ -335,11 +335,11 @@ func (s Shared) starts(o *Origin, verb string) error {
 	if len(s.AllowStart) == 0 {
 		return Errorf("forbidden", "%s does not let anyone %s agents on it (its owner can choose who may with `cdrop setup`)", s.Machine, verb)
 	}
-	if o == nil || o.Machine == "" {
-		return Errorf("forbidden", "only a machine in the org can %s agents on %s", verb, s.Machine)
+	if o == nil || o.Machine == "" && o.Person == "" {
+		return Errorf("forbidden", "only a machine or a person in the org can %s agents on %s", verb, s.Machine)
 	}
 	if !MayStart(s.AllowStart, s.Machine, o) {
-		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, o.Machine, verb)
+		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, firstNonEmpty(o.Machine, o.Person), verb)
 	}
 	return nil
 }

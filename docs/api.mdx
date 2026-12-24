@@ -1,10 +1,10 @@
 ---
 title: "API"
-description: "See every agent your org runs, from your own code."
+description: "See, message, and start every agent your org runs, from your own code."
 icon: "braces"
 ---
 
-The API tells your own programs which agents are running, on whose machines, and which ones need someone. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
+The API lets your own programs see which agents are running and which ones need someone, talk to them, and start and stop them. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
 
 ```bash
 curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
@@ -36,9 +36,21 @@ On a server you run yourself, use its address in place of `https://cdrop.dev`.
 
 Make a key in the console, under **Personal Settings**. It is shown once: the server keeps only a hash of it. Send it with every call, as `Authorization: Bearer cdk_…`.
 
-A key is yours, for one org, and sees the agents you see there: the ones each machine [shares](/cli#cdrop-share-target---json). It can only look. It stops working when you revoke it or leave the org, and joining again does not bring it back.
+A key is yours, for one org, and sees the agents you see there: the ones each machine [shares](/cli#cdrop-share-target---json). It stops working when you revoke it or leave the org, and joining again does not bring it back.
 
 Keys are made only by a person in the console, so an agent on your computer cannot make one. Keep a key on a server or your own computer, never in a web page: the API sends no CORS headers, so browsers refuse to call it.
+
+You choose what a key can do when you make it. Each choice includes the ones before it:
+
+| | |
+| --- | --- |
+| See Agents | List agents and machines. |
+| See and Message | Also send agents messages. |
+| See, Message, and Start | Also start and stop agents. |
+
+A key never gets around a machine's own choices. Its owner says [whose messages its agents take](/cli#cdrop-daemon---share-all---accept-orgminenone) and who may start and stop agents on it (`cdrop setup`), and your key is treated as you.
+
+An agent acts on a message with its own permissions, so a key that can message is as good as a password to the machines it reaches.
 
 A person has at most 20 keys in an org, and a key makes at most 600 calls a minute.
 
@@ -68,6 +80,64 @@ Narrow the list with any of these:
 | `machine` | Only on this machine. |
 | `owner` | Only this person's, by their ID. `me` is whoever made the key. |
 | `folder` | Only in folders with this name. |
+
+## Start an agent
+
+`POST /v1/agents`
+
+```bash
+curl https://cdrop.dev/v1/agents \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{
+    "prompt": "Fix the flaky checkout test",
+    "machine": "mac-mini",
+    "harness": "claude",
+    "path": "/Users/avyay/code/app",
+    "branch": "fix-checkout-test",
+    "base": "origin/main"
+  }'
+```
+
+| Field | |
+| --- | --- |
+| `prompt` | What to do. |
+| `machine` | The machine to start it on. |
+| `harness` | `claude`, `codex`, `opencode`, `pi`, or `agy`. It has to be installed and signed in there. |
+| `path` | The folder to work in, in full. An agent that asks whether to trust the folder is told yes. |
+| `branch` | Optional. Gives the agent its own copy of the repository, on this branch, so it does not touch the folder. |
+| `base` | Optional. Makes `branch` a new branch, from this one. Without it, `branch` has to exist. |
+| `name` | Optional. What to call it. The first line of the prompt when left out. |
+| `open_in` | Optional. `tmux`, `herdr`, or `rex`. The machine's own choice when left out. |
+
+The answer is `201` with the agent, as in the list. Its `status` can be `starting`, until its machine first reports it.
+
+The agent opens in a terminal on that machine, where a person can watch and take over. It asks for permission there as it would for them: the API cannot answer for them yet.
+
+## Send a message
+
+`POST /v1/agents/{id}/messages`
+
+```bash
+curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/messages \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"text": "Also check the mobile layout"}'
+```
+
+```json
+{ "agent": "agent_7f3a9c0b12de", "status": "delivered" }
+```
+
+The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. A busy agent takes the message in without dropping what it is doing.
+
+To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once, and the second answer has `"duplicate": true`.
+
+## Stop an agent
+
+`DELETE /v1/agents/{id}`
+
+The agent ends, its terminal closes if the API or `cdrop start` opened it, and the copy of the repository made for it is removed. Its branch stays, and so does any folder of yours.
+
+Nothing is stopped if the agent is in the middle of something, or its copy has work that is not committed: the answer is `409`. Add `?force=true` to stop it anyway, which throws that work away.
 
 ## List machines
 
@@ -99,5 +169,12 @@ Online machines come first. `agents` is how many agents the machine shares, `own
 | --- | --- | --- |
 | `400` | `bad_request` | Fix the request: the message says what is wrong. |
 | `401` | `bad_key` | The key is missing, wrong, or revoked, or its person left the org. |
+| `403` | `not_allowed` | The key was not made for this, or the machine's owner does not let you. The message says which. |
+| `404` | `not_found` | There is no such agent or machine, or you cannot see it. |
+| `409` | `busy`, `uncommitted` | The agent is in the middle of something, or has work that is not committed. See [stopping one](#stop-an-agent). |
+| `409` | `machine_outdated` | That machine's cdrop is too old. Run `cdrop update` on it. |
 | `429` | `slow_down` | Wait for `Retry-After` seconds. |
+| `502` | `not_ready`, and others | The agent did not start, or the machine could not do it. The message says why. |
+| `503` | `machine_offline` | The machine is asleep or disconnected. |
 | `503` | `unavailable` | The server could not check the key just now. Try again. |
+| `504` | `timeout` | The machine did not answer in time. What you asked for may still have happened. |

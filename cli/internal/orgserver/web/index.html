@@ -642,6 +642,14 @@
         <ul id="api-key-list" class="api-keys" hidden></ul>
         <form id="api-key-form" class="api-key-form">
           <input id="api-key-name" class="input" type="text" maxlength="64" aria-label="Key Name" placeholder="Status Board" autocomplete="off">
+          <div class="select">
+            <select id="api-key-can" class="input" aria-label="What It Can Do">
+              <option value="read">See Agents</option>
+              <option value="message">See and Message</option>
+              <option value="start">See, Message, and Start</option>
+            </select>
+            <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+          </div>
           <button type="submit" class="btn primary" id="api-key-make">New Key</button>
         </form>
         <div id="api-key-error" class="notice error" role="alert" hidden></div>

@@ -13,6 +13,9 @@
 
   const box = $("api-key-name");
   const make = $("api-key-make");
+  const can = $("api-key-can");
+  const CANS = { read: "Sees agents", message: "Messages agents", start: "Starts agents" };
+  pageSelect(can);
 
   function problem(message) {
     $("api-key-error").textContent = message ? sentence(message) + "." : "";
@@ -34,7 +37,7 @@
 
   function row(k) {
     return el("li", {}, el("div", { class: "api-key-text" }, el("strong", { class: "clip" }, k.label),
-      el("span", {}, "Made " + day(k.created) + ", " + (k.used ? "last used " + day(k.used) : "never used"))),
+      el("span", {}, (CANS[k.can] || k.can) + ". Made " + day(k.created) + ", " + (k.used ? "last used " + day(k.used) : "never used"))),
     el("button", { type: "button", class: "btn outline sm danger", "aria-label": "Revoke " + k.label, onclick: () => confirmDo("Revoke " + k.label + "?",
       "Anything using it stops working at once. This can't be undone.", "Revoke", "destructive",
       () => api("DELETE", inOrg("keys/" + encodeURIComponent(k.id))), () => { if (made && made.id === k.id) made = null; load(); }) }, "Revoke"));
@@ -57,8 +60,9 @@
     if (!label) return box.focus();
     working(make, async () => {
       try {
-        made = await api("POST", inOrg("keys"), { label });
+        made = await api("POST", inOrg("keys"), { label, can: can.value });
         box.value = "";
+        can.value = "read";
       } catch (err) {
         return problem(err.message);
       }

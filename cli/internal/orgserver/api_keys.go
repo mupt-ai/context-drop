@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
 	org TEXT NOT NULL,
 	user_id TEXT NOT NULL,
 	label TEXT NOT NULL,
+	can TEXT NOT NULL DEFAULT 'read',
 	created BIGINT NOT NULL,
 	used BIGINT NOT NULL DEFAULT 0
 );
@@ -36,10 +38,20 @@ const (
 	apiRate = 600
 )
 
+// What a key can do. Each one includes those before it.
+const (
+	canRead    = "read"
+	canMessage = "message"
+	canStart   = "start"
+)
+
+var apiCans = []string{canRead, canMessage, canStart}
+
 // APIKey is a key as its person lists it. Key, the secret, is there only when it was just made.
 type APIKey struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	Can   string `json:"can"`
 	// Created and Used are Unix milliseconds; Used is 0 for a key nothing has used.
 	Created int64  `json:"created"`
 	Used    int64  `json:"used"`
@@ -47,8 +59,8 @@ type APIKey struct {
 }
 
 // CreateAPIKey makes a person's key for an org they are in.
-func (s *Store) CreateAPIKey(org, userID, label string) (APIKey, error) {
-	k := APIKey{ID: "key_" + newID(), Label: label, Created: time.Now().UnixMilli(), Key: apiKeyPrefix + secret()}
+func (s *Store) CreateAPIKey(org, userID, label, can string) (APIKey, error) {
+	k := APIKey{ID: "key_" + newID(), Label: label, Can: can, Created: time.Now().UnixMilli(), Key: apiKeyPrefix + secret()}
 	// Holding the org's row, so a key is never made for someone being taken out of the org.
 	err := s.inOrg(org, func(tx *db.Tx) error {
 		if role, _, err := roleIn(tx, org, userID); err != nil {
@@ -63,8 +75,8 @@ func (s *Store) CreateAPIKey(org, userID, label string) (APIKey, error) {
 		if n >= maxAPIKeys {
 			return &refusedError{"you have the most keys one person can have; revoke one first"}
 		}
-		_, err := tx.Exec(`INSERT INTO api_keys (id, hash, org, user_id, label, created) VALUES (?, ?, ?, ?, ?, ?)`,
-			k.ID, hash(k.Key), org, userID, label, k.Created)
+		_, err := tx.Exec(`INSERT INTO api_keys (id, hash, org, user_id, label, can, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			k.ID, hash(k.Key), org, userID, label, can, k.Created)
 		return err
 	})
 	return k, err
@@ -72,7 +84,7 @@ func (s *Store) CreateAPIKey(org, userID, label string) (APIKey, error) {
 
 // APIKeys lists a person's keys in an org, newest first.
 func (s *Store) APIKeys(org, userID string) ([]APIKey, error) {
-	rows, err := s.db.Query(`SELECT id, label, created, used FROM api_keys WHERE org = ? AND user_id = ? ORDER BY created DESC, id`, org, userID)
+	rows, err := s.db.Query(`SELECT id, label, can, created, used FROM api_keys WHERE org = ? AND user_id = ? ORDER BY created DESC, id`, org, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +92,7 @@ func (s *Store) APIKeys(org, userID string) ([]APIKey, error) {
 	out := []APIKey{}
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.Label, &k.Created, &k.Used); err != nil {
+		if err := rows.Scan(&k.ID, &k.Label, &k.Can, &k.Created, &k.Used); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -94,8 +106,8 @@ func (s *Store) RevokeAPIKey(org, userID, id string) error {
 	return err
 }
 
-// apiCaller is whose key made an API call, and for which org.
-type apiCaller struct{ key, org, user string }
+// apiCaller is whose key made an API call, for which org, and what the key can do. name is the person's.
+type apiCaller struct{ key, org, user, name, can string }
 
 // apiKey says whose a key is, while they are in its org; ok is false for a key that does not work.
 func (s *Store) apiKey(key string) (c apiCaller, ok bool, err error) {
@@ -103,8 +115,9 @@ func (s *Store) apiKey(key string) (c apiCaller, ok bool, err error) {
 		return c, false, nil
 	}
 	var used int64
-	err = s.db.QueryRow(`SELECT k.id, k.org, k.user_id, k.used FROM api_keys k
-		JOIN org_members m ON m.org = k.org AND m.user_id = k.user_id WHERE k.hash = ?`, hash(key)).Scan(&c.key, &c.org, &c.user, &used)
+	err = s.db.QueryRow(`SELECT k.id, k.org, k.user_id, u.name, k.can, k.used FROM api_keys k
+		JOIN org_members m ON m.org = k.org AND m.user_id = k.user_id
+		JOIN users u ON u.id = k.user_id WHERE k.hash = ?`, hash(key)).Scan(&c.key, &c.org, &c.user, &c.name, &c.can, &used)
 	if db.NoRows(err) {
 		return apiCaller{}, false, nil
 	}
@@ -156,6 +169,7 @@ func (s *Server) handleWebMakeAPIKey(w http.ResponseWriter, r *http.Request, c w
 	}
 	var in struct {
 		Label string `json:"label"`
+		Can   string `json:"can"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -165,12 +179,19 @@ func (s *Server) handleWebMakeAPIKey(w http.ResponseWriter, r *http.Request, c w
 		writeError(w, http.StatusBadRequest, "bad_request", "a key's name is 1 to 64 characters, on one line")
 		return
 	}
-	k, err := s.store.CreateAPIKey(org, c.user.ID, label)
+	if in.Can == "" {
+		in.Can = canRead
+	}
+	if !slices.Contains(apiCans, in.Can) {
+		writeError(w, http.StatusBadRequest, "bad_request", "what a key can do is one of "+strings.Join(apiCans, ", "))
+		return
+	}
+	k, err := s.store.CreateAPIKey(org, c.user.ID, label, in.Can)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "their API key " + label, Detail: "made"})
+	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "their API key " + label, Detail: "made, can " + in.Can})
 	writeJSON(w, http.StatusCreated, k)
 }
 

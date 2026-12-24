@@ -164,6 +164,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
 	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
+	{"api_keys", "can", "TEXT NOT NULL DEFAULT 'read'"},
 }
 
 // migrate makes the tables and adds the columns they lack.
@@ -620,6 +621,11 @@ func (s *Store) Once(name, id string) bool {
 	}
 	n, _ := res.RowsAffected()
 	return n == 1
+}
+
+// forgetOnce lets an ID Once took be taken again, for what it was for did not happen.
+func (s *Store) forgetOnce(name, id string) {
+	_, _ = s.db.Exec(`DELETE FROM extension_once WHERE name = ? AND id = ?`, name, id)
 }
 
 func (s *Store) exec(q string, args ...any) error {

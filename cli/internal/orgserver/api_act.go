@@ -1,0 +1,265 @@
+package orgserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// The API's calls that do something: message, start, and stop an agent. Each needs a key made for it
+// (APIKey.Can), and then the machine decides, as it does for its org's other machines: whose messages it takes
+// (pool.Shared.Accept) and who starts agents on it (pool.Shared.AllowStart). The server vouches for the
+// person whose key it is.
+
+const (
+	// maxAPIText is the longest message or prompt, in bytes.
+	maxAPIText = 256 << 10
+	// apiAppear is how long a start waits for the agent it started to be on the org's list.
+	apiAppear = 5 * time.Second
+	// onceAPI is the store's name for the messages sent with an Idempotency-Key.
+	onceAPI = "api"
+)
+
+// apiStarting is the status of an agent that was just started and has not reported one yet.
+const apiStarting = "starting"
+
+// apiFail answers a call a machine refused or could not take.
+func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
+	switch perr.Code {
+	case "forbidden":
+		writeError(w, http.StatusForbidden, "not_allowed", perr.Message)
+	case "offline":
+		writeError(w, http.StatusServiceUnavailable, "machine_offline", machine+" is asleep or disconnected")
+	case "unsupported":
+		writeError(w, http.StatusConflict, "machine_outdated", machine+" runs a cdrop too old for this; run `cdrop update` on it")
+	case "busy":
+		writeError(w, http.StatusConflict, "busy", "the agent is in the middle of something; add ?force=true to stop it anyway")
+	case pool.CodeUncommitted:
+		writeError(w, http.StatusConflict, "uncommitted", "the agent has work it has not committed; add ?force=true to stop it and throw that work away")
+	default:
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+	}
+}
+
+// apiTarget finds the agent an API call names by its ID, and the person making it.
+func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) (a pool.Agent, session string, ok bool) {
+	list, err := s.apiShared(c.org)
+	if err == nil {
+		var ids map[string]string
+		if ids, err = s.store.APIAgentIDs(c.org, list); err == nil {
+			for _, a := range list {
+				if ids[a.ID] == r.PathValue("id") {
+					_, session, _ := pool.SplitID(a.ID)
+					return a, session, true
+				}
+			}
+			writeError(w, http.StatusNotFound, "not_found", "no agent you can see has this ID")
+			return a, "", false
+		}
+	}
+	storeError(w, err)
+	return a, "", false
+}
+
+// apiOrigin is what a machine is told of the person a key belongs to.
+func (s *Server) apiOrigin(c apiCaller, machine string) *pool.Origin {
+	return &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine)}
+}
+
+func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" || len(in.Text) > maxAPIText || !utf8.ValidString(in.Text) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("text is the message, at most %d KB", maxAPIText>>10))
+		return
+	}
+	a, session, ok := s.apiTarget(w, r, c)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	once := ""
+	if k := r.Header.Get("Idempotency-Key"); k != "" {
+		once = hash(c.key + "\x00" + id + "\x00" + k)
+		if !s.store.Once(onceAPI, once) {
+			writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
+			return
+		}
+	}
+	// No name to say it is from: the agent sees the person's words as they wrote them.
+	_, perr := s.call(r.Context(), c.org, a.Machine, "send", pool.LocalSend{ID: session, Text: in.Text, Origin: s.apiOrigin(c, a.Machine)})
+	s.recordAPI(r, c, a.ID, "send", perr)
+	if perr != nil {
+		// A message that timed out may have arrived, and one sent again with the same key must not repeat it.
+		if once != "" && perr.Code != "timeout" {
+			s.store.forgetOnce(onceAPI, once)
+		}
+		apiFail(w, a.Machine, perr)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"agent": id, "status": "delivered"})
+}
+
+func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, perr *pool.Error) {
+	s.recordMessage(r, c.org, c.name, target, kind, perr)
+}
+
+// apiStart is what an API call to start an agent says.
+type apiStart struct {
+	Prompt  string `json:"prompt"`
+	Machine string `json:"machine"`
+	Harness string `json:"harness"`
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Branch  string `json:"branch"`
+	Base    string `json:"base"`
+	OpenIn  string `json:"open_in"`
+}
+
+// request is the start as machines take it, or what is wrong with it.
+func (in apiStart) request() (pool.StartRequest, string) {
+	switch {
+	case strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > maxAPIText || !utf8.ValidString(in.Prompt):
+		return pool.StartRequest{}, fmt.Sprintf("prompt is what the agent is to do, at most %d KB", maxAPIText>>10)
+	case !pool.ValidMachineName(in.Machine) || pool.IsAgentMachine(in.Machine):
+		return pool.StartRequest{}, "machine is the ID of one of your org's machines"
+	case !slices.Contains(agents.Kinds, in.Harness):
+		return pool.StartRequest{}, "harness is one of " + strings.Join(agents.Kinds, ", ")
+	case !path.IsAbs(in.Path):
+		return pool.StartRequest{}, "path is a folder on that machine, in full, such as /Users/ada/code/app"
+	case in.OpenIn != "" && !slices.Contains(agents.Multiplexers, in.OpenIn):
+		return pool.StartRequest{}, "open_in is one of " + strings.Join(agents.Multiplexers, ", ")
+	case in.Base != "" && in.Branch == "":
+		return pool.StartRequest{}, "base is what a new branch starts from, so it needs a branch"
+	}
+	req := pool.StartRequest{Machine: in.Machine, Kind: in.Harness, Dir: in.Path, Name: in.Name, Prompt: in.Prompt,
+		// Whoever may start agents there chose the folder, and nobody is at the terminal to say so again.
+		Trust: true, StartOptions: pool.StartOptions{In: in.OpenIn}}
+	if !agents.Named(req.Name) {
+		line, _, _ := strings.Cut(strings.TrimSpace(in.Prompt), "\n")
+		req.Name = clip(line, 60)
+	}
+	if in.Branch != "" {
+		req.Worktree = &agents.WorktreeSpec{Branch: in.Branch, Base: in.Base}
+	}
+	return req, ""
+}
+
+func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	var in apiStart
+	if !decode(w, r, &in) {
+		return
+	}
+	req, wrong := in.request()
+	if wrong != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", wrong)
+		return
+	}
+	if member, err := s.store.Member(c.org, in.Machine); err != nil {
+		storeError(w, err)
+		return
+	} else if !member {
+		writeError(w, http.StatusNotFound, "not_found", "no machine you can see is named "+in.Machine)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWaitFor(0) + time.Minute))
+	raw, perr := s.startOn(r.Context(), c.org, "", "", c.user, s.apiOrigin(c, in.Machine), req)
+	s.recordAPI(r, c, in.Machine, "start", perr)
+	if perr != nil {
+		apiFail(w, in.Machine, perr)
+		return
+	}
+	var res pool.StartResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
+		return
+	}
+	if res.ID == "" {
+		msg := "the agent opened on " + in.Machine + " but is not ready: it is waiting for someone at the computer"
+		if screen := strings.TrimSpace(res.Screen); screen != "" {
+			msg += ". Its screen says:\n" + screen
+		}
+		writeError(w, http.StatusBadGateway, "not_ready", msg)
+		return
+	}
+	a, err := s.apiStarted(r.Context(), c, res, req)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a)
+}
+
+// apiStarted is an agent that was just started: as the org lists it, once its machine has reported it, or
+// else as it was asked for.
+func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResult, req pool.StartRequest) (apiAgent, error) {
+	as := pool.Agent{ID: res.ID, Machine: req.Machine, Kind: req.Kind, Role: pool.RoleMain, Name: req.Name, Cwd: firstOf(res.Worktree, req.Dir)}
+	if res.Mux != "" {
+		as.Location = &pool.Location{Mux: res.Mux}
+	}
+	deadline := time.Now().Add(apiAppear)
+	for {
+		list, err := s.apiShared(c.org)
+		if err != nil {
+			return apiAgent{}, err
+		}
+		at := slices.IndexFunc(list, func(a pool.Agent) bool { return a.ID == res.ID })
+		if at < 0 && time.Now().Before(deadline) && ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if at < 0 {
+			list, at = append(list, as), len(list)
+		}
+		ids, err := s.store.APIAgentIDs(c.org, list)
+		if err != nil {
+			return apiAgent{}, err
+		}
+		out := s.apiAgentOf(list[at], ids[res.ID], s.ownerOf(c.org))
+		if list[at].Status == "" {
+			out.Status = apiStarting
+		}
+		out.Name = req.Name // what its program calls it at first says less
+		return out, nil
+	}
+}
+
+func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	a, session, ok := s.apiTarget(w, r, c)
+	if !ok {
+		return
+	}
+	force := r.URL.Query().Get("force") == "true"
+	wait := pool.StopWaitFor(nil)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
+	raw, perr := s.callFor(r.Context(), wait, c.org, a.Machine, pool.StopCall(true),
+		pool.LocalStop{ID: session, RemoveWorktree: true, Force: force, Origin: s.apiOrigin(c, a.Machine)})
+	s.recordAPI(r, c, a.ID, "stop", perr)
+	if perr != nil {
+		apiFail(w, a.Machine, perr)
+		return
+	}
+	var res pool.StopResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
+		return
+	}
+	if !res.Stopped {
+		writeError(w, http.StatusGatewayTimeout, "timeout", "the agent was told to stop but is still running")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "status": "ended"})
+}
