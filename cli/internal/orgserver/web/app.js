@@ -561,12 +561,11 @@ function listedAgents() {
 
 const plural = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
 
-// tally says how many agents rows hold and how many of them are working. It counts main agents only, as
-// the tiles and the server's trend do, so the machines' headings add up to the tiles above them.
+// tally says how many agents rows hold and how many of them are working. Subagents count, as they do in
+// the tiles and the server's trend, so the machines' headings add up to the tiles above them.
 function tally(rows) {
-  const mains = rows.filter((a) => a.role === "main");
-  const working = mains.filter((a) => a.status === "working").length;
-  return plural(mains.length, "agent") + (working ? " · " + working + " working" : "");
+  const working = rows.filter((a) => a.status === "working").length;
+  return plural(rows.length, "agent") + (working ? " · " + working + " working" : "");
 }
 
 // agentTree orders one machine's agents with each subagent right under the agent that started it, as
@@ -1239,9 +1238,7 @@ function renderAgents(loadTranscripts = true) {
   // The count shows only while a search or filter hides some agents; each group names its own.
   show("agents-summary", filtered);
   show("agents-clear", filtered);
-  const mains = (list) => list.filter((a) => a.role === "main").length;
-  const subagents = matched.length - mains(matched);
-  const count = mains(matched) + " of " + plural(mains(eligible), "agent") + (subagents ? " + " + plural(subagents, "subagent") : "");
+  const count = matched.length + " of " + plural(eligible.length, "agent");
   if ($("agents-count").textContent !== count) $("agents-count").textContent = count;
   show("agents-panel", shown.length > 0);
   show("agents-empty", shown.length === 0);
@@ -1599,24 +1596,28 @@ function sparkShow(box, i) {
 }
 
 function renderTiles() {
-  const mains = machineAgents().filter((a) => a.role === "main");
-  const count = (s) => mains.filter((a) => a.status === s).length;
-  const blocked = count("blocked");
+  const listed = listedAgents();
+  const having = (s) => listed.filter((a) => a.status === s);
+  const working = having("working").length;
+  const blocked = having("blocked").length;
+  // subagents says how many of a tile's agents are subagents, when some are.
+  const subagents = (list) => {
+    const n = list.filter((a) => a.role !== "main").length;
+    return n ? plural(n, "subagent") + " · " : "";
+  };
   const tile = (id, value, ...detail) => {
     $(id).textContent = String(value);
     $(id + "-d").replaceChildren(...detail);
   };
   const online = state.machines.filter((m) => m.online).length;
-  tile("t-agents", mains.length, count("idle") + " idle");
-  const subagents = listedAgents().filter((a) => a.role !== "main" && a.status === "working").length;
-  tile("t-working", count("working"), subagents ? "+ " + plural(subagents, "subagent") + " · " : "",
-    el("span", { class: blocked ? "warn" : "" }, blocked + " blocked"));
+  tile("t-agents", listed.length, subagents(listed) + having("idle").length + " idle");
+  tile("t-working", working, subagents(having("working")), el("span", { class: blocked ? "warn" : "" }, blocked + " blocked"));
   tile("t-machines", online, "of " + state.machines.length);
   const now = Date.now();
-  drawTrend("t-agents", trendHours("agents", mains.length, now), "agents");
-  drawTrend("t-working", trendHours("working", count("working"), now), "working");
+  drawTrend("t-agents", trendHours("agents", listed.length, now), "agents");
+  drawTrend("t-working", trendHours("working", working, now), "working");
   drawTrend("t-machines", trendHours("online", online, now), "online");
-  $("n-agents").textContent = mains.length || "";
+  $("n-agents").textContent = listed.length || "";
   $("n-machines").textContent = state.machines.length || "";
   $("n-people").textContent = me.user ? state.people.length : "";
 }
@@ -1719,8 +1720,8 @@ function renderPeople() {
   show("delete-org", state.role === "owner");
 }
 
-// A person's main agents on the org's machines, as the Agents page's people filter has them.
-const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
+// A person's agents on the org's machines, as the Agents page lists them under its people filter.
+const personAgents = (p) => listedAgents().filter((a) => agentPerson(a) === p.id);
 
 // personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
 // Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
