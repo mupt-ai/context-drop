@@ -1,6 +1,8 @@
 package orgserver
 
 import (
+	"bytes"
+	"compress/gzip"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -8,7 +10,9 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
@@ -260,8 +264,43 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
 		}
 		w.Header().Set("Content-Type", contentType)
-		_, _ = w.Write(data)
+		writeWebFile(w, r, name, data)
 	}
+}
+
+// gzippedWebFiles holds each embedded file compressed, by name, once it has been asked for.
+var gzippedWebFiles sync.Map
+
+// writeWebFile sends an embedded dashboard file, compressed for a browser that takes gzip. The files
+// hold nothing of anyone's, so compressing them gives nothing away.
+func writeWebFile(w http.ResponseWriter, r *http.Request, name string, data []byte) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !takesGzip(r) {
+		_, _ = w.Write(data)
+		return
+	}
+	packed, ok := gzippedWebFiles.Load(name)
+	if !ok {
+		var b bytes.Buffer
+		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression) // fails only for a level there is not
+		_, _ = z.Write(data)
+		_ = z.Close()
+		packed, _ = gzippedWebFiles.LoadOrStore(name, b.Bytes())
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	_, _ = w.Write(packed.([]byte))
+}
+
+// takesGzip reports whether the request's Accept-Encoding names gzip without refusing it.
+func takesGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		coding, params, _ := strings.Cut(part, ";")
+		if strings.TrimSpace(coding) == "gzip" {
+			q, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(params), "q="), 64)
+			return err != nil || q > 0
+		}
+	}
+	return false
 }
 
 // handleWebFont serves the dashboard's typefaces and their license.
