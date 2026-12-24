@@ -24,7 +24,6 @@ function el(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (k === "class") node.className = v;
-    else if (k === "style") node.style.cssText = v; // the page's policy (contentPolicy) drops a style attribute
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v);
   }
@@ -432,10 +431,12 @@ function showCopied(node) {
   copiedTip.timer = setTimeout(() => copiedTip.classList.remove("show"), 1200);
 }
 
+// agentRow is an agent's row. A subagent's has an elbow where a main agent's has the chevron: it hangs from
+// the agent that started it, above.
 function agentRow(a, depth) {
   const isOpen = open.has(a.id);
-  const toggle = el("button", { type: "button", class: "icon-btn sm agent-toggle", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id,
-    onclick: (e) => { e.stopPropagation(); toggleAgent(a.id); } }, icon("chevron"));
+  const toggle = el("button", { type: "button", class: "icon-btn sm agent-toggle", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id + (depth ? ", a subagent" : ""),
+    onclick: (e) => { e.stopPropagation(); toggleAgent(a.id); } }, icon(depth ? "elbow" : "chevron"));
   if (isOpen) toggle.setAttribute("aria-controls", open.get(a.id).id);
   // The machine is named once, in its group's heading; a row shows only what the agent is.
   const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
@@ -446,8 +447,7 @@ function agentRow(a, depth) {
     name: name ? copyCell(a.id + " name", name) : null,
   };
   return el("tr", {
-    class: "agent" + (isOpen ? " open" : ""),
-    style: "--depth: " + depth,
+    class: "agent" + (depth ? " sub" : "") + (isOpen ? " open" : ""),
     // Dragging to select an ID is not a click on the row.
     onclick: (e) => {
       const sel = getSelection();
@@ -1602,15 +1602,15 @@ function renderTiles() {
   const mains = machineAgents().filter((a) => a.role === "main");
   const count = (s) => mains.filter((a) => a.status === s).length;
   const blocked = count("blocked");
-  const tile = (id, value, detail, warn) => {
+  const tile = (id, value, ...detail) => {
     $(id).textContent = String(value);
-    $(id + "-d").textContent = detail;
-    $(id + "-d").classList.toggle("warn", !!warn);
+    $(id + "-d").replaceChildren(...detail);
   };
   const online = state.machines.filter((m) => m.online).length;
   tile("t-agents", mains.length, count("idle") + " idle");
   const subagents = listedAgents().filter((a) => a.role !== "main" && a.status === "working").length;
-  tile("t-working", count("working"), (subagents ? "+ " + plural(subagents, "subagent") + " · " : "") + blocked + " blocked", blocked > 0);
+  tile("t-working", count("working"), subagents ? "+ " + plural(subagents, "subagent") + " · " : "",
+    el("span", { class: blocked ? "warn" : "" }, blocked + " blocked"));
   tile("t-machines", online, "of " + state.machines.length);
   const now = Date.now();
   drawTrend("t-agents", trendHours("agents", mains.length, now), "agents");
