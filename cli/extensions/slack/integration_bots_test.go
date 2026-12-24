@@ -610,7 +610,6 @@ func TestAScreenshotIsTakenOnlyFromSlacksFileHostAndOnlyAsTheImageItSaysItIs(t *
 		want   string // what it is told, or "" for the image given
 	}{
 		{name: "ok.png", d: fakeDownload{Body: shotPNG}},
-		{name: "large.png", d: fakeDownload{Body: large}},
 		{name: "away.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["url_private_download"] = away.URL + "/files-pri/T1-F/download" },
 			want: "Slack gave no address it may be fetched from"},
 		{name: "moved.png", d: fakeDownload{Status: http.StatusFound, Location: away.URL + "/stolen"}, want: "Slack would not give it"},
@@ -619,6 +618,8 @@ func TestAScreenshotIsTakenOnlyFromSlacksFileHostAndOnlyAsTheImageItSaysItIs(t *
 		{name: "big.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["size"] = 6 << 20 }, want: "it is larger than 5 MB"},
 		{name: "bobs.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["user"] = "U0000BOB" }, want: "it is not a file this message came with"},
 		{name: "theirs.png", d: fakeDownload{Body: shotPNG}, change: func(f map[string]any) { f["ims"] = []any{"D0000BOB"} }, want: "it is not a file this message came with"},
+		// Last: every read of the conversation after it loads it again, which takes seconds under the race detector.
+		{name: "large.png", d: fakeDownload{Body: large}},
 	} {
 		id := fmt.Sprintf("F%07d", i)
 		var change []func(map[string]any)
