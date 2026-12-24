@@ -105,7 +105,7 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 		storeError(w, err)
 		return
 	}
-	shared, err := s.apiShared(c.org)
+	shared, _, err := s.store.APIAgents(c.org)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -130,17 +130,6 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 	}
 	slices.SortStableFunc(out, func(a, b apiMachine) int { return strings.Compare(b.Status, a.Status) })
 	writeJSON(w, http.StatusOK, map[string]any{"machines": out})
-}
-
-// apiShared is the agents the API tells of: the ones people's machines share, without their subagents.
-func (s *Server) apiShared(org string) ([]pool.Agent, error) {
-	list, err := s.store.Agents(org)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(byLastActive(list), func(a pool.Agent) bool {
-		return a.Role != pool.RoleMain || pool.IsAgentMachine(a.Machine)
-	}), nil
 }
 
 func (s *Server) handleAPIAgents(w http.ResponseWriter, r *http.Request, c apiCaller) {
@@ -175,22 +164,14 @@ func (s *Server) handleAPIAgents(w http.ResponseWriter, r *http.Request, c apiCa
 
 // apiAgents is an org's agents as the API lists them.
 func (s *Server) apiAgents(org string) ([]apiAgent, error) {
-	shared, err := s.apiShared(org)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := s.store.APIAgentIDs(org, shared)
+	shared, ids, err := s.store.APIAgents(org)
 	if err != nil {
 		return nil, err
 	}
 	owner := s.ownerOf(org)
 	out := make([]apiAgent, 0, len(shared))
 	for _, a := range shared {
-		id := ids[a.ID]
-		if id == "" {
-			continue // another server is moving its ID; the next call has it
-		}
-		out = append(out, s.apiAgentOf(a, id, owner))
+		out = append(out, s.apiAgentOf(a, ids[a.ID], owner))
 	}
 	slices.SortStableFunc(out, func(a, b apiAgent) int {
 		return slices.Index(apiStatuses, a.Status) - slices.Index(apiStatuses, b.Status)

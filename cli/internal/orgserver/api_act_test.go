@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,8 @@ type workMachine struct {
 	// result is what a start comes to, and refuses what a stop does without force.
 	result  pool.StartResult
 	refuses *pool.Error
+	// kept is why the copy of a stopped agent is still there.
+	kept string
 }
 
 func (m *workMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
@@ -43,7 +46,7 @@ func (m *workMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResul
 		return pool.StopResult{}, m.refuses
 	}
 	m.agents = slices.DeleteFunc(m.agents, func(a pool.Agent) bool { return a.ID == m.name+"/"+in.ID })
-	return pool.StopResult{Stopped: true}, nil
+	return pool.StopResult{Stopped: true, WorktreeError: m.kept}, nil
 }
 
 // work adds a machine of b's that takes messages as accept says and starts agents for allow.
@@ -100,6 +103,11 @@ func (l lab) idOn(key, machine string) string {
 	return id
 }
 
+func (l lab) keyID(key string) string {
+	c, _, _ := l.server.store.apiKey(key)
+	return c.key
+}
+
 func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	l := newLab(t)
 	desk := l.work(l.ada, "desk", pool.AcceptOrg)
@@ -130,6 +138,13 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 		status, _, _ := l.do(key, "POST", path, map[string]string{"text": "Gone"}, "Idempotency-Key", "b")
 		return status == http.StatusAccepted
 	})
+
+	// A try whose answer never came is not said to have arrived.
+	slow := hash(strings.Join([]string{l.keyID(key), l.idOn(key, "desk"), "c"}, "\x00"))
+	l.server.store.Once(onceAPI, slow)
+	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Slow"}, "Idempotency-Key", "c"); status != http.StatusConflict || code != "unconfirmed" {
+		t.Errorf("again while the first is on its way: %d %s", status, code)
+	}
 
 	// Each machine says whose messages it takes, and its own person's are.
 	own := "/v1/agents/" + l.idOn(key, "adas-own") + "/messages"
@@ -232,7 +247,28 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	if status, out, _ := l.do(key, "DELETE", "/v1/agents/"+id+"?force=true", nil); status != http.StatusOK || out["status"] != "ended" || out["id"] != id {
 		t.Errorf("stop: %d %v", status, out)
 	}
-	if last := desk.stopped[len(desk.stopped)-1]; last.ID != "cc-00000002" || !last.RemoveWorktree {
+	desk.mu.Lock()
+	desk.kept = "it wrote a file as it ended"
+	desk.mu.Unlock()
+	waitFor(t, "the stopped agent to go", func() bool { return len(l.apiAgents(key, "")) == 1 })
+	if _, out, _ := l.do(key, "DELETE", "/v1/agents/"+l.idOn(key, "desk")+"?force=true", nil); out["status"] != "ended" || !strings.Contains(out["warning"].(string), "it wrote a file") {
+		t.Errorf("stop that left the copy: %v", out)
+	}
+	if last := desk.stopped[len(desk.stopped)-1]; last.ID != "cc-00000001" || !last.RemoveWorktree {
 		t.Errorf("the machine was asked to stop %+v", last)
+	}
+}
+
+// A machine on a cdrop from before people could start agents there says only machines may.
+func TestAnOldMachineIsNotAPermissionProblem(t *testing.T) {
+	for message, want := range map[string]string{
+		"only a machine in the org can start agents on desk": "machine_outdated",
+		"desk does not let Bob start agents on it":           "not_allowed",
+	} {
+		w := httptest.NewRecorder()
+		apiFail(w, "desk", pool.Errorf("forbidden", "%s", message))
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%q is answered %s", message, w.Body)
+		}
 	}
 }

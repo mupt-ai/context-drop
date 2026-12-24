@@ -623,6 +623,12 @@ func (s *Store) Once(name, id string) bool {
 	return n == 1
 }
 
+// happened reports whether an ID was taken with Once.
+func (s *Store) happened(name, id string) bool {
+	var n int
+	return s.db.QueryRow(`SELECT count(*) FROM extension_once WHERE name = ? AND id = ?`, name, id).Scan(&n) == nil && n > 0
+}
+
 // forgetOnce lets an ID Once took be taken again, for what it was for did not happen.
 func (s *Store) forgetOnce(name, id string) {
 	_, _ = s.db.Exec(`DELETE FROM extension_once WHERE name = ? AND id = ?`, name, id)

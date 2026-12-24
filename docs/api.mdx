@@ -129,7 +129,7 @@ curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/messages \
 
 The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. A busy agent takes the message in without dropping what it is doing.
 
-To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once, and the second answer has `"duplicate": true`.
+To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once, and the second answer has `"duplicate": true`. While the first try is still on its way, or if its machine never answered, the second gets `409` `unconfirmed`: look at the agent before sending it again with a new key.
 
 ## Stop an agent
 
@@ -137,7 +137,7 @@ To send again safely when you did not get an answer, give both tries the same `I
 
 The agent ends, its terminal closes if the API or `cdrop start` opened it, and the copy of the repository made for it is removed. Its branch stays, and so does any folder of yours.
 
-Nothing is stopped if the agent is in the middle of something, or its copy has work that is not committed: the answer is `409`. Add `?force=true` to stop it anyway, which throws that work away.
+Nothing is stopped if the agent is in the middle of something, or its copy has work that is not committed: the answer is `409`. Add `?force=true` to stop it anyway, which throws that work away. If the agent ended but its copy could not be removed, the answer says why in `warning`.
 
 ## List machines
 

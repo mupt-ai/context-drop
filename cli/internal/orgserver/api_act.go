@@ -27,6 +27,8 @@ const (
 	apiAppear = 5 * time.Second
 	// onceAPI is the store's name for the messages sent with an Idempotency-Key.
 	onceAPI = "api"
+	// deliveredMark ends the ID that says such a message arrived.
+	deliveredMark = ":delivered"
 )
 
 // apiStarting is the status of an agent that was just started and has not reported one yet.
@@ -34,7 +36,12 @@ const apiStarting = "starting"
 
 // apiFail answers a call a machine refused or could not take.
 func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
-	switch perr.Code {
+	code := perr.Code
+	if code == "forbidden" && strings.HasPrefix(perr.Message, "only a machine in the org can") {
+		// What a daemon from before people could start agents says of them.
+		code = "unsupported"
+	}
+	switch code {
 	case "forbidden":
 		writeError(w, http.StatusForbidden, "not_allowed", perr.Message)
 	case "offline":
@@ -52,21 +59,18 @@ func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
 
 // apiTarget finds the agent an API call names by its ID, and the person making it.
 func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) (a pool.Agent, session string, ok bool) {
-	list, err := s.apiShared(c.org)
-	if err == nil {
-		var ids map[string]string
-		if ids, err = s.store.APIAgentIDs(c.org, list); err == nil {
-			for _, a := range list {
-				if ids[a.ID] == r.PathValue("id") {
-					_, session, _ := pool.SplitID(a.ID)
-					return a, session, true
-				}
-			}
-			writeError(w, http.StatusNotFound, "not_found", "no agent you can see has this ID")
-			return a, "", false
+	list, ids, err := s.store.APIAgents(c.org)
+	if err != nil {
+		storeError(w, err)
+		return a, "", false
+	}
+	for _, a := range list {
+		if ids[a.ID] == r.PathValue("id") {
+			_, session, _ := pool.SplitID(a.ID)
+			return a, session, true
 		}
 	}
-	storeError(w, err)
+	writeError(w, http.StatusNotFound, "not_found", "no agent you can see has this ID")
 	return a, "", false
 }
 
@@ -95,7 +99,11 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	if k := r.Header.Get("Idempotency-Key"); k != "" {
 		once = hash(c.key + "\x00" + id + "\x00" + k)
 		if !s.store.Once(onceAPI, once) {
-			writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
+			if s.store.happened(onceAPI, once+deliveredMark) {
+				writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
+			} else {
+				writeError(w, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
+			}
 			return
 		}
 	}
@@ -103,12 +111,15 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	_, perr := s.call(r.Context(), c.org, a.Machine, "send", pool.LocalSend{ID: session, Text: in.Text, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "send", perr)
 	if perr != nil {
-		// A message that timed out may have arrived, and one sent again with the same key must not repeat it.
+		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
 		if once != "" && perr.Code != "timeout" {
 			s.store.forgetOnce(onceAPI, once)
 		}
 		apiFail(w, a.Machine, perr)
 		return
+	}
+	if once != "" {
+		s.store.Once(onceAPI, once+deliveredMark)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"agent": id, "status": "delivered"})
 }
@@ -212,21 +223,21 @@ func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResu
 	}
 	deadline := time.Now().Add(apiAppear)
 	for {
-		list, err := s.apiShared(c.org)
+		reported, err := s.store.Agents(c.org)
+		if err != nil {
+			return apiAgent{}, err
+		}
+		if !slices.ContainsFunc(reported, func(a pool.Agent) bool { return a.ID == res.ID }) && time.Now().Before(deadline) && ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		list, ids, err := s.store.APIAgents(c.org, as)
 		if err != nil {
 			return apiAgent{}, err
 		}
 		at := slices.IndexFunc(list, func(a pool.Agent) bool { return a.ID == res.ID })
-		if at < 0 && time.Now().Before(deadline) && ctx.Err() == nil {
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
 		if at < 0 {
-			list, at = append(list, as), len(list)
-		}
-		ids, err := s.store.APIAgentIDs(c.org, list)
-		if err != nil {
-			return apiAgent{}, err
+			return apiAgent{}, fmt.Errorf("%s says it started %q, which is no agent's ID", req.Machine, res.ID)
 		}
 		out := s.apiAgentOf(list[at], ids[res.ID], s.ownerOf(c.org))
 		if list[at].Status == "" {
@@ -261,5 +272,9 @@ func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCall
 		writeError(w, http.StatusGatewayTimeout, "timeout", "the agent was told to stop but is still running")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "status": "ended"})
+	out := map[string]any{"id": r.PathValue("id"), "status": "ended"}
+	if res.WorktreeError != "" {
+		out["warning"] = "its copy of the repository is still there: " + res.WorktreeError
+	}
+	writeJSON(w, http.StatusOK, out)
 }

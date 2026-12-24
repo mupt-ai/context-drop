@@ -183,7 +183,7 @@ func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 	desk.run(in("cc-00000004", "30-1"))
 	waitFor(t, "the process", func() bool {
 		l.apiAgents(key, "")
-		rows, err := l.server.store.apiAgentRows("lab")
+		rows, err := apiAgentRows(l.server.store.db, "lab")
 		return err == nil && slices.ContainsFunc(rows, func(r *apiAgentRow) bool { return r.id == fourth && r.process == "30-1" })
 	})
 	desk.run(in("cc-00000005", "30-1"))
@@ -198,7 +198,7 @@ func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 	if got := id("cc-00000005"); got != fourth {
 		t.Errorf("a running agent's ID was given up: %s, not %s", got, fourth)
 	}
-	if rows, err := l.server.store.apiAgentRows("lab"); err != nil || len(rows) != 1 {
+	if rows, err := apiAgentRows(l.server.store.db, "lab"); err != nil || len(rows) != 1 {
 		t.Errorf("%d IDs are kept, %v", len(rows), err)
 	}
 }
