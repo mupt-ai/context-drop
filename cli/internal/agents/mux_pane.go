@@ -33,7 +33,7 @@ func ValidatePaneKey(key string) error {
 // livePane resolves the current process, even when the session has an older saved Location.
 func livePane(ctx context.Context, env *Env, s Session) (Location, error) {
 	p, live := env.Alive(ctx, s.PID)
-	if !live || s.Subagent || s.App != "" || s.daemonPID == 0 && sharedServer(p.Command) {
+	if !live || s.Subagent || s.App != "" || s.daemonPID == 0 && SharedServer(p.Command) {
 		return Location{}, fmt.Errorf("%s has no terminal of its own", s.ID)
 	}
 	at, ok := locate(ctx, env, s.PID, p.TTY)

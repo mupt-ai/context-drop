@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -97,7 +98,28 @@ func (m Machine) look(ctx context.Context, full bool) *scan {
 	for _, sess := range idx.Sessions {
 		s.list = append(s.list, FromSession(m.Name, sess))
 	}
+	nameProcesses(ctx, env, idx.Sessions, s.list)
 	return s
+}
+
+// nameProcesses fills in the process that holds each main session of list, which is sessions as org agents.
+// A process that serves several, such as a Codex app-server, names none of them.
+func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Session, list []Agent) {
+	procs, err := env.Procs(ctx)
+	if err != nil {
+		return
+	}
+	held := map[int]int{}
+	for _, s := range sessions {
+		if !s.Subagent {
+			held[s.PID]++
+		}
+	}
+	for i, s := range sessions {
+		if p, ok := procs[s.PID]; ok && s.PID > 0 && !s.Subagent && held[s.PID] == 1 && !p.Start.IsZero() && !agents.SharedServer(p.Command) {
+			list[i].Process = fmt.Sprintf("%d-%d", p.PID, p.Start.Unix())
+		}
+	}
 }
 
 // find looks up a session by its local ID. Not found in a shared scan, which may have begun before the

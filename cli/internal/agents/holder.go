@@ -14,7 +14,7 @@ func Holder(ctx context.Context, env *Env, idx Index, s Session) (Process, bool)
 		return Process{}, false
 	}
 	proc, ok := env.Alive(ctx, s.PID)
-	if !ok || (s.daemonPID == 0 && sharedServer(proc.Command)) {
+	if !ok || (s.daemonPID == 0 && SharedServer(proc.Command)) {
 		return Process{}, false
 	}
 	for _, other := range idx.Sessions {

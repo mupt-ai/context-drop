@@ -125,6 +125,7 @@ type Server struct {
 	devices            limiter
 	clients            limiter
 	telemetry          limiter
+	apiRates           apiRates
 
 	mu         sync.Mutex
 	machines   map[key]*machine // the connections this server holds, and the machines it hosts
@@ -338,6 +339,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerConnect(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
+	s.registerAPI(mux)
 	if s == nil {
 		return
 	}

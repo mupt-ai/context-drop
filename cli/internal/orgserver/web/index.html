@@ -21,6 +21,7 @@
 <script src="/chat.js" defer></script>
 <script src="/hires.js" defer></script>
 <script src="/billing.js" defer></script>
+<script src="/keys.js" defer></script>
 </head>
 <body>
 <svg class="sprite" aria-hidden="true">
@@ -634,6 +635,16 @@
           <button type="button" class="btn primary" id="settings-photo-upload">Upload Photo</button>
           <button type="button" class="btn outline" id="settings-photo-remove" hidden>Remove Photo</button>
         </div>
+      </section>
+      <section class="settings-profile" aria-labelledby="api-keys-title">
+        <div class="api-keys-head"><h2 id="api-keys-title">API Keys</h2><a class="link" href="https://docs.cdrop.dev/api" target="_blank" rel="noopener noreferrer">Docs<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a></div>
+        <div id="api-key-made" class="api-key-made" hidden></div>
+        <ul id="api-key-list" class="api-keys" hidden></ul>
+        <form id="api-key-form" class="api-key-form">
+          <input id="api-key-name" class="input" type="text" maxlength="64" aria-label="Key Name" placeholder="Status Board" autocomplete="off">
+          <button type="submit" class="btn primary" id="api-key-make">New Key</button>
+        </form>
+        <div id="api-key-error" class="notice error" role="alert" hidden></div>
       </section>
     </section>
   </main>

@@ -312,7 +312,7 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 	if !alive {
 		return action, fmt.Errorf("%s has no running process to stop", s.ID)
 	}
-	if s.daemonPID == 0 && sharedServer(proc.Command) {
+	if s.daemonPID == 0 && SharedServer(proc.Command) {
 		return action, fmt.Errorf("%s is served by a shared process (pid %d, %s) that other sessions use; close its terminal instead",
 			s.ID, proc.PID, oneLine(proc.Command, 60))
 	}
@@ -378,7 +378,9 @@ func stillInPane(ctx context.Context, e *Env, m multiplexer, r launchRecord, at 
 	return ok && here.Pane == at.Pane && (at.scope == "" || here.scope == at.scope)
 }
 
-func sharedServer(command string) bool {
+// SharedServer reports whether a command line is a server that runs several sessions in one process, such as
+// a Codex app-server.
+func SharedServer(command string) bool {
 	f := strings.Fields(command)
 	for i, w := range f {
 		if i > 0 && (w == "app-server" || w == "serve") {

@@ -21,7 +21,7 @@
   "navigation": {
     "groups": [
       { "group": "Get Started", "pages": ["index", "quickstart"] },
-      { "group": "Reference", "pages": ["cli"] },
+      { "group": "Reference", "pages": ["cli", "api"] },
       {
         "group": "Extensions",
         "pages": [

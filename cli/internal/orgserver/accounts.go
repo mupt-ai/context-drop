@@ -273,7 +273,8 @@ func addPerson(tx *db.Tx, org, userID string) error {
 
 // RemovePerson takes a member out of an org. An owner is made a member first. The machines they
 // added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
-// counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used stop working.
+// counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used, and their API
+// keys, stop working.
 func (s *Store) RemovePerson(org, userID string) error {
 	return s.inOrg(org, func(tx *db.Tx) error {
 		if role, _, err := roleIn(tx, org, userID); err != nil {
@@ -291,6 +292,9 @@ func (s *Store) RemovePerson(org, userID string) error {
 // disown ends what a person who is no longer in an org vouched for there.
 func disown(tx *db.Tx, org, userID string) error {
 	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM api_keys WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 		return err
 	}
 	if err := forgetPhotoOf(tx, org, userID); err != nil {
@@ -449,7 +453,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
 	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
-	"trends", "agent_starters", "pending_starts"}
+	"trends", "agent_starters", "pending_starts", "api_keys", "api_agents"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

@@ -1,0 +1,103 @@
+---
+title: "API"
+description: "See every agent your org runs, from your own code."
+icon: "braces"
+---
+
+The API tells your own programs which agents are running, on whose machines, and which ones need someone. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
+
+```bash
+curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+```
+
+```json
+{
+  "agents": [
+    {
+      "id": "agent_7f3a9c0b12de",
+      "name": "Billing migration",
+      "harness": "codex",
+      "status": "blocked",
+      "machine": "ben-mbp",
+      "owner": { "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e", "name": "Ben Hong" },
+      "folder": "app",
+      "path": "/Users/ben/code/app",
+      "open_in": "tmux",
+      "started_at": "2026-12-24T17:02:11Z",
+      "active_at": "2026-12-24T17:40:03Z"
+    }
+  ]
+}
+```
+
+On a server you run yourself, use its address in place of `https://cdrop.dev`.
+
+## Keys
+
+Make a key in the console, under **Personal Settings**. It is shown once: the server keeps only a hash of it. Send it with every call, as `Authorization: Bearer cdk_…`.
+
+A key is yours, for one org, and sees the agents you see there: the ones each machine [shares](/cli#cdrop-share-target---json). It can only look. It stops working when you revoke it or leave the org, and joining again does not bring it back.
+
+Keys are made only by a person in the console, so an agent on your computer cannot make one. Keep a key on a server or your own computer, never in a web page: the API sends no CORS headers, so browsers refuse to call it.
+
+A person has at most 20 keys in an org, and a key makes at most 600 calls a minute.
+
+## List agents
+
+`GET /v1/agents`
+
+Blocked agents come first, then working ones, then the rest, each group most recently active first. Subagents are part of the agent that started them, and [hires](/hires) have [an API of their own](/agent-api): neither is listed.
+
+| Field | |
+| --- | --- |
+| `id` | The agent's ID. It stays the same when the agent clears its context (Claude Code's `/clear`) and when its session is resumed. |
+| `name` | What it is working on, in a few words. |
+| `harness` | `claude`, `codex`, `opencode`, `pi`, or `agy`. |
+| `status` | `blocked` needs a person to approve or answer something. `working` is in the middle of a turn, and `idle` has finished one. `offline` is on a machine that is not connected, and `unknown` is an agent whose program does not say. |
+| `machine` | The machine it runs on. |
+| `owner` | Whose agent it is, or `null`. |
+| `folder`, `path` | The folder it works in: its name, and where it is. |
+| `open_in` | Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. `null` when that is not known. |
+| `started_at`, `active_at` | When it started and last did something, or `null`. |
+
+Narrow the list with any of these:
+
+| Parameter | |
+| --- | --- |
+| `status` | One status or more, separated by commas: `?status=blocked,working`. |
+| `machine` | Only on this machine. |
+| `owner` | Only this person's, by their ID. `me` is whoever made the key. |
+| `folder` | Only in folders with this name. |
+
+## List machines
+
+`GET /v1/machines`
+
+```json
+{
+  "machines": [
+    {
+      "id": "mac-mini",
+      "status": "online",
+      "owner": { "id": "u_5b1d0e9a7c3f2a6481e0c9d2", "name": "Avyay" },
+      "agents": 4,
+      "seen_at": "2026-12-24T17:40:05Z"
+    }
+  ]
+}
+```
+
+Online machines come first. `agents` is how many agents the machine shares, `owner` is the person it belongs to, or `null`, and `seen_at` is when it last reported, or `null` if it never has.
+
+## Errors
+
+```json
+{ "error": { "code": "bad_key", "message": "this key is missing, wrong, or revoked; make one in the console, under Personal Settings" } }
+```
+
+| Status | Code | What to do |
+| --- | --- | --- |
+| `400` | `bad_request` | Fix the request: the message says what is wrong. |
+| `401` | `bad_key` | The key is missing, wrong, or revoked, or its person left the org. |
+| `429` | `slow_down` | Wait for `Retry-After` seconds. |
+| `503` | `unavailable` | The server could not check the key just now. Try again. |

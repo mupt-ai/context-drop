@@ -1,0 +1,247 @@
+package orgserver
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// makeKey makes an API key in the console, as the person b is signed in as.
+func (l lab) makeKey(b *browser, label string) APIKey {
+	l.t.Helper()
+	var k APIKey
+	if code := b.call("POST", "keys?org=lab", true, map[string]string{"label": label}, &k); code != http.StatusCreated || !strings.HasPrefix(k.Key, apiKeyPrefix) {
+		l.t.Fatalf("make a key: %d, %+v", code, k)
+	}
+	return k
+}
+
+// get calls the API with a key.
+func (l lab) get(key, path string, out any) (int, http.Header) {
+	l.t.Helper()
+	req, _ := http.NewRequest("GET", l.srv.URL+path, nil)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			l.t.Fatalf("GET %s: %s", path, body)
+		}
+	}
+	return resp.StatusCode, resp.Header
+}
+
+func (l lab) apiAgents(key, query string) []apiAgent {
+	l.t.Helper()
+	var out struct {
+		Agents []apiAgent `json:"agents"`
+	}
+	if code, _ := l.get(key, "/v1/agents"+query, &out); code != http.StatusOK {
+		l.t.Fatalf("list agents%s: %d", query, code)
+	}
+	return out.Agents
+}
+
+func names(list []apiAgent) string {
+	var out []string
+	for _, a := range list {
+		out = append(out, a.Name)
+	}
+	return strings.Join(out, ", ")
+}
+
+func (f *fakeMachine) run(agents ...pool.Agent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agents = agents
+}
+
+func named(name, status string, a pool.Agent) pool.Agent {
+	a.Name, a.Status = name, status
+	return a
+}
+
+func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
+	l := newLab(t)
+	desk := &fakeMachine{name: "desk"}
+	tests := named("Fix the tests", "working", agent("desk", "cc-00000001", "/home/ada/app", pool.RoleMain, "", "2026-12-24T10:00:00Z"))
+	tests.Location = &pool.Location{Mux: "tmux"}
+	desk.run(tests,
+		named("Search the code", "working", agent("desk", "cc-00000002", "/home/ada/app", pool.RoleSubagent, "desk/cc-00000001", "2026-12-24T10:00:00Z")),
+		named("Write the docs", "idle", agent("desk", "cx-00000003", "/home/ada/docs", pool.RoleMain, "", "2026-12-24T11:00:00Z")))
+	box := &fakeMachine{name: "bobbox"}
+	box.run(named("Migrate billing", "blocked", agent("bobbox", "cc-00000004", "/home/bob/app", pool.RoleMain, "", "2026-12-24T09:00:00Z")))
+	l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	l.add(l.invite(l.bob), box, pool.AcceptOrg)
+	key := l.makeKey(l.ada, "status board").Key
+	waitFor(t, "every agent", func() bool { return len(l.apiAgents(key, "")) == 3 })
+
+	// Who needs someone comes first, then who is busy; a subagent is its agent's own business.
+	all := l.apiAgents(key, "")
+	if got := names(all); got != "Migrate billing, Fix the tests, Write the docs" {
+		t.Fatalf("agents = %s", got)
+	}
+	a := all[1]
+	if !strings.HasPrefix(a.ID, "agent_") || a.Harness != "claude" || a.Machine != "desk" || a.Folder != "app" || a.Path != "/home/ada/app" ||
+		a.OpenIn == nil || *a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
+		t.Errorf("agent = %+v", a)
+	}
+	for query, want := range map[string]string{
+		"?owner=me":                       "Fix the tests, Write the docs",
+		"?owner=" + all[0].Owner.ID:       "Migrate billing",
+		"?status=blocked,idle":            "Migrate billing, Write the docs",
+		"?machine=desk&status=working":    "Fix the tests",
+		"?folder=app":                     "Migrate billing, Fix the tests",
+		"?folder=" + url.QueryEscape("/"): "",
+	} {
+		if got := names(l.apiAgents(key, query)); got != want {
+			t.Errorf("agents%s = %s, want %s", query, got, want)
+		}
+	}
+	if code, _ := l.get(key, "/v1/agents?status=busy", nil); code != http.StatusBadRequest {
+		t.Errorf("a status there is none of: %d", code)
+	}
+
+	var machines struct {
+		Machines []apiMachine `json:"machines"`
+	}
+	l.get(key, "/v1/machines", &machines)
+	if m := machines.Machines; len(m) != 2 || m[1].ID != "desk" || m[1].Status != "online" || m[1].Agents != 2 || m[1].Owner.Name != "Ada Lovelace" || m[0].Owner.Name != "Bob" {
+		t.Errorf("machines = %+v", m)
+	}
+}
+
+// What a program saved to follow an agent goes on naming it when the agent clears its context, and when its
+// session is resumed in another process.
+func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
+	l := newLab(t)
+	desk := &fakeMachine{name: "desk"}
+	in := func(session, process string) pool.Agent {
+		a := named(session, "idle", agent("desk", session, "/app", pool.RoleMain, "", ""))
+		a.Process = process
+		return a
+	}
+	desk.run(in("cc-00000001", "10-1"), in("cc-0000000a", "20-1"))
+	l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	key := l.makeKey(l.ada, "watch").Key
+	id := func(session string) string {
+		var got string
+		waitFor(t, session, func() bool {
+			for _, a := range l.apiAgents(key, "") {
+				if a.Name == session {
+					got = a.ID
+				}
+			}
+			return got != ""
+		})
+		return got
+	}
+	first, other := id("cc-00000001"), id("cc-0000000a")
+	if first == other {
+		t.Fatal("two agents share an ID")
+	}
+	desk.run(in("cc-00000002", "10-1"), in("cc-0000000a", "20-1")) // /clear
+	if got := id("cc-00000002"); got != first {
+		t.Errorf("after /clear it is %s, not %s", got, first)
+	}
+	desk.run(in("cc-00000002", "30-1"), in("cc-0000000a", "20-1")) // resumed in a new process
+	if got := id("cc-00000002"); got != first {
+		t.Errorf("resumed, it is %s, not %s", got, first)
+	}
+	desk.run(in("cc-00000003", "30-1"), in("cc-00000002", "40-1"), in("cc-0000000a", "20-1")) // the old session goes on elsewhere
+	waitFor(t, "the move", func() bool { return len(l.apiAgents(key, "")) == 3 })
+	if got := id("cc-00000002"); got != first {
+		t.Errorf("its session resumed elsewhere is %s, not %s", got, first)
+	}
+	if got := id("cc-00000003"); got == first || got == other {
+		t.Errorf("a new session has the ID %s of another agent", got)
+	}
+	if got := id("cc-0000000a"); got != other {
+		t.Errorf("the other agent is now %s, not %s", got, other)
+	}
+}
+
+func TestAKeyWorksOnlyWhileItsPersonIsInTheOrg(t *testing.T) {
+	l := newLab(t)
+	status := func(key string) int { code, _ := l.get(key, "/v1/agents", nil); return code }
+	mine, lost := l.makeKey(l.bob, "mine"), l.makeKey(l.bob, "lost")
+	for _, bad := range []string{"", "cdk_", "cdk_nope", mine.ID, l.token} {
+		if code := status(bad); code != http.StatusUnauthorized {
+			t.Errorf("key %q: %d", bad, code)
+		}
+	}
+
+	// A person lists their own keys, without the secrets, and nobody else's.
+	list := func(b *browser) []APIKey {
+		var out struct {
+			Keys []APIKey `json:"keys"`
+		}
+		b.call("GET", "keys?org=lab", true, nil, &out)
+		return out.Keys
+	}
+	if status(mine.Key) != http.StatusOK {
+		t.Fatal("a new key does not work")
+	}
+	for _, k := range list(l.bob) {
+		if k.Key != "" || (k.Used != 0) != (k.ID == mine.ID) {
+			t.Errorf("listed %+v", k)
+		}
+	}
+	if got := list(l.ada); len(got) != 0 {
+		t.Errorf("Ada sees Bob's keys: %+v", got)
+	}
+	l.ada.call("DELETE", "keys/"+lost.ID+"?org=lab", true, nil, nil)
+	if status(lost.Key) != http.StatusOK {
+		t.Error("Ada revoked Bob's key")
+	}
+	l.bob.call("DELETE", "keys/"+lost.ID+"?org=lab", true, nil, nil)
+	if status(lost.Key) != http.StatusUnauthorized || status(mine.Key) != http.StatusOK {
+		t.Error("revoking a key ended the wrong one")
+	}
+
+	// Gone from the org, their keys go for good: joining again does not bring them back.
+	bob := l.bob.me().User.ID
+	if code := l.ada.call("DELETE", "people/"+bob+"?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("remove Bob: %d", code)
+	}
+	if status(mine.Key) != http.StatusUnauthorized {
+		t.Error("a key works after its person left")
+	}
+	if err := l.server.store.AddPerson("lab", bob); err != nil {
+		t.Fatal(err)
+	}
+	if status(mine.Key) != http.StatusUnauthorized {
+		t.Error("a key came back with its person")
+	}
+}
+
+func TestAKeyIsHeldToItsRate(t *testing.T) {
+	var r apiRates
+	now := time.Date(2026, 12, 24, 10, 0, 45, 0, time.UTC)
+	for range apiRate {
+		if _, ok := r.allow("a", now); !ok {
+			t.Fatal("refused within the rate")
+		}
+	}
+	if wait, ok := r.allow("a", now); ok || wait != 15*time.Second {
+		t.Fatalf("past the rate: %v, wait %s", ok, wait)
+	}
+	if _, ok := r.allow("b", now); !ok {
+		t.Error("one key's calls count against another's")
+	}
+	if _, ok := r.allow("a", now.Add(15*time.Second)); !ok {
+		t.Error("refused in the next minute")
+	}
+}
