@@ -41,6 +41,8 @@ func TestMain(m *testing.M) {
 	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
 	// Ending orphaned agents would stop the developer's own.
 	endOrphans = func(context.Context, *slog.Logger) {}
+	// The daemon looks every 2s for a person; a test waiting on it need not.
+	daemonScanEvery = 100 * time.Millisecond
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
