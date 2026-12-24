@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,18 @@ func TestSelfUnderOpenCodeIsEveryOpenCodeSession(t *testing.T) {
 	found, err := SelfCandidates(context.Background(), h.env(), idx, 500)
 	if err != nil || len(found) != 2 || found[0].ID != "oc-1" || found[1].ID != "oc-2" {
 		t.Fatalf("candidates = %+v, %v", found, err)
+	}
+}
+
+func TestSelfProvidersLeavesOpenCodeOutUnlessItRunsTheCaller(t *testing.T) {
+	h := newFakeHost(t)
+	h.procs[500] = Process{PID: 500, PPID: 90}
+	h.procs[90] = Process{PID: 90, PPID: 1, Command: "/opt/bin/opencode serve"}
+	h.procs[600] = Process{PID: 600, PPID: 1, Command: "claude"}
+	has := func(pid int) bool {
+		return slices.ContainsFunc(SelfProviders(context.Background(), h.env(), Providers(), pid), func(p Provider) bool { return p.Kind() == OpenCode })
+	}
+	if !has(500) || has(600) {
+		t.Fatalf("opencode asked under opencode: %v, under claude: %v", has(500), has(600))
 	}
 }
