@@ -1720,8 +1720,8 @@ function renderPeople() {
   show("delete-org", state.role === "owner");
 }
 
-// A person's main agents on the org's machines, as the Agents page's people filter has them.
-const personAgents = (p) => machineAgents().filter((a) => a.role === "main" && agentPerson(a) === p.id);
+// A person's agents on the org's machines, as the Agents page lists them under its people filter.
+const personAgents = (p) => listedAgents().filter((a) => agentPerson(a) === p.id);
 
 // personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
 // Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
