@@ -203,8 +203,12 @@ func TestTranscriptSinceReachesPastALongTurn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	line := func(at int, kind, content string) string {
+		stamp := ""
+		if at == 1 { // only the prompt says when: an untimed event must not end the search
+			stamp = since.Add(time.Second).Format(time.RFC3339)
+		}
 		return fmt.Sprintf(`{"type":%q,"sessionId":"s","timestamp":%q,"origin":{"kind":"human"},"message":{"id":"m%d","model":"claude","role":%q,"content":%s}}`+"\n",
-			kind, since.Add(time.Duration(at)*time.Second).Format(time.RFC3339), at, kind, content)
+			kind, stamp, at, kind, content)
 	}
 	lines := line(1, "user", `"count"`)
 	for i := range transcriptTail + 5 {

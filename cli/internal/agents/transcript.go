@@ -57,7 +57,7 @@ func (fileTranscript) messagesSince(s Session, since time.Time) ([]Message, erro
 	}
 	n := transcriptTail
 	events, err := r.Tail(n)
-	for err == nil && !since.IsZero() && len(events) == n && events[0].Time.After(since) {
+	for err == nil && !since.IsZero() && len(events) == n && !reaches(events, since) {
 		n *= 4
 		events, err = r.Tail(n)
 	}
@@ -99,6 +99,16 @@ func (fileTranscript) messagesSince(s Session, since time.Time) ([]Message, erro
 		}
 	}
 	return msgs, nil
+}
+
+// reaches reports whether events go back to since. Some carry no time, so the oldest that does says.
+func reaches(events []transcripts.Event, since time.Time) bool {
+	for _, e := range events {
+		if !e.Time.IsZero() {
+			return !e.Time.After(since)
+		}
+	}
+	return false
 }
 
 // codexOutput is a command's output without the header Codex opens it with, which says how it ended.

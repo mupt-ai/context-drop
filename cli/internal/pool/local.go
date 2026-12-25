@@ -187,13 +187,13 @@ func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
 	if err != nil {
 		return SeenResult{}, err
 	}
-	var earliest int64
+	var since time.Time // the first delivery asked about
 	for _, q := range in.Messages {
-		if earliest == 0 || q.At < earliest {
-			earliest = q.At
+		if at := time.UnixMilli(q.At); q.At > 0 && (since.IsZero() || at.Before(since)) {
+			since = at
 		}
 	}
-	msgs, err := agents.TranscriptSince(ctx, env, p, s, time.UnixMilli(earliest))
+	msgs, err := agents.TranscriptSince(ctx, env, p, s, since)
 	if err != nil {
 		return SeenResult{}, err
 	}
