@@ -119,7 +119,7 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 	case len(in.Reason) > maxAPIText || !utf8.ValidString(in.Reason) || allow && in.Reason != "":
 		writeError(w, http.StatusBadRequest, "bad_request", "reason is what to tell the agent when you deny it")
 		return
-	case strings.IndexAny(strings.TrimSpace(in.Reason), "/!#") == 0:
+	case agents.RunsCommand(in.Reason):
 		// It is typed to the agent, where these would run a command.
 		writeError(w, http.StatusBadRequest, "bad_request", "reason cannot start with /, ! or #")
 		return
@@ -140,7 +140,10 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 		apiFail(w, a.Machine, perr)
 		return
 	}
-	status := map[bool]string{true: "allowed", false: "denied"}[allow]
+	status := "denied"
+	if allow {
+		status = "allowed"
+	}
 	s.record(r, c.org, Event{Event: evChanged, Actor: c.name, Target: a.ID, Detail: status + " what it asked to do, through the API"})
 	writeJSON(w, http.StatusOK, map[string]any{"id": agent + "." + asking, "status": status})
 }

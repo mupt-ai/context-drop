@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"net/http"
 	"path"
 	"slices"
@@ -71,8 +72,8 @@ type apiMachine struct {
 	Owner *apiPerson `json:"owner"`
 	// Agents is how many agents it shares.
 	Agents int `json:"agents"`
-	// SeenAt is when it last reported; null if it never has.
-	SeenAt *string `json:"seen_at"`
+	// SeenAt is when it last reported; left out if it never has.
+	SeenAt string `json:"seen_at,omitzero"`
 }
 
 // apiAgent is an agent as the API tells of it, whichever harness it is.
@@ -86,21 +87,14 @@ type apiAgent struct {
 	// Folder is the name of the folder it works in, and Path where that is.
 	Folder string `json:"folder"`
 	Path   string `json:"path"`
-	// OpenIn is where a person sees it: a multiplexer, an app, or a terminal. Null when nowhere is known.
-	OpenIn    *string `json:"open_in"`
-	StartedAt *string `json:"started_at"`
-	ActiveAt  *string `json:"active_at"`
+	// OpenIn is where a person sees it: a multiplexer, an app, or a terminal. What is not known is left out.
+	OpenIn    string `json:"open_in,omitzero"`
+	StartedAt string `json:"started_at,omitzero"`
+	ActiveAt  string `json:"active_at,omitzero"`
 }
 
 // apiStatuses are an agent's statuses, in the order a list has them: who needs someone, then who is busy.
 var apiStatuses = []string{agents.StatusBlocked, agents.StatusWorking, agents.StatusIdle, agents.StatusUnknown, pool.StatusOffline}
-
-func orNull(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
 
 func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c apiCaller) {
 	list, err := s.store.Machines(c.org)
@@ -127,7 +121,7 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 			am.Owner = &apiPerson{ID: m.AddedByID, Name: m.AddedBy}
 		}
 		if m.LastSeen > 0 {
-			am.SeenAt = orNull(time.UnixMilli(m.LastSeen).UTC().Format(time.RFC3339))
+			am.SeenAt = time.UnixMilli(m.LastSeen).UTC().Format(time.RFC3339)
 		}
 		out = append(out, am)
 	}
@@ -185,7 +179,7 @@ func (s *Server) apiAgents(org string) ([]apiAgent, error) {
 // apiAgentOf is one agent as the API tells of it, under its API ID.
 func (s *Server) apiAgentOf(a pool.Agent, id string, owner func(pool.Agent) *pool.Owner) apiAgent {
 	out := apiAgent{ID: id, Name: a.Name, Harness: a.Kind, Status: apiStatus(a.Status), Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location),
-		StartedAt: orNull(a.StartedAt), ActiveAt: orNull(a.LastActive)}
+		StartedAt: a.StartedAt, ActiveAt: a.LastActive}
 	if a.Cwd != "" {
 		out.Folder = path.Base(a.Cwd)
 	}
@@ -195,16 +189,12 @@ func (s *Server) apiAgentOf(a pool.Agent, id string, owner func(pool.Agent) *poo
 	return out
 }
 
-func openIn(l *pool.Location) *string {
+func openIn(l *pool.Location) string {
 	switch {
 	case l == nil:
-		return nil
-	case l.Mux != "":
-		return &l.Mux
-	case l.App != "":
-		return &l.App
+		return ""
 	case l.Terminal:
-		return orNull("terminal")
+		return "terminal"
 	}
-	return nil
+	return cmp.Or(l.Mux, l.App)
 }

@@ -20,7 +20,7 @@ import (
 type terminal interface {
 	screen(ctx context.Context) (string, error)
 	paste(ctx context.Context, text string) error
-	press(ctx context.Context, key string) error // "enter", "escape" or "backspace"
+	press(ctx context.Context, key string) error // "enter" or "escape"
 	close()
 }
 
@@ -74,6 +74,9 @@ func (p paneTerminal) press(ctx context.Context, key string) error {
 }
 
 func (paneTerminal) close() {}
+
+// ttyKeys are what a terminal sends for the keys pressed on ours.
+var ttyKeys = map[string]string{"enter": "\r", "escape": "\x1b"}
 
 // attached is a terminal of our own showing a background session. Closing it leaves the session running.
 type attached struct {
@@ -144,7 +147,7 @@ func (a *attached) paste(_ context.Context, text string) error {
 }
 
 func (a *attached) press(ctx context.Context, key string) error {
-	if _, err := io.WriteString(a.rw, map[string]string{"enter": "\r", "escape": "\x1b", "backspace": "\x7f"}[key]); err != nil {
+	if _, err := io.WriteString(a.rw, ttyKeys[key]); err != nil {
 		return err
 	}
 	// Leave it a moment to be read before the terminal goes.
@@ -185,12 +188,8 @@ func attachPTY(name string, args ...string) (io.ReadWriteCloser, error) {
 	return ptyProcess{f, cmd}, nil
 }
 
-// emptyInput is Claude Code's input box with nothing in it, and oneLineInput the box with a line in it: one
-// being written, or a suggestion for what to say next, which looks the same.
-var (
-	emptyInput   = regexp.MustCompile(`(?m)^─{10,}.*\n[❯>][\t \x{a0}]*\n─{10,}`)
-	oneLineInput = regexp.MustCompile(`(?m)^─{10,}.*\n[❯>].*\n─{10,}`)
-)
+// emptyInput is Claude Code's input box with nothing in it.
+var emptyInput = regexp.MustCompile(`(?m)^─{10,}.*\n[❯>][\t \x{a0}]*\n─{10,}`)
 
 // inputLines is how much of the end of a screen Claude Code's input box is in.
 const inputLines = 20
@@ -204,6 +203,12 @@ func pasted(text string) string {
 		}
 		return r
 	}, strings.ReplaceAll(text, "\r\n", "\n")))
+}
+
+// RunsCommand reports whether text typed into an agent would run a command rather than say something.
+func RunsCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && strings.ContainsRune("/!#", rune(text[0]))
 }
 
 // submit pastes a message into the input box on screen and sends it.
@@ -226,50 +231,27 @@ func submit(ctx context.Context, term terminal, text string) error {
 // be up, which the Enter would answer.
 func typeClaude(ctx context.Context, env *Env, s Session, text string) (bool, error) {
 	text = pasted(text)
-	// Typed, these would run a command rather than say something.
-	if s.Status != StatusIdle || text == "" || strings.ContainsAny(text[:1], "/!#") {
+	if s.Status != StatusIdle || text == "" || RunsCommand(text) {
 		return false, nil
 	}
-	term, err := emptyBox(ctx, env, s)
+	term := emptyBox(ctx, env, s)
 	if term == nil {
-		return false, err
+		return false, nil
 	}
 	defer term.close()
 	return true, submit(ctx, term, text)
 }
 
-// emptyBox is s's terminal when its input box is empty, and nil when that cannot be told. A suggestion goes
-// as soon as anything is typed and a person's words stay, so a space tells them apart; the screen is then
-// read again, on a terminal that draws it from the start, and a space left beside someone's words is taken
-// back.
-func emptyBox(ctx context.Context, env *Env, s Session) (terminal, error) {
-	return emptyBoxOf(ctx, func() (terminal, error) { return terminalOf(ctx, env, s) })
-}
-
-// emptyBoxOf is emptyBox of a terminal that open opens.
-func emptyBoxOf(ctx context.Context, open func() (terminal, error)) (terminal, error) {
-	for probed := false; ; probed = true {
-		term, err := open()
-		if err != nil {
-			return nil, nil
-		}
-		screen, err := term.screen(ctx)
-		box := lastLines(screen, inputLines)
-		if err == nil && emptyInput.MatchString(box) {
-			return term, nil
-		}
-		again := !probed && err == nil && oneLineInput.MatchString(box) && term.paste(ctx, " ") == nil
-		if probed {
-			_ = term.press(context.WithoutCancel(ctx), "backspace")
-		}
-		term.close()
-		if !again {
-			return nil, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(submitPause):
-		}
+// emptyBox is s's terminal when its input box is empty, and nil when that cannot be told. Text there may be a
+// person's draft or Claude Code's suggestion, which look the same, so neither is typed over.
+func emptyBox(ctx context.Context, env *Env, s Session) terminal {
+	term, err := terminalOf(ctx, env, s)
+	if err != nil {
+		return nil
 	}
+	if screen, err := term.screen(ctx); err == nil && emptyInput.MatchString(lastLines(screen, inputLines)) {
+		return term
+	}
+	term.close()
+	return nil
 }

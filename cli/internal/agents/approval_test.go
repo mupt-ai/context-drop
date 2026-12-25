@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -77,33 +76,6 @@ func TestInputBox(t *testing.T) {
 		if got := emptyInput.MatchString(screen); got != want {
 			t.Errorf("empty=%v for %q", got, screen)
 		}
-	}
-	if !oneLineInput.MatchString(draft) || oneLineInput.MatchString(claudePrompt) {
-		t.Error("the box with a line in it is not told apart")
-	}
-}
-
-// draftTerminal is Claude Code's input box as a person left it, with what is typed going after it.
-type draftTerminal struct{ box *string }
-
-func (d draftTerminal) screen(context.Context) (string, error) {
-	rule := "──────────────────────────"
-	return rule + "\n❯ " + *d.box + "\n" + rule, nil
-}
-func (d draftTerminal) paste(_ context.Context, text string) error { *d.box += text; return nil }
-func (d draftTerminal) press(_ context.Context, key string) error {
-	if key == "backspace" {
-		*d.box = (*d.box)[:len(*d.box)-1]
-	}
-	return nil
-}
-func (draftTerminal) close() {}
-
-func TestLookingForAnEmptyBoxLeavesADraftAsItWas(t *testing.T) {
-	box := "half a thought"
-	term, err := emptyBoxOf(context.Background(), func() (terminal, error) { return draftTerminal{&box}, nil })
-	if term != nil || err != nil || box != "half a thought" {
-		t.Fatalf("terminal %v, err %v, box %q", term, err, box)
 	}
 }
 

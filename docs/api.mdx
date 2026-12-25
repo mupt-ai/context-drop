@@ -71,8 +71,8 @@ Blocked agents come first, then working ones, then the rest, each group most rec
 | `machine` | The machine it runs on. |
 | `owner` | Whose agent it is, or `null`. |
 | `folder`, `path` | The folder it works in: its name, and where it is. |
-| `open_in` | Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. `null` when that is not known. |
-| `started_at`, `active_at` | When it started and last did something, or `null`. |
+| `open_in` | Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. Left out when that is not known. |
+| `started_at`, `active_at` | When it started and last did something. Left out when that is not known. |
 
 Narrow the list with any of these:
 
@@ -186,7 +186,7 @@ curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/messages \
 { "agent": "agent_7f3a9c0b12de", "status": "delivered" }
 ```
 
-The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. So on your own machine your message is typed into an idle Claude Code that is in a terminal pane or the background, and arrives as if you wrote it there. It keeps the note when it is busy, when someone has something half written there, when your message starts with `/`, `!` or `#`, and when it is a teammate's agent. A busy agent takes the message in without dropping what it is doing.
+The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. So on your own machine your message is typed into an idle Claude Code that is in a terminal pane or the background, and arrives as if you wrote it there. It keeps the note when it is busy, when there is already text in its box (something half written, or a prompt Claude Code suggests), when your message starts with `/`, `!` or `#`, and when it is a teammate's agent. A busy agent takes the message in without dropping what it is doing.
 
 To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once within a day, and the second answer has `"duplicate": true`. While the first try is still on its way, or if its machine never answered, the second gets `409` `unconfirmed`: look at the agent before sending it again with a new key. A key used for one message is refused for another, with `409` `conflict`.
 
@@ -252,7 +252,7 @@ Nothing is stopped if the agent is in the middle of something, or its copy has w
 }
 ```
 
-Online machines come first. `agents` is how many agents the machine shares, `owner` is the person it belongs to, or `null`, and `seen_at` is when it last reported, or `null` if it never has.
+Online machines come first. `agents` is how many agents the machine shares, `owner` is the person it belongs to, or `null`, and `seen_at` is when it last reported, left out if it never has.
 
 ## Errors
 

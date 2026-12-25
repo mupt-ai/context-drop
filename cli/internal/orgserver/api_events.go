@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -273,10 +274,8 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCalle
 
 // apiStatus is an agent's status in the API's words.
 func apiStatus(status string) string {
-	for _, known := range apiStatuses {
-		if status == known {
-			return status
-		}
+	if slices.Contains(apiStatuses, status) {
+		return status
 	}
 	return agents.StatusUnknown
 }

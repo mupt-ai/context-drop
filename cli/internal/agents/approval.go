@@ -94,9 +94,9 @@ func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, rea
 // opened afresh, which shows all of it: typed into another prompt, the Enter would answer that one.
 func tellInstead(ctx context.Context, env *Env, s Session, reason string) error {
 	if s.Agent == Claude {
-		term, err := emptyBox(ctx, env, s)
+		term := emptyBox(ctx, env, s)
 		if term == nil {
-			return errors.Join(err, errNoTerminal)
+			return errNoTerminal
 		}
 		defer term.close()
 		return submit(ctx, term, reason)

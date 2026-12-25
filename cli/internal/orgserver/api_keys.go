@@ -198,7 +198,11 @@ func (s *Server) handleWebMakeAPIKey(w http.ResponseWriter, r *http.Request, c w
 		storeError(w, err)
 		return
 	}
-	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "their API key " + label, Detail: "made, can " + in.Can + map[bool]string{true: " and approve"}[in.Approve]})
+	can := in.Can
+	if in.Approve {
+		can += " and approve"
+	}
+	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "their API key " + label, Detail: "made, can " + can})
 	writeJSON(w, http.StatusCreated, k)
 }
 

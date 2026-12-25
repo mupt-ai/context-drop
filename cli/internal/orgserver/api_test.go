@@ -98,7 +98,7 @@ func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 	}
 	a := all[1]
 	if !strings.HasPrefix(a.ID, "agent_") || a.Harness != "claude" || a.Machine != "desk" || a.Folder != "app" || a.Path != "/home/ada/app" ||
-		a.OpenIn == nil || *a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
+		a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
 		t.Errorf("agent = %+v", a)
 	}
 	for query, want := range map[string]string{
