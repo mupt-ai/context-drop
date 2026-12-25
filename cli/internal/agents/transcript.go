@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/mupt-ai/dari/transcripts"
 )
 
-// transcriptTail is how many of a transcript's latest events are read for its messages.
+// transcriptTail is how many of a transcript's latest events are read for its messages, unless a
+// message sent to the agent is being looked for further back (TranscriptSince).
 const transcriptTail = 1000
 
 // fileTranscript is the part of a Provider that reads its harness's transcripts from their files, which
@@ -31,12 +33,34 @@ func OpenTranscript(s Session, redact bool) (*transcripts.Reader, error) {
 	return transcripts.Open(file, transcripts.Options{SQLite: transcripts.SQLiteDriver("sqlite"), Redact: redact})
 }
 
-func (fileTranscript) Transcript(_ context.Context, _ *Env, s Session) ([]Message, error) {
+// TranscriptSince reads a session's messages back to since at least, however much the agent has
+// written since: what was sent to it then must be among them, to tell it was taken in and answered.
+func TranscriptSince(ctx context.Context, env *Env, p Provider, s Session, since time.Time) ([]Message, error) {
+	if f, ok := p.(interface {
+		messagesSince(Session, time.Time) ([]Message, error)
+	}); ok && !since.IsZero() {
+		return f.messagesSince(s, since.Add(-seenSlack))
+	}
+	return p.Transcript(ctx, env, s)
+}
+
+func (f fileTranscript) Transcript(_ context.Context, _ *Env, s Session) ([]Message, error) {
+	return f.messagesSince(s, time.Time{})
+}
+
+// messagesSince is the messages of the latest transcriptTail events, or of as many more as it takes to
+// reach back to since.
+func (fileTranscript) messagesSince(s Session, since time.Time) ([]Message, error) {
 	r, err := OpenTranscript(s, false)
 	if r == nil || err != nil {
 		return nil, err
 	}
-	events, err := r.Tail(transcriptTail)
+	n := transcriptTail
+	events, err := r.Tail(n)
+	for err == nil && !since.IsZero() && len(events) == n && events[0].Time.After(since) {
+		n *= 4
+		events, err = r.Tail(n)
+	}
 	if err != nil {
 		return nil, err
 	}

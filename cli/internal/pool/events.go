@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -247,6 +248,10 @@ func toEvent(e transcripts.Event, full bool) (ev Event, ok bool) {
 	return ev, true
 }
 
+// joinedSender is a sender line (agents.SenderLine) on a message typed into a terminal, which joins its
+// lines: the two line breaks before the message are two spaces.
+var joinedSender = regexp.MustCompile(`^(\[context-drop\] (?:Agent [^\[\n]*?"\.\.\."|From [^\[\n]*?\.))  `)
+
 // unwrap takes off a message what was put around it on its way: Claude Code's note on one that was not typed
 // into it, and Context Drop's line that says which agent sent it. A message Context Drop delivered with no such
 // line is a person's.
@@ -254,7 +259,11 @@ func (e *Event) unwrap() {
 	if e.From == string(transcripts.FromAgent) {
 		e.Text = agents.ClaudePeerText(e.Text, "")
 	}
-	if line, text, ok := strings.Cut(e.Text, "\n\n"); ok && strings.HasPrefix(line, "[context-drop] ") {
+	line, text, ok := strings.Cut(e.Text, "\n\n")
+	if m := joinedSender.FindStringSubmatch(e.Text); m != nil {
+		line, text, ok = m[1], e.Text[len(m[0]):], true
+	}
+	if ok && strings.HasPrefix(line, "[context-drop] ") {
 		e.Text = text
 		if who, _, ok := strings.Cut(strings.TrimPrefix(line, "[context-drop] Agent "), ","); ok && who != line {
 			e.From, e.Agent = string(transcripts.FromAgent), who

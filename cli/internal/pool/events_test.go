@@ -124,6 +124,9 @@ func TestAMessageSaysWhoItIsFromAndOnlyWhatTheySaid(t *testing.T) {
 		{"agent", "desk/cx-00000001", peer(line + "done"), "agent", "desk/cx-00000001", "done"},
 		{"user", "", line + "done", "agent", "desk/cx-00000001", "done"}, // as Codex has it
 		{"agent", "other", peer("hi"), "agent", "other", "hi"},
+		// Typed into a terminal, which joins the lines.
+		{"user", "", strings.ReplaceAll(line, "\n", " ") + "done", "agent", "desk/cx-00000001", "done"},
+		{"user", "", "[context-drop] From sam@example.com.  done", "user", "", "done"},
 	} {
 		e := Event{From: c.from, Agent: c.agent, Text: c.text}
 		e.unwrap()

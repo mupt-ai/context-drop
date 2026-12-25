@@ -324,7 +324,7 @@ func WaitForReply(ctx context.Context, newEnv func() (*Env, error), providers []
 			return nil, target, fmt.Errorf("%s is no longer live", target.ID)
 		}
 		current = next
-		if msgs, err := p.Transcript(ctx, env, current); err == nil {
+		if msgs, err := TranscriptSince(ctx, env, p, current, opts.Since); err == nil {
 			// A long transcript is read from its end, so its count can hold still while it grows.
 			var at time.Time
 			if len(msgs) > 0 {

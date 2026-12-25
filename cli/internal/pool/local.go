@@ -187,7 +187,13 @@ func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
 	if err != nil {
 		return SeenResult{}, err
 	}
-	msgs, err := p.Transcript(ctx, env, s)
+	var earliest int64
+	for _, q := range in.Messages {
+		if earliest == 0 || q.At < earliest {
+			earliest = q.At
+		}
+	}
+	msgs, err := agents.TranscriptSince(ctx, env, p, s, time.UnixMilli(earliest))
 	if err != nil {
 		return SeenResult{}, err
 	}
