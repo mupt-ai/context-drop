@@ -18,7 +18,7 @@ import (
 // writer lock (~/.codex/thread-writer-locks/<thread>.lock) and delivers
 // messages by steering the turn it is running (harness_codex_steer.go), or with
 // `codex queue`, which the thread picks up once it is idle.
-type codexProvider struct{}
+type codexProvider struct{ fileTranscript }
 
 func (codexProvider) Kind() string { return Codex }
 
@@ -620,73 +620,6 @@ func codexStatus(rollout string) (string, time.Time) {
 		}
 	}
 	return status, updated
-}
-
-func (codexProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, error) {
-	if s.Transcript == "" {
-		return nil, nil // nothing has been written yet
-	}
-	rows, err := readJSONLTail(s.Transcript, tailBytes)
-	if err != nil {
-		return nil, err
-	}
-	var msgs []Message
-	pending := map[string]int{}
-	for _, row := range rows {
-		if str(row, "type") != "response_item" {
-			continue
-		}
-		payload := obj(row, "payload")
-		t := parseTime(str(row, "timestamp"))
-		switch str(payload, "type") {
-		case "message":
-			role := str(payload, "role")
-			text := blockText(payload["content"], "input_text", "output_text", "text")
-			if role == "user" && codexInjected(text) {
-				continue
-			}
-			if role == "user" || role == "assistant" {
-				msgs = appendMessage(msgs, role, text, t)
-			}
-		case "function_call":
-			msgs = appendTool(msgs, pending, str(payload, "call_id"), newTool(str(payload, "name"), payload["arguments"]), t)
-		case "custom_tool_call":
-			msgs = appendTool(msgs, pending, str(payload, "call_id"), newTool(str(payload, "name"), payload["input"]), t)
-		case "web_search_call":
-			msgs = appendTool(msgs, pending, "", newTool("web_search", obj(payload, "action")), t)
-		case "function_call_output", "custom_tool_call_output":
-			output, failed := codexOutput(payload["output"])
-			attachResult(msgs, pending, str(payload, "call_id"), output, failed)
-		}
-	}
-	return msgs, nil
-}
-
-// codexOutput reads a tool's output. A command's output opens with a header ("Process exited with
-// code 1", "Exit code: 0") before "Output:".
-func codexOutput(v any) (string, bool) {
-	out, ok := v.(string)
-	if !ok {
-		return blockText(v, "input_text", "output_text", "text"), false
-	}
-	head, body, ok := strings.Cut(out, "Output:\n")
-	if !ok {
-		return out, false
-	}
-	failed := false
-	for _, line := range strings.Split(head, "\n") {
-		code, exited := strings.CutPrefix(line, "Process exited with code ")
-		if !exited {
-			code, exited = strings.CutPrefix(line, "Exit code: ")
-		}
-		if exited && strings.TrimSpace(code) != "0" {
-			failed = true
-		}
-		if strings.HasPrefix(line, "Process running with session ID") {
-			body = "(still running) " + body
-		}
-	}
-	return body, failed
 }
 
 // codexInjected reports context Codex adds as user messages.

@@ -8,6 +8,8 @@ import (
 
 // SendOptions control message delivery.
 type SendOptions struct {
+	// AsPerson is set when the text is its receiver's own person's words, to arrive as if they typed them.
+	AsPerson bool
 	// From names a sender that is not an agent, such as a person or a machine.
 	From string
 	// ReplyTo is the ID of the agent that sent the message, where the
@@ -16,17 +18,17 @@ type SendOptions struct {
 }
 
 func (opts SendOptions) withSender(text string) string {
-	if line := senderLine(opts); line != "" {
+	if line := SenderLine(opts); line != "" {
 		return line + "\n\n" + text
 	}
 	return text
 }
 
-// senderLine opens a message with who sent it, so an agent of any kind knows
+// SenderLine opens a message with who sent it, so an agent of any kind knows
 // the message is not from its user and where to answer. It says a reply is only
 // for something to say: agents told how to reply answered every message, even
 // an acknowledgement, and each answer can cost the other agent a turn.
-func senderLine(opts SendOptions) string {
+func SenderLine(opts SendOptions) string {
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
 		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply only if you have something it needs (an answer, a result, a question), "+

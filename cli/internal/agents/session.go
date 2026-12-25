@@ -78,6 +78,8 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// job is the ID a background Claude Code session is attached to by.
+	job string
 	// daemonPID is the shared background server hosting this session (such as
 	// Codex's --managed-daemon) when PID points to the interactive TUI client.
 	daemonPID int

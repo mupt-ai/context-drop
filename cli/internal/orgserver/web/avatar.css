@@ -134,8 +134,10 @@
 .api-key-text { display: grid; min-width: 0; font-size: 13px; }
 .api-key-text strong { font-weight: 500; }
 .api-key-text span { color: hsl(var(--muted-foreground)); }
-.api-key-form { display: flex; gap: 8px; }
-.api-key-form .input { flex: 1; min-width: 0; }
+.api-key-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.api-key-form > .input { flex: 1 1 160px; min-width: 0; }
+.api-key-form > .select { flex: 1 1 200px; }
+.api-key-approve { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 
 .drop-options { border: 1px solid hsl(var(--border)); border-radius: 8px; }
 .drop-options label { display: flex; align-items: baseline; gap: 10px; padding: 12px; cursor: pointer; font-size: 13px; font-weight: 500; }

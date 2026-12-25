@@ -65,7 +65,11 @@ func agyConversation(t *testing.T, path string, steps ...agyStep) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)"); err != nil {
+	if _, err := db.Exec(`create table steps (idx integer primary key, step_type integer, status integer, step_payload blob, metadata blob, error_details blob, step_format integer not null default 0);
+		create table trajectory_meta (cascade_id text); insert into trajectory_meta values ('conv');
+		create table trajectory_metadata_blob (id text, data blob);
+		create table gen_metadata (idx integer primary key, data blob);
+		create table executor_metadata (idx integer primary key, data blob)`); err != nil {
 		t.Fatal(err)
 	}
 	for i, st := range steps {
@@ -108,7 +112,7 @@ func TestAntigravityMessagesReadPromptsRepliesAndToolCalls(t *testing.T) {
 		agyStep{agyUser, agyDone, agyUserStep("list the files")},
 		agyStep{agyReply, agyDone, agyReplyStep("Listing.", "call_9", "run_command", `{"CommandLine":"ls"}`)},
 		agyStep{agyTool, agyDone, pbVarintField(1, 7)})
-	msgs, _, err := antigravityRead(context.Background(), path)
+	msgs, err := antigravityProvider{}.Transcript(context.Background(), nil, Session{Agent: Antigravity, Transcript: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,23 +150,11 @@ func TestAntigravityStatusIsItsRunsStateAndBlockedAtAPrompt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := agyHome(t, "conv", tc.run, tc.steps...)
-			_, waiting, err := antigravityRead(context.Background(), filepath.Join(home, "conversations", "conv.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			waiting := antigravityWaiting(context.Background(), filepath.Join(home, "conversations", "conv.db"))
 			if got := antigravityStatus(context.Background(), home, "conv", waiting); got != tc.want {
 				t.Fatalf("status = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestPbFieldsDistinguishesStringsFromMessages(t *testing.T) {
-	if _, ok := pbFields([]byte("plain text")); ok {
-		t.Fatal("plain text parsed as a protobuf message")
-	}
-	if got := pbString(agyUserStep("hi"), 19, 2); got != "hi" {
-		t.Fatalf("pbString = %q", got)
 	}
 }
 

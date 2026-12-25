@@ -14,6 +14,10 @@
 
   const box = $("api-key-name");
   const make = $("api-key-make");
+  const can = $("api-key-can");
+  const approve = $("api-key-approve");
+  const CANS = { read: "Sees agents", message: "Messages agents", start: "Starts agents" };
+  pageSelect(can);
 
   function problem(message) {
     $("api-key-error").textContent = message ? sentence(message) + "." : "";
@@ -35,7 +39,7 @@
 
   function row(k) {
     return el("li", {}, el("div", { class: "api-key-text" }, el("strong", { class: "clip" }, k.label),
-      el("span", {}, "Made " + day(k.created) + ", " + (k.used ? "last used " + day(k.used) : "never used"))),
+      el("span", {}, (CANS[k.can] || k.can) + (k.approve ? " and approves" : "") + ". Made " + day(k.created) + ", " + (k.used ? "last used " + day(k.used) : "never used"))),
     el("button", { type: "button", class: "btn outline sm danger", "aria-label": "Revoke " + k.label, onclick: () => confirmDo("Revoke " + k.label + "?",
       "Anything using it stops working at once. This can't be undone.", "Revoke", "destructive",
       () => api("DELETE", inOrg("keys/" + encodeURIComponent(k.id))), () => { if (made && made.id === k.id) made = null; load(); }) }, "Revoke"));
@@ -59,10 +63,12 @@
     const now = visit;
     working(make, async () => {
       try {
-        const k = await api("POST", inOrg("keys"), { label });
+        const k = await api("POST", inOrg("keys"), { label, can: can.value, approve: approve.checked });
         if (now !== visit) return on && load(); // back again: the list may be from before it
         made = k;
         box.value = "";
+        can.value = "read";
+        approve.checked = false;
       } catch (err) {
         return now === visit && problem(err.message);
       }
@@ -74,6 +80,7 @@
     visit++;
     keys = made = null;
     of = box.value = "";
+    approve.checked = false;
     problem("");
     draw();
   }

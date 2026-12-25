@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +23,7 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	// A registry entry whose process is gone must not be listed.
 	h.write(".claude/sessions/999.json", `{"pid":999,"sessionId":"dead","cwd":"/work/old"}`)
 	h.write(".claude/projects/-work-app/sess-1.jsonl", jsonl(
-		map[string]any{"type": "user", "timestamp": "2026-11-03T05:20:00Z", "message": map[string]any{"content": "start the parser"}},
+		map[string]any{"type": "user", "sessionId": "sess-1", "timestamp": "2026-11-03T05:20:00Z", "message": map[string]any{"content": "start the parser"}},
 		map[string]any{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": "2026-11-03T05:23:00Z",
 			"compactMetadata": map[string]any{"trigger": "manual", "preTokens": 230802}},
 		map[string]any{"type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "timestamp": "2026-11-03T05:22:59Z",
@@ -36,26 +38,26 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		map[string]any{"type": "queue-operation", "operation": "remove", "timestamp": "2026-11-03T05:26:00Z", "content": "and the docs"},
 		map[string]any{"type": "attachment", "timestamp": "2026-11-03T05:24:30Z", "attachment": map[string]any{"type": "queued_command",
 			"prompt": "and the docs", "commandMode": "prompt", "origin": map[string]any{"kind": "peer", "from": "cc-1"}, "isMeta": true}},
-		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "content": []any{
 			map[string]any{"type": "text", "text": "Running them now."},
 			map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "GH_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ go test ./...", "description": "Run tests"}},
 		}}},
 		map[string]any{"type": "user", "message": map[string]any{"content": []any{
 			map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": "Exit code 1\n--- FAIL: TestParse\n\n(more)"},
 		}}},
-		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_2", "content": []any{
 			map[string]any{"type": "tool_use", "id": "toolu_2", "name": "Read", "input": map[string]any{"file_path": "/work/app/.env"}},
 		}}},
 		map[string]any{"type": "user", "message": map[string]any{"content": []any{
 			map[string]any{"type": "tool_result", "tool_use_id": "toolu_2", "content": []any{map[string]any{"type": "text", "text": "API_KEY=abc"}}},
 		}}},
-		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_3", "content": []any{
 			map[string]any{"type": "tool_use", "id": "toolu_3", "name": "Bash", "input": map[string]any{"command": "env"}},
 		}}},
 		map[string]any{"type": "user", "message": map[string]any{"content": []any{
 			map[string]any{"type": "tool_result", "tool_use_id": "toolu_3", "content": "HOME=/home/x\nPATH=/bin\nOPENAI_API_KEY=sk-live"},
 		}}},
-		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_4", "content": []any{
 			map[string]any{"type": "tool_use", "id": "toolu_4", "name": "Bash", "input": map[string]any{"command": "grep DATABASE .env"}},
 		}}},
 		map[string]any{"type": "user", "message": map[string]any{"content": []any{
@@ -169,5 +171,58 @@ func TestClaudeTeammateIsIdleOnceItsTurnEnds(t *testing.T) {
 				t.Fatalf("status = %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// A reader has to see why an agent stopped: an API error, or a person interrupting it.
+func TestClaudeTranscriptShowsWhyItStopped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := `{"type":"user","sessionId":"s","origin":{"kind":"human"},"message":{"role":"user","content":"go"}}
+{"type":"assistant","sessionId":"s","isApiErrorMessage":true,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your limit"}]}}
+{"type":"user","sessionId":"s","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := claudeProvider{}.Transcript(context.Background(), nil, Session{Agent: Claude, Transcript: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Role+": "+m.Text)
+	}
+	want := []string{"user: go", "assistant: You've hit your limit", "user: [Request interrupted by user]"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// A long turn must not push what was asked out of reach of whoever is waiting for the answer.
+func TestTranscriptSinceReachesPastALongTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	line := func(at int, kind, content string) string {
+		stamp := ""
+		if at == 1 { // only the prompt says when: an untimed event must not end the search
+			stamp = since.Add(time.Second).Format(time.RFC3339)
+		}
+		return fmt.Sprintf(`{"type":%q,"sessionId":"s","timestamp":%q,"origin":{"kind":"human"},"message":{"id":"m%d","model":"claude","role":%q,"content":%s}}`+"\n",
+			kind, stamp, at, kind, content)
+	}
+	lines := line(1, "user", `"count"`)
+	for i := range transcriptTail + 5 {
+		lines += line(i+2, "assistant", `[{"type":"text","text":"one more"}]`)
+	}
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := Session{Agent: Claude, Transcript: path}
+	msgs, err := TranscriptSince(context.Background(), nil, claudeProvider{}, s, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if SentMatches(msgs, "count", since) != 1 {
+		t.Fatalf("the prompt is not among the %d messages read since it was sent", len(msgs))
 	}
 }

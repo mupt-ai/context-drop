@@ -134,7 +134,7 @@ func TestLaunchReportsUnregisteredAgentAfterTimeout(t *testing.T) {
 
 func TestAgentArgv(t *testing.T) {
 	const replyTo = "agent-ops"
-	remote := senderLine(SendOptions{ReplyTo: replyTo}) + "\n\nfix it"
+	remote := SenderLine(SendOptions{ReplyTo: replyTo}) + "\n\nfix it"
 	env := newFakeHost(t).env()
 	cases := []struct {
 		opts LaunchOptions
@@ -378,7 +378,7 @@ func TestPostLaunchPromptHasOneSender(t *testing.T) {
 	p := &launchRecipient{}
 	sender := SendOptions{From: "host", ReplyTo: opts.ReplyTo}
 	_, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
-	if err != nil || p.text != senderLine(sender)+"\n\nfix it" {
+	if err != nil || p.text != SenderLine(sender)+"\n\nfix it" {
 		t.Fatalf("post-launch delivery = %q, %v", p.text, err)
 	}
 }

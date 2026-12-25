@@ -172,5 +172,7 @@ func (s Shared) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
 		return SendResult{}, err
 	}
+	// Only its owner's words go to an agent as if typed there: anyone else's say they were sent.
+	in.AsPerson = in.AsPerson && in.Origin != nil && in.Origin.SameOwner
 	return s.Local.Send(ctx, in)
 }

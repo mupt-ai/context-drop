@@ -315,6 +315,17 @@ func (f shareFlags) describe() string {
 	return d
 }
 
+// setServiceLocale gives the daemon a UTF-8 locale when it has none, as under launchd and systemd. Without one
+// tmux writes "_" for each tab in what it prints, and no agent is found in its panes.
+func setServiceLocale(getenv func(string) string, setenv func(string, string) error) {
+	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if getenv(name) != "" {
+			return
+		}
+	}
+	_ = setenv("LC_CTYPE", "C.UTF-8")
+}
+
 func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
@@ -347,6 +358,7 @@ func newDaemonCommand() *cobra.Command {
 			return cobra.NoArgs(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			setServiceLocale(os.Getenv, os.Setenv)
 			if err := share.check(); err != nil {
 				return err
 			}

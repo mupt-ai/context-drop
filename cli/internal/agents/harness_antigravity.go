@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	_ "modernc.org/sqlite" // reads Antigravity CLI's conversation files
 )
@@ -19,7 +18,7 @@ import (
 // file of protobuf steps and the state of its run from the summary Antigravity
 // keeps of every conversation, and sends messages into the session's terminal
 // pane. Antigravity CLI has no way to take a message from outside.
-type antigravityProvider struct{}
+type antigravityProvider struct{ fileTranscript }
 
 func (antigravityProvider) Kind() string { return Antigravity }
 
@@ -70,15 +69,8 @@ func (antigravityProvider) Discover(ctx context.Context, env *Env) ([]Session, e
 		if db := filepath.Join(home, "conversations", id+".db"); fileExists(db) {
 			s.Transcript = db
 			s.UpdatedAt = latest(modTime(db), modTime(db+"-wal"))
-			if msgs, waiting, err := antigravityRead(ctx, db); err == nil {
-				s.Status = antigravityStatus(ctx, home, id, waiting)
-				for _, m := range msgs {
-					if m.Role == "user" {
-						s.Title = oneLine(m.Text, 200)
-						break
-					}
-				}
-			}
+			s.Title = oneLine(firstPrompt(s), 200)
+			s.Status = antigravityStatus(ctx, home, id, antigravityWaiting(ctx, db))
 		}
 		if loc, ok := locate(ctx, env, pid, proc.TTY); ok {
 			s.Location = &loc
@@ -102,47 +94,21 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// Step types in an Antigravity conversation, and the field of a step that
-// holds each one's content.
-const (
-	agyStepUser      = 14 // field 19: the prompt, as text at 19.2
-	agyStepAssistant = 15 // field 20: reply text at 20.1, a tool call at 20.7
-)
-
-// agyStepWaiting is the state of a step that waits for the person to answer its
-// permission prompt, as Antigravity's CortexStepStatus numbers it.
-const agyStepWaiting = 9
-
 func antigravityDB(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode=ro&_pragma=busy_timeout(2000)")
 }
 
-// antigravityRead reads the conversation in a SQLite file, and whether a step
-// of its latest turn waits for the person. Each row of its steps table is a
-// protobuf message with no published schema, so only the fields known to hold a
-// prompt, a reply, or a tool call are read; every other step is skipped.
-func antigravityRead(ctx context.Context, path string) (msgs []Message, waiting bool, err error) {
+// antigravityWaiting reports whether a step since the last prompt waits for the person to answer its permission
+// prompt. A step's type and state are numbered as Antigravity numbers them: a prompt is 14, and waiting is 9.
+func antigravityWaiting(ctx context.Context, path string) (waiting bool) {
 	db, err := antigravityDB(path)
 	if err != nil {
-		return nil, false, err
+		return false
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, "select step_type, status, step_payload from steps order by idx")
-	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
-	}
-	defer rows.Close()
-	pending := map[string]int{}
-	for rows.Next() {
-		var stepType, state int
-		var payload []byte
-		if err := rows.Scan(&stepType, &state, &payload); err != nil {
-			return nil, false, err
-		}
-		msgs = antigravityStep(msgs, pending, stepType, payload)
-		waiting = state == agyStepWaiting || waiting && stepType != agyStepUser
-	}
-	return msgs, waiting, rows.Err()
+	_ = db.QueryRowContext(ctx, `select exists (select 1 from steps where status = 9 and
+		idx >= coalesce((select max(idx) from steps where step_type = 14), 0))`).Scan(&waiting)
+	return waiting
 }
 
 // antigravityStatus is the status of the session in conversation id. Antigravity
@@ -171,41 +137,6 @@ func antigravityStatus(ctx context.Context, home, id string, waiting bool) strin
 		return StatusWorking
 	}
 	return StatusUnknown
-}
-
-// antigravityStep appends what one step says to msgs.
-func antigravityStep(msgs []Message, pending map[string]int, stepType int, payload []byte) []Message {
-	t := time.Time{}
-	if secs, ok := pbGet(payload, 5, 1, 1); ok && secs.varnt > 0 {
-		t = time.Unix(int64(secs.varnt), 0)
-	}
-	switch stepType {
-	case agyStepUser:
-		return appendMessage(msgs, "user", pbString(payload, 19, 2), t)
-	case agyStepAssistant:
-		msgs = appendMessage(msgs, "assistant", pbString(payload, 20, 1), t)
-		body, _ := pbGet(payload, 20)
-		fields, _ := pbFields(body.bytes)
-		for _, f := range fields {
-			if f.num != 7 {
-				continue
-			}
-			name := pbString(f.bytes, 2)
-			if name == "" {
-				continue
-			}
-			msgs = appendTool(msgs, pending, pbString(f.bytes, 1), newTool(name, pbString(f.bytes, 3)), t)
-		}
-	}
-	return msgs
-}
-
-func (antigravityProvider) Transcript(ctx context.Context, _ *Env, s Session) ([]Message, error) {
-	if s.Transcript == "" {
-		return nil, nil // nothing has been written yet
-	}
-	msgs, _, err := antigravityRead(ctx, s.Transcript)
-	return msgs, err
 }
 
 // Send types the message into Antigravity's pane. By default Antigravity

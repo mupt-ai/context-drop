@@ -2,10 +2,15 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
+
+// CodeUncommitted is the code of an Error for an agent not stopped, since its worktree has work that is not
+// committed. A daemon from before it says stop_failed.
+const CodeUncommitted = "uncommitted"
 
 // CallStop is the call that stops an agent on a daemon. A daemon from before it answers unsupported.
 const CallStop = "stop"
@@ -145,6 +150,14 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	}
 	action, err := agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force})
 	out.How = action.How
+	if errors.Is(err, agents.ErrUncommitted) {
+		return out, Errorf(CodeUncommitted, "%v", err)
+	}
+	if errors.Is(err, agents.ErrLeftUncommitted) {
+		// It ended by itself. Only its checkout is left.
+		out.How, out.Stopped, out.WorktreeError = "process already exited", true, err.Error()
+		return out, nil
+	}
 	if err != nil {
 		return out, Errorf("stop_failed", "%v", err)
 	}

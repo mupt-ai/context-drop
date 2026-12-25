@@ -13,11 +13,13 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// makeKey makes an API key in the console, as the person b is signed in as.
-func (l lab) makeKey(b *browser, label string) APIKey {
+// makeKey makes an API key that can only look, in the console, as the person b is signed in as.
+func (l lab) makeKey(b *browser, label string) APIKey { return l.makeKeyTo(b, label, canRead) }
+
+func (l lab) makeKeyTo(b *browser, label, can string) APIKey {
 	l.t.Helper()
 	var k APIKey
-	if code := b.call("POST", "keys?org=lab", true, map[string]string{"label": label}, &k); code != http.StatusCreated || !strings.HasPrefix(k.Key, apiKeyPrefix) {
+	if code := b.call("POST", "keys?org=lab", true, map[string]string{"label": label, "can": can}, &k); code != http.StatusCreated || !strings.HasPrefix(k.Key, apiKeyPrefix) || k.Can != can {
 		l.t.Fatalf("make a key: %d, %+v", code, k)
 	}
 	return k
@@ -96,7 +98,7 @@ func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 	}
 	a := all[1]
 	if !strings.HasPrefix(a.ID, "agent_") || a.Harness != "claude" || a.Machine != "desk" || a.Folder != "app" || a.Path != "/home/ada/app" ||
-		a.OpenIn == nil || *a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
+		a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
 		t.Errorf("agent = %+v", a)
 	}
 	for query, want := range map[string]string{

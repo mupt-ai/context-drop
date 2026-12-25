@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema + ";" + apiKeySchema + ";" + apiAgentSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema + ";" + apiKeySchema + ";" + apiAgentSchema + ";" + apiSendSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -164,6 +164,8 @@ var addedColumns = []struct{ table, column, def string }{
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
 	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
+	{"api_keys", "can", "TEXT NOT NULL DEFAULT 'read'"},
+	{"api_keys", "approve", "BOOLEAN NOT NULL DEFAULT FALSE"},
 }
 
 // migrate makes the tables and adds the columns they lack.

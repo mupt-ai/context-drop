@@ -312,7 +312,7 @@ func WaitForReply(ctx context.Context, newEnv func() (*Env, error), providers []
 		return nil, target, err
 	}
 	current := target
-	stableCount, lastLen := 0, -1
+	stableCount, lastLen, lastAt := 0, -1, time.Time{}
 	for {
 		env, err := newEnv()
 		if err != nil {
@@ -324,11 +324,16 @@ func WaitForReply(ctx context.Context, newEnv func() (*Env, error), providers []
 			return nil, target, fmt.Errorf("%s is no longer live", target.ID)
 		}
 		current = next
-		if msgs, err := p.Transcript(ctx, env, current); err == nil {
-			if len(msgs) == lastLen {
+		if msgs, err := TranscriptSince(ctx, env, p, current, opts.Since); err == nil {
+			// A long transcript is read from its end, so its count can hold still while it grows.
+			var at time.Time
+			if len(msgs) > 0 {
+				at = msgs[len(msgs)-1].Time
+			}
+			if len(msgs) == lastLen && at.Equal(lastAt) {
 				stableCount++
 			} else {
-				stableCount, lastLen = 0, len(msgs)
+				stableCount, lastLen, lastAt = 0, len(msgs), at
 			}
 			if matches := sentMatches(msgs, opts.Sent, opts.Since); len(matches) > opts.PriorMatches {
 				fresh := msgs[matches[len(matches)-1]:]

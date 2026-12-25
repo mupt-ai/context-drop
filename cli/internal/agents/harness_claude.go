@@ -18,7 +18,7 @@ import (
 // claudeProvider reads Claude Code's live-session registry
 // (~/.claude/sessions/<pid>.json) and delivers messages through the peer
 // messaging socket each interactive session listens on.
-type claudeProvider struct{}
+type claudeProvider struct{ fileTranscript }
 
 func (claudeProvider) Kind() string { return Claude }
 
@@ -36,6 +36,7 @@ type claudeRegistry struct {
 	MessagingSocket string `json:"messagingSocketPath"`
 	Tmux            string `json:"tmux"`
 	Entrypoint      string `json:"entrypoint"`
+	JobID           string `json:"jobId"`
 }
 
 type claudeSubagentMeta struct {
@@ -88,6 +89,9 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		}
 		if strings.HasPrefix(reg.Entrypoint, "claude-desktop") {
 			s.App = AppClaudeDesktop
+		}
+		if reg.Kind == "bg" {
+			s.job = reg.JobID
 		}
 		if s.socket != "" {
 			s.Delivery = "claude peer socket"
@@ -204,85 +208,12 @@ func claudeStatus(status string) string {
 	return StatusUnknown
 }
 
-func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, error) {
-	if s.Transcript == "" {
-		return nil, nil // nothing has been written yet
-	}
-	rows, err := readJSONLTail(s.Transcript, tailBytes)
-	if err != nil {
-		return nil, err
-	}
-	var msgs []Message
-	pending := map[string]int{}
-	var latest time.Time // the newest time any row so far was written at
-	for _, row := range rows {
-		typ := str(row, "type")
-		at := parseTime(str(row, "timestamp"))
-		if at.After(latest) {
-			latest = at
-		}
-		if typ == "system" && str(row, "subtype") == "compact_boundary" {
-			trigger := firstNonEmpty(str(row, "compactMetadata", "trigger"), "auto")
-			msgs = append(msgs, Message{Role: "compacted", Trigger: trigger, Time: at})
-			continue
-		}
-		if typ == "attachment" {
-			// A prompt that arrived mid-turn, from the user or a peer, is taken in at the next tool call
-			// as a queued command; until then it is only queued, and not in the transcript. The row is
-			// written when it is taken in but carries the time it was queued, so it takes the time of the
-			// row before it (the queue's "remove", or the tool's result).
-			if a := obj(row, "attachment"); str(a, "type") == "queued_command" && (str(a, "commandMode") == "" || str(a, "commandMode") == "prompt") {
-				text, _ := a["prompt"].(string)
-				if str(a, "origin", "kind") == "peer" {
-					text = claudePeerText(text, str(a, "origin", "from"))
-				}
-				msgs = appendMessage(msgs, "user", text, latest)
-			}
-			continue
-		}
-		if typ != "user" && typ != "assistant" {
-			continue
-		}
-		if row["isCompactSummary"] == true {
-			// The summary follows its boundary; it is the start of the new context, not a prompt.
-			summary := strings.TrimSpace(blockText(obj(row, "message")["content"], "text"))
-			if n := len(msgs); n > 0 && msgs[n-1].Role == "compacted" && msgs[n-1].Text == "" {
-				msgs[n-1].Text = summary
-			} else {
-				msgs = append(msgs, Message{Role: "compacted", Trigger: "auto", Text: summary, Time: parseTime(str(row, "timestamp"))})
-			}
-			continue
-		}
-		peer := str(row, "origin", "kind") == "peer"
-		if row["isMeta"] == true && !peer {
-			continue
-		}
-		t := parseTime(str(row, "timestamp"))
-		content := obj(row, "message")["content"]
-		if typ == "user" {
-			if blocks, ok := content.([]any); ok {
-				for _, item := range blocks {
-					if b, _ := item.(map[string]any); str(b, "type") == "tool_result" {
-						attachResult(msgs, pending, str(b, "tool_use_id"), blockText(b["content"], "text"), b["is_error"] == true)
-					}
-				}
-			}
-			text := blockText(content, "text")
-			if strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<command-") {
-				continue
-			}
-			if peer {
-				text = claudePeerText(text, str(row, "origin", "from"))
-			}
-			msgs = appendMessage(msgs, "user", text, t)
-		} else {
-			msgs = contentMessages(msgs, pending, "assistant", content, t)
-		}
-	}
-	return msgs, nil
-}
-
 func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
+	if opts.AsPerson {
+		if typed, err := typeClaude(ctx, env, s, text); typed {
+			return err
+		}
+	}
 	if s.socket == "" {
 		return fmt.Errorf("%s has no messaging socket; it may be a non-interactive Claude Code session", s.ID)
 	}
@@ -352,8 +283,8 @@ func latest(times ...time.Time) time.Time {
 	return out
 }
 
-// claudePeerText strips the framing Claude Code wraps around peer messages.
-func claudePeerText(text, from string) string {
+// ClaudePeerText strips the framing Claude Code wraps around peer messages.
+func ClaudePeerText(text, from string) string {
 	if _, rest, ok := strings.Cut(text, "sent a message:\n"); ok {
 		text = rest
 	}

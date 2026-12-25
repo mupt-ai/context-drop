@@ -216,6 +216,8 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
+	// AsPerson is set when the text is a person's own words for their own machine's agent.
+	AsPerson bool `json:"as_person,omitempty"`
 	// Attachments are files a person's message came with, which a hire's server fetches when the
 	// agent takes the message in. The server alone sets them, from the extension that took the message.
 	Attachments []Attachment `json:"attachments,omitempty"`
