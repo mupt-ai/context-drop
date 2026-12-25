@@ -118,6 +118,9 @@ const hireHooks = { render() {}, reset() {} };
 // session ends.
 const billingHooks = { page() {}, reset() {} };
 
+// The API keys in Personal Settings live in keys.js, which fills these in the same way.
+const apiKeyHooks = { page() {}, reset() {} };
+
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
 
@@ -228,6 +231,7 @@ function showPage() {
   $("content").classList.toggle("fill", p === "messages");
   if (state) chatHooks.page(p === "messages");
   if (state) billingHooks.page(p === "billing");
+  if (state) apiKeyHooks.page(p === "settings");
 }
 
 function fail(message) {
@@ -2701,6 +2705,7 @@ function signedOut(why) {
   chatHooks.reset();
   hireHooks.reset();
   billingHooks.reset();
+  apiKeyHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];

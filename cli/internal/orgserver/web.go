@@ -122,6 +122,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hires.js", s.webFile("web/hires.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /hires.css", s.webFile("web/hires.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /billing.js", s.webFile("web/billing.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /keys.js", s.webFile("web/keys.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /billing.css", s.webFile("web/billing.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))

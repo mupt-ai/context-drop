@@ -30,6 +30,9 @@ type Agent struct {
 	LocationLabel string    `json:"location_label,omitempty"`
 	StartedAt     string    `json:"started_at,omitempty"`
 	LastActive    string    `json:"last_active,omitempty"`
+	// Process names the process that holds this session, when it holds no other: the same agent goes on to
+	// another session (Claude Code's /clear) in the same process. Empty when that is not known.
+	Process string `json:"process,omitempty"`
 }
 
 // Roles.
