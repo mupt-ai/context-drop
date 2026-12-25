@@ -20,14 +20,18 @@ import (
 type terminal interface {
 	screen(ctx context.Context) (string, error)
 	paste(ctx context.Context, text string) error
-	press(ctx context.Context, key string) error // "enter" or "escape"
+	press(ctx context.Context, key string) error // "enter", "escape" or "backspace"
 	close()
 }
 
 var errNoTerminal = errors.New("no terminal to reach this agent through")
 
-// screenLines is how much of a screen is read.
-const screenLines = 60
+// screenLines is how much of a screen is read, and attachRows and attachCols the size of our own terminal.
+const (
+	screenLines = 60
+	attachRows  = 50
+	attachCols  = 160
+)
 
 func terminalOf(ctx context.Context, env *Env, s Session) (terminal, error) {
 	// A background session is in no pane, though the process that runs it may have been started from one.
@@ -85,9 +89,6 @@ var (
 	screenWait  = 8 * time.Second
 )
 
-// spinner is a line that only an animation put there.
-var spinner = regexp.MustCompile(`(?m)^[\t ]*[⏺✻✶✳✢✽·*]+[\t ]*(\n|$)`)
-
 func attach(rw io.ReadWriteCloser) *attached {
 	a := &attached{rw: rw, out: make(chan []byte, 64)}
 	go func() {
@@ -108,11 +109,10 @@ func attach(rw io.ReadWriteCloser) *attached {
 
 func (a *attached) screen(ctx context.Context) (string, error) {
 	var seen []byte
-	var drawn <-chan time.Time
+	var painted <-chan time.Time
 	quiet := screenWait
 	done := func() (string, error) {
-		raw := strings.ReplaceAll(strings.ReplaceAll(string(seen), "\r\n", "\n"), "\r", "\n")
-		return spinner.ReplaceAllString(paneText(raw, "", screenLines, peekBytes), ""), nil
+		return paneText(drawn(string(seen), attachRows, attachCols), "", screenLines, peekBytes), nil
 	}
 	for {
 		select {
@@ -120,8 +120,8 @@ func (a *attached) screen(ctx context.Context) (string, error) {
 			if !ok {
 				return "", errors.New("could not attach to the background session")
 			}
-			if drawn == nil {
-				drawn = time.After(screenDrawn)
+			if painted == nil {
+				painted = time.After(screenDrawn)
 			}
 			seen = append(seen, b...)
 			quiet = screenQuiet
@@ -130,7 +130,7 @@ func (a *attached) screen(ctx context.Context) (string, error) {
 				return "", errors.New("the background session showed nothing")
 			}
 			return done()
-		case <-drawn:
+		case <-painted:
 			return done()
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -144,11 +144,7 @@ func (a *attached) paste(_ context.Context, text string) error {
 }
 
 func (a *attached) press(ctx context.Context, key string) error {
-	b := "\r"
-	if key == "escape" {
-		b = "\x1b"
-	}
-	if _, err := io.WriteString(a.rw, b); err != nil {
+	if _, err := io.WriteString(a.rw, map[string]string{"enter": "\r", "escape": "\x1b", "backspace": "\x7f"}[key]); err != nil {
 		return err
 	}
 	// Leave it a moment to be read before the terminal goes.
@@ -182,7 +178,7 @@ func (p ptyProcess) Close() error {
 func attachPTY(name string, args ...string) (io.ReadWriteCloser, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 50, Cols: 160})
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: attachRows, Cols: attachCols})
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +240,16 @@ func typeClaude(ctx context.Context, env *Env, s Session, text string) (bool, er
 
 // emptyBox is s's terminal when its input box is empty, and nil when that cannot be told. A suggestion goes
 // as soon as anything is typed and a person's words stay, so a space tells them apart; the screen is then
-// read again, on a terminal that draws it from the start.
+// read again, on a terminal that draws it from the start, and a space left beside someone's words is taken
+// back.
 func emptyBox(ctx context.Context, env *Env, s Session) (terminal, error) {
-	for typed := false; ; typed = true {
-		term, err := terminalOf(ctx, env, s)
+	return emptyBoxOf(ctx, func() (terminal, error) { return terminalOf(ctx, env, s) })
+}
+
+// emptyBoxOf is emptyBox of a terminal that open opens.
+func emptyBoxOf(ctx context.Context, open func() (terminal, error)) (terminal, error) {
+	for probed := false; ; probed = true {
+		term, err := open()
 		if err != nil {
 			return nil, nil
 		}
@@ -256,7 +258,10 @@ func emptyBox(ctx context.Context, env *Env, s Session) (terminal, error) {
 		if err == nil && emptyInput.MatchString(box) {
 			return term, nil
 		}
-		again := err == nil && !typed && oneLineInput.MatchString(box) && term.paste(ctx, " ") == nil
+		again := !probed && err == nil && oneLineInput.MatchString(box) && term.paste(ctx, " ") == nil
+		if probed {
+			_ = term.press(context.WithoutCancel(ctx), "backspace")
+		}
 		term.close()
 		if !again {
 			return nil, nil

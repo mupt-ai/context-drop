@@ -18,7 +18,7 @@ const (
 	startScreenBytes = 4 << 10
 )
 
-// The public keys are exact names. Internal delivery also uses alt+m.
+// The public keys are exact names. Internal delivery also uses alt+m and backspace.
 var paneKeys = []string{"enter", "escape", "up", "down", "tab", "ctrl+c", "shift+left", "shift+right", "ctrl+]"}
 
 func PaneKeys() []string { return slices.Clone(paneKeys) }

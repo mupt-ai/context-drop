@@ -272,7 +272,7 @@ type multiplexer interface {
 	// paste puts text into the pane as one bracketed paste, which the program in it takes whole
 	// rather than as a key press for every character. The text has no control characters (pasteLine).
 	paste(ctx context.Context, env *Env, at Location, text string) error
-	// press sends one named key, including the internal delivery key alt+m.
+	// press sends one named key, including the internal delivery keys alt+m and backspace.
 	press(ctx context.Context, env *Env, at Location, key string) error
 	// close closes the pane and ends what runs in it.
 	close(ctx context.Context, env *Env, at Location) error

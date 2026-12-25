@@ -84,11 +84,33 @@ func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, rea
 		return ctx.Err()
 	case <-time.After(afterDenial):
 	}
-	// Not into another prompt, which the Enter would answer.
-	if screen, err := term.screen(ctx); err != nil || readPrompt(screen) != nil || submit(ctx, term, reason) != nil {
+	if tellInstead(ctx, env, s, reason) != nil {
 		return ErrReasonNotSent
 	}
 	return nil
+}
+
+// tellInstead types what to do instead to an agent that was just denied. It reads the screen on a terminal
+// opened afresh, which shows all of it: typed into another prompt, the Enter would answer that one.
+func tellInstead(ctx context.Context, env *Env, s Session, reason string) error {
+	if s.Agent == Claude {
+		term, err := emptyBox(ctx, env, s)
+		if term == nil {
+			return errors.Join(err, errNoTerminal)
+		}
+		defer term.close()
+		return submit(ctx, term, reason)
+	}
+	term, err := terminalOf(ctx, env, s)
+	if err != nil {
+		return err
+	}
+	defer term.close()
+	screen, err := term.screen(ctx)
+	if err != nil || readPrompt(screen) != nil {
+		return errors.Join(err, ErrNotAsking)
+	}
+	return submit(ctx, term, reason)
 }
 
 // promptOf reads the prompt off s's screen, and returns the terminal it was read from.
