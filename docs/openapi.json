@@ -23,7 +23,7 @@
         "tags": [
           "Agents"
         ],
-        "description": "Every agent you can see, the ones that need someone first. Subagents are part of the agent that started them, and [hires](/hires) have [their own API](/agent-api).",
+        "description": "Every agent you can see, hires included, the ones that need someone first. Subagents are part of the agent that started them.",
         "parameters": [
           {
             "name": "status",
@@ -396,7 +396,7 @@
         "tags": [
           "Agents"
         ],
-        "description": "End an agent, close the terminal the API or `cdrop start` opened for it, and remove the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Needs a key that can **Start**.",
+        "description": "End an agent, close the terminal the API or `cdrop start` opened for it, and remove the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Needs a key that can **Start**. A [hire](/hires) is removed in the console instead, and answers `409 hire`.",
         "parameters": [
           {
             "name": "id",
@@ -573,7 +573,7 @@
         "tags": [
           "Agents"
         ],
-        "description": "Your words become the agent's next prompt. A busy agent takes them in without dropping what it is doing. Needs a key that can **Message**. See [messaging agents](/guides/message-agents).",
+        "description": "Your words become the agent's next prompt. A busy agent takes them in without dropping what it is doing. A hire is also told your name. Needs a key that can **Message**. See [messaging agents](/guides/message-agents).",
         "parameters": [
           {
             "name": "id",
@@ -1508,6 +1508,10 @@
             "type": "string",
             "description": "When it last did something. Left out when unknown.",
             "format": "date-time"
+          },
+          "hire": {
+            "type": "boolean",
+            "description": "Set for a [hire](/hires), an agent the server runs itself. Its `machine` is `agent-NAME`."
           }
         },
         "required": [

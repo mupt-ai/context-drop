@@ -7,6 +7,8 @@ description: "One HTTP API for every agent your org runs."
 curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 ```
 
+Every agent goes through the same calls: the ones on your machines and your [hires](/hires).
+
 ## Base URL
 
 `https://cdrop.dev`, or your own server's if you [run one](/server). Requests and answers are JSON. There are no CORS headers, so call the API from a server or your own computer, not from a web page.

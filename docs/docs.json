@@ -87,8 +87,7 @@
             "group": "Self-hosting",
             "pages": [
               "server",
-              "hires",
-              "agent-api"
+              "hires"
             ]
           }
         ]
@@ -126,6 +125,12 @@
             "openapi": "openapi.json",
             "pages": [
               "GET /v1/machines"
+            ]
+          },
+          {
+            "group": "Apps built on a hire",
+            "pages": [
+              "agent-api"
             ]
           }
         ]
