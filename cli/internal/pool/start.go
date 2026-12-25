@@ -685,16 +685,18 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	kind := strings.ToLower(in.Kind)
 	// What the caller names wins over this machine's launch_in and launch_command.
 	mux := strings.ToLower(in.In)
+	if mux != "" && agents.LaunchApp(mux) == "" && !slices.Contains(agents.Multiplexers, mux) {
+		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agents.Multiplexers, ", "))
+	}
+	// The machine's own launch_in may be an app too.
+	mux = firstNonEmpty(mux, m.LaunchIn)
 	app := agents.LaunchApp(mux)
 	switch {
 	case app != "" && !agents.StartsUnattended(kind, mux, in.Prompt):
-		return StartResult{}, Errorf("bad_request", "--in %s: that app needs someone at %s to send the first message", in.In, m.Name)
-	case app == "" && mux != "" && !slices.Contains(agents.Multiplexers, mux):
-		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agents.Multiplexers, ", "))
+		return StartResult{}, Errorf("bad_request", "--in %s: that app needs a prompt it can send itself, or someone at %s", mux, m.Name)
 	case app != "" && (in.Worktree != nil || in.Command != "" || in.Launcher != ""):
-		return StartResult{}, Errorf("bad_request", "--in %s takes no worktree, launch command, or launcher", in.In)
+		return StartResult{}, Errorf("bad_request", "--in %s takes no worktree, launch command, or launcher", mux)
 	}
-	mux = firstNonEmpty(mux, m.LaunchIn)
 	if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
 		return StartResult{}, Errorf("bad_request", "%v", err)
 	}
@@ -834,6 +836,9 @@ func (m Machine) startInApp(ctx context.Context, newEnv func() (*agents.Env, err
 	}
 	out.Sent = true
 	if !res.Registered {
+		if opts.Timeout > 0 {
+			return out, Errorf("start_failed", "started %s in %s, but it did not appear within %s, so it is not shared", opts.Kind, agents.AppLabel(opts.Mux), opts.Timeout)
+		}
 		return out, nil
 	}
 	if err := m.share(ctx, newEnv, providers, res.Session); err != nil {
