@@ -43,7 +43,7 @@ func (s *Server) apiAuthed(need string, h func(http.ResponseWriter, *http.Reques
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "bad_key", "this key is missing, wrong, or revoked; make one in the console, under Personal Settings")
+			writeError(w, http.StatusUnauthorized, "bad_key", "this key is missing, wrong, or revoked; make one on the API Keys page of the console")
 			return
 		}
 		if wait, ok := s.apiRates.allow(c.key, time.Now()); !ok {
@@ -52,7 +52,7 @@ func (s *Server) apiAuthed(need string, h func(http.ResponseWriter, *http.Reques
 			return
 		}
 		if slices.Index(apiCans, c.can) < slices.Index(apiCans, need) {
-			writeError(w, http.StatusForbidden, "not_allowed", "this key can only "+c.can+"; make one that can "+need+" in the console, under Personal Settings")
+			writeError(w, http.StatusForbidden, "not_allowed", "this key can only "+c.can+"; make one that can "+need+" on the API Keys page of the console")
 			return
 		}
 		h(w, r, c)

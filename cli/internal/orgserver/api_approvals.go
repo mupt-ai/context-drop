@@ -41,7 +41,7 @@ type apiUnavailable struct {
 func (s *Server) apiApproves(h func(http.ResponseWriter, *http.Request, apiCaller)) http.HandlerFunc {
 	return s.apiAuthed(canRead, func(w http.ResponseWriter, r *http.Request, c apiCaller) {
 		if !c.approve {
-			writeError(w, http.StatusForbidden, "not_allowed", "this key cannot approve; make one with Can Approve in the console, under Personal Settings")
+			writeError(w, http.StatusForbidden, "not_allowed", "this key cannot approve; make one with Can Approve on the API Keys page of the console")
 			return
 		}
 		h(w, r, c)

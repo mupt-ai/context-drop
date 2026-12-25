@@ -105,7 +105,7 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.cdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", credentials: "Credentials", activity: "Activity", mods: "Mods", "org-settings": "Settings", billing: "Billing", "api-keys": "API Keys", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -118,7 +118,7 @@ const hireHooks = { render() {}, reset() {} };
 // session ends.
 const billingHooks = { page() {}, reset() {} };
 
-// The API keys in Personal Settings live in keys.js, which fills these in the same way.
+// The API Keys page lives in keys.js, which fills these in the same way.
 const apiKeyHooks = { page() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
@@ -207,7 +207,7 @@ function page() {
   const p = location.hash.slice(1).split("/")[0];
   if (!Object.hasOwn(PAGES, p)) return "agents";
   if (!state) return p;
-  if ((p === "people" || p === "settings") && !me.user) return "agents";
+  if ((p === "people" || p === "settings" || p === "api-keys") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
   if (p === "org-settings" && state.role !== "owner") return "agents";
   if (p === "billing" && !state.billing) return "agents";
@@ -231,7 +231,7 @@ function showPage() {
   $("content").classList.toggle("fill", p === "messages");
   if (state) chatHooks.page(p === "messages");
   if (state) billingHooks.page(p === "billing");
-  if (state) apiKeyHooks.page(p === "settings");
+  if (state) apiKeyHooks.page(p === "api-keys");
 }
 
 function fail(message) {
@@ -1688,6 +1688,7 @@ let factsDrawn = ""; // and the reach and agents shown in them
 function renderPeople() {
   show("nav-people", !!me.user);
   show("nav-mods", !!me.user);
+  show("nav-api-keys", !!me.user);
   if (!me.user) return;
   show("invite-people", !grantsOnly());
   // The rows are rebuilt only when the people change, so a refresh doesn't take a button or an open role
@@ -3088,7 +3089,7 @@ function loadingPage() {
   $("app").inert = true;
   $("app").setAttribute("aria-busy", "true");
   $("loading").textContent = "Loading " + PAGES[p] + "…";
-  for (const id of ["hires", "credentials", "mods", "billing", "org-settings"]) show("nav-" + id, true);
+  for (const id of ["hires", "credentials", "mods", "billing", "org-settings", "api-keys"]) show("nav-" + id, true);
   showPage();
   const view = $("v-" + p);
   if (p === "hires" || p === "credentials") hireHooks.pending();
