@@ -26,7 +26,7 @@ var PiBriefing []byte
 // extension publishes, and falls back to matching running `pi` processes to
 // their newest session file. Messages go through the extension's socket, or
 // into the session's tmux, herdr, or rex pane when the extension is not loaded.
-type piProvider struct{}
+type piProvider struct{ fileTranscript }
 
 func (piProvider) Kind() string { return Pi }
 
@@ -213,31 +213,6 @@ func piTitle(file string) string {
 		}
 	}
 	return ""
-}
-
-func (piProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, error) {
-	if s.Transcript == "" {
-		return nil, nil // nothing has been written yet
-	}
-	rows, err := readJSONLTail(s.Transcript, tailBytes)
-	if err != nil {
-		return nil, err
-	}
-	var msgs []Message
-	pending := map[string]int{}
-	for _, row := range rows {
-		if str(row, "type") != "message" {
-			continue
-		}
-		msg := obj(row, "message")
-		switch role := str(msg, "role"); role {
-		case "user", "assistant":
-			msgs = contentMessages(msgs, pending, role, msg["content"], parseTime(str(row, "timestamp")))
-		case "toolResult":
-			attachResult(msgs, pending, str(msg, "toolCallId"), blockText(msg["content"], "text"), msg["isError"] == true)
-		}
-	}
-	return msgs, nil
 }
 
 func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {

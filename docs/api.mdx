@@ -4,7 +4,7 @@ description: "See, message, and start every agent your org runs, from your own c
 icon: "braces"
 ---
 
-The API lets your own programs see which agents are running and which ones need someone, talk to them, and start and stop them. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
+The API lets your own programs see which agents are running and which ones need someone, watch them work, talk to them, and start and stop them. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
 
 ```bash
 curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
@@ -44,7 +44,7 @@ You choose what a key can do when you make it. Each choice includes the ones bef
 
 | | |
 | --- | --- |
-| See Agents | List agents and machines. |
+| See Agents | List agents and machines, and read and watch what agents do. |
 | See and Message | Also send agents messages. |
 | See, Message, and Start | Also start and stop agents. |
 
@@ -80,6 +80,63 @@ Narrow the list with any of these:
 | `machine` | Only on this machine. |
 | `owner` | Only this person's, by their ID. `me` is whoever made the key. |
 | `folder` | Only in folders with this name. |
+
+## Watch an agent
+
+`GET /v1/agents/{id}/events`
+
+```bash
+curl -N https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/events \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -H "Accept: text/event-stream"
+```
+
+```text
+event: status
+data: {"status":"idle"}
+
+id: cc-6a79295a.40231
+event: message
+data: {"id":"cc-6a79295a.40231","type":"message","at":"2026-12-24T17:40:03Z","from":"user","text":"Fix the flaky test"}
+
+id: cc-6a79295a.41877
+event: tool
+data: {"id":"cc-6a79295a.41877","type":"tool","at":"2026-12-24T17:40:05Z","call":"t9","name":"Bash","state":"started","input":"{\"command\":\"npm test\"}"}
+```
+
+The connection stays open, and each thing the agent says or does arrives as it happens, in the same shape for every harness. It works on agents you opened yourself, with nothing to restart.
+
+| Event | |
+| --- | --- |
+| `message` | Someone said something. `from` is `user`, `self` for the agent, or `agent` for another one, which `agent` names. |
+| `tool` | It used a tool. `state` is `started`, with the `input`, and then `done` or `failed`, with the `output`. Both have the same `call`. |
+| `compaction` | It summarized its context to make room. |
+| `error` | Something went wrong, such as its model refusing a request. |
+| `status` | Its status changed. The first event is what it is now, and `ended` is the last. |
+| `cleared` | It cleared its context, and what follows is a new conversation. |
+
+Reasoning is left out, and so is what the harness itself adds to the conversation.
+
+A dropped stream picks up where it was if you send the last `id` you got as `Last-Event-ID`, which browsers' and most libraries' event streams do by themselves. A stream lasts at most an hour on `cdrop.dev`, and then has to be picked up again.
+
+### Read back
+
+Without the `Accept` header, the same address answers with the latest 100 events as JSON, oldest first:
+
+```json
+{ "events": [ { "id": "cc-6a79295a.40231", "type": "message", "from": "user", "text": "Fix the flaky test" } ], "more": true }
+```
+
+| Parameter | |
+| --- | --- |
+| `before` | The events before this one. Pass the first `id` you have to go further back, while `more` is `true`. |
+| `after` | The events after this one. |
+| `limit` | 1 to 100. |
+| `full` | `true` for the whole of each tool's input and output. Longer ones are cut otherwise, and have `"cut": true`. |
+
+An `id` from before the agent cleared its context answers `410`.
+
+The server keeps none of this. The machine that runs the agent reads it from the agent's own transcript, so there is nothing to read while it is offline or once the agent has ended. What looks like a password or a key is blanked before it leaves that machine, which catches the common kinds and not all of them.
 
 ## Start an agent
 
@@ -171,6 +228,7 @@ Online machines come first. `agents` is how many agents the machine shares, `own
 | `401` | `bad_key` | The key is missing, wrong, or revoked, or its person left the org. |
 | `403` | `not_allowed` | The key was not made for this, or the machine's owner does not let you. The message says which. |
 | `404` | `not_found` | There is no such agent or machine, or you cannot see it. |
+| `410` | `cleared` | The agent cleared its context since that event. |
 | `409` | `busy`, `uncommitted` | The agent is in the middle of something, or has work that is not committed. See [stopping one](#stop-an-agent). |
 | `409` | `machine_outdated` | That machine's cdrop is too old. Run `cdrop update` on it. |
 | `429` | `slow_down` | Wait for `Retry-After` seconds. |

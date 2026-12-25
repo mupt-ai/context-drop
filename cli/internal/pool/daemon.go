@@ -249,6 +249,16 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot say where agents start")
 		}
 		return placer.StartsIn(ctx, in)
+	case CallEvents:
+		var in LocalEvents
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		reader, ok := local.(EventReader)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot read agents' events")
+		}
+		return reader.Events(ctx, in)
 	case CallPeek:
 		var in PeekRequest
 		if err := json.Unmarshal(input, &in); err != nil {

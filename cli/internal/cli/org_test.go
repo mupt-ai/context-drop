@@ -388,3 +388,13 @@ func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 		t.Fatalf("machines after removing the others: %s", got)
 	}
 }
+
+func TestTheServiceHasAUTF8LocaleOnlyWhenItWasGivenNone(t *testing.T) {
+	for _, env := range []map[string]string{{}, {"LANG": "de_DE.UTF-8"}, {"LC_ALL": "C"}} {
+		given := len(env)
+		setServiceLocale(func(k string) string { return env[k] }, func(k, v string) error { env[k] = v; return nil })
+		if (env["LC_CTYPE"] == "C.UTF-8") != (given == 0) || len(env) != 1 {
+			t.Errorf("the daemon's locale is %v", env)
+		}
+	}
+}

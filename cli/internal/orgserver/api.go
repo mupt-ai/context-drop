@@ -20,6 +20,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/machines", s.apiAuthed(canRead, s.handleAPIMachines))
 	mux.HandleFunc("GET /v1/agents", s.apiAuthed(canRead, s.handleAPIAgents))
 	mux.HandleFunc("POST /v1/agents", s.apiAuthed(canStart, s.handleAPIStart))
+	mux.HandleFunc("GET /v1/agents/{id}/events", s.apiAuthed(canRead, s.handleAPIEvents))
 	mux.HandleFunc("DELETE /v1/agents/{id}", s.apiAuthed(canStart, s.handleAPIStop))
 	mux.HandleFunc("POST /v1/agents/{id}/messages", s.apiAuthed(canMessage, s.handleAPIMessage))
 	mux.HandleFunc("GET /api/keys", s.webAPI(person, s.handleWebAPIKeys))
@@ -181,13 +182,10 @@ func (s *Server) apiAgents(org string) ([]apiAgent, error) {
 
 // apiAgentOf is one agent as the API tells of it, under its API ID.
 func (s *Server) apiAgentOf(a pool.Agent, id string, owner func(pool.Agent) *pool.Owner) apiAgent {
-	out := apiAgent{ID: id, Name: a.Name, Harness: a.Kind, Status: a.Status, Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location),
+	out := apiAgent{ID: id, Name: a.Name, Harness: a.Kind, Status: apiStatus(a.Status), Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location),
 		StartedAt: orNull(a.StartedAt), ActiveAt: orNull(a.LastActive)}
 	if a.Cwd != "" {
 		out.Folder = path.Base(a.Cwd)
-	}
-	if !slices.Contains(apiStatuses, out.Status) {
-		out.Status = agents.StatusUnknown
 	}
 	if o := owner(a); o != nil {
 		out.Owner = &apiPerson{ID: o.ID, Name: o.Name}

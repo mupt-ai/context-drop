@@ -138,12 +138,6 @@ func contentMessages(msgs []Message, pending map[string]int, role string, conten
 		switch str(b, "type") {
 		case "text":
 			text = append(text, str(b, "text"))
-		case "tool_use":
-			flush()
-			msgs = appendTool(msgs, pending, str(b, "id"), newTool(str(b, "name"), b["input"]), t)
-		case "toolCall":
-			flush()
-			msgs = appendTool(msgs, pending, str(b, "id"), newTool(str(b, "name"), b["arguments"]), t)
 		case "tool":
 			flush()
 			msgs = appendTool(msgs, pending, "", openCodeTool(b), t)

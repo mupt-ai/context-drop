@@ -25,6 +25,8 @@ type workMachine struct {
 	refuses *pool.Error
 	// kept is why the copy of a stopped agent is still there.
 	kept string
+	// said is what each session has said, which its events play back.
+	said map[string][]string
 }
 
 func (m *workMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {

@@ -26,7 +26,7 @@ func Receiver(idx Index, s Session) Session {
 const shortMessage = 40
 
 // isMessage reports whether a prompt, without spaces, is the message want: the whole prompt, or the end
-// of it after the sender line a message from an agent or person opens with (senderLine), whatever a
+// of it after the sender line a message from an agent or person opens with (SenderLine), whatever a
 // harness put before that (a forwarding note). The sender line has no line break to go by, since a
 // terminal joins a typed message's lines. A long message may also sit anywhere in the prompt. A short
 // one ("ok", "hi") must not: it turns up inside other prompts, the sender line's own words among them.
@@ -43,7 +43,7 @@ func isMessage(got, want string) bool {
 	return senderEnd.MatchString(got[:len(got)-len(want)])
 }
 
-// senderEnd matches a prompt, without spaces, that ends with a sender line (senderLine): an agent's,
+// senderEnd matches a prompt, without spaces, that ends with a sender line (SenderLine): an agent's,
 // which ends `cdrop send ID "..."`, or anyone else's, `From NAME.` (a name with a dot in it
 // never matches, and its short messages are never confirmed, which is the safe way to be wrong).
 var senderEnd = regexp.MustCompile(`\[context-drop\](Agent[^\[]*(?:context-drop|cdrop)send[^"\s]+"\.\.\."|From[^.\[]*\.)$`)
