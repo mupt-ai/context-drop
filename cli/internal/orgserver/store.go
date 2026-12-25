@@ -533,14 +533,14 @@ func (s *Store) LogEntries(name, org string, from int64) ([]extensionapi.Entry, 
 	return out, rows.Err()
 }
 
-// LogPage returns a log's entries from from on, in order, as many as fit in maxBytes of data and no more than
-// maxEntries; the first is returned even when it alone is larger. more says whether the log has entries after the
-// last one returned. The sizes are read first, from the key and each entry's length, so a page never loads more
+// LogPage returns a log's entries from from to before before, in order, as many as fit in maxBytes of data and no more than
+// maxEntries; the first is returned even when it alone is larger. more says whether the log has more of them after
+// the last one returned. The sizes are read first, from the key and each entry's length, so a page never loads more
 // entries' data than it returns. A page whose entries change between the two reads (the log trimmed or deleted
 // meanwhile) is read again, so a page is never shorter than the sizes said without saying so.
-func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+func (s *Store) LogPage(name, org string, from, before int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
 	for range 3 {
-		es, more, want, err := s.logPage(name, org, from, maxBytes, maxEntries)
+		es, more, want, err := s.logPage(name, org, from, before, maxBytes, maxEntries)
 		if err != nil || len(es) == want {
 			return es, more, err
 		}
@@ -548,12 +548,12 @@ func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) 
 	return nil, false, errors.New("the log kept changing while it was read")
 }
 
-func (s *Store) logPage(name, org string, from int64, maxBytes, maxEntries int) (_ []extensionapi.Entry, more bool, taken int, _ error) {
+func (s *Store) logPage(name, org string, from, before int64, maxBytes, maxEntries int) (_ []extensionapi.Entry, more bool, taken int, _ error) {
 	size := "length(CAST(data AS BLOB))"
 	if s.db.PG {
 		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
 	}
-	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
+	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq < ? ORDER BY seq LIMIT ?`, name, org, from, before, maxEntries+1)
 	if err != nil {
 		return nil, false, 0, err
 	}

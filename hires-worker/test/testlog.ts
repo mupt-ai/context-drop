@@ -8,6 +8,8 @@ import { type Entry, Written } from "../src/store.ts";
 // and then fails to answer. opens are the places pages were asked for from.
 export class LogFake {
 	entries: Entry[];
+	/** Where its checkpoint is kept; without one, the server is from before checkpoints. */
+	checkpoint?: CheckpointFake;
 	opens: { seq: number; id: string }[] = [];
 	fail = 0;
 	lose = 0;
@@ -45,6 +47,30 @@ export class LogFake {
 			this.lose--;
 			throw new Error("fetch failed");
 		}
+	};
+}
+
+// CheckpointFake is where the org server keeps an agent's checkpoint: parts at places that need not follow each other,
+// one refused with Written where there is one, those before a part deleted by a cut there.
+export class CheckpointFake {
+	parts: Entry[] = [];
+	pageSize: number;
+	constructor(parts: Entry[] = [], pageSize = 2) {
+		this.parts = parts;
+		this.pageSize = pageSize;
+	}
+	open = async (seq: number, id: string) => {
+		if (seq !== 0 && !this.parts.some((p) => p.seq === seq && p.id === id)) return { reset: true, entries: [] };
+		const rest = this.parts.filter((p) => p.seq > seq);
+		return { entries: rest.slice(0, this.pageSize), more: rest.length > this.pageSize };
+	};
+	commit = async (part: Entry) => {
+		if (this.parts.some((p) => p.seq === part.seq)) throw new Written();
+		this.parts = [...this.parts, { ...part }].sort((a, b) => a.seq - b.seq);
+	};
+	trim = async (seq: number, id: string) => {
+		if (!this.parts.some((p) => p.seq === seq && p.id === id)) throw new Written();
+		this.parts = this.parts.filter((p) => p.seq >= seq);
 	};
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Sandbox } from "e2b";
+import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { listen, orgServer, scriptedModel } from "./fakes.ts";
 
@@ -91,6 +92,37 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	assert.ok(read.body.entries.some((e: Body) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")), JSON.stringify(read.body.entries));
 	assert.ok(read.body.entries.some((e: Body) => e.role === "assistant" && e.text === "second answer"));
 	forget("acme2", "ops");
+});
+
+test("a read makes a long conversation's checkpoint, and a fresh instance's next message begins there", async (t) => {
+	for (const checkpoints of [true, false]) {
+		const org = await orgServer({ list_agents: () => "laptop/cc-1 working" }, 50);
+		const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "first answer" }, { say: "second answer" }]);
+		t.after(() => (org.server.close(), model.server.close()));
+		if (!checkpoints) org.noCheckpoints();
+		const base = { org: `long-${checkpoints}` };
+		// Random text, so the message is longer than what a checkpoint waits for.
+		const text = `who is working? ${randomBytes(7 << 20).toString("base64")}`;
+		assert.equal((await post("/v1/turn", request(org, model, { ...base, text }))).body.failed, "");
+		assert.equal(org.checkpoint.parts.length, 0, "a message was kept waiting for a checkpoint");
+		const reading = { ...base, agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } };
+		const read = await post("/v1/read", reading);
+		assert.equal(read.status, 200, JSON.stringify(read.body).slice(0, 500));
+		assert.equal(org.checkpoint.parts.length > 0, checkpoints);
+		const at = org.log.at(-1)!;
+		forget(base.org, "ops");
+		org.opens.length = 0;
+		// The fresh instance is sent nothing the checkpoint has, and its model sees the whole conversation.
+		assert.equal((await post("/v1/turn", request(org, model, { ...base, id: "job-2", text: "and now?" }))).body.failed, "");
+		assert.deepEqual(org.opens[0], { seq: checkpoints ? at.seq : 0, id: checkpoints ? at.id : "", page: true });
+		const sent = JSON.stringify(model.seen.at(-1));
+		assert.ok(sent.includes(text) && sent.includes("first answer") && sent.includes("and now?"), "the second message did not see the first");
+		forget(base.org, "ops");
+		const again = await post("/v1/read", reading);
+		assert.deepEqual(again.body.entries.slice(0, read.body.entries.length), read.body.entries);
+		assert.equal(again.body.entries.at(-1).text, "second answer");
+		forget(base.org, "ops");
+	}
 });
 
 test("a fresh instance reads a conversation longer than a page a page at a time, each from where the last ended", async (t) => {

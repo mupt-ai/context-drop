@@ -23,7 +23,7 @@ export const serverUrl = ({ api, org }: Pick<Server, "api" | "org">) => `${api.r
 // logClient reaches one agent's log on the org server, as the agent.
 export function logClient(req: Server, turn = "", retiring = "") {
 	const { token } = req;
-	async function call(path: string, body: object): Promise<Opened> {
+	async function call(path: string, body: object, missing?: Opened): Promise<Opened> {
 		const res = await fetch(`${serverUrl(req)}/log/${path}`, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -31,6 +31,7 @@ export function logClient(req: Server, turn = "", retiring = "") {
 		});
 		const raw = await res.text();
 		if (res.status === 409) throw new Written();
+		if (res.status === 404 && missing) return missing;
 		if (!res.ok) throw new Error(`the server answered ${res.status} to the log: ${raw.slice(0, 300)}`);
 		return raw ? (JSON.parse(raw) as Opened) : {};
 	}
@@ -38,6 +39,12 @@ export function logClient(req: Server, turn = "", retiring = "") {
 		// A page at a time: the server says there is more while the log goes on after the page.
 		open: (seq: number, id: string) => call("open", { seq, id, page: true }),
 		commit: (entry: Entry) => call("commit", turn ? { ...entry, turn, retiring } : entry).then(() => {}),
+		// Its checkpoint's parts, in places of their own (journal.ts). A server from before checkpoints has none.
+		checkpoint: {
+			open: (seq: number, id: string) => call("checkpoint/open", { seq, id, page: true }, {}),
+			commit: (entry: Entry) => call("checkpoint/commit", entry).then(() => {}),
+			trim: (seq: number, id: string) => call("checkpoint/trim", { seq, id }).then(() => {}),
+		},
 	};
 }
 
@@ -48,7 +55,8 @@ export interface Entry {
 	data: string;
 }
 type Opened = { reset?: boolean; entries?: Entry[]; more?: boolean };
-export type Log = Pick<ReturnType<typeof logClient>, "open" | "commit">;
+type Client = ReturnType<typeof logClient>;
+export type Log = Pick<Client, "open" | "commit"> & Partial<Pick<Client, "checkpoint">>;
 /** Where a copy of the log has got to. */
 export interface At {
 	seq: number;

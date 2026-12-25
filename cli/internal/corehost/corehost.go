@@ -69,9 +69,9 @@ type CoreHost interface {
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
-	// EntriesPage is Entries a page at a time: a log's entries from from on, as many as fit in maxBytes of
+	// EntriesPage is Entries a page at a time: a log's entries from from to before before, as many as fit in maxBytes of
 	// data (the first always does) and no more than maxEntries, and whether the log has more after them.
-	EntriesPage(name, org string, from int64, maxBytes, maxEntries int) (entries []extensionapi.Entry, more bool, err error)
+	EntriesPage(name, org string, from, before int64, maxBytes, maxEntries int) (entries []extensionapi.Entry, more bool, err error)
 	// Member reports whether a person, by user ID, is in the org now, with what they are called and since
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.

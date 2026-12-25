@@ -269,7 +269,7 @@ func (c hire) logName() string {
 	return Name + "-log/" + c.Name + "/" + c.Session
 }
 
-// forgetSession deletes a hire's conversation.
+// forgetSession deletes a hire's conversation, the checkpoint of it that is kept in its log included (see log.go).
 func (e *Ext) forgetSession(org string, c hire) error {
 	return e.host.Trim(c.logName(), org, math.MaxInt64)
 }
