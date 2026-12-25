@@ -1180,6 +1180,27 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
+	held := false
+	if ev.Type == "message" && ev.Subtype == changed {
+		now, ok := ev.revised()
+		if !ok {
+			return
+		}
+		var release func()
+		if release, held = e.hold(ctx, org, appID, now, true); held {
+			defer release()
+			var cancel context.CancelFunc
+			ctx, cancel = afresh(ctx)
+			defer cancel()
+		}
+		if !e.mentionedByEdit(org, b, now) {
+			e.deliverEditToBot(ctx, org, b, env, now)
+			return
+		}
+		// A mention of the bot the edit put there: from here on, the mention it is.
+		ev = now
+		ev.Type = "app_mention"
+	}
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
 		return
 	}
@@ -1217,6 +1238,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
+	if editedMention(env.Event) && toldOfEdits(ctx, cl, ev.Channel) {
+		return // the event that says the message changed is the one acted on
+	}
 	if overheard {
 		// The bot was invited to the channel, or Slack would not have told it: that is all its agent needs to
 		// hear what is its business there, with no install of the org's app, auto mode, or channel given. Not
@@ -1234,6 +1258,10 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			e.overhear(ctx, org, cl, ev, &b)
 		}
 		return
+	}
+	if !held {
+		release, _ := e.hold(ctx, org, appID, ev, false)
+		defer release()
 	}
 	root := ev.TS
 	if threaded {
@@ -1324,7 +1352,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.shost.Reached(ctx, org, b.Agent, ev.Channel)
 	}
-	if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.handOver(e.asPerson(ctx, org, ev), org, b.Agent, appID, ev, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

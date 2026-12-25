@@ -113,6 +113,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notListener)
 		return
 	}
+	app := ""
+	if bot != nil {
+		app = bot.AppID
+	}
+	release, _ := e.hold(ctx, org, app, ev, false)
+	defer release()
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
@@ -122,10 +128,6 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
 	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
 	// ended first.
-	app := ""
-	if bot != nil {
-		app = bot.AppID
-	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, app)}
 	var queued sync.Once
 	var wg sync.WaitGroup
@@ -154,7 +156,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.handOver(e.asPerson(ctx, org, ev), org, l.Agent, app, ev, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
@@ -187,6 +189,7 @@ const (
 	notBotInstalled   = "bot_not_installed"
 	notSubtype        = "subtype"
 	notThreadFollowed = "thread_not_followed"
+	notEditFollowed   = "edit_not_followed"
 	notArchived       = "bot_archived"
 	notNoAgent        = "bot_without_agent"
 	notSlackConnect   = "slack_connect"

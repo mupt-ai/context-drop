@@ -1212,6 +1212,14 @@ type event struct {
 	Files []file `json:"files"`
 	// UserTeam is the workspace of the person who said it, when Slack says.
 	UserTeam string `json:"user_team"`
+	// Edited says a person edited the message, and when.
+	Edited *edit `json:"edited"`
+	// Message and PreviousMessage are a message as it is and as it was, in the event that says it changed
+	// (see edits.go).
+	Message         *event `json:"message"`
+	PreviousMessage *event `json:"previous_message"`
+	// was is what an edited message said before the edit (see revised).
+	was string
 	// given are the files its agent is given with it (see give).
 	given []string
 }
@@ -1321,7 +1329,13 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 //
 // An org with a front agent (a hire) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
+//
+// A message a person edited goes again, as an edit, to the agents it went to (see edits.go).
 func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev event) {
+	if ev.Type == "message" && ev.Subtype == changed {
+		e.deliverEdit(ctx, from, team, shared, ev)
+		return
+	}
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
 	}
@@ -1371,6 +1385,10 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 			e.overhear(ctx, org, cl, ev, nil)
 		}
 		return
+	}
+	if len(agents) > 0 {
+		release, _ := e.hold(ctx, org, "", ev, false)
+		defer release()
 	}
 	notice := func(text string) {
 		args := map[string]any{"channel": ev.Channel, "text": text}
@@ -1714,7 +1732,7 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	// It may answer where it was asked. That is so before the message is handed over: a hire
 	// can be answering before the hand-over returns, and its answer must not be refused.
 	e.shost.Reached(dctx, org, id, ev.Channel)
-	return true, e.shost.DeliverWatched(dctx, org, id, text, who, watch, files...)
+	return true, e.handOver(dctx, org, id, "", ev, text, who, watch, files...)
 }
 
 // postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
