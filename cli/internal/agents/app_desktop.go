@@ -52,6 +52,13 @@ func AppSendsPrompt(kind, app, prompt string) bool {
 	return false
 }
 
+// StartsUnattended reports whether an agent can be started `--in` in with nobody at the machine: in a
+// multiplexer, or in an app that sends the prompt itself. The others only fill it in for a person to send.
+func StartsUnattended(kind, in, prompt string) bool {
+	app := LaunchApp(in)
+	return app == "" || AppStarts(kind) && AppSendsPrompt(kind, app, prompt)
+}
+
 // ErrAppCannotSend is why an app that should have run a prompt by itself
 // could not be made to. Nothing has been started; starting again with
 // LaunchOptions.ByHand opens the app for a person to send the prompt.

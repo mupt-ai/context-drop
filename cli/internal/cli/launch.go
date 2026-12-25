@@ -264,8 +264,8 @@ func errNoName(kind string) error {
 // start go with it, and that machine's own launch_in and launch_command fill in the ones not given. That
 // machine shares the agent, so --share has nothing left to do, and --wait reads it through the org.
 func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, wait bool, waitTimeout time.Duration, asJSON bool) error {
-	if agents.LaunchApp(req.In) != "" {
-		return fmt.Errorf("--in %s opens an app, which needs someone at %s; start it there, or in %s", req.In, req.Machine, strings.Join(agents.Multiplexers, ", "))
+	if !agents.StartsUnattended(req.Kind, req.In, req.Prompt) {
+		return fmt.Errorf("--in %s needs someone at %s to send the first message; start it there, or in %s", req.In, req.Machine, strings.Join(agents.Multiplexers, ", "))
 	}
 	if !agents.Named(req.Name) {
 		return errNoName(req.Kind)

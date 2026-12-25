@@ -207,20 +207,30 @@ func eventsBefore(r *transcripts.Reader, in LocalEvents) (EventsResult, error) {
 	return out, nil
 }
 
+// Shorten is the start of a tool's input or output, as an event has it unless all of it is asked for, and
+// whether there is more.
+func Shorten(s string) (string, bool) {
+	if len(s) <= eventsShown {
+		return s, false
+	}
+	n := eventsShown
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n], true
+}
+
 // toEvent is a transcript's event as the org sees it; ok is false for what is not told: reasoning, usage,
 // and the context a harness adds.
 func toEvent(e transcripts.Event, full bool) (ev Event, ok bool) {
 	ev = Event{Seq: e.Seq, At: stamp(e.Time)}
 	cut := func(s string) string {
-		if full || len(s) <= eventsShown {
+		if full {
 			return s
 		}
-		ev.Cut = true
-		n := eventsShown
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
-		}
-		return s[:n]
+		s, long := Shorten(s)
+		ev.Cut = ev.Cut || long
+		return s
 	}
 	switch e.Kind {
 	case transcripts.KindMessage:

@@ -226,7 +226,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("start --machine without --name: %v", err)
 	}
 	// An app needs someone at that machine, and the server waits only so long.
-	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--in", "desktop"); err == nil || !strings.Contains(err.Error(), "opens an app") {
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--in", "desktop"); err == nil || !strings.Contains(err.Error(), "needs someone at devbox") {
 		t.Fatalf("--in desktop: %v", err)
 	}
 	if _, _, err := executeRoot(t, "start", "claude", "--name", "Long Wait", "--machine", "devbox", "--timeout", "1h"); err == nil || !strings.Contains(err.Error(), "at most 10m") {

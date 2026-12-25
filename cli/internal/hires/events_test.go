@@ -47,3 +47,33 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 		t.Errorf("latest: %+v", latest)
 	}
 }
+
+// A follower's place is an event's number, so it must not change as old entries leave what is read back.
+func TestAHiresEventNumbersSurviveTheWindowMoving(t *testing.T) {
+	at := func(ms int) time.Time { return time.UnixMilli(int64(1_700_000_000_000 + ms)) }
+	var log []agents.Message
+	for i := range transcriptEntries + 3 {
+		// Pairs share a moment, as a reply and its tool call do.
+		log = append(log, agents.Message{Role: "assistant", Time: at(i / 2), Text: "a"},
+			agents.Message{Role: "tool", Time: at(i / 2), Tool: &agents.Tool{Name: "bash", Result: "ok"}})
+	}
+	numbers := func(msgs []agents.Message) map[int64]string {
+		out := map[int64]string{}
+		for _, e := range eventsOf(msgs, false) {
+			out[e.Seq] = e.Type + e.State + e.Call
+		}
+		return out
+	}
+	before := numbers(log[:transcriptEntries])
+	after := numbers(log[1 : transcriptEntries+1]) // one more has been said, and the oldest has left
+	calls := map[string]bool{}
+	for seq, what := range after {
+		if was, ok := before[seq]; ok && was != what {
+			t.Errorf("event %d was %s, now %s", seq, was, what)
+		}
+		calls[what] = true
+	}
+	if len(calls) < len(after)/2 {
+		t.Error("tool calls share IDs")
+	}
+}

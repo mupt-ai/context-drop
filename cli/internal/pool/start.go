@@ -685,8 +685,14 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	kind := strings.ToLower(in.Kind)
 	// What the caller names wins over this machine's launch_in and launch_command.
 	mux := strings.ToLower(in.In)
-	if mux != "" && !slices.Contains(agents.Multiplexers, mux) {
-		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s", in.In, strings.Join(agents.Multiplexers, ", "))
+	app := agents.LaunchApp(mux)
+	switch {
+	case app != "" && !agents.StartsUnattended(kind, mux, in.Prompt):
+		return StartResult{}, Errorf("bad_request", "--in %s: that app needs someone at %s to send the first message", in.In, m.Name)
+	case app == "" && mux != "" && !slices.Contains(agents.Multiplexers, mux):
+		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agents.Multiplexers, ", "))
+	case app != "" && (in.Worktree != nil || in.Command != "" || in.Launcher != ""):
+		return StartResult{}, Errorf("bad_request", "--in %s takes no worktree, launch command, or launcher", in.In)
 	}
 	mux = firstNonEmpty(mux, m.LaunchIn)
 	if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
@@ -698,7 +704,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	// A launcher named is the one used, or nothing starts: this machine's own command for the kind is
 	// not a stand-in for it.
 	command := firstNonEmpty(in.Command, m.LaunchCommands[kind], m.LaunchCommand)
-	if in.Launcher != "" {
+	if in.Launcher != "" || app != "" {
 		command = ""
 	}
 	newEnv, providers := m.NewEnv, m.Providers
@@ -729,6 +735,9 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		args = unattended(kind, command, in.LauncherArgs, args)
 	}
 	began := time.Now()
+	if app != "" {
+		return m.startInApp(ctx, newEnv, providers, in, agents.LaunchOptions{Kind: kind, Dir: dir, Name: in.Name, Mux: app, Args: in.Args, Prompt: in.Prompt, Timeout: timeout})
+	}
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
@@ -809,6 +818,28 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		}
 	}
 	out.Sent = in.Prompt != ""
+	return out, nil
+}
+
+// startInApp starts an agent in an app that sends the prompt itself, and shares it.
+func (m Machine) startInApp(ctx context.Context, newEnv func() (*agents.Env, error), providers func() []agents.Provider, in LocalStart, opts agents.LaunchOptions) (StartResult, error) {
+	// An agent that asked for it is named, so the new one knows the message is not its user's.
+	if line := agents.SenderLine(agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo}); line != "" {
+		opts.Prompt = line + "\n\n" + opts.Prompt
+	}
+	res, err := agents.LaunchInApp(ctx, newEnv, providers(), opts)
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
+	if err != nil {
+		return out, Errorf("start_failed", "%v", err)
+	}
+	out.Sent = true
+	if !res.Registered {
+		return out, nil
+	}
+	if err := m.share(ctx, newEnv, providers, res.Session); err != nil {
+		return out, Errorf("start_failed", "started %s/%s, but could not share it: %v", m.Name, res.Session.ID, err)
+	}
+	out.ID = m.Name + "/" + res.Session.ID
 	return out, nil
 }
 

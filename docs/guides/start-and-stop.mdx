@@ -21,6 +21,14 @@ curl https://cdrop.dev/v1/agents \
 
 With `branch`, the agent works in its own copy of the repository, so it does not touch your folder. It opens in a terminal on that machine, where you can watch and take over.
 
+| `open_in` | Opens |
+| --- | --- |
+| `tmux`, `herdr`, `rex` | A terminal, any harness |
+| `t3` | A T3 Code thread, `claude` or `codex` |
+| `desktop` | The Codex desktop app, `codex` |
+
+Conductor and Claude's desktop app only fill the prompt in and wait for a person to send it, so the API cannot start agents there. It can still [watch](/guides/watch-agents) and [message](/guides/message-agents) agents running in them.
+
 You need a key that can **Start**, and the machine's owner has to [let you](/guides/machines-and-sharing).
 
 ## Stop

@@ -315,3 +315,19 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 		t.Errorf("stopping a hire: %d %s", status, code)
 	}
 }
+
+// Nobody is at the machine for a start from the API, so it opens only where the prompt sends itself.
+func TestTheAPIStartsInAppsThatNeedNobody(t *testing.T) {
+	for _, c := range []struct {
+		harness, in string
+		ok          bool
+	}{
+		{"claude", "tmux", true}, {"claude", "t3", true}, {"codex", "t3", true}, {"codex", "desktop", true},
+		{"claude", "desktop", false}, {"claude", "conductor", false}, {"pi", "t3", false},
+	} {
+		in := apiStart{Machine: "desk", Harness: c.harness, Path: "/app", Prompt: "go", OpenIn: c.in}
+		if _, wrong := in.request(); (wrong == "") != c.ok {
+			t.Errorf("%s in %s: %q", c.harness, c.in, wrong)
+		}
+	}
+}

@@ -205,11 +205,13 @@
                   },
                   "open_in": {
                     "type": "string",
-                    "description": "Defaults to the machine's choice.",
+                    "description": "Where it opens. `t3` starts `claude` or `codex` in T3 Code, and `desktop` starts `codex` in its desktop app; neither takes a `branch`. Conductor and Claude's desktop app need a person to send the first message, so the API cannot start them. Defaults to the machine's choice.",
                     "enum": [
                       "tmux",
                       "herdr",
-                      "rex"
+                      "rex",
+                      "t3",
+                      "desktop"
                     ]
                   }
                 },

@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -37,7 +38,13 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 		if err != nil {
 			return pool.EventsResult{}, err
 		}
-		out := pageEvents(eventsOf(msgs, busy), in)
+		all := eventsOf(msgs, busy)
+		if !in.Full {
+			for i := range all {
+				shorten(&all[i])
+			}
+		}
+		out := pageEvents(all, in)
 		following := in.After > 0 || in.FromStart
 		if !following || len(out.Events) > 0 || !time.Now().Before(deadline) {
 			return out, nil
@@ -48,6 +55,14 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 		case <-time.After(eventsLook):
 		}
 	}
+}
+
+// shorten cuts a tool's long input or output, as any agent's event is.
+func shorten(e *pool.Event) {
+	var in, out bool
+	e.Input, in = pool.Shorten(e.Input)
+	e.Output, out = pool.Shorten(e.Output)
+	e.Cut = in || out
 }
 
 // pageEvents is the part of all a call asks for: what comes after an event, or else the latest, before one
@@ -81,6 +96,12 @@ func pageEvents(all []pool.Event, in pool.LocalEvents) pool.EventsResult {
 // happened, since the transcript a hire reads back is only its latest entries. While the hire is busy,
 // what may still change is held back: a reply being written, and everything after a tool still running.
 func eventsOf(msgs []agents.Message, busy bool) []pool.Event {
+	// A full read starts wherever the window does. Entries of its first moment may be only the end of those
+	// that share it, which would be numbered differently once more fell out, so they are left out.
+	if len(msgs) >= transcriptEntries {
+		first := msgs[0].Time.UnixMilli()
+		msgs = msgs[max(0, slices.IndexFunc(msgs, func(m agents.Message) bool { return m.Time.UnixMilli() != first })):]
+	}
 	var out []pool.Event
 	var last, same int64
 	lastWords := -1 // the last entry that is not a tool call
@@ -100,7 +121,7 @@ func eventsOf(msgs []agents.Message, busy bool) []pool.Event {
 		switch {
 		case m.Tool != nil:
 			call := e
-			call.Type, call.Call, call.Name, call.State, call.Input = pool.EventTool, "t"+stamp(m.Time)+"-"+string(rune('a'+same%26)), m.Tool.Name, "started", m.Tool.Input
+			call.Type, call.Call, call.Name, call.State, call.Input = pool.EventTool, "t"+strconv.FormatInt(e.Seq, 10), m.Tool.Name, "started", m.Tool.Input
 			out = append(out, call)
 			// Words after a call mean it is over, whatever it answered.
 			if busy && m.Tool.Result == "" && !m.Tool.Failed && lastWords < i {
@@ -117,6 +138,9 @@ func eventsOf(msgs []agents.Message, busy bool) []pool.Event {
 			out = append(out, e)
 		case m.Role == "assistant" && busy && i == len(msgs)-1:
 			return out
+		case m.Role == "error":
+			e.Type, e.Text = pool.EventError, m.Text
+			out = append(out, e)
 		case m.Text != "":
 			e.Type, e.Text, e.From = pool.EventMessage, m.Text, "self"
 			if m.Role == "user" {
