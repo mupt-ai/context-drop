@@ -84,16 +84,21 @@
   const tabs = EXAMPLES.map(([label], i) => el("button", { type: "button", role: "tab", onclick: () => { tab = i; code(); } }, label));
   const body = el("code", {});
   const mark = icon("copy");
-  const copy = el("button", { type: "button", class: "btn outline sm api-copy", onclick: () => copyText(body.textContent, body, (done) => {
+  const copy = el("button", { type: "button", class: "btn outline sm api-copy", onclick: () => copyText(body.textContent, body, copied) }, mark, "Copy");
+  function copied(done) {
     copy.classList.toggle("copied", done);
     mark.firstChild.setAttribute("href", done ? "#i-check" : "#i-copy");
-  }) }, mark, "Copy");
+  }
   $("api-tabs").replaceChildren(...tabs);
   $("api-code").replaceChildren(el("pre", {}, body), copy);
   function code() {
-    const text = example();
+    const text = url ? example() : ""; // there is no call to show until the server says where the API is
+    copy.disabled = !url;
     // Writing the same text again would drop a selection in it.
-    if (body.textContent !== text) body.textContent = text;
+    if (body.textContent !== text) {
+      body.textContent = text;
+      copied(false);
+    }
     tabs.forEach((t, i) => t.setAttribute("aria-selected", String(i === tab)));
   }
 
