@@ -5,11 +5,11 @@ description: "The signed calls an org server makes to a remote extension, and th
 icon: "arrow-right-arrow-left"
 ---
 
-A [remote extension](/extensions/remote) is an HTTP service the org server calls, and which calls the org server back. The Go SDK handles both directions. You can also implement the protocol directly in any language.
+The org server calls a [remote extension](/extensions/remote), and the extension calls back. The Go SDK handles both; any language can implement the protocol.
 
 ## Core to extension (signed calls)
 
-Every request from the org server to a remote extension (except `GET /manifest` when no secret is set) carries:
+Every request to the extension carries these (except `GET /manifest` when no secret is set):
 
 - `X-ContextDrop-Org`: the org ID
 - `X-ContextDrop-Timestamp`: Unix timestamp in seconds (5-minute replay window)
@@ -17,7 +17,7 @@ Every request from the org server to a remote extension (except `GET /manifest` 
 - `X-ContextDrop-Host-URL`: the org server base URL for Host API callbacks
 - `X-ContextDrop-Host-Token`: a short-lived signed `cde_…` token scoped to `(org, extension, approved needs)`
 
-Endpoints implemented by a remote extension:
+Extension endpoints:
 
 | Endpoint | Request body | Response |
 | --- | --- | --- |
@@ -33,11 +33,11 @@ Endpoints implemented by a remote extension:
 | `POST /webhook/{path...}` | `{ org, method, path, query, headers, body_base64 }` | `{ status, headers, body_base64 }` |
 | `POST /icon`, `POST /agent-icon` | `{ org, agent?, app, image_base64 }` | `{ ok: true }` |
 
-Webhook deliveries arrive at the org server on `/ext/webhooks/org/{org}/{name}/{path...}` (or `/ext/webhooks/global/{name}/{path...}`) and are forwarded with original headers and raw body preserved in `body_base64` so provider webhook signatures can still be verified.
+Webhooks arrive at the org server on `/ext/webhooks/org/{org}/{name}/{path...}` or `/ext/webhooks/global/{name}/{path...}`. They are forwarded with original headers and the raw body in `body_base64`, so you can verify provider signatures.
 
 ## Extension to core (Host API)
 
-Remote extensions call back into the org server under `/v1/ext-host/*` using `Authorization: Bearer <token>` (either the per-request `X-ContextDrop-Host-Token` `cde_…` token or the org install `cdet_…` token). Every endpoint verifies the token, enforces org scoping, namespaces storage to the calling extension, and refuses calls whose permission is not in the owner-approved `needs`:
+Call `/v1/ext-host/*` with `Authorization: Bearer <token>`: the request's `cde_…` token or the install's `cdet_…` token. Calls are scoped to the org, storage is namespaced to the extension, and the permission must be in the owner-approved `needs`.
 
 | Endpoint | Required `need` | Description |
 | --- | --- | --- |

@@ -1,53 +1,47 @@
 ---
 title: "Quickstart"
-description: "Install the CLI, join an org, and message your first agent."
+description: "Connect a machine, make a key, and make your first call."
 icon: "bolt"
 ---
 
-## 1. Install and set up
+<Steps>
+  <Step title="Connect a machine">
+    ```bash
+    curl -fsSL https://cdrop.dev/install.sh | bash
+    cdrop setup
+    ```
 
-```bash
-curl -fsSL https://contextdrop.dev/install.sh | bash
-cdrop setup
-```
+    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org. A small background service keeps the machine connected.
+  </Step>
+  <Step title="Choose which agents to share">
+    Connecting shares nothing. Share the agents you want the API to see:
 
-`setup` takes a machine from nothing to working, a question at a time:
+    ```bash
+    cdrop share
+    ```
 
-1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page.
-2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `cdrop share`, unless you choose to share every agent, or the ones in some folders.
-3. **Install the CLI skill.** Setup adds the `context-drop` skill to each selected harness and allows Context Drop commands and tools without prompting. It doesn't add a session-start briefing or MCP server by default. To add MCP now or later, run `cdrop setup agents --mcp`.
+    Or share everything on the machine with `cdrop setup --share-all`.
+  </Step>
+  <Step title="Make a key">
+    In the [console](https://app.cdrop.dev), open **API Keys**, pick what the key can do, and copy it. It is shown once.
 
-Run `cdrop setup` again any time; it changes only what you change. `cdrop uninstall` undoes all of it: your agents' config goes back to how it was, and Context Drop comes off the machine. An agent can run it too: `cdrop setup --join --yes` prints a link and a code for you to approve, then does the rest.
+    ```bash
+    export CDROP_KEY=cdk_...
+    ```
+  </Step>
+  <Step title="Call the API">
+    ```bash
+    curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+    ```
 
-## 2. Find your agents
+    Take an `id` from the answer and send that agent a message:
 
-```bash
-cdrop list
-```
+    ```bash
+    curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+      -H "Authorization: Bearer $CDROP_KEY" \
+      -d '{"text": "Also check the mobile layout"}'
+    ```
+  </Step>
+</Steps>
 
-```text
-ID             AGENT     STATUS   ACTIVE  CWD          NAME               WHERE
-cx-739b53b2    codex     blocked  5m      ~/code/api   billing migration  tmux work:2 %5
-cc-6a79295a    claude    working  now     ~/code/app   app-ee             rex calm-prairie/app
-pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav        herdr w1:p2
-```
-
-It shows the busy agents, blocked ones first, and the idle ones active in the last hour; `cdrop list --all` adds the rest, and `cdrop list WORDS` searches them. Agents other machines share show up as `machine/id`, such as `devbox/cx-739b53b2`.
-
-## 3. Read and message them
-
-```bash
-cdrop read cc-6a79295a                                   # recent transcript
-cdrop send cc-6a79295a 'Also update the docs' --wait     # its next prompt; prints the reply
-cdrop ask cc-6a79295a 'Which file has the retry logic?'
-cdrop start claude --name 'Fix Failing Tests' --in tmux --prompt 'Fix the failing tests'
-```
-
-`send` arrives as the agent's next prompt. `ask` has a copy of the agent answer, without interrupting it.
-
-## Next
-
-- Pick which agents the org can reach, and whose messages they take: [Orgs](/cli#orgs).
-- Reach people: [Slack](/slack) and [Linear](/linear).
-- Add org-wide commands: [Mods](/mods).
-- Run your own server: [Self-Hosting](/server).
+You can do the same from a terminal or from inside an agent with the [CLI](/cli). `cdrop uninstall` removes everything `setup` added.

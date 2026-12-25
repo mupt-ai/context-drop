@@ -1,0 +1,37 @@
+---
+title: "Start an agent"
+description: "Start one on any of your org's machines."
+tag: "POST"
+---
+
+<RequestExample>
+
+```bash
+curl https://cdrop.dev/v1/agents \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{
+    "prompt": "Fix the flaky checkout test",
+    "machine": "mac-mini",
+    "harness": "claude",
+    "path": "/Users/avyay/code/app",
+    "branch": "fix-checkout-test",
+    "base": "origin/main"
+  }'
+```
+
+</RequestExample>
+
+`POST /v1/agents`
+
+Needs a key that can **Start**, and a machine whose owner lets you. The answer is `201` with the [agent](/api/list-agents#agent); its `status` can be `starting` until the machine first reports it.
+
+The agent opens in a terminal on that machine, where a person can watch and take over. Its permission prompts can be answered there or through [approvals](/api/approvals).
+
+<ParamField body="prompt" type="string" required>What to do.</ParamField>
+<ParamField body="machine" type="string" required>The machine to start it on.</ParamField>
+<ParamField body="harness" type="string" required>`claude`, `codex`, `opencode`, `pi` or `agy`, installed and signed in there.</ParamField>
+<ParamField body="path" type="string" required>Full path of the folder to work in. The folder is trusted.</ParamField>
+<ParamField body="branch" type="string">Give the agent its own copy of the repository on this branch.</ParamField>
+<ParamField body="base" type="string">Create `branch` from this one. Without it, `branch` must exist.</ParamField>
+<ParamField body="name" type="string">What to call it. Defaults to the first line of the prompt.</ParamField>
+<ParamField body="open_in" type="string">`tmux`, `herdr` or `rex`. Defaults to the machine's choice.</ParamField>

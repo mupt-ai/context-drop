@@ -1,0 +1,82 @@
+---
+title: "Watch an agent"
+description: "Stream what an agent says and does, or read back through it."
+tag: "GET"
+---
+
+<RequestExample>
+
+```bash Live
+curl -N https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/events \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -H "Accept: text/event-stream"
+```
+
+```bash Read back
+curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/events \
+  -H "Authorization: Bearer $CDROP_KEY"
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```text Live
+event: status
+data: {"status":"idle"}
+
+id: cc-6a79295a.40231
+event: message
+data: {"id":"cc-6a79295a.40231","type":"message","at":"2026-12-24T17:40:03Z","from":"user","text":"Fix the flaky test"}
+
+id: cc-6a79295a.41877
+event: tool
+data: {"id":"cc-6a79295a.41877","type":"tool","at":"2026-12-24T17:40:05Z","call":"t9","name":"Bash","state":"started","input":"{\"command\":\"npm test\"}"}
+```
+
+```json Read back
+{
+  "events": [
+    { "id": "cc-6a79295a.40231", "type": "message", "from": "user", "text": "Fix the flaky test" }
+  ],
+  "more": true
+}
+```
+
+</ResponseExample>
+
+`GET /v1/agents/{id}/events`
+
+With `Accept: text/event-stream` the connection stays open and events arrive as they happen, in the same shape for every harness. Without it you get the latest 100 events as JSON, oldest first.
+
+## Events
+
+| Event | Meaning |
+| --- | --- |
+| `message` | Someone said something. `from` is `user`, `self` (the agent) or `agent` (another one, named in `agent`). |
+| `tool` | A tool call. `state` is `started` with its `input`, then `done` or `failed` with its `output`. Both share a `call`. |
+| `compaction` | It summarized its context to make room. |
+| `error` | Something went wrong, such as the model refusing a request. |
+| `status` | Its status. The first event is the current one; `ended` is the last. |
+| `cleared` | It cleared its context. What follows is a new conversation. |
+
+Reasoning and what the harness adds itself are left out.
+
+## Reconnect
+
+Send the last `id` you received as `Last-Event-ID`. Event stream libraries do this for you. On `cdrop.dev` a stream lasts at most an hour.
+
+## Query
+
+For reading back:
+
+<ParamField query="before" type="string">Events before this `id`. Keep going while `more` is `true`.</ParamField>
+<ParamField query="after" type="string">Events after this `id`.</ParamField>
+<ParamField query="limit" type="number">1 to 100.</ParamField>
+<ParamField query="full" type="boolean">Return whole tool inputs and outputs. Otherwise long ones are cut and marked `"cut": true`.</ParamField>
+
+An `id` from before the agent cleared its context answers `410`.
+
+## Where it comes from
+
+The server stores none of this. The machine reads it from the agent's own transcript, so there is nothing to read while it is offline or after the agent ends. Common kinds of passwords and keys are blanked before anything leaves the machine, but not every kind.

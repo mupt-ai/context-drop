@@ -1,0 +1,74 @@
+---
+title: "List agents"
+description: "Every agent you can see, the ones that need someone first."
+tag: "GET"
+---
+
+<RequestExample>
+
+```bash
+curl "https://cdrop.dev/v1/agents?status=blocked,working" \
+  -H "Authorization: Bearer $CDROP_KEY"
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json
+{
+  "agents": [
+    {
+      "id": "agent_7f3a9c0b12de",
+      "name": "Billing migration",
+      "harness": "codex",
+      "status": "blocked",
+      "machine": "ben-mbp",
+      "owner": { "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e", "name": "Ben Hong" },
+      "folder": "app",
+      "path": "/Users/ben/code/app",
+      "open_in": "tmux",
+      "started_at": "2026-12-24T17:02:11Z",
+      "active_at": "2026-12-24T17:40:03Z"
+    }
+  ]
+}
+```
+
+</ResponseExample>
+
+`GET /v1/agents`
+
+Blocked agents come first, then working ones, then the rest, most recently active first. Subagents are part of the agent that started them. [Hires](/hires) have [their own API](/agent-api) and are not listed.
+
+## Query
+
+<ParamField query="status" type="string">
+  One or more of `blocked`, `working`, `idle`, `unknown`, `offline`, separated by commas.
+</ParamField>
+<ParamField query="machine" type="string">
+  Only agents on this machine.
+</ParamField>
+<ParamField query="owner" type="string">
+  Only this person's agents, by their ID. `me` is whoever made the key.
+</ParamField>
+<ParamField query="folder" type="string">
+  Only agents working in a folder with this name.
+</ParamField>
+
+## Agent
+
+<ResponseField name="id" type="string">Stays the same across `/clear` and resume.</ResponseField>
+<ResponseField name="name" type="string">What it is working on, in a few words.</ResponseField>
+<ResponseField name="harness" type="string">`claude`, `codex`, `opencode`, `pi` or `agy`.</ResponseField>
+<ResponseField name="status" type="string">
+  `blocked` needs a person. `working` is mid-turn and `idle` has finished one. `offline` is on a disconnected machine. `unknown` is a program that does not say. A Codex that is asking for permission still shows `working`.
+</ResponseField>
+<ResponseField name="machine" type="string">The machine it runs on.</ResponseField>
+<ResponseField name="owner" type="object | null">Whose agent it is: `id` and `name`.</ResponseField>
+<ResponseField name="folder" type="string">Name of the folder it works in.</ResponseField>
+<ResponseField name="path" type="string">Where that folder is.</ResponseField>
+<ResponseField name="open_in" type="string">
+  Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. Left out when unknown.
+</ResponseField>
+<ResponseField name="started_at, active_at" type="string">When it started and last did something. Left out when unknown.</ResponseField>

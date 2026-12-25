@@ -5,11 +5,11 @@ description: "Write an extension as a Go package and compile it into your own se
 icon: "golang"
 ---
 
-A compiled-in extension is a Go package that runs inside the org server, the way the first-party Slack, Linear, and GitHub extensions do. It shares the server's database and is called in-process, so it suits deep integrations. Adding one means building your own server binary; to add an integration without rebuilding, write a [remote extension](/extensions/remote) instead.
+A Go package that runs inside the org server, sharing its database. It requires building your own server binary; otherwise write a [remote extension](/extensions/remote).
 
 ## Register a package
 
-Import the public contract package `contextdrop.dev/context-drop/extensionapi` and register a factory in `init()`. A complete working one-file extension lives in [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
+Register a factory in `init()` using `contextdrop.dev/context-drop/extensionapi`. A complete example is [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
 
 ```go
 package example
@@ -61,7 +61,7 @@ func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, _, 
 }
 ```
 
-Then blank-import your package in a server `main.go` (from this repo or your own Go module, just like `cli/cmd/context-drop-managed/main.go`):
+Then blank-import it in a server `main.go`, in this repo or your own module:
 
 ```go
 package main
@@ -77,11 +77,11 @@ func main() {
 }
 ```
 
-At startup, `server.Main` calls `extensionapi.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+`server.Main` builds every registered extension with a `BuildContext`: config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
 ## Feature to Go interface mapping
 
-Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a manifest `Feature`:
+Each optional interface in `extensionapi` maps to a manifest `Feature`:
 
 | Feature | Go interface | Purpose |
 | --- | --- | --- |
@@ -106,4 +106,4 @@ Each optional interface in `contextdrop.dev/context-drop/extensionapi` maps to a
 | `agent_icons` | `AgentIconer` | Update a single hire's app icon |
 | `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
 
-The [manifest](/extensions/manifest) page describes every field a `Manifest()` returns.
+See the [manifest](/extensions/manifest) for every field `Manifest()` returns.

@@ -1,58 +1,52 @@
 ---
 title: "Extensions"
 sidebarTitle: "Overview"
-description: "Connect an org to the services around it: Slack, Linear, GitHub, or one you write."
+description: "Connect an org to Slack, Linear, GitHub, or a service you write."
 icon: "plug"
 ---
 
-An extension connects a Context Drop org to an outside service: a place people talk, such as Slack, or a tool agents work in, such as Linear or GitHub. A service with a remote [MCP server](/mcp) needs no extension: an owner adds the server by its URL. While the org is connected to it, an extension can add:
+An extension connects an org to an outside service. (A service with a remote [MCP server](/mcp) needs none.) While connected, it can add:
 
-- **Send targets**, so `cdrop send` reaches the service (`#channel`, `@person`, `linear:ENG-123`).
-- **Tools** for coding agents and hires.
-- **Capabilities** that the org's [mods](/mods/extensions) call.
-- **Commands** under `cdrop <extension>`, and a connection on the console's **Connections** page.
-- **Webhooks** the service calls, so what happens there reaches agents.
+- **Send targets** (`#channel`, `@person`, `linear:ENG-123`)
+- **Tools** for coding agents and hires
+- **Capabilities** for [mods](/mods/extensions)
+- **Commands** under `cdrop <extension>`, and a console **Connections** entry
+- **Webhooks**, so events reach agents
 
 ## First-party extensions
 
-The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the three first-party extensions in-process via blank imports:
-
-| First-party extension | Package | Targets | Guide |
+| Extension | Package | Targets | Guide |
 | --- | --- | --- | --- |
 | Slack | `cli/extensions/slack` | `#channel`, `@person`, `slack:CHANNEL/TS` | [Slack](/slack) |
 | Linear | `cli/extensions/linear` | `linear:ENG-123` | [Linear](/linear) |
-| GitHub | `cli/extensions/github` | Repository-scoped tools and mod capabilities | [GitHub](/github) |
+| GitHub | `cli/extensions/github` | Repository tools and mod capabilities | [GitHub](/github) |
 
-A pure `context-drop-server` has none of them compiled in; [Self-Hosting](/server) covers both builds.
+They are compiled into `context-drop-managed` (as on `contextdrop.dev`), not `context-drop-server`. See [Self-Hosting](/server).
 
 ## Extension or mod?
 
-Both add to what an org's agents can do. They differ in what they can reach.
-
 | | Extension | [Mod](/mods) |
 | --- | --- | --- |
-| What it is | A Go package compiled into the server, or an HTTP service you host | One TypeScript file, deployed with `cdrop deploy` |
-| What it reaches | Any outside service, with credentials it keeps | Only the org: its agents, a key-value store of its own, other mods, and the extensions the org has connected |
-| What reaches it | Webhooks, OAuth callbacks, and its own background work | Nothing from outside: it runs only when someone in the org calls it, for up to 15 minutes |
-| What it adds | Send targets, agent tools, mod capabilities, CLI commands, a console connection | One command, which agents also see as a tool |
+| What it is | A Go package in the server, or an HTTP service you host | One TypeScript file, `cdrop deploy` |
+| Reaches | Any service, with credentials it keeps | The org only: agents, its key-value store, other mods, connected extensions |
+| Triggered by | Webhooks, OAuth callbacks, background work | A call from someone in the org, up to 15 minutes |
+| Adds | Send targets, tools, mod capabilities, CLI commands, a console connection | One command, also an agent tool |
 
-Write a mod when you want a new command over what the org already reaches: a report on blocked agents, a lock, a standup posted to Slack. Write an extension when Context Drop has to reach a new service, keep its credentials, or hear from it. The two work together: an extension supplies a capability, and [a mod uses it](/mods/extensions).
+Write a mod for a new command over what the org already reaches. Write an extension to reach a new service, keep its credentials, or hear from it. [A mod can use an extension](/mods/extensions).
 
 ## Adding one to a server
 
-Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extensionapi`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
+Both kinds declare the same [manifest](/extensions/manifest).
 
-**Upgrading a Go extension?** Change the import suffix `/extension` to `/extensionapi` and `/extension/sdk` to `/extensionapi/remote`. Use `extensionapi.` and `remote.` in place of `extension.` and `sdk.`, or alias the new imports to keep your existing code. The HTTP protocol is unchanged.
-
-There are two ways to add an extension to a Context Drop server.
+**Upgrading a Go extension?** Change import `/extension` to `/extensionapi` and `/extension/sdk` to `/extensionapi/remote`, and use `extensionapi.` and `remote.` for `extension.` and `sdk.` (or alias the imports). The HTTP protocol is unchanged.
 
 ### Option 1: Compiled-in Go package (blank import)
 
-One Go package, plus one blank import in your server's `main.go`, like a `database/sql` driver. Best for deep in-process integrations that share the org server's database and low-latency hooks. See [Compiled-in extensions](/extensions/go).
+A Go package plus a blank import in your server's `main.go`. Shares the server's database and runs in-process. See [Compiled-in extensions](/extensions/go).
 
 ### Option 2: Remote HTTP service (`cdrop extension add`)
 
-An HTTP service in any language, attached to an org without rebuilding the server. Best for third-party or org-specific integrations. See [Remote extensions](/extensions/remote).
+An HTTP service in any language, added without rebuilding the server. See [Remote extensions](/extensions/remote).
 
 ```bash
 cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
@@ -62,6 +56,6 @@ cdrop extension remove pagerduty
 
 ## Reference
 
-- [Manifest](/extensions/manifest): every field an extension declares, and how its `cdrop` commands are run.
-- [HTTP protocol](/extensions/protocol): the signed calls a remote extension answers, and the Host API it calls back.
-- [Use extensions from a mod](/mods/extensions): `cd.send`, `cd.ext(name).call`, capabilities, and version ranges.
+- [Manifest](/extensions/manifest): what an extension declares.
+- [HTTP protocol](/extensions/protocol): signed calls and the Host API.
+- [Use extensions from a mod](/mods/extensions): `cd.send`, `cd.ext(name).call`, versions.

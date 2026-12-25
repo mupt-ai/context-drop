@@ -1,0 +1,65 @@
+---
+title: "Approvals"
+description: "Answer an agent's permission prompt from anywhere."
+tag: "POST"
+---
+
+<RequestExample>
+
+```bash List
+curl https://cdrop.dev/v1/approvals \
+  -H "Authorization: Bearer $CDROP_KEY"
+```
+
+```bash Answer
+curl https://cdrop.dev/v1/approvals/agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f/answer \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"choice": "deny", "reason": "Not on the shared database"}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json List
+{
+  "approvals": [
+    {
+      "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+      "agent": "agent_7f3a9c0b12de",
+      "name": "Billing migration",
+      "harness": "claude",
+      "machine": "ben-mbp",
+      "prompt": " Bash command\n npm run migrate\n Do you want to proceed?"
+    }
+  ],
+  "unavailable": []
+}
+```
+
+```json Answer
+{ "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f", "status": "denied" }
+```
+
+</ResponseExample>
+
+`GET /v1/approvals` lists what is waiting. `POST /v1/approvals/{id}/answer` answers one.
+
+Needs a key with **Approve**, and works only for agents on your own machines: saying yes runs something there. Works with Claude Code, Codex and Antigravity.
+
+## List
+
+<ResponseField name="prompt" type="string">What the agent wants to do and its question, as its screen shows them.</ResponseField>
+<ResponseField name="unavailable" type="array">Machines that could not be asked, and why.</ResponseField>
+
+## Answer
+
+<ParamField body="choice" type="string" required>`allow` or `deny`. Allow is for this once, never "don't ask again".</ParamField>
+<ParamField body="reason" type="string">With `deny`, typed to the agent as what to do instead. It cannot start with `/`, `!` or `#`.</ParamField>
+
+An answer counts only while the agent is still asking that question. Otherwise you get `409 not_asking` and nothing is pressed. You can still answer at the computer; whoever is first wins.
+
+## Limits
+
+- The agent must be in a tmux, herdr or Rex pane, or be a Claude Code in the background. Agents started through the API are in a pane.
+- Multiple-choice questions, plan approval and folder trust are answered at the computer.

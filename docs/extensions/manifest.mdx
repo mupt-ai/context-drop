@@ -5,7 +5,7 @@ description: "The JSON document that declares an extension's targets, tools, cap
 icon: "file-code"
 ---
 
-Every extension — compiled-in or remote — is described by a `Manifest` JSON document (served at `GET /manifest` for remote extensions):
+Every extension has a `Manifest`. Remote extensions serve it at `GET /manifest`:
 
 ```json
 {
@@ -60,42 +60,47 @@ Every extension — compiled-in or remote — is described by a `Manifest` JSON 
 
 ## Fields
 
-- **`name`**: lowercase identifier (`^[a-z][a-z0-9-]{0,39}$`). Also its URL prefix and default capability name.
-- **`api_version`**: must be `"v1"`.
-- **`version`**: semantic version (`MAJOR.MINOR.PATCH`) checked against mods' `requires` ranges.
-- **`targets`** and **`send_wording`**: target patterns (`prefix` or `regex`) owned by this extension. While connected, `send_wording` is woven automatically into the MCP `send` tool description.
-- **`features`**: declares which extension surfaces this extension implements.
-- **`tools`**: tools exposed to coding agents (`"agents"`) and/or hires (`"hires"`; `"persistent"`, the older name, is read the same). Set `safe: true` on read-only/idempotent tools so hires can retry them safely across restarts, and `default_denied: true` on high-privilege write tools that must be opted into per agent.
-- **`capabilities`**: [mod capabilities](/mods/extensions) (`can` list) supplied by the extension. Setting `requires_owner: true` requires the org to have an owner before deploying a mod with that capability.
-- **`commands`**: declarative CLI command trees (subcommands, positional `args`, typed `flags`: `string`, `int`, `bool`, `string_slice`).
-- **`webhooks`**: inbound webhook paths. On servers running inside a Tailscale tailnet with Funnel enabled, **only webhooks with `"public": true` are exposed on Funnel** (`PublicHandler`). Private webhooks (`"public": false`) remain reachable only on the tailnet/main listener.
-- **`summary`** and **`connect`**: defaults for the console Connections page (`kind`: `"oauth"`, `"form"`, `"command"`, or `"none"`).
-- **`needs`**: [Host API](/extensions/protocol#extension-to-core-host-api) permissions an org owner approves when installing a [remote extension](/extensions/remote).
-- **`mod_types`**: optional TypeScript declarations (or helper module) exposed to mods via the Deno import map as `@contextdrop/ext/<name>`.
+- **`name`**: `^[a-z][a-z0-9-]{0,39}$`. Also its URL prefix and default capability name.
+- **`api_version`**: `"v1"`.
+- **`version`**: `MAJOR.MINOR.PATCH`, checked against mods' `requires`.
+- **`targets`**: send targets, by `prefix` or `regex`.
+- **`send_wording`**: added to the MCP `send` tool description while connected.
+- **`features`**: surfaces the extension implements.
+- **`tools`**: `audience` is `"agents"` and/or `"hires"` (`"persistent"` is the older name). `safe: true` marks read-only or idempotent tools hires may retry. `default_denied: true` requires a per-agent opt-in.
+- **`capabilities`**: [mod capabilities](/mods/extensions). `requires_owner: true` requires an org owner to deploy a mod using it.
+- **`commands`**: CLI command trees: subcommands, positional `args`, typed `flags` (`string`, `int`, `bool`, `string_slice`).
+- **`webhooks`**: inbound paths. With Tailscale Funnel, **only `"public": true` webhooks are exposed**; others stay on the tailnet/main listener.
+- **`summary`**, **`connect`**: console Connections defaults. `connect.kind`: `"oauth"`, `"form"`, `"command"`, `"none"`.
+- **`needs`**: [Host API](/extensions/protocol#extension-to-core-host-api) permissions an owner approves at install.
+- **`mod_types`**: optional TypeScript for mods, imported as `@contextdrop/ext/<name>`.
 
-New hires need an explicit grant for remote tools. Compiled extensions can opt a tool into the initial set with `ToolSpec.HireDefault` (not a JSON field). `default_denied` always takes precedence. `safe` controls retries, not permission.
+New hires need an explicit grant for remote tools. Compiled extensions can grant a tool by default with `ToolSpec.HireDefault` (not a JSON field); `default_denied` takes precedence. `safe` controls retries, not permission.
 
 ## Following up with the requesting agent
 
-Set `follow_up_read` on a hire's tool to the name of a `safe` read tool for hires from the same extension. Both tools must agree on `requires_repos`. For repository tools the scope is the normalized `repo` argument; otherwise pass a concrete `resource` string. [Remote extensions](/extensions/remote) request the `follow_up` need, not general delivery access.
+Lets an extension notify the hire that asked, later.
 
-On an authenticated call from a hire, save `Caller.FollowUpRef` (signed HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials. The host seals the org, extension, session, originating tool, read action and resource using the server token key. Keep that key and the store across restarts. A worker can rotate; a new agent with the same name cannot inherit the reference.
-
-Use `host.(extensionapi.FollowUps)` with a checked type assertion, or `remote.HostClient.FollowUp` from `extensionapi/remote`. Over [HTTP](/extensions/protocol#extension-to-core-host-api), POST to `/v1/ext-host/follow-up` with a current Host API token (use the install token for later work):
+1. Set `follow_up_read` on a hire tool to a `safe` hire read tool of the same extension. Both must agree on `requires_repos`. The scope is the normalized `repo` argument for repository tools, else a concrete `resource` string. Remote extensions request the `follow_up` need.
+2. On an authenticated hire call, save `Caller.FollowUpRef` (HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials.
+3. Later, use `host.(extensionapi.FollowUps)` (checked type assertion), `remote.HostClient.FollowUp`, or POST to `/v1/ext-host/follow-up` ([Host API](/extensions/protocol#extension-to-core-host-api), install token):
 
 ```json
 {"org":"acme","ref":"…","action":"demo_read","resource":"item/1"}
 ```
 
-Check before reading. Add `text` to repeat the check and notify only the original session. Stop on missing support, missing reference or any denial. Both calls check current tool and repository grants. The extension owns external access checks, trigger storage, scheduling and deduplication; the reference itself is reusable and never grants provider access.
+- Check before reading. Add `text` to re-check and notify only the original session. Stop on missing support, missing reference or any denial.
+- References are sealed with the server token key and bound to org, extension, session, tool, action and resource. Keep the key and store across restarts. A new agent with the same name does not inherit them.
+- A reference is reusable and grants no provider access. Current grants are checked each call; you own external access checks, storage, scheduling and deduplication.
 
 ## Declarative CLI commands
 
-Extensions declare their CLI surface in `manifest.commands`. The `cdrop` CLI has no compiled-in extension subcommands: when you run `cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`), `cdrop` fetches the extension's manifest from the org server, parses flags and arguments from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and executes the ordered `steps` returned by the server:
+`cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`) parses args from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and runs the returned `steps` in order:
 
-- `text`: prints plain text.
-- `table`: renders `columns` and `rows` as an aligned table.
-- `json`: prints indented JSON.
-- `link`: prints a URL (and opens the browser if `open: true`).
-- `open_and_wait`: prints and opens a URL, then polls the command endpoint with `{ continuation, poll: true }` until `done: true`.
-- `form`: prompts interactively for each `Field` (masking `secret: true` inputs) and submits `form_values` + `continuation` back to the server.
+| Step | Does |
+| --- | --- |
+| `text` | Prints text |
+| `table` | Renders `columns` and `rows` |
+| `json` | Prints indented JSON |
+| `link` | Prints a URL; opens it if `open: true` |
+| `open_and_wait` | Opens a URL, then polls with `{ continuation, poll: true }` until `done: true` |
+| `form` | Prompts for each `Field` (masking `secret: true`) and submits `form_values` + `continuation` |
