@@ -122,11 +122,7 @@ func (m Machine) Decide(ctx context.Context, in LocalDecide) error {
 	case errors.Is(err, agents.ErrNotAsking):
 		return Errorf(CodeNotAsking, "it was already answered, or the agent moved on")
 	case errors.Is(err, agents.ErrReasonNotSent):
-		// It could not be typed, so it goes as any message does.
-		if _, err := m.Send(ctx, LocalSend{ID: in.ID, Text: in.Reason, AsPerson: true}); err != nil {
-			return Errorf("reason_not_sent", "%v: %v", agents.ErrReasonNotSent, err)
-		}
-		return nil
+		return Errorf("reason_not_sent", "%v", err)
 	default:
 		return err
 	}
