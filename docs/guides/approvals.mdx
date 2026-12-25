@@ -1,0 +1,46 @@
+---
+title: "Approve from anywhere"
+description: "Answer an agent's permission prompt from your own code."
+icon: "check"
+---
+
+Make a key with **Approve**. It works only for agents on your own machines, because saying yes runs something there.
+
+<CodeGroup>
+
+```python Python
+import os, time, requests
+
+api = "https://cdrop.dev/v1"
+auth = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}"}
+
+while True:
+    for ask in requests.get(f"{api}/approvals", headers=auth).json()["approvals"]:
+        print(ask["name"], ask["prompt"], sep="\n")
+        choice = "allow" if input("Allow? [y/N] ") == "y" else "deny"
+        requests.post(f"{api}/approvals/{ask['id']}/answer", headers=auth, json={"choice": choice})
+    time.sleep(5)
+```
+
+```bash curl
+curl https://cdrop.dev/v1/approvals -H "Authorization: Bearer $CDROP_KEY"
+
+curl https://cdrop.dev/v1/approvals/APPROVAL_ID/answer \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"choice": "deny", "reason": "Not on the shared database"}'
+```
+
+</CodeGroup>
+
+- **Allow** is for this once, never "don't ask again".
+- **Deny** stops what the agent was doing. A `reason` is then typed to it as what to do instead.
+- An answer counts only while the agent is still asking that question; otherwise you get `409 not_asking` and nothing is pressed.
+- You can still answer at the computer. Whoever is first wins.
+
+## What can be answered
+
+| | |
+| --- | --- |
+| Agents | Claude Code, Codex and Antigravity |
+| Where | A tmux, herdr or Rex pane, or a Claude Code in the background. Agents started through the API are in a pane. |
+| Not yet | Multiple-choice questions, plan approval and folder trust are answered at the computer. |

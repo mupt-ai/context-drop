@@ -20,61 +20,50 @@
     "family": "Geist"
   },
   "navbar": {
+    "links": [
+      {
+        "label": "GitHub",
+        "href": "https://github.com/mupt-ai/context-drop"
+      }
+    ],
     "primary": {
-      "type": "github",
-      "href": "https://github.com/mupt-ai/context-drop"
+      "type": "button",
+      "label": "Console",
+      "href": "https://app.cdrop.dev"
     }
   },
   "navigation": {
     "tabs": [
       {
-        "tab": "API",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Get Started",
+            "group": "Get started",
             "pages": [
               "index",
-              "quickstart"
+              "quickstart",
+              "concepts"
             ]
           },
           {
-            "group": "API",
+            "group": "Guides",
             "pages": [
-              "api",
-              "api/list-agents",
-              "api/watch-agent",
-              "api/message-agent",
-              "api/approvals",
-              "api/start-agent",
-              "api/stop-agent",
-              "api/list-machines"
-            ]
-          }
-        ]
-      },
-      {
-        "tab": "CLI",
-        "groups": [
-          {
-            "group": "CLI",
-            "pages": [
-              "cli"
+              "guides/watch-agents",
+              "guides/message-agents",
+              "guides/approvals",
+              "guides/start-and-stop",
+              "guides/machines-and-sharing"
             ]
           },
           {
-            "group": "Connect",
+            "group": "Integrations",
             "pages": [
               "slack",
               "linear",
               "github",
               "mcp"
             ]
-          }
-        ]
-      },
-      {
-        "tab": "Extend",
-        "groups": [
+          },
           {
             "group": "Mods",
             "pages": [
@@ -93,23 +82,61 @@
               "extensions/manifest",
               "extensions/protocol"
             ]
+          },
+          {
+            "group": "Self-hosting",
+            "pages": [
+              "server",
+              "hires",
+              "agent-api"
+            ]
           }
         ]
       },
       {
-        "tab": "Self-Host",
+        "tab": "API reference",
         "groups": [
           {
-            "group": "Server",
+            "group": "API",
             "pages": [
-              "server"
+              "api"
             ]
           },
           {
-            "group": "Hires",
+            "group": "Agents",
+            "openapi": "openapi.json",
             "pages": [
-              "hires",
-              "agent-api"
+              "GET /v1/agents",
+              "POST /v1/agents",
+              "GET /v1/agents/{id}/events",
+              "POST /v1/agents/{id}/messages",
+              "DELETE /v1/agents/{id}"
+            ]
+          },
+          {
+            "group": "Approvals",
+            "openapi": "openapi.json",
+            "pages": [
+              "GET /v1/approvals",
+              "POST /v1/approvals/{id}/answer"
+            ]
+          },
+          {
+            "group": "Machines",
+            "openapi": "openapi.json",
+            "pages": [
+              "GET /v1/machines"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI",
+        "groups": [
+          {
+            "group": "CLI",
+            "pages": [
+              "cli"
             ]
           }
         ]
@@ -120,6 +147,18 @@
     "socials": {
       "github": "https://github.com/mupt-ai/context-drop",
       "website": "https://dari.dev"
+    }
+  },
+  "api": {
+    "playground": {
+      "display": "simple"
+    },
+    "examples": {
+      "languages": [
+        "curl",
+        "python",
+        "javascript"
+      ]
     }
   }
 }

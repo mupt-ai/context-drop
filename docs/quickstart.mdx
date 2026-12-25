@@ -1,7 +1,7 @@
 ---
 title: "Quickstart"
-description: "Connect a machine, make a key, and make your first call."
-icon: "bolt"
+description: "Connect a machine, make a key, and message your first agent."
+icon: "rocket"
 ---
 
 <Steps>
@@ -11,10 +11,10 @@ icon: "bolt"
     cdrop setup
     ```
 
-    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org. A small background service keeps the machine connected.
+    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org.
   </Step>
-  <Step title="Choose which agents to share">
-    Connecting shares nothing. Share the agents you want the API to see:
+  <Step title="Share your agents">
+    Connecting shares nothing. Pick what the API can see:
 
     ```bash
     cdrop share
@@ -23,25 +23,53 @@ icon: "bolt"
     Or share everything on the machine with `cdrop setup --share-all`.
   </Step>
   <Step title="Make a key">
-    In the [console](https://app.cdrop.dev), open **API Keys**, pick what the key can do, and copy it. It is shown once.
+    In the [console](https://app.cdrop.dev), open **API Keys**, choose **Message**, and copy the key. It is shown once.
 
     ```bash
     export CDROP_KEY=cdk_...
     ```
   </Step>
-  <Step title="Call the API">
-    ```bash
+  <Step title="Message an agent">
+    Start any coding agent on that machine, then find it and tell it something.
+
+    <CodeGroup>
+
+    ```bash curl
     curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
-    ```
 
-    Take an `id` from the answer and send that agent a message:
-
-    ```bash
     curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
       -H "Authorization: Bearer $CDROP_KEY" \
-      -d '{"text": "Also check the mobile layout"}'
+      -d '{"text": "Say hello"}'
     ```
+
+    ```python Python
+    import os, requests
+
+    api = "https://cdrop.dev/v1"
+    auth = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}"}
+
+    agent = requests.get(f"{api}/agents", headers=auth).json()["agents"][0]
+    requests.post(f"{api}/agents/{agent['id']}/messages", headers=auth,
+                  json={"text": "Say hello"}).raise_for_status()
+    ```
+
+    ```javascript JavaScript
+    const api = "https://cdrop.dev/v1";
+    const headers = { Authorization: `Bearer ${process.env.CDROP_KEY}` };
+
+    const { agents } = await (await fetch(`${api}/agents`, { headers })).json();
+    await fetch(`${api}/agents/${agents[0].id}/messages`, {
+      method: "POST", headers, body: JSON.stringify({ text: "Say hello" }),
+    });
+    ```
+
+    </CodeGroup>
   </Step>
 </Steps>
 
-You can do the same from a terminal or from inside an agent with the [CLI](/cli). `cdrop uninstall` removes everything `setup` added.
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Watch it live" icon="wave-pulse" href="/guides/watch-agents">Stream what the agent says and does.</Card>
+  <Card title="Approve from anywhere" icon="check" href="/guides/approvals">Answer permission prompts from your code.</Card>
+</CardGroup>

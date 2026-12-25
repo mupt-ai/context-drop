@@ -1,0 +1,38 @@
+---
+title: "Machines and sharing"
+description: "Each machine's owner decides what the org can see and do."
+icon: "desktop"
+---
+
+## Connect
+
+```bash
+curl -fsSL https://cdrop.dev/install.sh | bash
+cdrop setup
+```
+
+## Share agents
+
+A connected machine shares nothing until you say so.
+
+| Command | Shares |
+| --- | --- |
+| `cdrop share` | The agents you pick |
+| `cdrop setup --share DIR` | Every agent working in that folder |
+| `cdrop setup --share-all` | Every agent on the machine |
+| `cdrop unshare` | Takes it back |
+
+## Who can do what
+
+| Choice | Set with |
+| --- | --- |
+| Who can message your agents: the org, only your own machines, or nobody | `cdrop setup --accept org\|mine\|none` |
+| Who can start and stop agents on your machine | `cdrop setup --allow-start` |
+
+API keys follow the same choices: a key acts as the person who made it. Only you can answer your machines' permission prompts.
+
+## Remove
+
+`cdrop uninstall` takes Context Drop off a machine. `cdrop machines rm NAME` removes a machine from the org.
+
+See the [CLI reference](/cli#cdrop-share) for every option.

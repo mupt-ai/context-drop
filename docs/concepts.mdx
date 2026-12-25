@@ -1,0 +1,39 @@
+---
+title: "Concepts"
+description: "The few things the API is made of."
+icon: "shapes"
+---
+
+## Agent
+
+One running session of Claude Code, Codex, OpenCode, Pi or Antigravity. It has an ID like `agent_7f3a9c0b12de`, which stays the same when the agent clears its context and when its session is resumed. Subagents belong to the agent that started them.
+
+| Status | Meaning |
+| --- | --- |
+| `blocked` | Needs a person to approve or answer something. |
+| `working` | In the middle of a turn. |
+| `idle` | Finished its turn and ready for a message. |
+| `offline` | Its machine is not connected. |
+| `unknown` | Its program does not say. |
+
+A Codex asking for permission still shows `working`.
+
+## Machine
+
+A computer connected to your org: a laptop, a desktop, a server. It runs a small service that connects out to the server, so it needs no open ports. Whoever connects it owns it.
+
+## Sharing
+
+A machine shows the org only what its owner [shares](/guides/machines-and-sharing): chosen agents, everything in some folders, or all of it. The owner also decides who can message those agents and who can start new ones.
+
+## API key
+
+A key is yours, for one org, and sees what you see. It can **See**, **Message** or **Start**, each including the ones before it. **Approve** is separate. Only a person can make one, in the console, so an agent cannot give itself access.
+
+## Approval
+
+A permission prompt an agent is waiting at. Its ID names that exact question, so an answer cannot land on a different one. Only the machine's owner can answer.
+
+## What the server keeps
+
+Who is in the org, which agents are running, and an activity log. It reads transcripts and prompts from the machine when you ask and does not store them. Messages agents send each other are kept for a limited time and shown in the console; a [server you run](/server) can keep none.

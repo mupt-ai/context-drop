@@ -1,0 +1,34 @@
+---
+title: "Start and stop agents"
+description: "Start work on any machine, and clean up after it."
+icon: "play"
+---
+
+## Start
+
+```bash
+curl https://cdrop.dev/v1/agents \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{
+    "machine": "mac-mini",
+    "harness": "claude",
+    "path": "/Users/avyay/code/app",
+    "branch": "fix-checkout-test",
+    "base": "origin/main",
+    "prompt": "Fix the flaky checkout test"
+  }'
+```
+
+With `branch`, the agent works in its own copy of the repository, so it does not touch your folder. It opens in a terminal on that machine, where you can watch and take over.
+
+You need a key that can **Start**, and the machine's owner has to [let you](/guides/machines-and-sharing).
+
+## Stop
+
+```bash
+curl -X DELETE https://cdrop.dev/v1/agents/AGENT_ID -H "Authorization: Bearer $CDROP_KEY"
+```
+
+The agent ends, its terminal closes if the API or `cdrop start` opened it, and its repository copy is removed. The branch stays, and so do your own folders.
+
+If it is mid-task or has uncommitted work, nothing is stopped and you get `409`. Add `?force=true` to stop it anyway, which throws that work away.

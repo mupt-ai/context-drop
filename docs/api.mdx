@@ -1,54 +1,38 @@
 ---
-title: "API overview"
-sidebarTitle: "Overview"
+title: "Introduction"
 description: "One HTTP API for every agent your org runs."
 ---
 
-<RequestExample>
-
 ```bash
-curl https://cdrop.dev/v1/agents \
-  -H "Authorization: Bearer $CDROP_KEY"
+curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 ```
 
-</RequestExample>
+## Base URL
 
-<ResponseExample>
+`https://cdrop.dev`, or your own server's if you [run one](/server). Requests and answers are JSON. There are no CORS headers, so call the API from a server or your own computer, not from a web page.
 
-```json Error
-{
-  "error": {
-    "code": "bad_key",
-    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
-  }
-}
-```
+## Authentication
 
-</ResponseExample>
-
-The base address is `https://cdrop.dev`, or your own server's if you [run one](/server). Requests and answers are JSON. There are no CORS headers, so call it from a server or your own computer, not from a web page.
-
-## Keys
-
-Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send it as `Authorization: Bearer cdk_…`. Only a person can make one, so an agent cannot give itself access.
+Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send it as `Authorization: Bearer cdk_…`.
 
 | A key can | It lets you |
 | --- | --- |
 | See | List agents and machines, and read and watch agents. |
 | Message | Also send messages. |
 | Start | Also start and stop agents. |
-| Approve | Answer [permission prompts](/api/approvals). Separate: none of the above includes it. |
+| Approve | Answer permission prompts. Separate: none of the above includes it. |
 
-- A key is yours, for one org. It sees the agents each machine [shares](/cli#cdrop-share), and stops working when you revoke it or leave the org.
-- It never gets around a machine owner's choices about [who may message](/cli#cdrop-daemon) or start agents there.
-- Treat a key that can message like a password to those machines: an agent acts on a message with its own permissions.
-- 20 keys per person per org, and 600 calls a minute per key.
+A key never gets around a machine owner's [sharing choices](/guides/machines-and-sharing). Treat a key that can message like a password to those machines: an agent acts on a message with its own permissions.
 
-## Agent IDs
+## Limits
 
-Every agent has an ID like `agent_7f3a9c0b12de`. It stays the same when the agent clears its context and when its session is resumed.
+600 calls a minute per key, and 20 keys per person per org. Over the rate you get `429` with `Retry-After`.
 
 ## Errors
+
+```json
+{ "error": { "code": "bad_key", "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console" } }
+```
 
 | Status | Code | What to do |
 | --- | --- | --- |
@@ -56,13 +40,16 @@ Every agent has an ID like `agent_7f3a9c0b12de`. It stays the same when the agen
 | `401` | `bad_key` | The key is missing, wrong or revoked. |
 | `403` | `not_allowed` | The key cannot do this, or the machine's owner does not let you. |
 | `404` | `not_found` | No such agent or machine, or you cannot see it. |
-| `409` | `busy`, `uncommitted` | See [stopping an agent](/api/stop-agent). |
+| `409` | `busy`, `uncommitted` | Stop with `?force=true`, or leave it. |
 | `409` | `not_asking` | The prompt was already answered. List approvals again. |
-| `409` | `conflict`, `unconfirmed` | See [sending safely](/api/message-agent#send-safely). |
+| `409` | `conflict`, `unconfirmed` | See [sending safely](/guides/message-agents#send-safely). |
 | `409` | `machine_outdated` | Run `cdrop update` on that machine. |
 | `410` | `cleared` | The agent cleared its context since that event. |
 | `429` | `slow_down` | Wait for `Retry-After` seconds. |
-| `502` | `not_ready` and others | The agent did not start, or the machine could not do it. The message says why. |
-| `503` | `machine_offline` | The machine is asleep or disconnected. |
-| `503` | `unavailable` | The server could not check the key. Try again. |
+| `502` | `not_ready` and others | The agent did not start, or the machine could not do it. |
+| `503` | `machine_offline`, `unavailable` | Try again later. |
 | `504` | `timeout` | The machine did not answer in time. The action may still have happened. |
+
+## OpenAPI
+
+The reference is generated from [openapi.json](https://docs.cdrop.dev/openapi.json). Use it to make a client, or hand it to your agent.
