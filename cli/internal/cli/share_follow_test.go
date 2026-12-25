@@ -79,7 +79,7 @@ func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
 		t.Fatalf("still following %+v after unshare", procs)
 	}
 	third := f.claude(t, 50, "44444444-dddd", "/work/app")
-	time.Sleep(3 * time.Second) // longer than the daemon's scan
+	time.Sleep(10 * daemonScanEvery) // several of the daemon's scans
 	if list, err := org.List(context.Background(), pool.Selector{Machine: "laptop"}); err != nil || len(list) != 0 {
 		t.Fatalf("after unshare the org lists %+v (%v); %s was never shared", list, err, third)
 	}
@@ -149,7 +149,7 @@ func TestAForkOfASharedSessionIsSharedUntilSomeoneTakesItOff(t *testing.T) {
 		t.Fatalf("unshare: %q, %v", out, err)
 	}
 	org.lists("laptop", "laptop/"+original)
-	time.Sleep(3 * time.Second) // longer than the daemon's scan
+	time.Sleep(10 * daemonScanEvery) // several of the daemon's scans
 	org.lists("laptop", "laptop/"+original)
 
 	// Added again by hand, it is back.
@@ -182,7 +182,7 @@ func TestUnsharingASessionTheAgentLeftLeavesTheOneItIsOn(t *testing.T) {
 	if err != nil || out != "Took "+first+" off acme's network.\n" {
 		t.Fatalf("unshare of the session it left: %q, %v", out, err)
 	}
-	time.Sleep(3 * time.Second) // longer than the daemon's scan
+	time.Sleep(10 * daemonScanEvery) // several of the daemon's scans
 	org.lists("laptop", "laptop/"+second)
 	third := f.claude(t, 50, "33333333-cccc", "/work/app") // and /clear again
 	org.lists("laptop", "laptop/"+third)
@@ -222,7 +222,7 @@ func TestUnsharingTheSessionAnAgentIsOnLeavesTheOthers(t *testing.T) {
 
 	// Its next session is not shared: the process is no longer followed.
 	f.claude(t, 50, "44444444-dddd", "/work/app") // /clear
-	time.Sleep(3 * time.Second)                   // longer than the daemon's scan
+	time.Sleep(10 * daemonScanEvery)              // several of the daemon's scans
 	org.lists("laptop", "laptop/"+fork)
 
 	// The first session was never taken off: resumed later, it is shared as it was.

@@ -370,7 +370,7 @@ func newDaemonCommand() *cobra.Command {
 				log.Info("sharing added agents and agents in shared folders (cdrop share)", "accept", accept)
 			}
 			// One scan at a time, shared by the daemon's reports and the requests it answers.
-			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Scans: &pool.Scans{}}
+			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Scans: &pool.Scans{Reuse: daemonScanEvery / 2}}
 			if who := share.starters(); len(who) > 0 {
 				log.Info("letting others start agents here", "who", strings.Join(who, ","))
 				// The daemon keeps the machine connected whatever the config says: one it cannot read leaves
@@ -401,7 +401,7 @@ func newDaemonCommand() *cobra.Command {
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
 			go endOrphans(run, log)
-			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
+			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering, ScanEvery: daemonScanEvery}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {
 				// The service manager restarts a daemon that exits, which would only be refused again: say
@@ -842,6 +842,10 @@ func callerStarter(ctx context.Context) agents.Starter {
 	}
 	return agents.Starter{ID: me.ID, PID: me.PID}
 }
+
+// daemonScanEvery is how often the daemon looks at this machine's agents; zero is pool's default. Tests
+// shorten it.
+var daemonScanEvery time.Duration
 
 // orgWaitEvery is how often orgWaitReply reads the agent.
 var orgWaitEvery = 2 * time.Second
