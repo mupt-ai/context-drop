@@ -826,25 +826,16 @@ func orgSend(cmd *cobra.Command, m pool.Membership, target pool.Selector, text, 
 
 // callerAgent is the ID of the agent session running this command, or "" when
 // a person runs it.
-func callerAgent(ctx context.Context) string {
-	env, _, idx, err := discover(ctx)
-	if err != nil {
-		return ""
-	}
-	me, err := agents.Self(ctx, env, idx, selfPID())
-	if err != nil {
-		return ""
-	}
-	return me.ID
-}
+func callerAgent(ctx context.Context) string { return callerStarter(ctx).ID }
 
 // callerStarter is the agent session running this command, as the agent a start is for; none when a
 // person runs it.
 func callerStarter(ctx context.Context) agents.Starter {
-	env, _, idx, err := discover(ctx)
+	env, err := newEnv()
 	if err != nil {
 		return agents.Starter{}
 	}
+	idx := agents.Discover(ctx, env, agents.SelfProviders(ctx, env, allProviders(), selfPID()))
 	me, err := agents.Self(ctx, env, idx, selfPID())
 	if err != nil {
 		return agents.Starter{}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,27 @@ type codexThreadKey struct{}
 // Like CODEX_THREAD_ID in a shell, it only disambiguates live ancestor sessions.
 func WithCodexThread(ctx context.Context, thread string) context.Context {
 	return context.WithValue(ctx, codexThreadKey{}, thread)
+}
+
+// SelfProviders returns the providers whose sessions Self could pick for pid, so that finding who is
+// calling does not wait on the rest. OpenCode sessions have no process of their own and are picked only
+// under an opencode process, and listing them runs opencode several times.
+func SelfProviders(ctx context.Context, env *Env, providers []Provider, pid int) []Provider {
+	procs, err := env.Procs(ctx)
+	if err != nil {
+		return providers
+	}
+	for seen := 0; pid > 1 && seen < 64; seen++ {
+		p, ok := procs[pid]
+		if !ok {
+			break
+		}
+		if strings.HasPrefix(commandBase(p.Command), "opencode") {
+			return providers
+		}
+		pid = p.PPID
+	}
+	return slices.DeleteFunc(slices.Clone(providers), func(p Provider) bool { return p.Kind() == OpenCode })
 }
 
 // Self finds the live top-level session that process pid runs under: the
