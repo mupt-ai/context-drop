@@ -68,30 +68,33 @@
       el("div", { class: "api-when" }, "Made " + day(k.created) + " · " + (k.used ? "Used " + since(k.used).replace("Just now", "just now") : "Never used")));
   }
 
+  // The toggles, tabs and copy button are made once and only re-marked, so the one in use keeps the focus.
+  const toggle = POWERS.map((p) => el("button", { type: "button", class: "api-power", onclick: () => {
+    const at = LEVELS.indexOf(p[0]);
+    if (at < 0) approve = !approve;
+    // The highest one on turns itself off; any other turns on everything up to it.
+    else level = level === p[0] && at > 0 ? LEVELS[at - 1] : p[0];
+    toggles();
+  } }, power(p)));
+  $("api-key-can").replaceChildren(...toggle);
   function toggles() {
-    $("api-key-can").replaceChildren(...POWERS.map((p) => {
-      const lit = p[0] === "approve" ? approve : LEVELS.indexOf(level) >= LEVELS.indexOf(p[0]);
-      return el("button", { type: "button", class: "api-power", "aria-pressed": String(lit), onclick: () => {
-        const at = LEVELS.indexOf(p[0]);
-        if (at < 0) approve = !approve;
-        // The highest one on turns itself off; any other turns on everything up to it.
-        else level = level === p[0] && at > 0 ? LEVELS[at - 1] : p[0];
-        toggles();
-      } }, power(p));
-    }));
+    POWERS.forEach(([name], i) => toggle[i].setAttribute("aria-pressed", String(name === "approve" ? approve : LEVELS.indexOf(level) >= LEVELS.indexOf(name))));
   }
 
+  const tabs = EXAMPLES.map(([label], i) => el("button", { type: "button", role: "tab", onclick: () => { tab = i; code(); } }, label));
+  const body = el("code", {});
+  const mark = icon("copy");
+  const copy = el("button", { type: "button", class: "btn outline sm api-copy", onclick: () => copyText(body.textContent, body, (done) => {
+    copy.classList.toggle("copied", done);
+    mark.firstChild.setAttribute("href", done ? "#i-check" : "#i-copy");
+  }) }, mark, "Copy");
+  $("api-tabs").replaceChildren(...tabs);
+  $("api-code").replaceChildren(el("pre", {}, body), copy);
   function code() {
     const text = example();
-    const body = el("code", {}, text);
-    const mark = icon("copy");
-    const copy = el("button", { type: "button", class: "btn outline sm api-copy", onclick: () => copyText(text, body, (done) => {
-      copy.classList.toggle("copied", done);
-      mark.firstChild.setAttribute("href", done ? "#i-check" : "#i-copy");
-    }) }, mark, "Copy");
-    $("api-code").replaceChildren(el("pre", {}, body), copy);
-    $("api-tabs").replaceChildren(...EXAMPLES.map(([label], i) => el("button", { type: "button", role: "tab", "aria-selected": String(i === tab),
-      onclick: () => { tab = i; code(); } }, label)));
+    // Writing the same text again would drop a selection in it.
+    if (body.textContent !== text) body.textContent = text;
+    tabs.forEach((t, i) => t.setAttribute("aria-selected", String(i === tab)));
   }
 
   function draw() {
