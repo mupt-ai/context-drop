@@ -183,6 +183,40 @@ a { color: inherit; }
 .notice.icon-error:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .note { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
 
+/* API Keys: your keys on one side, calls to try on the other, across the whole window. */
+.page.api-page { max-width: none; }
+.api-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.api-col { display: grid; gap: 16px; min-width: 0; }
+.api-panel { display: grid; gap: 14px; min-width: 0; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.api-panel h2 { font-size: 15px; font-weight: 600; }
+.api-made { min-width: 0; margin-bottom: 20px; padding: 16px 20px; border: 1px solid hsl(var(--brand) / 0.5); border-radius: 8px; background: hsl(var(--brand) / 0.06); }
+.api-toggles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.api-power { display: grid; justify-items: center; gap: 8px; padding: 14px 4px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: transparent; color: hsl(var(--faint)); font: 500 13px var(--sans); cursor: pointer; transition: border-color .15s, background-color .15s, color .15s; }
+.api-power:hover { border-color: hsl(var(--foreground) / 0.4); }
+.api-power[aria-pressed="true"] { border-color: hsl(var(--brand) / 0.7); background: hsl(var(--brand) / 0.1); color: hsl(var(--foreground)); }
+.api-power:focus-visible, .api-tabs button:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.api-power .icon { width: 18px; height: 18px; }
+.api-power[aria-pressed="true"] .icon { color: hsl(var(--brand)); }
+.api-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.api-card { display: grid; gap: 14px; min-width: 0; padding: 16px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.api-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.api-card-head strong { min-width: 0; font-weight: 600; }
+.api-revoke { flex-shrink: 0; font-size: 12px; color: hsl(var(--faint)); }
+.api-revoke:hover { color: hsl(var(--destructive)); }
+.api-powers { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.api-powers li { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 4px; border: 1px dashed hsl(var(--border)); color: hsl(var(--faint)); font-size: 12px; opacity: .55; }
+.api-powers li.on { border: 1px solid hsl(var(--brand) / 0.4); background: hsl(var(--brand) / 0.1); color: hsl(var(--foreground)); opacity: 1; }
+.api-powers .icon { width: 12px; height: 12px; }
+.api-powers li.on .icon { color: hsl(var(--brand)); }
+.api-when { font-size: 12px; color: hsl(var(--faint)); }
+.api-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid hsl(var(--border)); }
+.api-tabs button { margin-bottom: -1px; padding: 6px 10px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: hsl(var(--muted-foreground)); font: 500 13px var(--sans); cursor: pointer; }
+.api-tabs button[aria-selected="true"] { border-bottom-color: hsl(var(--brand)); color: hsl(var(--foreground)); }
+.api-code { display: grid; gap: 12px; min-width: 0; justify-items: start; }
+.api-code pre { justify-self: stretch; margin: 0; padding: 16px; overflow-x: auto; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025); font: 12.5px/22px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.api-copy.copied .icon { color: hsl(var(--brand)); }
+@media (max-width: 1000px) { .api-cols { grid-template-columns: minmax(0, 1fr); } }
+
 /* A command or link you click to copy. */
 .copy + .copy { margin-top: 12px; }
 .copy .label { margin-bottom: 6px; font-size: 12px; color: hsl(var(--faint)); }

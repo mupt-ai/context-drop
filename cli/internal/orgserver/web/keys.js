@@ -1,8 +1,8 @@
 "use strict";
 
-// API Keys, in Personal Settings: a person makes keys that let their own programs use the API as them in
-// the org on screen, and revokes them. A key's secret is in the answer that makes it and nowhere after, so
-// it stays on the page until the person leaves it.
+// API Keys: a person makes keys that let their own programs use the API as them in the org on screen, and
+// revokes them. A key's secret is in the answer that makes it and nowhere after, so it stays on the page
+// until the person leaves it.
 (() => {
   let keys = null; // the person's keys, as the server last said
   let url = ""; // where the API is
@@ -11,13 +11,32 @@
   let on = false; // whether the page is on screen
   let seq = 0; // the latest read: an older answer is dropped
   let visit = 0; // counts the times the page was left: a key made on an earlier one is not shown
+  let level = "read"; // what the next key can do
+  let approve = false; // and whether it answers prompts
+  let tab = 0; // the example on screen
 
   const box = $("api-key-name");
   const make = $("api-key-make");
-  const can = $("api-key-can");
-  const approve = $("api-key-approve");
-  const CANS = { read: "Sees agents", message: "Messages agents", start: "Starts agents" };
-  pageSelect(can);
+  // What a key can do. The first three each include the ones before them; approving stands alone.
+  const LEVELS = ["read", "message", "start"];
+  const POWERS = [["read", "See", "eye"], ["message", "Message", "message"], ["start", "Start", "play"], ["approve", "Approve", "check"]];
+  const has = (k, power) => (power === "approve" ? k.approve : LEVELS.indexOf(k.can) >= LEVELS.indexOf(power));
+
+  // Each example is a call, as curl writes it.
+  const EXAMPLES = [
+    ["Agents", () => ["/v1/agents"]],
+    ["Watch", () => ["/v1/agents/AGENT_ID/events", "-N", "-H \"Accept: text/event-stream\""]],
+    ["Message", () => ["/v1/agents/AGENT_ID/messages", "-d '{\"text\": \"Also check mobile\"}'"]],
+    ["Start", () => ["/v1/agents", "-d '{\"machine\": \"MACHINE\", \"harness\": \"claude\", \"path\": \"/path/to/code\", \"prompt\": \"Fix the failing tests\"}'"]],
+    ["Approvals", () => ["/v1/approvals"]],
+  ];
+  function example() {
+    const [path, ...more] = EXAMPLES[tab][1]();
+    const flags = more.filter((m) => m === "-N");
+    return [["curl", ...flags, url + path].join(" "),
+      "-H \"Authorization: Bearer " + (made ? made.key : "$CDROP_KEY") + "\"",
+      ...more.filter((m) => m !== "-N")].join(" \\\n  ");
+  }
 
   function problem(message) {
     $("api-key-error").textContent = message ? sentence(message) + "." : "";
@@ -37,23 +56,52 @@
     draw();
   }
 
-  function row(k) {
-    return el("li", {}, el("div", { class: "api-key-text" }, el("strong", { class: "clip" }, k.label),
-      el("span", {}, (CANS[k.can] || k.can) + (k.approve ? " and approves" : "") + ". Made " + day(k.created) + ", " + (k.used ? "last used " + day(k.used) : "never used"))),
-    el("button", { type: "button", class: "btn outline sm danger", "aria-label": "Revoke " + k.label, onclick: () => confirmDo("Revoke " + k.label + "?",
-      "Anything using it stops working at once. This can't be undone.", "Revoke", "destructive",
-      () => api("DELETE", inOrg("keys/" + encodeURIComponent(k.id))), () => { if (made && made.id === k.id) made = null; load(); }) }, "Revoke"));
+  const power = ([, label, shape]) => [icon(shape), el("span", {}, label)];
+
+  function card(k) {
+    return el("li", { class: "api-card" },
+      el("div", { class: "api-card-head" }, el("strong", { class: "clip" }, k.label),
+        el("button", { type: "button", class: "text-btn api-revoke", "aria-label": "Revoke " + k.label, onclick: () => confirmDo("Revoke " + k.label + "?",
+          "Anything using it stops working at once. This can't be undone.", "Revoke", "destructive",
+          () => api("DELETE", inOrg("keys/" + encodeURIComponent(k.id))), () => { if (made && made.id === k.id) made = null; load(); }) }, "Revoke")),
+      el("ul", { class: "api-powers" }, POWERS.map((p) => el("li", { class: has(k, p[0]) ? "on" : "", "aria-label": (has(k, p[0]) ? "Can " : "Cannot ") + p[1] }, power(p)))),
+      el("div", { class: "api-when" }, "Made " + day(k.created) + " · " + (k.used ? "Used " + since(k.used).replace("Just now", "just now") : "Never used")));
+  }
+
+  function toggles() {
+    $("api-key-can").replaceChildren(...POWERS.map((p) => {
+      const lit = p[0] === "approve" ? approve : LEVELS.indexOf(level) >= LEVELS.indexOf(p[0]);
+      return el("button", { type: "button", class: "api-power", "aria-pressed": String(lit), onclick: () => {
+        const at = LEVELS.indexOf(p[0]);
+        if (at < 0) approve = !approve;
+        // The highest one on turns itself off; any other turns on everything up to it.
+        else level = level === p[0] && at > 0 ? LEVELS[at - 1] : p[0];
+        toggles();
+      } }, power(p));
+    }));
+  }
+
+  function code() {
+    const text = example();
+    const body = el("code", {}, text);
+    const mark = icon("copy");
+    const copy = el("button", { type: "button", class: "btn outline sm api-copy", onclick: () => copyText(text, body, (done) => {
+      copy.classList.toggle("copied", done);
+      mark.firstChild.setAttribute("href", done ? "#i-check" : "#i-copy");
+    }) }, mark, "Copy");
+    $("api-code").replaceChildren(el("pre", {}, body), copy);
+    $("api-tabs").replaceChildren(...EXAMPLES.map(([label], i) => el("button", { type: "button", role: "tab", "aria-selected": String(i === tab),
+      onclick: () => { tab = i; code(); } }, label)));
   }
 
   function draw() {
     const list = of === org && keys ? keys : [];
-    $("api-key-list").replaceChildren(...list.map(row));
+    $("api-key-list").replaceChildren(...list.map(card));
     show("api-key-list", list.length > 0);
-    $("api-key-made").replaceChildren(...(made ? [
-      copyRow(made.key, made.label + ", Shown Once"),
-      copyRow("curl " + url + "/v1/agents -H \"Authorization: Bearer " + made.key + "\"", "Try It"),
-    ] : []));
+    $("api-key-made").replaceChildren(...(made ? [copyRow(made.key, made.label + ", Shown Once")] : []));
     show("api-key-made", !!made);
+    toggles();
+    code();
   }
 
   $("api-key-form").addEventListener("submit", (e) => {
@@ -63,12 +111,11 @@
     const now = visit;
     working(make, async () => {
       try {
-        const k = await api("POST", inOrg("keys"), { label, can: can.value, approve: approve.checked });
+        const k = await api("POST", inOrg("keys"), { label, can: level, approve });
         if (now !== visit) return on && load(); // back again: the list may be from before it
         made = k;
         box.value = "";
-        can.value = "read";
-        approve.checked = false;
+        [level, approve] = ["read", false];
       } catch (err) {
         return now === visit && problem(err.message);
       }
@@ -80,7 +127,7 @@
     visit++;
     keys = made = null;
     of = box.value = "";
-    approve.checked = false;
+    [level, approve, tab] = ["read", false, 0];
     problem("");
     draw();
   }

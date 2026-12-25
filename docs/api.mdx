@@ -34,7 +34,7 @@ On a server you run yourself, use its address in place of `https://cdrop.dev`.
 
 ## Keys
 
-Make a key in the console, under **Personal Settings**. It is shown once: the server keeps only a hash of it. Send it with every call, as `Authorization: Bearer cdk_…`.
+Make a key in the console, on the **API Keys** page. It is shown once: the server keeps only a hash of it. Send it with every call, as `Authorization: Bearer cdk_…`.
 
 A key is yours, for one org, and sees the agents you see there: the ones each machine [shares](/cli#cdrop-share-target---json). It stops working when you revoke it or leave the org, and joining again does not bring it back.
 
@@ -257,7 +257,7 @@ Online machines come first. `agents` is how many agents the machine shares, `own
 ## Errors
 
 ```json
-{ "error": { "code": "bad_key", "message": "this key is missing, wrong, or revoked; make one in the console, under Personal Settings" } }
+{ "error": { "code": "bad_key", "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console" } }
 ```
 
 | Status | Code | What to do |

@@ -77,6 +77,7 @@
   <symbol id="i-between" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-card" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
   <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
@@ -255,6 +256,7 @@
         <ul>
           <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
           <li id="nav-credentials" hidden><a class="nav-item" href="#credentials" data-view="credentials"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span>Credentials</span></a></li>
+          <li id="nav-api-keys" hidden><a class="nav-item" href="#api-keys" data-view="api-keys"><svg class="icon" aria-hidden="true"><use href="#i-braces"/></svg><span>API Keys</span></a></li>
           <li id="nav-mods" hidden><a class="nav-item" href="#mods" data-view="mods"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Mods</span><span class="count" id="n-mods"></span></a></li>
           <li id="nav-billing" hidden><a class="nav-item" href="#billing" data-view="billing"><svg class="icon" aria-hidden="true"><use href="#i-card"/></svg><span>Billing</span></a></li>
           <li id="nav-org-settings" hidden><a class="nav-item" href="#org-settings" data-view="org-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li>
@@ -621,6 +623,30 @@
       <div class="settings-stack" id="billing-body"></div>
     </section>
 
+    <section id="v-api-keys" class="page api-page" hidden>
+      <div class="page-head">
+        <h1>API Keys</h1>
+        <div class="page-actions"><a class="btn outline sm" href="https://docs.cdrop.dev/api" target="_blank" rel="noopener noreferrer">Docs<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a></div>
+      </div>
+      <div id="api-key-made" class="api-made" hidden></div>
+      <div class="api-cols">
+        <div class="api-col">
+          <form id="api-key-form" class="api-panel">
+            <input id="api-key-name" class="input" type="text" maxlength="64" aria-label="Key Name" placeholder="Status Board" autocomplete="off">
+            <div id="api-key-can" class="api-toggles" role="group" aria-label="What It Can Do"></div>
+            <button type="submit" class="btn primary" id="api-key-make">New Key</button>
+          </form>
+          <div id="api-key-error" class="notice error" role="alert" hidden></div>
+          <ul id="api-key-list" class="api-cards" hidden></ul>
+        </div>
+        <section class="api-panel api-try" aria-labelledby="api-try-title">
+          <h2 id="api-try-title">Try It</h2>
+          <div id="api-tabs" class="api-tabs" role="tablist"></div>
+          <div id="api-code" class="api-code"></div>
+        </section>
+      </div>
+    </section>
+
     <section id="v-settings" class="page personal-settings" hidden>
       <div class="page-head"><h1>Personal Settings</h1></div>
       <nav class="settings-nav" aria-label="Personal settings"><a href="#settings/profile" aria-current="page">Profile</a></nav>
@@ -635,25 +661,6 @@
           <button type="button" class="btn primary" id="settings-photo-upload">Upload Photo</button>
           <button type="button" class="btn outline" id="settings-photo-remove" hidden>Remove Photo</button>
         </div>
-      </section>
-      <section class="settings-profile" aria-labelledby="api-keys-title">
-        <div class="api-keys-head"><h2 id="api-keys-title">API Keys</h2><a class="link" href="https://docs.cdrop.dev/api" target="_blank" rel="noopener noreferrer">Docs<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a></div>
-        <div id="api-key-made" class="api-key-made" hidden></div>
-        <ul id="api-key-list" class="api-keys" hidden></ul>
-        <form id="api-key-form" class="api-key-form">
-          <input id="api-key-name" class="input" type="text" maxlength="64" aria-label="Key Name" placeholder="Status Board" autocomplete="off">
-          <div class="select">
-            <select id="api-key-can" class="input" aria-label="What It Can Do">
-              <option value="read">See Agents</option>
-              <option value="message">See and Message</option>
-              <option value="start">See, Message, and Start</option>
-            </select>
-            <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
-          </div>
-          <label class="api-key-approve"><input id="api-key-approve" type="checkbox" class="hire-box">Can Approve</label>
-          <button type="submit" class="btn primary" id="api-key-make">New Key</button>
-        </form>
-        <div id="api-key-error" class="notice error" role="alert" hidden></div>
       </section>
     </section>
   </main>
