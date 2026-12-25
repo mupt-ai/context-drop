@@ -1,11 +1,11 @@
 ---
 title: "Extensions"
 sidebarTitle: "Overview"
-description: "Connect an org to the services around it: Slack, Linear, GitHub, or one you write."
+description: "Connect an org to the services around it: Slack, Discord, Linear, GitHub, or one you write."
 icon: "plug"
 ---
 
-An extension connects a Context Drop org to an outside service: a place people talk, such as Slack, or a tool agents work in, such as Linear or GitHub. A service with a remote [MCP server](/mcp) needs no extension: an owner adds the server by its URL. While the org is connected to it, an extension can add:
+An extension connects a Context Drop org to an outside service: a place people talk, such as Slack or Discord, or a tool agents work in, such as Linear or GitHub. A service with a remote [MCP server](/mcp) needs no extension: an owner adds the server by its URL. While the org is connected to it, an extension can add:
 
 - **Send targets**, so `cdrop send` reaches the service (`#channel`, `@person`, `linear:ENG-123`).
 - **Tools** for coding agents and hires.
@@ -15,10 +15,11 @@ An extension connects a Context Drop org to an outside service: a place people t
 
 ## First-party extensions
 
-The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the three first-party extensions in-process via blank imports:
+The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the four first-party extensions in-process via blank imports:
 
 | First-party extension | Package | Targets | Guide |
 | --- | --- | --- | --- |
+| Discord | `cli/extensions/discord` | `discord:CHANNEL_ID`, `discord:CHANNEL_ID/MESSAGE_ID` | [Discord](/discord) |
 | Slack | `cli/extensions/slack` | `#channel`, `@person`, `slack:CHANNEL/TS` | [Slack](/slack) |
 | Linear | `cli/extensions/linear` | `linear:ENG-123` | [Linear](/linear) |
 | GitHub | `cli/extensions/github` | Repository-scoped tools and mod capabilities | [GitHub](/github) |
@@ -40,7 +41,7 @@ Write a mod when you want a new command over what the org already reaches: a rep
 
 ## Adding one to a server
 
-Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extensionapi`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
+Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Discord, Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extensionapi`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
 
 **Upgrading a Go extension?** Change the import suffix `/extension` to `/extensionapi` and `/extension/sdk` to `/extensionapi/remote`. Use `extensionapi.` and `remote.` in place of `extension.` and `sdk.`, or alias the new imports to keep your existing code. The HTTP protocol is unchanged.
 
