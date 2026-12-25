@@ -23,6 +23,8 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agents/{id}/events", s.apiAuthed(canRead, s.handleAPIEvents))
 	mux.HandleFunc("DELETE /v1/agents/{id}", s.apiAuthed(canStart, s.handleAPIStop))
 	mux.HandleFunc("POST /v1/agents/{id}/messages", s.apiAuthed(canMessage, s.handleAPIMessage))
+	mux.HandleFunc("GET /v1/approvals", s.apiApproves(s.handleAPIApprovals))
+	mux.HandleFunc("POST /v1/approvals/{id}/answer", s.apiApproves(s.handleAPIDecide))
 	mux.HandleFunc("GET /api/keys", s.webAPI(person, s.handleWebAPIKeys))
 	mux.HandleFunc("POST /api/keys", s.webAPI(person, s.handleWebMakeAPIKey))
 	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(person, s.handleWebRevokeAPIKey))

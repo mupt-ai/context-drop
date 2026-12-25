@@ -71,6 +71,8 @@ func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
 		writeError(w, http.StatusServiceUnavailable, "machine_offline", machine+" is asleep or disconnected")
 	case "unsupported":
 		writeError(w, http.StatusConflict, "machine_outdated", machine+" runs a cdrop too old for this; run `cdrop update` on it")
+	case pool.CodeNotAsking:
+		writeError(w, http.StatusConflict, pool.CodeNotAsking, perr.Message)
 	case "busy":
 		writeError(w, http.StatusConflict, "busy", "the agent is in the middle of something; add ?force=true to stop it anyway")
 	case pool.CodeUncommitted:
@@ -140,7 +142,7 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 		}
 	}
 	// No name to say it is from: the agent sees the person's words as they wrote them.
-	_, perr := s.call(r.Context(), c.org, a.Machine, "send", pool.LocalSend{ID: session, Text: in.Text, Origin: s.apiOrigin(c, a.Machine)})
+	_, perr := s.call(r.Context(), c.org, a.Machine, "send", pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "send", perr)
 	if perr != nil {
 		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.

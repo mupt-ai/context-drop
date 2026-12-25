@@ -165,6 +165,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
 	{"api_keys", "can", "TEXT NOT NULL DEFAULT 'read'"},
+	{"api_keys", "approve", "BOOLEAN NOT NULL DEFAULT FALSE"},
 }
 
 // migrate makes the tables and adds the columns they lack.

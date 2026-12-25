@@ -8,6 +8,8 @@ import (
 
 // SendOptions control message delivery.
 type SendOptions struct {
+	// AsPerson is set when the text is its receiver's own person's words, to arrive as if they typed them.
+	AsPerson bool
 	// From names a sender that is not an agent, such as a person or a machine.
 	From string
 	// ReplyTo is the ID of the agent that sent the message, where the

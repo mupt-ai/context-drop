@@ -4,7 +4,7 @@ description: "See, message, and start every agent your org runs, from your own c
 icon: "braces"
 ---
 
-The API lets your own programs see which agents are running and which ones need someone, watch them work, talk to them, and start and stop them. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
+The API lets your own programs see which agents are running and which ones need someone, watch them work, talk to them, answer what they ask permission for, and start and stop them. It covers Claude Code, Codex, OpenCode, Pi, and Antigravity, and an agent looks the same whichever it is.
 
 ```bash
 curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
@@ -47,6 +47,8 @@ You choose what a key can do when you make it. Each choice includes the ones bef
 | See Agents | List agents and machines, and read and watch what agents do. |
 | See and Message | Also send agents messages. |
 | See, Message, and Start | Also start and stop agents. |
+
+**Can Approve** is separate, and no choice above includes it: tick it for a key that [answers agents' permission prompts](#approvals).
 
 A key never gets around a machine's own choices. Its owner says [whose messages its agents take](/cli#cdrop-daemon---share-all---accept-orgminenone) and who may start and stop agents on it (`cdrop setup`), and your key is treated as you.
 
@@ -168,7 +170,7 @@ curl https://cdrop.dev/v1/agents \
 
 The answer is `201` with the agent, as in the list. Its `status` can be `starting`, until its machine first reports it.
 
-The agent opens in a terminal on that machine, where a person can watch and take over. It asks for permission there as it would for them: the API cannot answer for them yet.
+The agent opens in a terminal on that machine, where a person can watch and take over. It asks for permission there as it would for them, and you can answer from either place with [approvals](#approvals).
 
 ## Send a message
 
@@ -184,9 +186,45 @@ curl https://cdrop.dev/v1/agents/agent_7f3a9c0b12de/messages \
 { "agent": "agent_7f3a9c0b12de", "status": "delivered" }
 ```
 
-The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. A busy agent takes the message in without dropping what it is doing.
+The agent gets your words as its next prompt, with nothing added by cdrop. Claude Code adds a note of its own to a message that was not typed into it, saying it came from another session. So on your own machine your message is typed into an idle Claude Code that is in a terminal pane or the background, and arrives as if you wrote it there. It keeps the note when it is busy, when someone has something half written there, when your message starts with `/`, `!` or `#`, and when it is a teammate's agent. A busy agent takes the message in without dropping what it is doing.
 
 To send again safely when you did not get an answer, give both tries the same `Idempotency-Key` header: the message is delivered once within a day, and the second answer has `"duplicate": true`. While the first try is still on its way, or if its machine never answered, the second gets `409` `unconfirmed`: look at the agent before sending it again with a new key. A key used for one message is refused for another, with `409` `conflict`.
+
+## Approvals
+
+When Claude Code, Codex or Antigravity stops to ask for permission, you can answer it from here. It takes a key with **Can Approve**, and works only for agents on your own machines: saying yes runs something there.
+
+`GET /v1/approvals`
+
+```json
+{
+  "approvals": [
+    {
+      "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+      "agent": "agent_7f3a9c0b12de",
+      "name": "Billing migration",
+      "harness": "claude",
+      "machine": "ben-mbp",
+      "prompt": " Bash command\n Apply the migration\n npm run migrate\n Do you want to proceed?"
+    }
+  ],
+  "unavailable": []
+}
+```
+
+`prompt` is what the agent wants to do and its question, as its own screen has them. `unavailable` lists machines that could not be asked, and why.
+
+`POST /v1/approvals/{id}/answer`
+
+```bash
+curl https://cdrop.dev/v1/approvals/agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f/answer \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"choice": "deny", "reason": "Not on the shared database"}'
+```
+
+`choice` is `allow` or `deny`. A yes is for this once, never "don't ask again". A denial stops what the agent was doing, and a `reason` is then typed to it as what to do instead. A reason cannot start with `/`, `!` or `#`. The answer counts only while the agent still asks that: otherwise it is `409` `not_asking`, and nothing is pressed. You can still answer at the computer, and whoever is first wins.
+
+The agent has to be in a tmux, Herdr or Rex pane, or be a Claude Code in the background. Agents started through the API are in a pane. Questions with their own choices, plan approval and folder trust are answered at the computer. A Codex that is asking still shows as `working` in the agent list.
 
 ## Stop an agent
 
@@ -227,6 +265,7 @@ Online machines come first. `agents` is how many agents the machine shares, `own
 | `400` | `bad_request` | Fix the request: the message says what is wrong. |
 | `401` | `bad_key` | The key is missing, wrong, or revoked, or its person left the org. |
 | `403` | `not_allowed` | The key was not made for this, or the machine's owner does not let you. The message says which. |
+| `409` | `not_asking` | The prompt was already answered, or the agent moved on. List approvals again. |
 | `404` | `not_found` | There is no such agent or machine, or you cannot see it. |
 | `410` | `cleared` | The agent cleared its context since that event. |
 | `409` | `busy`, `uncommitted` | The agent is in the middle of something, or has work that is not committed. See [stopping one](#stop-an-agent). |

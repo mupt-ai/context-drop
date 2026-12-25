@@ -18,6 +18,8 @@
 //   - agents.go: discovery across every provider, sending, and waiting for a reply.
 //   - launch.go, launcher.go, firstrun.go, worktree.go: starting an agent, in a pane or an app, through
 //     another program, past its first-run screens, in a checkout of its own.
+//   - approval.go, terminal.go: the permission prompts agents wait at, and the screens they are read off and
+//     answered on.
 //   - stop.go, orphans.go: ending an agent Context Drop started, and the ones whose starter is gone.
 //   - ask.go, names.go, seen.go, lineage.go, self.go, holder.go, clients.go: asking a copy of an agent,
 //     naming agents for their work, telling when a message was taken in, which session continues which,

@@ -36,6 +36,7 @@ type claudeRegistry struct {
 	MessagingSocket string `json:"messagingSocketPath"`
 	Tmux            string `json:"tmux"`
 	Entrypoint      string `json:"entrypoint"`
+	JobID           string `json:"jobId"`
 }
 
 type claudeSubagentMeta struct {
@@ -88,6 +89,9 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		}
 		if strings.HasPrefix(reg.Entrypoint, "claude-desktop") {
 			s.App = AppClaudeDesktop
+		}
+		if reg.Kind == "bg" {
+			s.job = reg.JobID
 		}
 		if s.socket != "" {
 			s.Delivery = "claude peer socket"
@@ -205,6 +209,11 @@ func claudeStatus(status string) string {
 }
 
 func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
+	if opts.AsPerson {
+		if typed, err := typeClaude(ctx, env, s, text); typed {
+			return err
+		}
+	}
 	if s.socket == "" {
 		return fmt.Errorf("%s has no messaging socket; it may be a non-interactive Claude Code session", s.ID)
 	}

@@ -54,6 +54,9 @@ type Env struct {
 	// or unix://; empty for the shared daemon), using codex bin to reach a
 	// socket. Nil leaves Codex messages to `codex queue`.
 	CodexServer func(ctx context.Context, bin, remote, token string) (Dialog, error)
+	// Attach runs a program on a terminal of its own, to read its screen and type into it. Nil attaches to
+	// nothing.
+	Attach func(name string, args ...string) (io.ReadWriteCloser, error)
 
 	procOnce sync.Once
 	procs    map[int]Process
@@ -90,6 +93,7 @@ func NewEnv() (*Env, error) {
 		Converse:  execDialog,
 
 		CodexServer: dialCodexServer,
+		Attach:      attachPTY,
 	}, nil
 }
 

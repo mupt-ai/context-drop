@@ -259,6 +259,26 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, Errorf("unsupported", "this machine cannot read agents' events")
 		}
 		return reader.Events(ctx, in)
+	case CallApprovals:
+		var in LocalApprovals
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		a, ok := local.(Approver)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot answer agents' prompts")
+		}
+		return a.Approvals(ctx, in)
+	case CallDecide:
+		var in LocalDecide
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		a, ok := local.(Approver)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot answer agents' prompts")
+		}
+		return struct{}{}, a.Decide(ctx, in)
 	case CallPeek:
 		var in PeekRequest
 		if err := json.Unmarshal(input, &in); err != nil {

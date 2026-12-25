@@ -1,0 +1,95 @@
+package orgserver
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// askingMachine is a machine with one prompt up, which an answer takes down.
+type askingMachine struct {
+	*workMachine
+	decided []pool.LocalDecide
+}
+
+func (m *askingMachine) Approvals(context.Context, pool.LocalApprovals) (pool.ApprovalsResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := pool.ApprovalsResult{}
+	if len(m.decided) == 0 {
+		out.Approvals = []pool.AgentApproval{{Session: "cc-00000001", Asking: "ab12", Prompt: "Bash command\n npm test\nDo you want to proceed?"}}
+	}
+	return out, nil
+}
+
+func (m *askingMachine) Decide(_ context.Context, in pool.LocalDecide) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if in.Asking != "ab12" || len(m.decided) > 0 {
+		return pool.Errorf(pool.CodeNotAsking, "it was already answered, or the agent moved on")
+	}
+	m.decided = append(m.decided, in)
+	return nil
+}
+
+func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
+	l := newLab(t)
+	desk := &askingMachine{workMachine: &workMachine{fakeMachine: &fakeMachine{name: "desk"}}}
+	m, err := pool.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desk.run(named("Ship it", "blocked", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go pool.Daemon{Membership: m, Local: pool.Shared{Local: desk, All: true, Machine: "desk", Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	approver := func(b *browser) APIKey {
+		var k APIKey
+		if code := b.call("POST", "keys?org=lab", true, map[string]any{"label": "approver", "can": canRead, "approve": true}, &k); code != http.StatusCreated || !k.Approve {
+			t.Fatalf("make a key that approves: %d, %+v", code, k)
+		}
+		return k
+	}
+	k := approver(l.ada)
+	agentID := l.idOn(k.Key, "desk")
+
+	without := l.makeKeyTo(l.ada, "all but", canStart).Key
+	if status, _, code := l.do(without, "GET", "/v1/approvals", nil); status != http.StatusForbidden || code != "not_allowed" {
+		t.Fatalf("a key not made to approve: %d %s", status, code)
+	}
+
+	status, out, _ := l.do(k.Key, "GET", "/v1/approvals", nil)
+	list, _ := out["approvals"].([]any)
+	if status != http.StatusOK || len(list) != 1 {
+		t.Fatalf("list: %d %v", status, out)
+	}
+	id := list[0].(map[string]any)["id"].(string)
+	if id != agentID+".ab12" {
+		t.Fatalf("approval %s of %s", id, agentID)
+	}
+
+	// Someone else in the org sees the agent, and cannot answer for its owner.
+	other := approver(l.bob)
+	if _, out, _ := l.do(other.Key, "GET", "/v1/approvals", nil); len(out["approvals"].([]any)) != 0 {
+		t.Errorf("another person sees %v", out)
+	}
+	if status, _, code := l.do(other.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "allow"}); status != http.StatusForbidden || code != "not_allowed" {
+		t.Errorf("another person answering: %d %s", status, code)
+	}
+
+	if status, _, _ := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "deny", "reason": "!rm -rf build"}); status != http.StatusBadRequest {
+		t.Errorf("a reason that would run a command: %d", status)
+	}
+	if status, out, _ := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "deny", "reason": "Not on the shared database"}); status != http.StatusOK || out["status"] != "denied" {
+		t.Fatalf("deny: %d %v", status, out)
+	}
+	if got := desk.decided[0]; got.Allow || got.Reason != "Not on the shared database" || !got.Origin.SameOwner {
+		t.Errorf("the machine was told %+v", got)
+	}
+	if status, _, code := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "allow"}); status != http.StatusConflict || code != pool.CodeNotAsking {
+		t.Errorf("answering twice: %d %s", status, code)
+	}
+}

@@ -168,7 +168,7 @@ func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
 	at := time.Now() // before it is sent: a harness may record it before Send returns
-	got, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
+	got, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo, AsPerson: in.AsPerson})
 	if err != nil {
 		return SendResult{}, err
 	}
