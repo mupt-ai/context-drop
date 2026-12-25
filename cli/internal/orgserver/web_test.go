@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -287,5 +288,41 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 	}
 	if resp, err := http.Get(o.srv.URL + "/fonts/..%2Fapp.js"); err != nil || resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
+	}
+}
+
+func TestDashboardFilesAreCompressedForABrowserThatTakesGzip(t *testing.T) {
+	o := newOrg(t)
+	get := func(accept string) (string, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, o.srv.URL+"/app.js", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Naming an encoding stops Go's client from asking for gzip and unpacking it itself.
+		req.Header.Set("Accept-Encoding", accept)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Header.Get("Content-Encoding"), body
+	}
+	plainAs, plain := get("identity")
+	refusedAs, _ := get("gzip;q=0")
+	packedAs, packed := get("br, gzip")
+	if plainAs != "" || refusedAs != "" || packedAs != "gzip" {
+		t.Fatalf("encodings: identity %q, refused %q, taken %q", plainAs, refusedAs, packedAs)
+	}
+	z, err := gzip.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unpacked, err := io.ReadAll(z); err != nil || !bytes.Equal(unpacked, plain) || len(packed) >= len(plain)/2 {
+		t.Fatalf("unpacked %d of %d bytes from %d: %v", len(unpacked), len(plain), len(packed), err)
 	}
 }
