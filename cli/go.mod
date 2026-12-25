@@ -12,6 +12,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mupt-ai/dari v1.0.472-0.20261225171814-c062811a6255
 	github.com/spf13/cobra v1.10.2
+	golang.org/x/image v0.46.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/term v0.48.0

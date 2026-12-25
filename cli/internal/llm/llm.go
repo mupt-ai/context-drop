@@ -114,16 +114,20 @@ func (c *Client) DecideAll(ctx context.Context, input string, questions []Questi
 	return p, nil
 }
 
-func (c *Client) post(ctx context.Context, path string, body any) ([]byte, error) {
+func (c *Client) endpoint(path string) string {
 	base := c.Base
 	if base == "" {
 		base = "https://api.openai.com/v1"
 	}
+	return strings.TrimRight(base, "/") + "/" + path
+}
+
+func (c *Client) post(ctx context.Context, path string, body any) ([]byte, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(base, "/")+"/"+path, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.endpoint(path), bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}

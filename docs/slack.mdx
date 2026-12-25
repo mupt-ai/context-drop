@@ -48,27 +48,20 @@ Anyone in the connected workspace can reach agents: nobody has to link themselve
 
 An agent is told of every file a message comes with: its name, type and size, never where Slack keeps it. A file sent with no text is a message too.
 
-A [hire](/hires) is also given the PNG and JPEG images of a message said to it: a DM, or a mention of it or of its bot. At most four images are given per message. Each must be 5 MB or less, 40 megapixels or less, and 10 MB or less in all.
+A [hire](/hires) can also see images and read voice message transcripts in DMs, mentions, and replies in threads it follows. A message can include up to four such files, each at most 5 MB and together at most 10 MB.
 
-When the agent takes the message in, its server checks again that it may have them:
-- the install that took the message is still installed, and is still the agent's;
-- the person may still reach the agent;
-- Slack says the file is theirs, in that conversation.
+- **Images.** The agent can see PNG, JPEG, static WebP, and the first frame of a GIF. Images must be at most 40 megapixels. The worker fits each image within 2000 pixels a side and 1.5 MB, or less if the model needs it. A model without image input gets a placeholder.
+- **Voice messages.** With `OPENAI_API_KEY` configured, the server sends Slack voice clips and audio files (M4A, MP3, WAV, Ogg, and WebM) to OpenAI for transcription. This uses the server's key even when the agent uses another model provider. Slack must report a duration of at most five minutes. The agent gets a labeled transcript. The server discards the audio after processing it and never sends it to the worker. Without a key, the server skips the audio download.
 
-Then the server fetches each image with that install's token, over HTTPS, from Slack's file host only. It never follows a redirect. It keeps the bytes only if they are the image Slack said they are.
+The server never fetches files from Slack Connect, another workspace, or a message the agent only overheard. A channel reply addressed to someone else, or in a thread the bot joined only by overhearing, gets the file note alone unless the agent is explicitly mentioned.
 
-The worker shrinks each image to 2000 pixels a side and 1.5 MB, or less where the model's limits are lower. A model that takes no images is shown a placeholder instead. An image that can't be fetched or read is named, with why, and the agent can ask for what it needs as text. Other files and other agents get the note alone.
+When the agent takes the message, the server checks the install, the sender's access, and any thread route it relied on. It asks Slack to confirm the file belongs to the sender and was shared in the conversation. It uses the receiving install's token to download from `https://files.slack.com` only, refuses redirects, and checks the bytes against the file type. If a file can't be opened or transcribed, the message still reaches the agent with a note so it can ask for details as text.
 
-Nothing is fetched in these cases:
-- a channel message the agent only overheard, or a reply in a thread it was not asked in;
-- a conversation shared with another organization;
-- a message from another workspace.
-
-An image a hire is given becomes part of its conversation, which its server keeps ([What it keeps](/hires#what-it-keeps)). It is sent to the agent's model provider with that message and later ones, as the conversation's text is.
+Images and transcripts become part of the agent's [saved conversation](/hires#what-it-keeps). They go to the agent's model provider with that message and later ones.
 
 Opening files takes `files:read`. The org's app asks for it, and so does every bot made now, when it is installed.
 
-A bot made before bots asked for it keeps working, but needs approving again in Slack before its agent can be given images. Either of these gives the link, and opening it once is enough:
+A bot made before bots asked for it keeps working, but needs approving again in Slack before its agent can open files. Either of these gives the link, and opening it once is enough:
 - **Approve in Slack** on the agent's Slack card, on its Messaging tab;
 - `cdrop slack bots install NAME`. `slack bots list` shows such a bot as one to approve again.
 
