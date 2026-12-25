@@ -688,8 +688,13 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if mux != "" && agents.LaunchApp(mux) == "" && !slices.Contains(agents.Multiplexers, mux) {
 		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agents.Multiplexers, ", "))
 	}
-	// The machine's own launch_in may be an app too.
-	mux = firstNonEmpty(mux, m.LaunchIn)
+	// The machine's own launch_in may be an app too. A start it cannot make there opens in a multiplexer.
+	if mux == "" {
+		mux = m.LaunchIn
+		if !agents.StartsUnattended(kind, mux, in.Prompt) || agents.LaunchApp(mux) != "" && (in.Worktree != nil || in.Command != "" || in.Launcher != "") {
+			mux = ""
+		}
+	}
 	app := agents.LaunchApp(mux)
 	switch {
 	case app != "" && !agents.StartsUnattended(kind, mux, in.Prompt):
