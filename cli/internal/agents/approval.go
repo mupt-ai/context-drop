@@ -91,21 +91,22 @@ func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, rea
 }
 
 // tellInstead types what to do instead to an agent that was just denied. It reads the screen on a terminal
-// opened afresh, which shows all of it: sent into a prompt still up, the Enter would answer that one.
+// opened afresh, which shows all of it: typed into a prompt still up, the Enter would answer that one.
 func tellInstead(ctx context.Context, env *Env, s Session, reason string) error {
+	var screen string
 	term, err := terminalOf(ctx, env, s)
-	if err != nil {
-		return err
+	if err == nil {
+		defer term.close()
+		screen, err = term.screen(ctx)
 	}
-	defer term.close()
-	screen, err := term.screen(ctx)
-	if err != nil || readPrompt(screen) != nil {
-		return errors.Join(err, ErrNotAsking)
-	}
+	clear := err == nil && readPrompt(screen) == nil
 	// Claude Code's box may hold a suggestion or someone's draft, which look the same. Neither is typed over:
-	// the reason goes over its socket.
-	if s.Agent == Claude && !emptyInput.MatchString(lastLines(screen, inputLines)) {
+	// the reason goes over its socket, which answers no prompt, as it does when the screen cannot be read.
+	if s.Agent == Claude && !(clear && emptyInput.MatchString(lastLines(screen, inputLines))) {
 		return claudeProvider{}.Send(ctx, env, s, reason, SendOptions{})
+	}
+	if !clear {
+		return errors.Join(err, ErrNotAsking)
 	}
 	return submit(ctx, term, reason)
 }
