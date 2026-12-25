@@ -8,8 +8,37 @@ on:
 permissions:
   contents: read
 
+# The Postgres run takes about as long as everything else, so the two run side by side. `test` is the check
+# the branch rules require: it passes only when both do.
 jobs:
-  test:
+  cli:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      # `coverage` runs every test; `make test` after it would run them all a second time.
+      - run: make coverage
+        working-directory: cli
+
+      - name: Multiplexers end to end (tmux)
+        run: sudo apt-get install -y --no-install-recommends tmux && make e2e
+        working-directory: cli
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Multi-binary stack end to end
+        run: make e2e-stack
+        working-directory: cli
+
+  postgres:
     runs-on: ubuntu-latest
 
     services:
@@ -30,26 +59,22 @@ jobs:
           go-version-file: cli/go.mod
           cache-dependency-path: cli/go.sum
 
-      - run: make coverage test
-        working-directory: cli
-
-      - name: Multiplexers end to end (tmux)
-        run: sudo apt-get install -y --no-install-recommends tmux && make e2e
-        working-directory: cli
-
       - name: Org server against Postgres
         run: go test -race -count=1 ./internal/orgserver ./internal/mods ./internal/modsserver ./internal/managed ./extensions/...
         working-directory: cli
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
+  test:
+    needs: [cli, postgres]
+    # A skipped required check counts as passed, so this one runs even when a job it needs failed.
+    if: always()
+    runs-on: ubuntu-latest
 
-      - name: Multi-binary stack end to end
-        run: make e2e-stack
-        working-directory: cli
+    steps:
+      - name: Both passed
+        run: |
+          [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.postgres.result }}" = success ]
 
   agents-worker:
     runs-on: ubuntu-latest
