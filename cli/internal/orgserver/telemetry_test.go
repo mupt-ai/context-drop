@@ -87,8 +87,9 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 	people.stop()
 	tel.Close(ctx)
 
-	for _, name := range []string{"northwind", "contoso", "fabrikam", "alice", "Ada", "1001"} {
-		if raw := col.Raw(); strings.Contains(raw, name) {
+	// Whole words only: a person's ID at the sign-in provider is digits, which a timestamp may also hold.
+	for _, name := range []string{"northwind", "contoso", "fabrikam", "alice", "Ada", `\b1001\b`} {
+		if raw := col.Raw(); regexp.MustCompile(name).MatchString(raw) {
 			t.Fatalf("%q left the server:\n%s", name, raw)
 		}
 	}
