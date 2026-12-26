@@ -1495,9 +1495,10 @@
       const approveButton = el("button", { type: "button", class: "btn primary", onclick: () => decide(true) }, "Approve access");
       const denyButton = el("button", { type: "button", class: "btn outline", onclick: () => decide(false) }, "Deny request");
       body.replaceChildren(el("p", { class: "note", role: "status" }, words[request.status] || "This request is no longer available."),
-        card("Requested Scope", {}, row("Hire", request.hire), row("Machine", request.machine_name), ...scopeDetails(request.scope),
+        card("Requested Scope", {}, row("Organization", me.orgs.find(o => o.id === org)?.name || org), row("Hire", request.hire),
+          row("Machine", request.machine_name), ...scopeDetails(request.scope),
           request.status === "pending" && request.expires_at ? row("Expires", dayTime(request.expires_at)) : null),
-        canDecide ? error : null, el("div", { class: "actions" }, consoleLink, canDecide ? [denyButton, approveButton] : null));
+        ...(canDecide ? [error] : []), el("div", { class: "actions" }, consoleLink, canDecide ? [denyButton, approveButton] : null));
     };
     try { showRequest(await api("GET", requestPath(id))); }
     catch (e) {
@@ -1740,6 +1741,7 @@
     };
     const consent = tick("Use my subscription for this hire", false);
     const consentField = el("label", { class: "hire-check", hidden: "" }, consent, "Use my subscription for this hire");
+    let consentAt;
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
@@ -1752,10 +1754,12 @@
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
     const asOrg = () => !!creds && creds.can_org;
+    const planConfirmed = () => consent.checked && !!consentAt && consentAt === savedPlan(fields.chosen())?.at;
     const typed = () => {
       senderField.hidden = !list.sender_plans || !plans().length;
       consentField.hidden = sender.checked || !provider(fields.chosen()).sub;
-      go.disabled = !sender.checked && (fields.needsPlan() || (!consentField.hidden && !consent.checked));
+      consent.disabled = !savedPlan(fields.chosen())?.at || !!fields.unsigned();
+      go.disabled = !sender.checked && (fields.needsPlan() || (!consentField.hidden && !planConfirmed()));
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
@@ -1781,13 +1785,19 @@
 
     sender.addEventListener("change", rebuild);
     e2b.addEventListener("input", typed);
-    consent.addEventListener("change", typed);
+    consent.addEventListener("change", () => { consentAt = savedPlan(fields.chosen())?.at; typed(); });
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
-      if (!sender.checked && (fields.needsPlan() || (!consentField.hidden && !consent.checked))) return;
+      if (!sender.checked && fields.needsPlan()) return;
+      if (!sender.checked && provider(fields.chosen()).sub && !planConfirmed()) {
+        consent.checked = false;
+        typed();
+        return said(error, "Confirm use of your current subscription first");
+      }
       const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
       const chosen = !sender.checked && fields.chosen();
+      if (chosen && provider(chosen).sub) body.plan_at = consentAt;
       if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
       if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");

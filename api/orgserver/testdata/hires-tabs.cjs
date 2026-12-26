@@ -137,7 +137,7 @@ async function checkPlans(page) {
   assert.deepEqual(await writes(), []);
   await dialog.getByRole("checkbox", { name: "Use my subscription for this hire" }).check();
   await make.click();
-  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol" } }]);
+  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
   await dialog.waitFor({ state: "hidden" });
   await page.evaluate(() => { location.hash = "#hires/atlas/model"; });
   const card = page.getByRole("region", { name: "Model", exact: true });
@@ -318,6 +318,7 @@ async function checkReview(browser, mobile) {
   await approve.click();
   await page.getByText("Access approved.", { exact: true }).waitFor();
   assert.equal(await approve.count(), 0);
+  assert.ok(!(await page.locator("#machine-access-body").innerText()).includes("null"));
   await page.reload();
   await page.getByText("Access approved.", { exact: true }).waitFor();
   status = "pending";
