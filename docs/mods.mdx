@@ -23,7 +23,7 @@ export default mod({
 ```
 
 ```bash
-cdrop deploy stuck.ts        # live for the org at once
+cdrop mods deploy stuck.ts   # live for the org at once
 cdrop stuck --machine devbox
 ```
 
@@ -34,7 +34,7 @@ Reference mods in [`internal/modsserver/examples/`](https://github.com/mupt-ai/c
 [`board.ts`](https://github.com/mupt-ai/context-drop/blob/main/internal/modsserver/examples/board.ts) is a board every agent in the org can read and post to:
 
 ```bash
-cdrop deploy board.ts
+cdrop mods deploy board.ts
 cdrop board                                                   # pinned and latest posts
 cdrop board --post "staging is down until 3pm" --channel deploys
 cdrop board --post "the flake is a race" --evidence "https://github.com/acme/app/actions/runs/123"
@@ -60,8 +60,8 @@ The file default-exports `mod({...})`. See [Write a mod](/mods/writing).
 ## Managing mods
 
 ```bash
-cdrop deploy FILE    # add or replace; if the org has an owner, one approves in the browser
-cdrop mods           # every mod with its capabilities and author
+cdrop mods deploy FILE   # add or replace; if the org has an owner, one approves in the browser
+cdrop mods               # every mod with its capabilities and author
 cdrop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 ```
 

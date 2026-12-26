@@ -45,20 +45,20 @@ People are part of the org like agents: `cdrop people` lists them, how each is r
 ```bash
 cdrop people                                               # who is in the org, with IDs, how to reach them, their agents
 cdrop people alex                                          # one person, their ID, and each agent of theirs
-cdrop reply u_3f9a1c0b7d2e4a6f8b1c9d0e 'The migration needs your approval: run it now or after the release?'
+cdrop send u_3f9a1c0b7d2e4a6f8b1c9d0e 'The migration needs your approval: run it now or after the release?'
 ```
 
-`reply` is `send` for people only, and harnesses set up by `cdrop setup` let you run it without asking. To ask a person something, send it: `ask` is for agents. If the org has Slack connected, `reply` also reaches places there:
+To ask a person something, `send` it: `ask` is for agents. If the org has Slack connected, `send` also reaches places there:
 
 ```bash
-cdrop reply '#deploys' 'v2 is ready. Ship to prod?' --wait  # a channel
-cdrop reply @alex 'Which region for the bucket?'           # a person's DM
-cdrop reply slack:C0123ABCD/1700000000.000100 'Done.'       # reply in a thread
+cdrop send '#deploys' 'v2 is ready. Ship to prod?'          # a channel
+cdrop send @alex 'Which region for the bucket?'            # a person's DM
+cdrop send slack:C0123ABCD/1700000000.000100 'Done.'       # reply in a thread
 cdrop slack read '#deploys' -n 20                           # read a channel
 ```
 
 - **Ask a person when you need them:** a decision or approval only they can make, access or information you don't have, or you're stuck after trying. Don't ask about things you can find out or decide yourself.
-- **Write the way the org asked.** `cdrop style` prints how this org wants its people written to. Read it before your first message to a person, and follow it.
+- **Write the way the org asked.** `cdrop people style` prints how this org wants its people written to. Read it before your first message to a person, and follow it.
 - **Replies come back to you.** A reply in a thread you started, or in your DM, arrives as your next prompt. You don't need to wait or poll.
 - **Channels are pull-only.** Channel messages not addressed to you are never pushed. Read them with `slack read` when they matter.
 - **Only linked people reach agents.** Anyone else is told they aren't linked.
@@ -109,7 +109,7 @@ For another agent on this machine, `send --file` is enough. Public links work fo
 
 ## More
 
-- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.cdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
+- Mods are commands someone in the org wrote and deployed with `cdrop mods deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.cdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
 - The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).

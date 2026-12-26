@@ -626,7 +626,16 @@ func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
 			t.Fatal("accepted Escape")
 		}
 	}
-	if requests != 4 {
+	// `read --screen` reaches another machine's pane the way peek does.
+	if out, _, err := executeRoot(t, "read", "remote/"+id, "--screen"); err != nil || out != "remote screen\n" {
+		t.Fatal(out, err)
+	}
+	for _, args := range [][]string{{"read", "remote/" + id, "--screen", "-n", "0"}, {"read", "remote/" + id, "--screen", "-n", "201"}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "from 1 to 200") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if requests != 5 {
 		t.Fatalf("%d requests", requests)
 	}
 }

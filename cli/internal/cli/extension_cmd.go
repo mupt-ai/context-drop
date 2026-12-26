@@ -15,9 +15,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/clikit"
-	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -721,7 +721,9 @@ func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
 		ext.Name, ext.Version, firstNonEmptyString(ext.Description, ext.Title), ext.Name)
 	t := newTable(w)
 	for _, c := range ext.Commands {
-		t.row("  "+c.Name, c.Short)
+		if !c.Hidden {
+			t.row("  "+c.Name, c.Short)
+		}
 	}
 	_ = t.flush()
 }
@@ -743,7 +745,9 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec exten
 		fmt.Fprintln(w, "\nSubcommands:")
 		t := newTable(w)
 		for _, sub := range spec.Subcommands {
-			t.row("  "+sub.Name, sub.Short)
+			if !sub.Hidden {
+				t.row("  "+sub.Name, sub.Short)
+			}
 		}
 		_ = t.flush()
 	}

@@ -542,7 +542,7 @@ func (e *Ext) handleReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _, _, _ := e.host.Member(org, k.User)
-	text := fmt.Sprintf("%s answered your message over the API (%s):\n\n%s\n\nReply to them with: cdrop reply %s \"...\"", name, k.Label, in.Text, k.User)
+	text := fmt.Sprintf("%s answered your message over the API (%s):\n\n%s\n\nReply to them with: cdrop send %s \"...\"", name, k.Label, in.Text, k.User)
 	ctx := extensionapi.WithRequester(r.Context(), k.User)
 	if perr := e.host.Deliver(ctx, org, m.Agent, text, name+" over the API"); perr != nil {
 		extensionapi.Fail(w, perr)

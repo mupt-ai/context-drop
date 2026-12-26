@@ -919,9 +919,9 @@ func handleIcon(w http.ResponseWriter, r *http.Request) {
 // replyLine tells an agent how to answer a person's message at to. A message at the top of a DM is
 // answered at the top, as a person would; a thread under it is there for the agent to choose.
 func replyLine(to string, topOfDM bool, ev event) string {
-	line := "Reply to them with: cdrop reply " + to + ` "..."`
+	line := "Reply to them with: cdrop send " + to + ` "..."`
 	if topOfDM {
-		line += " (or cdrop reply " + ref(ev.Channel, ev.TS) + ` "..." to answer in a thread under their message)`
+		line += " (or cdrop send " + ref(ev.Channel, ev.TS) + ` "..." to answer in a thread under their message)`
 	}
 	return line
 }

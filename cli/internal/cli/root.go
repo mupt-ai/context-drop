@@ -87,16 +87,33 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		cmd.AddCommand(commands...)
 	}
 	section("Start here", newSetupCommand())
-	section("Agents", newListCommand(), newReadCommand(), newPeekCommand(), newKeysCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
+	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
 		newWhoamiCommand())
 	section("Hires", hires.Command(extensionCLI()))
-	section("People", newPeopleCommand(), newReplyCommand(), newUploadCommand(), newStyleCommand())
-	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
-		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand())
+	section("People", newPeopleCommand(), newUploadCommand())
+	section("Org", newShareCommand(), newUnshareCommand(), newWebCommand(), newMachinesCommand(), newInitCommand(), newDaemonCommand())
 	section("Integrations", extensionCommands()...)
-	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
-	section("More", newUpdateCommand(build), newUninstallCommand(), newVersionCommand(build))
+	section("Mods", newModsCommand(), newCallCommand())
+	section("More", newUpdateCommand(build), newUninstallCommand())
 	cmd.SetHelpCommandGroupID("more")
+	// Cobra's usage template lists a command named help whatever it is told; `--help` is enough.
+	cmd.SetUsageTemplate(strings.ReplaceAll(cmd.UsageTemplate(), `(or .IsAvailableCommand (eq .Name "help"))`, `.IsAvailableCommand`))
+	// Earlier names, and second ways to do what a listed command does. They still run, for the scripts,
+	// permission rules, and messages from the server that name them.
+	for _, c := range []*cobra.Command{
+		newReplyCommand(),        // send
+		newPeekCommand(),         // read --screen
+		newKeysCommand(),         // rarely typed
+		newJoinCommand(),         // setup --join
+		newLeaveCommand(),        // uninstall leaves the org too
+		newInviteCommand(),       // machines invite
+		newDeployCommand(),       // mods deploy
+		newStyleCommand(),        // people style
+		newVersionCommand(build), // --version
+	} {
+		c.Hidden = true
+		cmd.AddCommand(c)
+	}
 	cmd.AddCommand(newMCPCommand(), newBriefingCommand()) // hidden: harnesses run them, people don't
 	cmd.AddCommand(newHereCommands()...)
 	return cmd

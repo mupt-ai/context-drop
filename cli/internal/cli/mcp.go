@@ -56,9 +56,9 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"start starts a new agent, here or on a machine that lets this one (machines says which). Its prompt is all it knows, so " +
 	"brief it fully, and ask your user before starting an agent they did not ask for. stop the agents you started once their " +
 	"work is done. upload shares a file by a link that expires.\n\n" +
-	"A mod is a command someone in the org wrote and deployed with `cdrop deploy`, live for every agent in the org as a tool " +
+	"A mod is a command someone in the org wrote and deployed with `cdrop mods deploy`, live for every agent in the org as a tool " +
 	"here; mods lists them. Use an existing mod if it would make coordination easier. If none fits and a new mod would help, " +
-	"suggest it to your user and write it with them. Ask before you run `cdrop deploy`: a deploy reaches the whole org."
+	"suggest it to your user and write it with them. Ask before you run `cdrop mods deploy`: a deploy reaches the whole org."
 
 // extensionCatalog is the org server's registry-driven list of connected extensions' tools and send targets.
 type extensionCatalog struct {

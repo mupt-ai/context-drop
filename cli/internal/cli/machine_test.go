@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/api/orgserver/logintest"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -580,7 +580,7 @@ func TestJoinWithNoInviteOnAServerWithoutSignInSaysHowToJoin(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	server, _ := orgToJoin(t)
 	_, _, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--no-agents")
-	if err == nil || !strings.Contains(err.Error(), "cdrop invite") {
+	if err == nil || !strings.Contains(err.Error(), "cdrop machines invite") {
 		t.Fatalf("join with no invite: %v", err)
 	}
 }

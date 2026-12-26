@@ -3417,7 +3417,7 @@ const CAPABILITIES = [
 // teamCommand is how the org reaches its team through a connected extension.
 function teamCommand() {
   const conn = (state.integrations || []).find((i) => i.front_picker) || (state.integrations || [])[0] || {};
-  return conn.connected ? "cdrop reply '#channel' \"…\"" : conn.setup || "cdrop extension list";
+  return conn.connected ? "cdrop send '#channel' \"…\"" : conn.setup || "cdrop extension list";
 }
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.

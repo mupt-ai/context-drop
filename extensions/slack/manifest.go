@@ -375,16 +375,17 @@ func declarativeCommands() []extensionapi.CommandSpec {
 			},
 		},
 		// Compatibility commands for earlier CLI names.
-		{Name: "install", Use: "install", Short: "Install the org's Slack app in its workspace"},
-		{Name: "uninstall", Use: "uninstall", Short: "Disconnect the org from Slack", Flags: []extensionapi.FlagSpec{{Name: "app", Type: "bool", Description: "also forget the org's own app"}}},
-		{Name: "allow", Use: "allow @PERSON...", Short: "Let a person's Slack messages reach agents", Args: []extensionapi.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
-		{Name: "disallow", Use: "disallow @PERSON...", Short: "Stop a person's Slack messages from reaching agents", Args: []extensionapi.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
-		{Name: "restrict", Use: "restrict", Short: "Let only linked people reach agents"},
-		{Name: "unrestrict", Use: "unrestrict", Short: "Let anyone in the Slack workspace reach agents"},
+		{Name: "install", Hidden: true, Use: "install", Short: "Install the org's Slack app in its workspace"},
+		{Name: "uninstall", Hidden: true, Use: "uninstall", Short: "Disconnect the org from Slack", Flags: []extensionapi.FlagSpec{{Name: "app", Type: "bool", Description: "also forget the org's own app"}}},
+		{Name: "allow", Hidden: true, Use: "allow @PERSON...", Short: "Let a person's Slack messages reach agents", Args: []extensionapi.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
+		{Name: "disallow", Hidden: true, Use: "disallow @PERSON...", Short: "Stop a person's Slack messages from reaching agents", Args: []extensionapi.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
+		{Name: "restrict", Hidden: true, Use: "restrict", Short: "Let only linked people reach agents"},
+		{Name: "unrestrict", Hidden: true, Use: "unrestrict", Short: "Let anyone in the Slack workspace reach agents"},
 		{
-			Name:  "manifest",
-			Use:   "manifest",
-			Short: "Print the manifest of a Slack app shared by every org on a server",
+			Name:   "manifest",
+			Hidden: true, // for whoever runs a server
+			Use:    "manifest",
+			Short:  "Print the manifest of a Slack app shared by every org on a server",
 			Flags: []extensionapi.FlagSpec{
 				{Name: "server", Type: "string", Description: "the server's public URL"},
 				{Name: "name", Type: "string", Default: DefaultAppName, Description: "the app's name in Slack"},

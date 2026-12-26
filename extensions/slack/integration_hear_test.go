@@ -45,7 +45,7 @@ func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 		text := "relay " + string(rune('1'+i))
 		post(agent, text)
 		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.Heard(other[agent], text)) == 1 })
-		if got := laptop.Heard(other[agent], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop reply "+thread) {
+		if got := laptop.Heard(other[agent], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop send "+thread) {
 			t.Fatalf("%s was handed %q, want who said it and how to answer in the thread", other[agent], got)
 		}
 	}

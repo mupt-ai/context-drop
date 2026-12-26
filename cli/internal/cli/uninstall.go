@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/cli/internal/update"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/cli/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -100,7 +100,7 @@ func newUninstallCommand() *cobra.Command {
 		Short: "Take Context Drop off this machine, and out of your agents' config",
 		Long: "Undo everything `cdrop setup` did, and remove Context Drop.\n\n" +
 			"In each agent harness it takes out what setup put in and nothing else: the context-drop MCP server, the\n" +
-			"permission to run `cdrop reply`, Claude Code's setting to take messages without asking, the\n" +
+			"permission to use Context Drop without asking, Claude Code's setting to take messages without asking, the\n" +
 			"session-start briefing (a hook, a plugin, or the note in OpenCode's AGENTS.md), and Pi's extensions. The\n" +
 			"rest of each file stays as you had it.\n\n" +
 			"Then it removes this machine from its org, stops and removes the daemon's service, and deletes\n" +

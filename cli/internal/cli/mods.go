@@ -63,7 +63,7 @@ func newModsCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "mods",
-		Short: "List the org's mods",
+		Short: "List the org's mods, or deploy one",
 		Long:  "List the org's mods with their capabilities and author.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -79,7 +79,7 @@ func newModsCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			if len(list) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no mods yet. Write one and run `cdrop deploy FILE`.\n", m.Org)
+				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no mods yet. Write one and run `cdrop mods deploy FILE`.\n", m.Org)
 				return nil
 			}
 			t := newTable(cmd.OutOrStdout(), "MOD", "CAN", "REQUIRES", "AUTHOR", "DEPLOYED", "STORED", "DESCRIPTION")
@@ -91,6 +91,7 @@ func newModsCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.AddCommand(newDeployCommand())
 	return cmd
 }
 
