@@ -6,12 +6,25 @@ icon: "rocket"
 
 <Steps>
   <Step title="Connect a machine">
-    ```bash
-    curl -fsSL https://cdrop.dev/install.sh | bash
-    cdrop setup
-    ```
+    <Tabs>
+      <Tab title="Ask your agent">
+        Paste this into Claude Code, Codex, or any coding agent on the machine:
 
-    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org.
+        ```text
+        Set up cdrop for me. Read https://cdrop.dev/agents.md and follow it.
+        ```
+
+        It asks whether to connect to your team, installs cdrop, and gives you a link to approve the machine.
+      </Tab>
+      <Tab title="Do it yourself">
+        ```bash
+        curl -fsSL https://cdrop.dev/install.sh | bash
+        cdrop setup
+        ```
+
+        Choose **With my team**. Your browser opens the [console](https://app.cdrop.dev), where you sign in, pick your org, and approve the machine.
+      </Tab>
+    </Tabs>
   </Step>
   <Step title="Share your agents">
     Connecting shares nothing. Pick what the API can see:

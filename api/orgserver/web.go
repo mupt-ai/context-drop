@@ -130,6 +130,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /logos/{name}", handleWebLogo)
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
 	mux.HandleFunc("GET /install.sh", handleInstallScript)
+	mux.HandleFunc("GET /agents.md", s.handleAgentGuide)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
 	mux.HandleFunc("POST /api/telemetry", s.webAPI(anyone, s.handleWebTelemetry))
 	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
@@ -199,7 +200,7 @@ func (s *Server) consoleOrigin(r *http.Request) string {
 }
 
 // handleHome serves the home page, with its links to this server's dashboard, its install command,
-// and its join command.
+// which goes on to setup, and the prompt for a coding agent.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	page, err := webFiles.ReadFile("web/home.html")
 	if err != nil {
@@ -211,9 +212,37 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
-		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
-		"{{join}}", html.EscapeString(joinCommand(s.origin(r), ""))).
+		"{{install}}", html.EscapeString(installCommand(s.origin(r))+" -s setup"+serverFlag(s.origin(r))),
+		"{{prompt}}", html.EscapeString(agentPrompt(s.origin(r)))).
 		WriteString(w, string(page))
+}
+
+// agentPrompt is what a person says to their coding agent to have it set cdrop up: the steps are at the link.
+func agentPrompt(origin string) string {
+	return "Set up cdrop for me. Read " + origin + "/agents.md and follow it."
+}
+
+// serverFlag is the flag that names a server to setup, or nothing for the one it uses anyway.
+func serverFlag(origin string) string {
+	if origin == pool.DefaultServer {
+		return ""
+	}
+	return " --server " + origin
+}
+
+// handleAgentGuide serves the steps a coding agent follows to set cdrop up, with this server's commands.
+func (s *Server) handleAgentGuide(w http.ResponseWriter, r *http.Request) {
+	guide, err := webFiles.ReadFile("web/agents.md")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/markdown; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = strings.NewReplacer("{{install}}", installCommand(s.origin(r)), "{{server}}", serverFlag(s.origin(r))).
+		WriteString(w, string(guide))
 }
 
 // installCommand installs the CLI from a server's own copy of the installer.
@@ -961,7 +990,9 @@ type webState struct {
 	// InstallCommand installs the CLI on a new machine, and JoinCommand is what it then runs to ask for
 	// approval in the browser.
 	InstallCommand string `json:"install_command"`
-	JoinCommand    string `json:"join_command"`
+	// AgentPrompt has a coding agent do it instead.
+	AgentPrompt string `json:"agent_prompt"`
+	JoinCommand string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
 	Invites      []PendingInvite        `json:"invites,omitempty"`
 	Machines     []pool.MachineInfo     `json:"machines"`
@@ -1031,7 +1062,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
+		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensionapi.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
 	if role == roleOwner {

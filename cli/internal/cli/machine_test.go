@@ -455,7 +455,7 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 		t.Fatalf("join: %v\n%s", err, out)
 	}
 	code := strings.TrimPrefix(*opened, srv+"/device?code=")
-	if !strings.Contains(out, "To approve this machine, open "+*opened+" and check that the page shows the code "+code+".") || !strings.Contains(out, "✓ Joined lab as laptop") {
+	if !strings.Contains(out, "\n  Open  "+*opened+"\n  Code  "+code+"\n") || !strings.Contains(out, "✓ Joined lab as laptop") {
 		t.Fatalf("join said:\n%s", out)
 	}
 	// The machine is in the org: its saved credential makes an invite.

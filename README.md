@@ -19,10 +19,18 @@
 
 ## Get started
 
+**Ask your agent.** Paste this into Claude Code, Codex, or any coding agent:
+
+```text
+Set up cdrop for me. Read https://cdrop.dev/agents.md and follow it.
+```
+
+**Or do it yourself:**
+
 ```sh
 curl -fsSL https://cdrop.dev/install.sh | bash
-cdrop setup   # join your org
-cdrop share   # pick which agents it can reach
+cdrop setup   # asks one thing at a time
+cdrop share   # pick which agents your org can see
 ```
 
 Make a key in the [console](https://app.cdrop.dev) under **API Keys**, then:
