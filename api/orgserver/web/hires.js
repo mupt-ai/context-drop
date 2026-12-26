@@ -2281,11 +2281,11 @@
   // org poll. Account inventory changes retire old entries, as does leaving the page.
   const credentialLimits = new Map();
   const usageKey = i => keyOf([me.user?.id, credentialPath(i, "mine", "/usage"), credentialVersion(i)]);
-  const day = 24 * 60;
+  const minutesPerDay = 24 * 60;
   function windowLabel(minutes) {
-    if (minutes === 7 * day) return "Weekly";
-    if (minutes === 30 * day) return "Monthly";
-    if (minutes % day === 0) return minutes / day + " Day";
+    if (minutes === 7 * minutesPerDay) return "Weekly";
+    if (minutes === 30 * minutesPerDay) return "Monthly";
+    if (minutes % minutesPerDay === 0) return minutes / minutesPerDay + " Day";
     return minutes % 60 === 0 ? minutes / 60 + " Hour" : minutes + " Minute";
   }
   function resetLabel(value) {
@@ -2294,7 +2294,7 @@
     const now = new Date();
     const when = date.toDateString() === now.toDateString()
       ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-      : date - now < 7 * day * 60_000
+      : date - now < 7 * minutesPerDay * 60_000
         ? date.toLocaleString(undefined, { weekday: "short", hour: "numeric" })
         : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
     return "Resets " + when;

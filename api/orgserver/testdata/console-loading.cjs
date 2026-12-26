@@ -10,7 +10,7 @@ const data = {
   state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
-    agents: [{ name: "luka", agent: "agent-luka", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
+    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
   chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
@@ -74,6 +74,7 @@ async function check(browser, width) {
   hires();
   const change = page.getByRole("button", { name: "Change", exact: true });
   await change.waitFor();
+  await page.locator("#hire-detail h1").getByText("luka", { exact: true }).waitFor();
   assert.deepEqual((await layout()).map(n => n.slice(0, 3)), initial.map(n => n.slice(0, 3)));
   assert.ok(await fits());
   const first = await change.elementHandle();
