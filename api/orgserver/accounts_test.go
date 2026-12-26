@@ -761,7 +761,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 
 	// The base host has the home page, which sends people to the console, and the files it uses.
 	code, home := get(base + "/")
-	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "cdrop setup --server "+base) || !strings.Contains(home, "Read "+base+"/agents.md and follow it.") ||
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "/install.sh | bash &amp;&amp; cdrop setup --server "+base+"<") || !strings.Contains(home, "Read "+base+"/agents.md and follow it.") ||
 		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
 	}
