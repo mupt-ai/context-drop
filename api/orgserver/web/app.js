@@ -112,7 +112,7 @@ const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines
 const chatHooks = { render() {}, page() {}, reset() {} };
 
 // The Hires page lives in hires.js, which fills these in the same way.
-const hireHooks = { render() {}, reset() {} };
+const hireHooks = { preload() {}, render() {}, reset() {} };
 
 // The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
 // session ends.
@@ -183,7 +183,7 @@ const grantsOnly = () => !!(me && me.grants_only);
 const POLICY = "the tailnet policy";
 
 // inOrg names the org on a person's calls; a machine's session is for one org already.
-const inOrg = (path) => (me.user ? path + "?org=" + encodeURIComponent(org) : path);
+const inOrg = (path) => (me.user ? path + (path.includes("?") ? "&" : "?") + "org=" + encodeURIComponent(org) : path);
 const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
 // ———— Screens ————
@@ -2263,6 +2263,7 @@ function renderIntegrations() {
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
+  if (page() !== "connections") return;
   const box = $("integrations");
   // A server with no extension built in has none until an org adds one; one that left its own off for want
   // of the key their tokens are sealed with says which setting turns them on.
@@ -2322,7 +2323,7 @@ function answersPicker(i) {
   };
   (async () => {
     try {
-      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
+      const org = ((await api("GET", inOrg("agents?catalog=base"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
       now = (org.find((a) => a.front) || {}).name || "";
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;
@@ -3179,6 +3180,7 @@ async function start() {
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
   const refused = connectReturned();
   pickOrg();
+  hireHooks.preload();
   await refresh();
   if (state && refused) refused();
   if (state) maybeIntro();

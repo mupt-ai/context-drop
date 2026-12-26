@@ -27,6 +27,8 @@ type webAgent struct {
 	CanRemove bool `json:"can_remove"`
 	// Console messaging is independent of transcript access.
 	CanMessage bool `json:"can_message"`
+	// Subscription labels don't require asking what the viewer can connect.
+	Subscription string `json:"subscription,omitempty"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as an agent's messaging app.
 	Sources []extensionapi.AgentSource `json:"sources"`
@@ -145,9 +147,11 @@ func mayMessage(c extensionapi.WebCaller, a hire) bool {
 	return c.UserID != "" && (a.MemberConsole || a.People != PeopleOwner || a.Owner == c.UserID)
 }
 
-func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, a hire, tools toolCatalog) webAgent {
-	return webAgent{Status: e.statusWithTools(r.Context(), c.Org, a, tools), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
-		Sources: e.host.Sources(r.Context(), c.Org, a.id(c.Org)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
+func (e *Ext) webAgent(r *http.Request, c extensionapi.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
+	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
+	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []extensionapi.AgentSource { return sources }))
+	return webAgent{Status: status, CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
+		Subscription: subPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
@@ -169,25 +173,40 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensiona
 			Connected:     rt.Connected,
 		})
 	}
-	// A person's subscriptions come first among the providers, as they do where an agent is given nothing.
-	providers := []webProvider{}
-	mine := e.saved(st, c.Org, c.UserID)
-	for _, k := range e.subKinds(r.Context()) {
-		p := webProvider{ID: k.ID, Name: k.Name, Sub: true, Models: []webModel{}}
-		if mine != nil && mine.Keys[k.ID] != nil && mine.Keys[k.ID].Sub != nil {
-			for _, m := range mine.Keys[k.ID].Sub.Models {
-				p.Models = append(p.Models, webModel{ID: m, Name: shortModel(m)})
+	var providers []webProvider
+	// The console loads subscription capabilities separately from the roster.
+	if r.URL.Query().Get("catalog") != "base" {
+		// A person's subscriptions come first among the providers, as they do where an agent is given nothing.
+		mine := e.saved(st, c.Org, c.UserID)
+		for _, k := range e.subKinds(r.Context()) {
+			p := webProvider{ID: k.ID, Name: k.Name, Sub: true, Models: []webModel{}}
+			if mine != nil && mine.Keys[k.ID] != nil && mine.Keys[k.ID].Sub != nil {
+				for _, m := range mine.Keys[k.ID].Sub.Models {
+					p.Models = append(p.Models, webModel{ID: m, Name: shortModel(m)})
+				}
 			}
+			providers = append(providers, p)
 		}
-		providers = append(providers, p)
 	}
 	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
-		out.Agents = append(out.Agents, e.webAgent(r, c, *a, tools))
+		out.Agents = append(out.Agents, e.webAgent(r, c, st, *a, tools))
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
 	extensionapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// webAgentState keeps the hire and the saved credentials used to describe it in the same snapshot.
+func (e *Ext) webAgentState(org, name string) (orgState, hire, error) {
+	st, err := e.all(org)
+	if err != nil {
+		return st, hire{}, err
+	}
+	if a := st.Agents[name]; a != nil {
+		return st, *a, nil
+	}
+	return st, hire{}, errNoAgent
 }
 
 // webNamed is the hire a console call names in its path; when there is none, it has answered.
@@ -267,13 +286,13 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	if !e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true }) {
 		return
 	}
-	cur, err := e.get(c.Org, strings.TrimSpace(in.Name))
+	st, cur, err := e.webAgentState(c.Org, strings.TrimSpace(in.Name))
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.addApps(r.Context(), c.Org, c.Name, cur)
-	extensionapi.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur, e.catalog(r.Context(), c.Org)))
+	extensionapi.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, st, cur, e.catalog(r.Context(), c.Org)))
 }
 
 // handleWebEdit changes a hire by the settings sent, as `hire edit` does: what is left out
@@ -373,12 +392,12 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c exten
 
 // webAnswer writes a hire as the console shows it.
 func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller, name string) {
-	cur, err := e.get(c.Org, name)
+	st, cur, err := e.webAgentState(c.Org, name)
 	if err != nil {
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur, e.catalog(r.Context(), c.Org)))
+	extensionapi.WriteJSON(w, http.StatusOK, e.webAgent(r, c, st, cur, e.catalog(r.Context(), c.Org)))
 }
 
 // handleWebMessage gives a hire a message from the person in the console. Its answer is in
