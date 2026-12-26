@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/subtle"
@@ -1357,6 +1358,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	keeps := replyTo != "" && c.mod == nil && s.keepsChat()
+	var before func(id string) ChatAgent
+	if keeps {
+		before = s.chatAgents(c.org) // a subagent may end while its message is delivered
+	}
 	results := make([]pool.SendResult, len(targets))
 	var wg sync.WaitGroup
 	for i, id := range targets {
@@ -1397,8 +1403,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyAgent, via: viaCdrop, reached: reached})
 	// What one agent said to others is kept for the console; a group send is kept once for each of them.
-	if replyTo != "" && c.mod == nil && s.keepsChat() {
-		describe := s.chatAgents(c.org)
+	if keeps {
+		after := s.chatAgents(c.org)
+		describe := func(id string) ChatAgent {
+			a := after(id)
+			a.main = cmp.Or(a.main, before(id).main)
+			return a
+		}
 		batch := ""
 		if len(targets) > 1 {
 			batch = newID()

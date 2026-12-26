@@ -76,6 +76,9 @@ type ChatAgent struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 	Kind string `json:"kind,omitempty"`
+	// main is the agent a subagent runs in, however deep, and empty for any other. It is kept with a
+	// message, as a subagent is soon gone.
+	main string
 }
 
 // ChatMessage is one message an agent sent another.
@@ -152,6 +155,13 @@ func (s *Server) chatAgents(org string) func(id string) ChatAgent {
 	}
 	return func(id string) ChatAgent {
 		out := ChatAgent{ID: id}
+		// Bounded, so reports that name each other as roots end.
+		for at, n := known[id], len(known); n > 0 && at.Role == pool.RoleSubagent && at.Root != ""; n-- {
+			at = known[at.Root]
+			if at.Role == pool.RoleMain {
+				out.main = at.ID
+			}
+		}
 		if a, ok := known[id]; ok {
 			out.Kind = a.Kind
 			name := a.Name
@@ -193,10 +203,10 @@ func (s *Server) keepMessage(org string, m ChatMessage) string {
 		code, msg = m.Error.Code, m.Error.Message
 	}
 	_, err := s.store.db.Exec(`INSERT INTO chat_messages (id, org, conv, at, kind, sender, sender_name, sender_kind,
-			recipient, recipient_name, recipient_kind, body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			recipient, recipient_name, recipient_kind, body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at, sender_main, recipient_main)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, org, m.Conv, m.At, m.Kind, m.From.ID, m.From.Name, m.From.Kind, m.To.ID, m.To.Name, m.To.Kind,
-		m.Text, m.Answer, m.AnswerAt, m.Batch, m.BatchSize, m.Via, code, msg, m.Receipt, m.ReadAt)
+		m.Text, m.Answer, m.AnswerAt, m.Batch, m.BatchSize, m.Via, code, msg, m.Receipt, m.ReadAt, m.From.main, m.To.main)
 	if err != nil {
 		s.log.Warn("keeping a message", "org", org, "err", err)
 		return ""

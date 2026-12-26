@@ -20,6 +20,7 @@ import (
 func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/machines", s.apiAuthed(canRead, s.handleAPIMachines))
 	mux.HandleFunc("GET /v1/agents", s.apiAuthed(canRead, s.handleAPIAgents))
+	mux.HandleFunc("GET /v1/conversations", s.apiAuthed(canRead, s.handleAPIConversations))
 	mux.HandleFunc("POST /v1/agents", s.apiAuthed(canStart, s.handleAPIStart))
 	mux.HandleFunc("GET /v1/agents/{id}/events", s.apiAuthed(canRead, s.handleAPIEvents))
 	mux.HandleFunc("DELETE /v1/agents/{id}", s.apiAuthed(canStart, s.handleAPIStop))

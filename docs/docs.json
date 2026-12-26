@@ -109,7 +109,8 @@
               "POST /v1/agents",
               "GET /v1/agents/{id}/events",
               "POST /v1/agents/{id}/messages",
-              "DELETE /v1/agents/{id}"
+              "DELETE /v1/agents/{id}",
+              "GET /v1/conversations"
             ]
           },
           {
