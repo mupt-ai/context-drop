@@ -65,7 +65,7 @@ const maxOverheard = 10 * time.Minute
 // may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
 // agents that were given the channel and have no bot of their own, since one with a bot hears what its
 // bot is in.
-func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot *Bot) {
+func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev event, bot *Bot) {
 	via := viaApp
 	if bot != nil {
 		via = viaBot
@@ -116,18 +116,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
-	// The app or bot that heard the message marks it: 📨 once an agent has it queued, and 👀 beside it when
-	// one takes it in (see Receipts). A message no agent was handed gets no mark. 📨 goes on only after a
-	// hand-over succeeds, so the agent may take the message in first; 📨 is never taken off, so neither
-	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
-	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
-	// ended first.
+	// Nobody asked the hires: the watch names no conversation, so there are no slow or ended notices.
 	app := ""
 	if bot != nil {
 		app = bot.AppID
 	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, app)}
-	var queued sync.Once
 	var wg sync.WaitGroup
 	for _, l := range listeners {
 		wg.Add(1)
@@ -154,14 +148,11 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, team, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
 			}
-			queued.Do(func() {
-				_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
-			})
 			e.count(org, via, heardIt)
 		}()
 	}

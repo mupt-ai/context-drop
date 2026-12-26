@@ -98,6 +98,13 @@ func ExtensionManifest() extensionapi.Manifest {
 				Method:      "read_slack",
 				Safe:        true,
 			},
+			{
+				Name: reactSlack, Label: "React",
+				Description: "Add one emoji reaction to an accessible Slack message. Use the exact message timestamp, not its thread's timestamp. This is a visible action, not an automatic acknowledgment.",
+				InputSchema: json.RawMessage(`{"type":"object","required":["channel","ts","emoji"],"properties":{"channel":{"type":"string","description":"The Slack channel or DM ID"},"ts":{"type":"string","description":"The exact timestamp of the message to react to"},"emoji":{"type":"string","description":"An emoji name, like thumbsup"},"as":{"type":"string","enum":["own","org"],"description":"Use the incoming message’s slack app value when known: own or org. Defaults to own if installed, otherwise org"}}}`),
+				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires},
+				Method:      reactSlack, Sends: true, DefaultDenied: true,
+			},
 		},
 		Capabilities: []extensionapi.CapabilitySpec{
 			{

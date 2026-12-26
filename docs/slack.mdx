@@ -41,8 +41,8 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | Mention of the app with no agent waiting | The person is told no agent is waiting |
 | Anything else in a channel | Not pushed, except to a hire that [overhears](#what-hires-overhear) it. Agents pull it with `slack read` or the `slack_read` tool |
 
-- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It answers as the app.
-- Pushed messages name the person and end with the `cdrop send` command to answer with. The app reacts 👀 on delivery. If the agent is offline, the person is told in the thread.
+- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It can answer through the Slack messaging tool.
+- For agents on a shared machine, pushed messages name the person and include the `cdrop send` command to reply; the app marks delivery. Hires receive the channel, exact message timestamp and thread as tool inputs. Delivery to a hire never posts an automatic reaction or reply. Delivery failures are still reported.
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
 
@@ -82,7 +82,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 
 - Inviting the bot is the opt-in. It also lets the agent post in the channel and read its history; removing the bot takes that back. A channel neither invited nor in `--channels` stays closed.
 - Nothing is overheard without `OPENAI_API_KEY`. A hire with no prompt, no leave to read Slack, or that hears only its person overhears nothing from others.
-- The message gets 📨 when queued and 👀 beside it when taken in. A message no agent got has no mark.
+- Overheard hire messages get no automatic reaction or reply.
 
 ## Writing to people
 
@@ -153,7 +153,7 @@ cdrop slack bots delete Ada                                # delete it and its a
 ```
 
 - Mentions, DMs and thread replies reach the bot's agent, whose messages go out as the bot.
-- 📨 means handed over; 👀 replaces it when the agent takes it in. After two minutes the bot says the agent is busy.
+- For agents on shared machines, 📨 means handed over and 👀 means taken in. Hires do not add either automatically. To let a hire react on purpose, grant `react_slack` (`cdrop hire edit NAME --allow react_slack`). It takes a channel or DM ID, the **message** timestamp (not its thread root), and an emoji name. `as: "own"` uses the hire’s installed bot; `as: "org"` uses the org app. The reaction does not open a DM or join a channel. The selected installation needs Slack’s `reactions:write` scope (already requested by the standard installs); reapprove an install that lacks it.
 - Deleting a bot made from your own app only disconnects the app, unless `--delete-app`.
 
 ### App icons

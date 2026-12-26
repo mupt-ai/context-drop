@@ -18,6 +18,10 @@ GET  /health
 
 Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORKER_TOKEN`; the worker refuses to start without one.
 
+For a steerable turn the worker keeps one authenticated `POST /v1/{org}/agents/steer/stream` open with the org server. An initial NDJSON snapshot and later queue-commit notifications deliver eligible offers. No idle polling, heartbeat, or tool-boundary fetch is needed. The worker reconnects only on disconnect and sends IDs already submitted to its durable journal. Postgres deployments use the existing relay's `LISTEN`/`NOTIFY` to wake any replica serving the stream, and catch up on listener reconnection. SQLite signals in process after commit. The tool-round hook only waits for admission already in progress, then pi-durable admits all waiting steers together at its boundary.
+
+Roll out the server and worker together: they cannot steer when they speak different versions of the protocol, and messages wait for their own turns. Ensure the worker's callback path flushes response chunks without buffering and allows an idle stream for the steering window (half the turn timeout, 10 minutes by default). No new broker is needed. Confirm the streaming path after an approved deployment; local tests do not exercise the production path.
+
 When the server bills the org for a computer on its own E2B account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
 
 ```sh

@@ -350,55 +350,61 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 
 // steering is one turn's asking for the messages that may join it.
 type steering struct {
-	f    *fakeWorker
-	stop chan struct{}
-	done chan struct{}
-	mu   sync.Mutex
-	got  []steerMessage
+	f      *fakeWorker
+	cancel context.CancelFunc
+	done   chan struct{}
+	mu     sync.Mutex
+	got    []steerMessage
 }
 
 type steerMessage struct{ ID, Text string }
 
-// steer asks the server, every few milliseconds until finish, for the messages that may join turn.
+// steer subscribes once for offers while the fake worker is busy.
 func (f *fakeWorker) steer(log *logAt, turn string) *steering {
-	s := &steering{f: f, stop: make(chan struct{}), done: make(chan struct{})}
+	s := &steering{f: f, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
 	go func() {
 		defer close(s.done)
+		res, err := steerStream(ctx, *log, turn, nil)
+		if err != nil {
+			return
+		}
+		defer res.Body.Close()
+		d := json.NewDecoder(res.Body)
 		for {
-			s.mu.Lock()
-			have := []string{}
-			for _, m := range s.got {
-				have = append(have, m.ID)
+			var msgs []steerMessage
+			if d.Decode(&msgs) != nil {
+				return
 			}
-			s.mu.Unlock()
-			var res struct{ Messages []steerMessage }
-			if _, err := log.call("steer", map[string]any{"turn": turn, "have": have}, &res); err == nil {
-				s.mu.Lock()
-				s.got = append(s.got, res.Messages...)
-				s.mu.Unlock()
-				for _, m := range res.Messages {
-					if f.tookSteer != nil {
-						f.tookSteer <- m.Text[strings.LastIndex(m.Text, "\n")+1:]
+			s.got = append(s.got, msgs...)
+			for _, m := range msgs {
+				if f.tookSteer != nil {
+					select {
+					case f.tookSteer <- m.Text[strings.LastIndex(m.Text, "\n")+1:]:
+					case <-ctx.Done():
+						return
 					}
 				}
-			}
-			select {
-			case <-s.stop:
-				return
-			case <-time.After(10 * time.Millisecond):
 			}
 		}
 	}()
 	return s
 }
 
-// halt stops asking for messages.
-func (s *steering) halt() {
-	close(s.stop)
-	<-s.done
+func steerStream(ctx context.Context, log logAt, turn string, have []string) (*http.Response, error) {
+	body, _ := json.Marshal(map[string]any{"turn": turn, "have": have})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/steer/stream", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+log.token)
+	req.Header.Set("Content-Type", "application/json")
+	return http.DefaultClient.Do(req)
 }
 
-// finish answers the messages that joined the turn, after its own, once each, and returns them.
+func (s *steering) halt() { s.cancel(); <-s.done }
+
 func (s *steering) finish(log *logAt) ([]string, int, error) {
 	s.halt()
 	if s.f.refuseSteers.Load() {

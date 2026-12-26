@@ -52,6 +52,7 @@ type Store struct {
 	mu      sync.Mutex // guards sealKey
 	sealKey []byte     // seals extensions' tokens; nil means they cannot store any
 	changed atomic.Bool
+	signals stateSignals
 	objects storage.Objects // where photos are kept; see SetObjects
 }
 

@@ -507,6 +507,12 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if in.Origin != nil {
 		j.Requester = in.Origin.Requester
 		j.MemberSince = in.Origin.MemberSince
+		if j.Requester == "" {
+			j.Sender = in.Origin.Sender
+			if j.Sender == "" && in.Origin.Machine != "" {
+				j.Sender = "machine/" + in.Origin.Machine
+			}
+		}
 	}
 	r.mu.Lock()
 	if !r.hosting {
@@ -515,13 +521,22 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	r.mu.Unlock()
 	full := false
-	err := r.update(func(c *hire) error {
-		if full = len(c.Pending) >= maxPending; full {
+	var st orgState
+	err := r.e.host.UpdateAndSignal(context.Background(), Name, r.org, &st, steerTopic(r.org, r.name), func() error {
+		c := st.Agents[r.name]
+		if c == nil || c.session(r.org) != r.session {
+			return errNoAgent
+		}
+		if len(c.Pending) >= maxPending {
+			full = true
 			return errNoChange
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
 	})
+	if errors.Is(err, errNoChange) {
+		err = nil
+	}
 	if errors.Is(err, errNoAgent) {
 		return pool.SendResult{}, pool.Errorf("not_found", "the hire was removed")
 	}

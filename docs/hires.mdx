@@ -144,6 +144,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 | --- | --- |
 | `message_slack(to, text, thread)` | Posts as the Slack app: channel ID, user ID, `@person`, `#channel` ([extension](/extensions)) |
 | `read_slack(channel, thread, limit)` | Reads a channel, DM or thread |
+| `react_slack(channel, ts, emoji, as)` | Adds an emoji to the exact accessible message as the hire's own bot or the org app. Needs `--allow react_slack` and Slack's `reactions:write` scope |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | Agents on its machines, their transcripts, agent-to-agent messages |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
 | `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in hire editor |
@@ -198,6 +199,8 @@ cdrop hire create ops --machines laptop --start-here
 - `start-here` adds the hire's full ID (`agent-NAME/pi-…`) to the machine's [`--allow-start` list](/cli#cdrop-daemon-install). A re-made hire of the same name must be allowed again.
 - Old `agent-NAME` entries cover only the hire that had the name then.
 - An `org` grant allows every hire. A `mine` grant excludes new hires. Removing a hire takes it off the list of the machine it is removed from.
+
+**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one; if it is too late or incompatible, it waits for its own turn. Different requesters or membership epochs, app API messages, and sender-funded subscription turns do not mix into an active turn. The first ten minutes are eligible with the default turn timeout.
 
 **Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack machine, or the calling agent's starter or machine owner), never from message text.
 

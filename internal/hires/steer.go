@@ -1,6 +1,8 @@
 package hires
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -13,8 +15,8 @@ import (
 )
 
 // A message that comes while the hire works on another may join that turn rather than wait for it to
-// end: pi-durable steers it into the running work after the current tool round. The worker running the turn asks
-// this server for such messages while the turn runs (handleSteer), since only it holds the conversation open, and
+// end: pi-durable steers it into the running work after the current tool round. The worker running the turn subscribes
+// this server to such messages while the turn runs, since only it holds the conversation open, and
 // any server answers it from the hire's record.
 //
 // A message joins a turn only when the turn would give it exactly what its own turn would: the same requester, so
@@ -33,7 +35,8 @@ import (
 // requester and membership, and never started on its own.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
-		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Tries == 0
+		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Tries == 0 &&
+		(turn.Requester != "" || (turn.Sender != "" && turn.Sender == waiting.Sender))
 }
 
 // steered reports whether j was handed to the turn the hire is on now.
@@ -43,14 +46,19 @@ func (c hire) steered(j job) bool { return j.Steer != "" && j.Steer == c.Turn }
 // it is on.
 func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
+func (c *hire) opensSteering(turn string) bool {
+	t := c.turnJob()
+	return t != nil && turn != "" && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+}
+
 // steer hands the turn the messages that may join it, marking them, and returns those handed to it that the worker
 // does not have yet. turn is the turn the worker asks for: once the hire is on another, nothing joins.
 // changed is set when it marked any.
 func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
-	t := c.turnJob()
-	if t == nil || turn == "" || turn != c.Turn || c.ModelFrom == senderPlan || t.Grant != nil || t.API != nil {
+	if !c.opensSteering(turn) {
 		return nil, false
 	}
+	t := c.turnJob()
 	for i := range c.Pending {
 		j := &c.Pending[i]
 		switch {
@@ -89,26 +97,73 @@ type steerSpec struct {
 	Images []imageSpec `json:"images,omitempty"`
 }
 
-// handleSteer gives the worker running a hire's turn the messages that may join it, as the hire
-// agent, as handleTool runs its tools.
+func steerTopic(org, name string) string { return "hires/" + org + "/" + name }
+
+type steerSubscription struct {
+	Turn string   `json:"turn"`
+	Have []string `json:"have"`
+}
+
+// handleSteer streams offers after the queue transaction commits. Subscribe before reading
+// the queue so a message committed during connection setup or reconnect cannot be missed.
 func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	if !pool.IsAgentMachine(c.Machine) {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only a hire takes messages into its turn")
 		return
 	}
-	var in struct {
-		Turn string   `json:"turn"`
-		Have []string `json:"have"`
-	}
+	var in steerSubscription
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
 	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	auth := r.Header.Get("Authorization")
-	// The worker asks every few seconds, and mostly nothing has come: the record is written only when a message
-	// joins the turn.
-	ch, err := e.get(c.Org, name)
-	if err == nil && !ch.hosts(auth) {
+	wake, stop := e.host.WatchSignal(steerTopic(c.Org, name))
+	defer stop()
+	ctx, cancel := context.WithTimeout(r.Context(), e.steerWindow())
+	defer cancel()
+	ctrl := http.NewResponseController(w)
+	// The ordinary HTTP write timeout is shorter than an eligible turn may run.
+	_ = ctrl.SetWriteDeadline(time.Time{})
+	first := true
+	for {
+		messages, err := e.steerOffers(ctx, c.Org, name, r.Header.Get("Authorization"), in)
+		if err != nil {
+			if first {
+				if errors.Is(err, errNoAgent) {
+					extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+				} else {
+					extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", "could not read steering offers")
+				}
+			}
+			return
+		}
+		if first || len(messages) > 0 {
+			if first {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.Header().Set("Cache-Control", "no-store, no-transform")
+				w.Header().Set("X-Accel-Buffering", "no")
+				first = false
+			}
+			_ = ctrl.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			if json.NewEncoder(w).Encode(messages) != nil || ctrl.Flush() != nil {
+				return
+			}
+			_ = ctrl.SetWriteDeadline(time.Time{})
+			for _, m := range messages {
+				in.Have = append(in.Have, m.ID)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		}
+	}
+}
+
+func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerSubscription) ([]steerSpec, error) {
+	// Mark offers before publishing, so reconnects and turn retries can recover them.
+	ch, err := e.get(org, name)
+	if err == nil && (!ch.hosts(auth) || !ch.opensSteering(in.Turn)) {
 		err = errNoAgent
 	}
 	var given []job
@@ -116,9 +171,9 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 		var changed bool
 		if given, changed = ch.steer(in.Turn, in.Have); changed {
 			var st orgState
-			err = e.host.UpdateWithMembership(r.Context(), Name, c.Org, &st, func(check corehost.CheckMembership) error {
+			err = e.host.UpdateWithMembership(ctx, Name, org, &st, func(check corehost.CheckMembership) error {
 				p := st.Agents[name]
-				if p == nil || !p.hosts(auth) || p.Turn != in.Turn {
+				if p == nil || !p.hosts(auth) || !p.opensSteering(in.Turn) {
 					return errNoAgent
 				}
 				// All eligible jobs share the turn's requester and epoch. Lock that
@@ -140,33 +195,22 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 			}
 		}
 	}
-	switch {
-	case errors.Is(err, errNoAgent):
-		// The worker asks no more: this server no longer has the agent run here, or it is gone.
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	case err != nil:
-		extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-		return
+	if err != nil {
+		return nil, err
 	}
-	// Replays may not have written anything. Check them too, and recheck
-	// after potentially slow attachment fetches before disclosing the input.
-	current := func() bool {
+	// A replay may not have written. Recheck after potentially slow attachment reads as well.
+	current := func() error {
 		if len(given) == 0 {
-			return true
+			return nil
 		}
-		ok, err := e.currentMember(c.Org, given[0])
-		if err != nil {
-			extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-			return false
+		ok, err := e.currentMember(org, given[0])
+		if err == nil && !ok {
+			return errNoAgent
 		}
-		if !ok {
-			extensionapi.WriteError(w, http.StatusNotFound, "not_found", errNoAgent.Error())
-		}
-		return ok
+		return err
 	}
-	if !current() {
-		return
+	if err := current(); err != nil {
+		return nil, err
 	}
 	fetched := false
 	out := make([]steerSpec, 0, len(given))
@@ -175,17 +219,23 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi
 		if len(j.Files) > 0 {
 			fetched = true
 			var notes []string
-			s.Images, notes = e.attached(r.Context(), c.Org, ch.id(c.Org), j)
+			s.Images, notes = e.attached(ctx, org, ch.id(org), j)
 			if len(notes) > 0 {
 				s.Text += "\n\n" + strings.Join(notes, "\n")
 			}
 		}
 		out = append(out, s)
 	}
-	if fetched && !current() {
-		return
+	if fetched {
+		latest, err := e.get(org, name)
+		if err != nil || !latest.hosts(auth) || !latest.opensSteering(in.Turn) {
+			return nil, errNoAgent
+		}
+		if err := current(); err != nil {
+			return nil, err
+		}
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
+	return out, nil
 }
 
 // steerWindow is how much of a turn's time messages may join it in: a turn that took them in later could run out of

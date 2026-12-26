@@ -3,7 +3,10 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -276,20 +279,109 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	send("check the build")
 	turn := w.given()[0]
 	log := logAt{api: l.srv.URL, org: "lab", token: turn.Token}
-	poll := func() (int, int) {
-		var out struct{ Messages []steerMessage }
-		code, _ := log.call("steer", map[string]any{"turn": turn.ID}, &out)
-		return code, len(out.Messages)
+	catchUp := func() (int, int) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		res, err := steerStream(ctx, log, turn.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var messages []steerMessage
+		if res.StatusCode == 200 {
+			if err := json.NewDecoder(res.Body).Decode(&messages); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return res.StatusCode, len(messages)
 	}
 	if replay {
-		if code, n := poll(); code != 200 || n != 1 {
+		if code, n := catchUp(); code != 200 || n != 1 {
 			t.Fatalf("first offer: %d, %d messages", code, n)
 		}
 	}
 	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
 		t.Fatal(err)
 	}
-	if code, n := poll(); code != 404 || n != 0 {
+	if code, n := catchUp(); code != 404 || n != 0 {
 		t.Fatalf("replayed after rejoin: %d, %d messages", code, n)
 	}
+}
+
+func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
+	if os.Getenv("CONTEXT_DROP_TEST_POSTGRES") == "" {
+		t.Skip("set CONTEXT_DROP_TEST_POSTGRES to test cross-instance steering")
+	}
+	addr := testDatabase(t)
+	w := steeringWorker(t)
+	w.steers.Store(false) // this test opens the worker's subscription itself
+	server := func() *org {
+		st, err := OpenStore(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.SetSealKey("token-key")
+		t.Cleanup(func() { st.Close() })
+		ext := newAgents(t, "")
+		ext.Worker = w.URL
+		return newOrgOn(t, st, ext)
+	}
+	a := server()
+	c := a.join(&fakeMachine{name: "laptop"})
+	agent := staff(t, c)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var once sync.Once
+	resume := func() { once.Do(func() { close(w.resume) }) }
+	t.Cleanup(resume)
+	send := func(c pool.Client, text string) {
+		t.Helper()
+		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stalledOn(t, w, func() { send(c, "stall once") })
+	primary := w.given()[0]
+	b := server() // cannot be hosting the turn started before it existed
+	open := func(s *org, have []string) (*json.Decoder, func()) {
+		t.Helper()
+		streamCtx, stop := context.WithCancel(ctx)
+		res, err := steerStream(streamCtx, logAt{api: s.srv.URL, org: "acme", token: primary.Token}, primary.ID, have)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusOK {
+			stop()
+			res.Body.Close()
+			t.Fatalf("steering stream HTTP %d", res.StatusCode)
+		}
+		return json.NewDecoder(res.Body), func() { stop(); res.Body.Close() }
+	}
+	frame := func(d *json.Decoder) []steerMessage {
+		t.Helper()
+		var got []steerMessage
+		if err := d.Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	d, stop := open(b, nil)
+	defer stop()
+	if got := frame(d); len(got) != 0 {
+		t.Fatal("expected empty initial snapshot")
+	}
+	send(c, "committed on the other server")
+	first := frame(d)
+	if len(first) != 1 || !strings.HasSuffix(first[0].Text, "committed on the other server") {
+		t.Fatalf("wrong cross-instance frame: %+v", first)
+	}
+	stop()
+	send(c, "committed while disconnected")
+	d, stop = open(a, []string{first[0].ID})
+	defer stop()
+	if got := frame(d); len(got) != 1 || !strings.HasSuffix(got[0].Text, "committed while disconnected") {
+		t.Fatalf("reconnect did not recover exactly the missing job: %+v", got)
+	}
+	resume()
 }

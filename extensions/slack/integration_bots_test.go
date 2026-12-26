@@ -700,7 +700,8 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	}
 	dm("E2", "this", "1700000101.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
 	waitFor(t, "the screenshot's message to be queued", func() bool {
-		return len(o.slack.called("reactions.add")) >= 2
+		var n int
+		return o.Server.Store().DB().QueryRow(`SELECT count(*) FROM receipts WHERE message LIKE ?`, "%/1700000101.000000/%").Scan(&n) == nil && n == 1
 	})
 	o.botEvent(t, made.AppID, "own-signing", "E3", map[string]any{"type": "app_uninstalled"})
 	waitFor(t, "the bot to be uninstalled", func() bool {

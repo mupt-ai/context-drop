@@ -41,6 +41,12 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	let hidden = false;
 	const steers: SteerMessage[] = [];
 	const steerCalls: Body[] = [];
+	const polls: Body[] = [];
+	const subscribers = new Set<ServerResponse>();
+	const offer = (...messages: SteerMessage[]) => {
+		steers.push(...messages);
+		for (const stream of subscribers) stream.write(JSON.stringify(messages) + "\n");
+	};
 	let steering = true;
 	const { server, url } = await listen(async (req, res) => {
 		const send = (status: number, value: object) => {
@@ -68,11 +74,15 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			log.push({ seq: body.seq, id: body.id, data: body.data });
 			return send(200, {});
 		}
-		if ((req.url ?? "").endsWith("/agents/steer")) {
+		if ((req.url ?? "").endsWith("/agents/steer")) polls.push(body);
+		if ((req.url ?? "").endsWith("/agents/steer/stream")) {
 			steerCalls.push(body);
-			// A server from before steering has no such call.
 			if (!steering) return send(404, { error: { message: "not found" } });
-			return send(200, { messages: steers.filter((s) => !(body.have ?? []).includes(s.id)) });
+			res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+			res.write(JSON.stringify(steers.filter((s) => !(body.have ?? []).includes(s.id))) + "\n");
+			subscribers.add(res);
+			res.on("close", () => subscribers.delete(res));
+			return;
 		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
 			calls.push(body);
@@ -89,7 +99,9 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		calls,
 		opens,
 		steers,
-		steerCalls,
+		offer,
+		disconnect: () => { for (const stream of subscribers) stream.destroy(); },
+		steerCalls, polls,
 		failNextCommits: (n: number) => (failCommits = n),
 		hideFromOpen: () => (hidden = true),
 		noSteering: () => (steering = false),
@@ -101,7 +113,7 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 // scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or
 // {refuse: [status, body]} for an error, with prompt the prompt tokens it says it was sent (1 if not given). A step
 // may be a function of the messages the model was sent.
-type Reply = { call?: [string, object]; say?: string; refuse?: [number, object]; prompt?: number };
+type Reply = { calls?: [string, object][]; call?: [string, object]; say?: string; refuse?: [number, object]; prompt?: number };
 type Step = Reply | ((body: Body) => Reply | Promise<Reply>);
 
 export async function scriptedModel(steps: Step[]) {
@@ -119,17 +131,18 @@ export async function scriptedModel(steps: Step[]) {
 			res.end(JSON.stringify(step.refuse[1]));
 			return;
 		}
-		const message: Body = step.call
-			? { role: "assistant", content: null, tool_calls: [{ id: `call_${next}`, type: "function", function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] }
+		const calls = step.calls ?? (step.call ? [step.call] : []);
+		const message: Body = calls.length
+			? { role: "assistant", content: null, tool_calls: calls.map(([name, args], index) => ({ id: `call_${next}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }
 			: { role: "assistant", content: step.say };
-		const finish = step.call ? "tool_calls" : "stop";
+		const finish = calls.length ? "tool_calls" : "stop";
 		const prompt = step.prompt ?? 1;
 		const usage = { prompt_tokens: prompt, completion_tokens: 1, total_tokens: prompt + 1 };
 		if (body.stream) {
 			res.writeHead(200, { "Content-Type": "text/event-stream" });
 			const chunk = (delta: object, finish_reason: string | null = null) =>
 				res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
-			if (step.call) chunk({ role: "assistant", content: null, tool_calls: [{ index: 0, ...message.tool_calls[0] }] });
+			if (calls.length) chunk({ role: "assistant", content: null, tool_calls: message.tool_calls.map((call: Body, index: number) => ({ index, ...call })) });
 			else chunk({ role: "assistant", content: step.say });
 			chunk({}, finish);
 			res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: body.model, choices: [], usage })}\n\n`);

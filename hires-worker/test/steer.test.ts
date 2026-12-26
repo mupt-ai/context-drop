@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { JournalStorage, openCopy } from "../src/journal.ts";
 import { LogFake } from "./testlog.ts";
-import { admission, poll } from "../src/steer.ts";
+import { admission, receive } from "../src/steer.ts";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { orgServer, scriptedModel } from "./fakes.ts";
@@ -16,7 +16,7 @@ type Body = Record<string, any>;
 type Url = { url: string };
 
 process.env.AGENTS_WORKER_TOKEN = "shared";
-process.env.AGENTS_WORKER_STEER_MS = "10";
+process.env.AGENTS_WORKER_STEER_MS = "60000"; // the old poll cadence cannot satisfy these tests
 const { server: worker } = await import("../src/server.ts");
 const { forget } = await import("../src/session.ts");
 
@@ -64,10 +64,9 @@ const userTexts = (body: Body) =>
 test("a message that comes mid-turn joins the running work after its tool round, and the turn names it", async (t) => {
 	const org = await orgServer({
 		list_agents: async () => {
-			// It comes while the tool runs, and the tool ends only once the conversation took it and the worker, asking
-			// again, says it has it.
-			org.steers.push({ id: "job-2", text: "also check the build" });
-			await until(() => org.holds("also check the build") && org.steerCalls.some((c) => c.have.includes("job-2")));
+			// It comes while the tool runs, and the tool ends only once the journal shows that pi-durable admitted it.
+			org.offer({ id: "job-2", text: "also check the build" });
+			await until(() => org.holds("also check the build"));
 			return "laptop/cc-1 working";
 		},
 	});
@@ -81,13 +80,13 @@ test("a message that comes mid-turn joins the running work after its tool round,
 	assert.equal(last.at(-1)?.role, "user", JSON.stringify(last));
 	assert.match(JSON.stringify(last.at(-1)), /also check the build/);
 	assert.equal(last.at(-2)?.role, "tool", "the message was not placed after the tool round");
-	assert.ok(org.steerCalls.every((c) => c.turn === "job-1"));
+	assert.deepEqual(org.steerCalls, [{ turn: "job-1", have: [] }]);
 	forget("steer-mid", "ops");
 });
 
 test("a message steered in, then given a turn of its own by a server that did not hear, reaches the model once", async (t) => {
 	const org = await orgServer({});
-	org.steers.push({ id: "job-2", text: "one more thing" });
+	org.offer({ id: "job-2", text: "one more thing" });
 	// The model answers the turn's message only once the steer is queued behind it: the steer then starts a run.
 	const model = await scriptedModel([
 		async () => {
@@ -110,7 +109,7 @@ test("a message steered in, then given a turn of its own by a server that did no
 
 test("a message left queued behind a run that fails is taken back unseen, and its own turn gives it to the model", async (t) => {
 	const org = await orgServer({});
-	org.steers.push({ id: "job-2", text: "and the deploy?" });
+	org.offer({ id: "job-2", text: "and the deploy?" });
 	let failing = true;
 	const model = await scriptedModel([
 		async () => {
@@ -145,7 +144,7 @@ test("a turn on a server that hands out no messages runs as before", async (t) =
 
 test("a turn not opened to other messages asks for none", async (t) => {
 	const org = await orgServer({});
-	org.steers.push({ id: "job-2", text: "not for this turn" });
+	org.offer({ id: "job-2", text: "not for this turn" });
 	const model = await scriptedModel([{ say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const res = await post(request("steer-closed", org, model, { steer_until: undefined }));
@@ -158,10 +157,10 @@ test("a turn not opened to other messages asks for none", async (t) => {
 // Copy only the commits a replacement worker would see, first with B queued,
 // then after A's answer committed and B's model call started. No warm copy.
 for (const phase of ["queued", "active"] as const) {
-	test(`cold restart with B ${phase} waits for B before the first poll and never places it twice`, async (t) => {
+	test(`cold restart with B ${phase} waits for B from the durable journal and never places it twice`, async (t) => {
 		const org = await orgServer();
 		const cold = await orgServer();
-		org.steers.push({ id: "job-2", text: "check the build" });
+		org.offer({ id: "job-2", text: "check the build" });
 		const first = await scriptedModel([
 			async () => {
 				await until(() => org.holds("check the build"));
@@ -185,9 +184,6 @@ for (const phase of ["queued", "active"] as const) {
 		const expected = { failed: "", steered: ["job-2"] };
 		assert.deepEqual((await post(request(name, org, first))).body, expected);
 		forget(name, "ops");
-		const previous = process.env.AGENTS_WORKER_STEER_MS;
-		process.env.AGENTS_WORKER_STEER_MS = "60000";
-		t.after(() => { process.env.AGENTS_WORKER_STEER_MS = previous; });
 		assert.equal((await post(request(name, cold, model))).status, 500, "resumed without authorization");
 		const paid = request(name, cold, model, { sender_plan: true, steer_replay: ["job-2"] });
 		assert.equal((await post(paid)).status, 500, "resumed another input on the sender’s plan");
@@ -197,14 +193,14 @@ for (const phase of ["queued", "active"] as const) {
 		assert.ok(cold.holds("build green"), "turn returned before B's answer committed");
 		forget(name, "ops");
 		assert.deepEqual((await post(retry)).body, expected);
-		assert.equal(cold.steerCalls.length, 0);
+		assert.ok(cold.steerCalls.every((call) => call.have.includes("job-2")));
 		assert.equal(model.seen.flatMap(userTexts).filter((s) => s.includes("check the build")).length, 1);
 	});
 }
 
 test("sender-paid turns ignore steering even when a deadline is supplied", async (t) => {
 	const org = await orgServer();
-	org.steers.push({ id: "job-2", text: "not on this plan" });
+	org.offer({ id: "job-2", text: "not on this plan" });
 	const model = await scriptedModel([async () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		return { say: "done" };
@@ -240,7 +236,7 @@ test("a long chain of withdrawals finds the next ID in bounded reads and reuses 
 test("input conversion cannot admit a message past the deadline", async (t) => {
 	const org = await orgServer();
 	t.after(() => { org.server.close(); });
-	org.steers.push({ id: "job-2", text: "too late" });
+	org.offer({ id: "job-2", text: "too late" });
 	const log = new LogFake();
 	const storage = new JournalStorage(await openCopy(log), log);
 	const harness = await Harness.open(storage, { models: createModels(), registry: createRegistry() }, ctx);
@@ -250,14 +246,15 @@ test("input conversion cannot admit a message past the deadline", async (t) => {
 	const req = request("cutoff", org, org);
 	let converted = false;
 	const controller = new AbortController();
-	const polling = poll(req, root, storage, { requestId: req.id, joined: new Map(), until: req.steer_until }, async (s) => {
+	const stream = receive(req, root, storage, { requestId: req.id, joined: new Map(), until: req.steer_until }, async (s) => {
 		t.mock.method(Date, "now", () => req.steer_until);
 		converted = true;
 		return s.text;
-	}, controller.signal);
+	}, controller.signal, Promise.resolve(), () => {});
 	try {
 		await until(() => converted);
-		await polling;
+		controller.abort();
+		await stream;
 		assert.equal(submit.mock.callCount(), 0);
 	} finally {
 		controller.abort();
@@ -267,7 +264,7 @@ test("input conversion cannot admit a message past the deadline", async (t) => {
 test("two follow-ups keep their order and receipts across a cold retry", async (t) => {
 	const org = await orgServer({
 		list_agents: async () => {
-			org.steers.push({ id: "job-2", text: "second" }, { id: "job-3", text: "third" });
+			org.offer({ id: "job-2", text: "second" }, { id: "job-3", text: "third" });
 			await until(() => org.holds("third"));
 			return "working";
 		},
@@ -282,4 +279,65 @@ test("two follow-ups keep their order and receipts across a cold retry", async (
 	forget(req.org, req.agent);
 	assert.deepEqual((await post({ ...req, steer_replay: expected.steered })).body, expected);
 	assert.equal(model.seen.length, calls);
+});
+
+
+test("a fast tool round does not wait for an in-flight stream connection or poll", async (t) => {
+	const org = await orgServer({ list_agents: () => "here" });
+	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "done" }]);
+	const req = request("fast-empty", org, model);
+	t.after(() => (org.server.close(), model.server.close(), forget(req.org, req.agent)));
+	assert.deepEqual((await post(req)).body, { failed: "", steered: [] });
+	assert.equal(model.seen.length, 2);
+	assert.deepEqual(org.polls, []);
+	assert.equal(org.steerCalls.length, 1);
+});
+
+// The next model request must include a push even when the individual tool doesn't
+// wait for its durable admission. Siblings all finish before the batch boundary.
+for (const parallel of [false, true]) {
+	test(`push at the next ${parallel ? "parallel batch" : "individual tool"} boundary`, async (t) => {
+		const org = await orgServer({ list_agents: () => "fast result", sibling: async () => {
+			await until(() => org.holds("during tools"));
+			return "sibling result";
+		} });
+		const model = await scriptedModel([async () => {
+			await until(() => org.steerCalls.length === 1);
+			org.offer({ id: "job-2", text: "during tools" });
+			return { calls: parallel ? [["list_agents", {}], ["sibling", {}]] : [["list_agents", {}]] };
+		}, { say: "done" }]);
+		const req = request(`boundary-${parallel}`, org, model, { tools: [...tools, { ...tools[0], name: "sibling" }] });
+		t.after(() => (org.server.close(), model.server.close(), forget(req.org, req.agent)));
+		assert.deepEqual((await post(req)).body, { failed: "", steered: ["job-2"] });
+		assert.equal(model.seen.length, 2);
+		const continuation = model.seen[1].messages;
+		assert.match(JSON.stringify(continuation.at(-1)), /during tools/);
+		assert.deepEqual(continuation.slice(parallel ? -3 : -2, -1).map((m: Body) => m.role), parallel ? ["tool", "tool"] : ["tool"]);
+		assert.deepEqual(org.polls, []);
+		assert.equal(org.steerCalls.length, 1);
+	});
+}
+
+test("an idle stream makes no polls; after disconnect a durable cursor catches up once", async (t) => {
+	const org = await orgServer({ list_agents: async () => {
+		await until(() => org.steerCalls.length === 1);
+		// Longer than the old default polling interval, with no new traffic.
+		await new Promise((resolve) => setTimeout(resolve, 2_100));
+		assert.deepEqual(org.steerCalls, [{ turn: "job-1", have: [] }]);
+		assert.deepEqual(org.polls, []);
+		const first = { id: "job-2", text: "before disconnect" };
+		org.offer(first);
+		await until(() => org.holds(first.text));
+		org.disconnect();
+		org.offer(first, { id: "job-3", text: "during disconnect" });
+		await until(() => org.holds("during disconnect"));
+		return "working";
+	} });
+	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "done" }]);
+	const req = request("disconnect", org, model);
+	t.after(() => (org.server.close(), model.server.close(), forget(req.org, req.agent)));
+	assert.deepEqual((await post(req)).body, { failed: "", steered: ["job-2", "job-3"] });
+	assert.deepEqual(org.steerCalls, [{ turn: "job-1", have: [] }, { turn: "job-1", have: ["job-2"] }]);
+	assert.deepEqual(userTexts(model.seen[1]), [req.text, "before disconnect", "during disconnect"]);
+	assert.deepEqual(org.polls, []);
 });

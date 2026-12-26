@@ -160,6 +160,7 @@ type job struct {
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
+	Sender      string `json:"sender,omitempty"` // steering identity when Requester is empty
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

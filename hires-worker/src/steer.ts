@@ -1,6 +1,6 @@
 // Messages that join a running turn. While a turn runs, the org server may have messages for the agent that it lets
 // join it rather than wait for the turn to end (the server's hires/steer.go says which). Only the instance
-// running the turn holds the conversation open, so it asks the server for them as the turn goes, and steers each
+// running the turn holds the conversation open, so it subscribes to a push stream, and steers each
 // into the run: pi-durable places it after the current tool round. The turn's answer to the server names those the
 // conversation took; any other the server handed out waits for a turn of its own.
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,9 +12,6 @@ import type { Image, TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
 const rootId = durable.ROOT_CONVERSATION_ID;
-
-/** How often a running turn asks the server for messages that may join it. */
-const every = () => Number(process.env.AGENTS_WORKER_STEER_MS ?? 2000);
 
 /** A message the server hands a running turn. */
 export interface Steer {
@@ -60,7 +57,7 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 	let { submissions } = await harness.inspect(ctx);
 	const joined = new Map<durable.SubmissionId, string>();
 	if (req.sender_plan) {
-		// No suffixes, withdrawals, replay or polling across payer boundaries.
+		// No suffixes, withdrawals or replay across payer boundaries.
 		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
 		return { requestId: req.id, joined, until: 0 };
 	}
@@ -82,53 +79,72 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 	return { requestId, joined, until };
 }
 
-/** steers asks the server for the messages that may join the turn, besides those the turn has. undefined means the
- * server hands out none: one from before steering, or one that no longer has this agent here. */
-async function steers(req: TurnRequest, have: string[], stopped: AbortSignal): Promise<Steer[] | undefined> {
-	const res = await fetch(`${serverUrl(req)}/steer`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ turn: req.id, have }),
-		signal: AbortSignal.any([stopped, AbortSignal.timeout(60_000)]),
-	});
-	const raw = await res.text();
-	if (res.status === 404 || res.status === 403) return undefined;
-	if (!res.ok) throw new Error(`the server answered ${res.status}: ${raw.slice(0, 300)}`);
-	return (JSON.parse(raw) as { messages?: Steer[] }).messages ?? [];
-}
-
-// The poller is the only writer to joined. Stop and drain it before reading
-// receipts. whenIdle: reject makes an admission racing the last answer safe:
-// either it joins before idle, or it cannot start another run.
-export async function poll(
+// One authenticated subscription per active turn, re-opened only after a disconnect.
+// Each connection catches up from the server's durable queue. The resume cursor is
+// the set of IDs already submitted to pi-durable, not merely read from the socket.
+export async function receive(
 	req: TurnRequest, root: durable.Conversation, storage: JournalStorage, { joined, until }: Turn,
-	input: (s: Steer) => Promise<durable.UserInput>, signal: AbortSignal,
+	input: (s: Steer) => Promise<durable.UserInput>, stopped: AbortSignal,
+	started: Promise<unknown>, track: (batch: Promise<void>) => void,
 ) {
-	const open = () => !signal.aborted && Date.now() < until;
+	const remaining = until - Date.now();
+	if (remaining <= 0 || stopped.aborted) return;
+	const signal = AbortSignal.any([stopped, AbortSignal.timeout(remaining)]);
+	const have = new Set(joined.values());
+	let retry = 100;
 	try {
-		while (open()) {
-			await sleep(Math.min(every(), until - Date.now()), undefined, { signal });
-			if (!open()) return;
-			const have = [...joined.values()];
-			let given: Steer[] | undefined;
+		while (!signal.aborted) {
 			try {
-				given = await steers(req, have, signal);
+				const res = await fetch(`${serverUrl(req)}/steer/stream`, {
+					method: "POST",
+					headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
+					body: JSON.stringify({ turn: req.id, have: [...have] }),
+					signal,
+				});
+				if (!res.ok || !res.body) {
+					await res.body?.cancel();
+					if ([400, 401, 403, 404, 405].includes(res.status)) return;
+				} else {
+					let rest = "";
+					for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+						rest += chunk;
+						const lines = rest.split("\n");
+						rest = lines.pop()!;
+						const messages = lines.flatMap((line) => JSON.parse(line) as Steer[]);
+						if (!messages.length) continue;
+						retry = 100;
+						const batch = (async () => {
+							await started;
+							for (const s of messages) {
+								if (signal.aborted || Date.now() >= until) return;
+								if (have.has(s.id)) continue;
+								const content = await input(s);
+								const { requestId } = await admission(storage, s.id);
+								if (signal.aborted || Date.now() >= until) return;
+								const submission = await root.submit({ type: "input", content, requestId, whenBusy: "steer", whenIdle: "reject" }, ctx);
+								joined.set(submission.id, s.id);
+								have.add(s.id);
+							}
+						})();
+						// The tool-round hook waits only for input already delivered here.
+						track(batch.catch(() => {}));
+						try {
+							await batch;
+						} catch (error) {
+							if (!signal.aborted && !(error instanceof durable.ConversationIdle)) {
+								process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `steering stopped: ${messageOf(error)}`, org: req.org, agent: req.agent })}\n`);
+							}
+							return;
+						}
+					}
+				}
 			} catch {
-				continue; // transient server error
+				// A broken connection is re-opened; there is nothing to wait for on a healthy one.
 			}
-			if (!given) return;
-			for (const s of given) {
-				if (!open()) return;
-				if (have.includes(s.id)) continue;
-				const content = await input(s);
-				const { requestId } = await admission(storage, s.id);
-				if (!open()) return;
-				const submission = await root.submit({ type: "input", content, requestId, whenBusy: "steer", whenIdle: "reject" }, ctx);
-				joined.set(submission.id, s.id);
-			}
+			await sleep(retry, undefined, { signal });
+			retry = Math.min(2_000, retry * 2);
 		}
 	} catch (error) {
-		if (signal.aborted || error instanceof durable.ConversationIdle) return;
-		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `steering stopped: ${messageOf(error)}`, org: req.org, agent: req.agent })}\n`);
+		if (!signal.aborted) throw error;
 	}
 }

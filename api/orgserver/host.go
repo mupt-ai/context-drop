@@ -140,6 +140,9 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
+		if id := extensionapi.SenderOf(ctx); origin.Requester == "" && id != "" {
+			origin.Sender = "extension/" + h.ext + "/" + id
+		}
 		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
 		if origin.Requester != "" && origin.MemberSince == "" {
 			_, origin.MemberSince, _, _ = h.Member(org, origin.Requester)
@@ -359,6 +362,29 @@ func (h host) Get(name, org string, v any) (bool, error) { return h.s.store.GetE
 func (h host) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	return h.s.store.UpdateExtension(ctx, name, org, v, fn)
 }
+func (h host) UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error {
+	st := h.s.store
+	err := st.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		if err := fn(); err != nil {
+			return err
+		}
+		if st.db.PG {
+			// Postgres delivers NOTIFY only if the surrounding transaction commits.
+			_, err := tx.Exec(`SELECT pg_notify(?, ?)`, relayChannel, "signal|"+topic)
+			return err
+		}
+		return nil
+	})
+	if err == nil && !st.db.PG {
+		st.signals.wake(topic)
+	}
+	return err
+}
+
+func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
+	return h.s.store.signals.watch(topic)
+}
+
 func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
 	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
 		return fn(func(userID, since string) (bool, error) {

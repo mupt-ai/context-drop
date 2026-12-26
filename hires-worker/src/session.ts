@@ -14,7 +14,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
-import { authorize, poll } from "./steer.ts";
+import { authorize, receive } from "./steer.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -27,7 +27,7 @@ import { logClient, serverUrl } from "./store.ts";
 const MAX_TURNS = 50;
 const options = {
 	identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
-	settings: { retry: { maxRetries: 3 }, restartLimit: 5, afterFailedRun: "withdraw" as const },
+	settings: { retry: { maxRetries: 3 }, restartLimit: 5, afterFailedRun: "withdraw" as const, steeringMode: "all" as const },
 	// One line of JSON a log reader takes as an error: pi-durable reports what it could not recover from here.
 	onReport: (report: durable.Report) => {
 		const { error, ...info } = report;
@@ -69,12 +69,13 @@ async function callTool(req: TurnRequest, tool: string, args: Record<string, unk
 	return { output: [{ type: "text" as const, text: data.text ?? "" }] };
 }
 
-function registryFor(req: TurnRequest, signal?: AbortSignal) {
+function registryFor(req: TurnRequest, signal?: AbortSignal, afterTools?: () => Promise<undefined>) {
 	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
 			name: "agent",
+			hooks: afterTools ? [durable.hook(durable.GenerationTask, { afterTools })] : [],
 			// Its own text, not a coding agent's: it replaces any default preamble.
 			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
 			tools: tools
@@ -145,7 +146,17 @@ function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal): Promise<
 // converse runs one message on the agent's storage to its end.
 async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal | undefined, storage: JournalStorage): Promise<Ran> {
 	const models = openModels(req.model, req.key);
-	const harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal), env: () => computerOf(req, use) }, ctx);
+	let receiving: Promise<void> | undefined;
+	const afterTools = async () => {
+		// Only wait for already received messages, including any next frame
+		// that registered while the prior durable submit was committing.
+		for (let batch = receiving; batch; batch = receiving) {
+			await batch;
+			if (batch === receiving) break;
+		}
+		return undefined;
+	};
+	const harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal, req.steer_until && !req.sender_plan ? afterTools : undefined), env: () => computerOf(req, use) }, ctx);
 	try {
 		const agent = { model: selection(req.model), maxTurns: MAX_TURNS };
 		const turn = await authorize(req, harness, storage);
@@ -159,14 +170,15 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 		// submit resumes scheduling. A replayed primary may already be done
 		// while a follow-up is still active, so wait for the whole conversation.
 		let primary: durable.Submission;
-		let polling: Promise<void> | undefined;
+		let stream: Promise<void> | undefined;
 		try {
-			primary = await root.submit({ type: "input", content, requestId: turn.requestId, onAbort: "keep" }, ctx);
-			polling = poll(req, root, storage, turn, input, controller.signal);
+			const submitted = root.submit({ type: "input", content, requestId: turn.requestId, onAbort: "keep" }, ctx);
+			stream = receive(req, root, storage, turn, input, controller.signal, submitted, (batch) => { receiving = batch; });
+			primary = await submitted;
 			await root.waitForIdle(ctx);
 		} finally {
 			controller.abort();
-			await polling;
+			await stream;
 		}
 		signal?.throwIfAborted();
 		const steered: string[] = [];

@@ -63,6 +63,12 @@ type CoreHost interface {
 	MachineAccessHost
 	// UpdateWithMembership is Update with a membership check on the same transaction.
 	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
+	// UpdateAndSignal publishes a wake-up to all servers when the state update commits.
+	// The signal holds no data; receivers read the committed state.
+	UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error
+	// WatchSignal subscribes until stop is called. Wake-ups may coalesce. Read durable state
+	// after subscribing and after each wake-up (including after the Postgres listener reconnects).
+	WatchSignal(topic string) (wake <-chan struct{}, stop func())
 	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c extensionapi.ToolCaller) []AgentMachine

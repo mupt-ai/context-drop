@@ -303,6 +303,20 @@ func RequesterOf(ctx context.Context) string {
 	return id
 }
 
+// WithSender identifies the authenticated extension sender when there is no linked requester.
+// The Host scopes it to the extension; it distinguishes senders for steering, not tool authority.
+func WithSender(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, senderKey{}, id)
+}
+
+type senderKey struct{}
+
+// SenderOf returns the extension-local identity supplied by WithSender, if any.
+func SenderOf(ctx context.Context) string {
+	id, _ := ctx.Value(senderKey{}).(string)
+	return id
+}
+
 // messageKey keys what one message is called in a context (see WithMessage).
 type messageKey struct{}
 

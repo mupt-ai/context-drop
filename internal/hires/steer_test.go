@@ -53,7 +53,10 @@ func TestOnlyMessagesTheTurnWouldGiveTheSameJoinIt(t *testing.T) {
 		{"missing membership", job{ID: "a", MemberSince: "now"}, job{ID: "b"}},
 		{"another requester's", job{ID: "a", Requester: "u_ada"}, job{ID: "b", Requester: "u_bob"}},
 		{"a named requester's into nobody's turn", job{ID: "a"}, job{ID: "b", Requester: "u_ada"}},
-		{"one started on its own before", job{ID: "a"}, job{ID: "b", Tries: 1}},
+		{"unattributed messages", job{ID: "a"}, job{ID: "b"}},
+		{"distinct unlinked senders", job{ID: "a", Sender: "extension/x/a"}, job{ID: "b", Sender: "extension/x/b"}},
+		{"distinct machines", job{ID: "a", Sender: "machine/a"}, job{ID: "b", Sender: "machine/b"}},
+		{"one started on its own before", job{ID: "a", Sender: "machine/a"}, job{ID: "b", Sender: "machine/a", Tries: 1}},
 	} {
 		c := hire{Turn: "a", Pending: []job{tc.turn, tc.waiting}}
 		if got, changed := c.steer("a", nil); changed || len(got) != 0 || c.Pending[1].Steer != tc.waiting.Steer {

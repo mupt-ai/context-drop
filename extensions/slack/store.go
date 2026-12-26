@@ -354,8 +354,11 @@ func (e *Ext) members(org string) []Member {
 // asPerson says in ctx who sent a Slack message, for what is delivered for them: the person who owns the
 // machine their Slack account was linked from. Someone nobody linked is nobody the org knows. It also says
 // which message it is, so one message handed to several agents, or heard by several apps, is one message.
-func (e *Ext) asPerson(ctx context.Context, org string, ev event) context.Context {
+func (e *Ext) asPerson(ctx context.Context, org, team string, ev event) context.Context {
 	ctx = extensionapi.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
+	if team, user := firstNonEmpty(ev.UserTeam, team), ev.User; team != "" && user != "" {
+		ctx = extensionapi.WithSender(ctx, team+"/"+user)
+	}
 	m, ok := e.Member(org, ev.User)
 	if !ok || m.AddedBy == "" {
 		return ctx

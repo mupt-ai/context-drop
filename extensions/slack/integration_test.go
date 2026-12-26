@@ -154,7 +154,19 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		args[k] = v[0]
 	}
 	f.mu.Lock()
-	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
+	auth := r.Header.Get("Authorization")
+	if method == "reactions.add" {
+		duplicate := slices.ContainsFunc(f.calls, func(call fakeCall) bool {
+			return call.Method == method && call.Auth == auth && call.Args["channel"] == args["channel"] && call.Args["timestamp"] == args["timestamp"] && call.Args["name"] == args["name"]
+		})
+		if duplicate {
+			f.calls = append(f.calls, fakeCall{method, args, auth})
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "already_reacted"})
+			return
+		}
+	}
+	f.calls = append(f.calls, fakeCall{method, args, auth})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
 	revoked, spent, missing, iconError, invited := f.revoked, f.spent, f.missing, f.iconError, slices.Clone(f.invited)
