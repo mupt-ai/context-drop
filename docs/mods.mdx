@@ -69,7 +69,8 @@ again on update. A closed request needs a new ID for a new ask.
 
 For a hire with `call_mod`, use `call_mod` with `{"name":"review","input":{"action":"put","reviewer":"reviewer-mac","id":"acme/docs/pr-42","project":"Docs","ask":"Choose the example for the getting-started guide","link":"https://example.com/pr/42","blocker":true}}`.
 From another machine or hire, `list` and `history` with `reviewer` set show only requests sent by that
-caller machine. The submitter can `withdraw` its request; only the reviewer machine can `resolve` it.
+caller machine. Only the submitter can edit or `withdraw` its request; only the reviewer machine can
+`resolve` it.
 For structured results, set `format` to `json` (CLI: `--format json --print-json`).
 
 **Use public-safe text and links only.** A machine credential is shared with callers on that machine;
@@ -78,8 +79,9 @@ system. Don't include private PRs, transcripts, credentials, or signed URLs. `re
 the request from the pending view. It does not approve, merge, deploy, authorize spending, or signal
 consent. Keep real approvals in the system that owns them.
 
-Each queue holds up to 100 requests, with up to 12 change events per request. Closed requests leave
-history after 30 days and are pruned on the next successful write. For a synthetic check, use
+Each queue holds up to 100 pending requests and the 100 most recently closed requests, with up to 12
+change events per request. Closed requests leave history after 30 days and are pruned on the next
+successful write. For a synthetic check, use
 `--demo=true` on every call: demo items are separate and expire an hour after the last demo write.
 
 ## Mod or extension?

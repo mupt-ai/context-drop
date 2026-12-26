@@ -12,7 +12,8 @@ type Item = Payload & {
   changes: Change[]
 }
 
-const capacity = 100
+const pendingLimit = 100
+const closedLimit = 100
 const historyLimit = 12
 const closedLifetime = 30 * 86_400_000
 const machineName = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -134,8 +135,7 @@ export default mod({
       const index = items.findIndex((item) => item.id === id)
       const prev = items[index]
       // Do not disclose another submitter's request or let a matching key overwrite it.
-      if ((!own && prev && prev.from.machine !== who.machine) ||
-        (action === "withdraw" && prev?.from.machine !== who.machine)) {
+      if ((action === "put" || action === "withdraw") && prev && prev.from.machine !== who.machine) {
         throw new Error("No writable request with that ID.")
       }
       if (!prev && !payload) throw new Error("No writable request with that ID.")
@@ -148,7 +148,9 @@ export default mod({
         throw new Error("This request is closed. Use a new ID for a new ask.")
       }
       if (payload) {
-        if (!prev && items.length >= capacity) throw new Error("This queue has reached its 100-request limit.")
+        if (!prev && items.filter((item) => item.status === "pending").length >= pendingLimit) {
+          throw new Error("This queue has reached its 100-pending-request limit.")
+        }
         if (prev && prev.project === payload.project && prev.ask === payload.ask && prev.link === payload.link && prev.blocker === payload.blocker) {
           return format === "json" ? view(prev, now) : display(prev, now)
         }
@@ -163,7 +165,10 @@ export default mod({
       next.changes = [...(prev?.changes ?? []), { action: change, at: now, by: who }].slice(-historyLimit)
       if (index < 0) items.push(next)
       else items[index] = next
-      if (await cd.kv.cas(key, before, items, input.demo ? { ttl: 3600 } : undefined)) {
+      const retained = items.filter((item) => item.status === "pending").concat(
+        items.filter((item) => item.status !== "pending").sort((a, b) => b.updated - a.updated).slice(0, closedLimit),
+      )
+      if (await cd.kv.cas(key, before, retained, input.demo ? { ttl: 3600 } : undefined)) {
         return format === "json" ? view(next, now) : display(next, now)
       }
     }

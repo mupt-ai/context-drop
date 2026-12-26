@@ -65,6 +65,7 @@ func testReviewMod(t *testing.T, owner *ownerBrowser, reviewer, submitter *cdrop
 	}
 	denied(submitter, "No accessible", "--action", "history", "--reviewer", "laptop", "--id", "demo/guide")
 	denied(submitter, "No writable", put("demo/guide", "Overwrite a different caller's item", "--reviewer", "laptop")...)
+	denied(reviewer, "No writable", put("demo/sample", "Rewrite the submitter's ask")...)
 	// The API accepts an agent label separately from the authenticated machine.
 	// A claimed reviewer session must not elevate the submitter's credential.
 	var forged json.RawMessage
