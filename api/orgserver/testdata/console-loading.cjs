@@ -9,8 +9,8 @@ const data = {
   me: { user, orgs: [{ id: "demo" }], logins: [] },
   state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
-  agents: { providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
-    agents: [{ name: "luka", agent: "agent-luka", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
+  agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
+    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
   chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
@@ -74,6 +74,7 @@ async function check(browser, width) {
   hires();
   const change = page.getByRole("button", { name: "Change", exact: true });
   await change.waitFor();
+  await page.locator("#hire-detail h1").getByText("luka", { exact: true }).waitFor();
   assert.deepEqual((await layout()).map(n => n.slice(0, 3)), initial.map(n => n.slice(0, 3)));
   assert.ok(await fits());
   const first = await change.elementHandle();
@@ -181,6 +182,74 @@ async function check(browser, width) {
     await page.locator(failure === "signed-out" ? "#signin" : failure === "agents" ? "#error" : "#solo-error").waitFor();
     assert.equal(await page.locator(".bone:visible").count(), 0);
   }
+  // A direct link may start the authorized list while the console state is
+  // pending, but must not expose its rows before that shell has been admitted.
+  failure = null;
+  const releaseShell = delay("state");
+  const releaseCreds = delay("agent-credentials");
+  await page.goto("about:blank");
+  const arrived = page.waitForResponse(r => new URL(r.url()).pathname === "/api/agents");
+  await cold("hires");
+  await arrived;
+  assert.equal(await page.locator(".hire-name").count(), 0);
+  releaseShell();
+  const row = page.getByRole("link", { name: "luka", exact: true });
+  await row.waitFor();
+  const make = page.getByRole("button", { name: "New Hire", exact: true });
+  await make.click();
+  const newHire = page.getByRole("dialog");
+  const name = newHire.getByRole("textbox", { name: "Name" });
+  await name.fill("night-shift");
+  await newHire.getByRole("status").getByText("Loading credentials…").waitFor();
+  failure = "agent-credentials";
+  releaseCreds();
+  await newHire.getByRole("alert").waitFor();
+  assert.ok(await row.isVisible());
+  failure = null;
+  await newHire.getByRole("button", { name: "Reload Credentials" }).click();
+  await newHire.getByRole("button", { name: "Make Agent" }).waitFor();
+  assert.equal(await name.inputValue(), "night-shift");
+  await newHire.getByRole("button", { name: "Cancel" }).click();
+
+  // Reopening never offers a recently cached credential inventory after changes.
+  const fresh = delay("agent-credentials");
+  await make.click();
+  await newHire.getByRole("status").getByText("Loading credentials…").waitFor();
+  credentials.org = [{ kind: "nova", label: "New Key" }];
+  fresh();
+  await newHire.getByRole("button", { name: "Make Agent" }).waitFor();
+  await newHire.getByRole("button", { name: "Cancel" }).click();
+
+  // The Activity header first renders without slow subscription discovery,
+  // then replaces a model ID with the viewer's named plan model.
+  data.agents.agents[0].provider = "plan";
+  data.agents.agents[0].model = "sol";
+  credentials.mine = [{ id: "plan-personal", kind: "plan", subscription: true, models: [{ id: "sol", name: "Sol" }] }];
+  const detailCreds = delay("agent-credentials");
+  await page.goto("about:blank");
+  await cold("hires/luka");
+  await page.locator("#hire-detail h1").getByText("luka").waitFor();
+  await page.locator("#hire-detail .hire-facts").getByText("sol", { exact: true }).waitFor();
+  const back = page.locator("#hire-detail").getByRole("link", { name: "Back to Hires" });
+  await back.focus();
+  detailCreds();
+  await page.locator("#hire-detail .hire-facts").getByText("Sol", { exact: true }).waitFor();
+  assert.ok(await back.evaluate(node => node === document.activeElement));
+  data.agents.agents[0].provider = "nova";
+  data.agents.agents[0].model = "Pro";
+
+  // In-console navigation still works if the viewer has never loaded the
+  // credentials page and those API reads are now stalled.
+  await page.goto("about:blank");
+  const offRouteCreds = delay("agent-credentials");
+  const releaseRoster = delay("agents");
+  await cold("agents");
+  await page.locator("#app:not([inert])").waitFor();
+  await go("hires");
+  releaseRoster();
+  await row.waitFor();
+  assert.ok(await make.isEnabled());
+  offRouteCreds();
   assert.deepEqual(errors, []);
   await page.close();
 }

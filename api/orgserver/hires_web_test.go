@@ -3,10 +3,13 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -482,5 +485,79 @@ func TestBlankHireKeyStillRequiresApproval(t *testing.T) {
 		if code(err) != "approval_required" {
 			t.Fatalf("key %q: %v, want approval_required", key, err)
 		}
+	}
+}
+
+// The roster and the settings that need subscription capabilities are separate
+// reads. An unavailable worker must not hide hires or change who can act on them.
+func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/subscriptions/providers" {
+			http.NotFound(w, r)
+			return
+		}
+		close(started)
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, `{"providers":[{"id":"openai_codex","name":"ChatGPT","authorization":"device_code"}]}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer worker.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	l := newLab(t, &hires.Ext{Worker: worker.URL, Every: time.Hour})
+	if err := l.server.store.SaveExtension(hires.Name, "lab", map[string]any{
+		"agents": map[string]any{"ops": map[string]any{"name": "ops", "people": "org", "model": "sonnet", "provider": "anthropic", "model_from": "org"}},
+		"creds":  map[string]any{"org": map[string]any{"keys": map[string]any{"anthropic": map[string]any{"provider": "anthropic"}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var creds hires.Credentials
+	credentialStatus := make(chan int, 1)
+	go func() {
+		defer close(credentialStatus)
+		credentialStatus <- l.ada.call("GET", "agent-credentials?org=lab", true, nil, &creds)
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no subscription discovery reached the worker")
+	}
+
+	type rosterResponse struct {
+		code int
+		data struct{ Agents []consoleAgent }
+	}
+	roster := make(chan rosterResponse, 1)
+	const path = "agents?org=lab&catalog=base"
+	go func() {
+		defer close(roster)
+		var res rosterResponse
+		res.code = l.bob.call("GET", path, true, nil, &res.data)
+		roster <- res
+	}()
+	select {
+	case res := <-roster:
+		if res.code != http.StatusOK || len(res.data.Agents) != 1 {
+			t.Fatalf("member roster while the worker is held: %+v", res)
+		}
+		a := res.data.Agents[0]
+		if a.Name != "ops" || !a.OwnKey || a.KeyFrom != "org" || a.CanEdit || a.CanRemove || !a.CanMessage {
+			t.Fatalf("member saw the wrong hire or permissions: %+v", a)
+		}
+	case <-time.After(3 * time.Second):
+		unblock()
+		<-roster
+		t.Fatal("the roster waited for the subscription worker")
+	}
+	outsider, _ := signInAs(t, l.org, l.p, mallory)
+	if status := outsider.call("GET", path, true, nil, nil); status != http.StatusForbidden {
+		t.Fatalf("a non-member read the roster: %d", status)
+	}
+	unblock()
+	if status := <-credentialStatus; status != http.StatusOK || len(creds.Subscriptions) != 1 || creds.Subscriptions[0].ID != "openai_codex" {
+		t.Fatalf("credentials after discovery: %d %+v", status, creds)
 	}
 }

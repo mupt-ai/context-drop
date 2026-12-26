@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -130,10 +132,31 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	if code, page := get(t, l.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
-	if b := bot(); !b.Installed || b.Icon != shown("bot-1_72.png") {
-		t.Fatalf("the installed bot: %+v, want the picture Slack shows", b)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	fs.mu.Lock()
+	fs.avatarGate = gate
+	fs.mu.Unlock()
+	// The roster must return the installed bot even while its decorative picture
+	// is still held at the provider. Subsequent reads should pick up the image.
+	list := make(chan extensionapi.App, 1)
+	go func() {
+		defer close(list)
+		list <- bot()
+	}()
+	select {
+	case b := <-list:
+		if !b.Installed || b.Icon != "" {
+			t.Fatalf("the installed bot while its picture is held: %+v", b)
+		}
+	case <-time.After(3 * time.Second):
+		release()
+		<-list
+		t.Fatal("the roster waited for a bot picture")
 	}
-	bot()
+	release()
+	waitFor(t, "the provider picture to appear", func() bool { return bot().Icon == shown("bot-1_72.png") })
 	asked := func() []string {
 		var by []string
 		for i, c := range fs.called("users.info") {
@@ -149,7 +172,8 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	if code, body := l.Ada.Send("PUT", "connections/slack/apps/"+bot().ID+"/icon?org=lab", picture(t, "png", 600, 600, color.White)); code != http.StatusNoContent {
 		t.Fatalf("a new icon: %d %s", code, body)
 	}
-	if b := bot(); b.Icon != shown("bot-2_72.png") || len(asked()) != 2 {
-		t.Fatalf("after a new icon: %+v, asked %d times, want the new picture, asked again", b, len(asked()))
+	waitFor(t, "the replacement picture to appear", func() bool { return bot().Icon == shown("bot-2_72.png") })
+	if n := len(asked()); n != 2 {
+		t.Fatalf("after a new icon, asked %d times, want one refresh", n)
 	}
 }
