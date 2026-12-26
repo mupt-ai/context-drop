@@ -193,7 +193,7 @@ function solo(id) {
   endLoading();
   show("app", false);
   show("solo", true);
-  for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
+  for (const v of ["signin", "create", "join", "device", "approve", "machine-access-review", "message"]) show(v, v === id);
   show("solo-error", false);
   trackView(id);
   show("solo-who", !!(me && me.user) && id !== "signin");
@@ -3167,6 +3167,14 @@ async function start() {
   if (me.user && invite) return joinView(invite[1]);
   if (me.user && path === "/device") return deviceView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
+  const params = new URLSearchParams(location.search);
+  if (path === "/" && params.has("machine_access_request")) {
+    org = params.get("org");
+    if (!org || (me.user && !me.orgs.some(o => o.id === org))) {
+      return message("Machine Access Request", "This request is unavailable, or you don’t have access to it.", "Open the Console", "/");
+    }
+    return hireHooks.reviewMachineAccess(params.get("machine_access_request"));
+  }
   if (me.user && !me.orgs.length && grantsOnly()) return message("You're in No Org Yet", policy);
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
   const refused = connectReturned();
