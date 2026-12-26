@@ -41,10 +41,12 @@ const subStartTTL = 30 * time.Minute
 
 // subPlans are the kinds of plan a hire can think with, as Dari's SDK names them: those that serve any app's
 // requests, as a hire's are. A Claude plan serves only its own program's.
-var subPlans = []string{"openai_codex", "xai_grok", "opencode_go"}
+var subPlans = map[string]string{
+	"openai_codex": "ChatGPT", "xai_grok": "Grok", "opencode_go": "OpenCode Go",
+}
 
 // isSub reports whether a provider is a kind of subscription, and not one a key is for.
-func isSub(provider string) bool { return slices.Contains(subPlans, provider) }
+func isSub(provider string) bool { return subPlans[provider] != "" }
 
 // untaken reports whether a hire was saved on a provider this server does not take, as one made when it took
 // others was. Such a hire answers nothing and says so, and stays as it is until it is given another model.

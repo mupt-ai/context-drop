@@ -27,7 +27,8 @@
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
   let creds = null;
   let credsError = null;
-  let loads = 0; // only the latest load is drawn
+  let listError = null;
+  let listRequest = null, credsRequest = null;
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
@@ -45,7 +46,11 @@
   // An install link is made anew for every load, so it is no change to what is shown.
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
   const named = (name) => list.agents.find((a) => a.name === name);
-  const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
+  const baseProviders = () => list.providers.filter(p => !p.sub);
+  const subProviders = () => creds?.subscriptions ? creds.subscriptions.map(({ id, name }) => ({
+    id, name, sub: true, models: savedPlan(id)?.models || [],
+  })) : list.providers.filter(p => p.sub);
+  const provider = (id) => list.providers.find(p => p.id === id && !p.sub) || subProviders().find(p => p.id === id) || { id, name: id, models: [] };
   // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => a.sender_plan ? [...FIRST, ...LAST] : [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
@@ -72,53 +77,57 @@
   // resumed is the plan a person signed in to from an agent's Model card, which its card opens on when the page
   // is drawn again with what the plan serves.
   let resumed = null;
-  let loading = false;
-  // latest is the load under way, or the last one. One that a newer load overtook draws nothing itself.
-  let latest = Promise.resolve();
-  function load() {
-    latest = loadOnce();
-    return latest;
-  }
-  // loadDrawn loads, and waits for whichever load came to draw the page: its own, or one that overtook it.
-  async function loadDrawn() {
-    for (let mine = load(); ; mine = latest) {
-      await mine;
-      if (mine === latest) return;
-    }
-  }
-  async function loadOnce() {
-    loading = true;
-    const mine = ++loads;
-    try {
-      // A server from before credentials were saved has none.
-      const [res, saved] = await Promise.all([api("GET", inOrg("agents")),
-        api("GET", credsPath()).then(value => ({ value }), error => ({ error }))]);
-      if (mine !== loads) return;
+  const needsCredentials = () => onCreds() || (onPage() && ["model", "computer"].includes(at()[1]));
+  // A mutation must read back after it committed. Passive refreshes share an in-flight read.
+  function loadList(force = false) {
+    if (!force && listRequest) return listRequest;
+    const request = api("GET", inOrg("agents?catalog=base")).then(res => {
+      if (listRequest !== request) return;
       list = res;
-      credsError = saved.error;
-      creds = saved.value || null;
-    } catch (e) {
-      if (mine !== loads) return;
-      // A server with no hires has no such page.
-      if (e.status === 404) {
-        list = null;
-        if (onPage() || onCreds()) location.hash = "#agents";
-        return;
-      }
-      if (!list) {
-        show("hire-panel", false);
-        tabSizes.disconnect();
-        $("hire-detail").replaceChildren();
-        $("hire-list").querySelector(".page-actions .bone")?.remove();
-        $("hire-saved").replaceChildren();
-      }
-      if (onPage() || onCreds()) fail("Couldn't load the hires: " + e.message);
-      return;
-    } finally {
-      if (mine === loads) loading = false;
-    }
-    draw();
-    hear();
+      listError = null;
+    }, e => {
+      if (listRequest !== request) return;
+      listError = e;
+      if (e.status === 404) list = null;
+    }).finally(() => {
+      if (listRequest !== request) return;
+      listRequest = null;
+      if (state?.keeps_agents) { draw(); hear(); }
+    });
+    listRequest = request;
+    return request;
+  }
+  function loadCredentials(force = false) {
+    if (!force && credsRequest) return credsRequest;
+    const request = api("GET", credsPath()).then(value => {
+      if (credsRequest !== request) return;
+      creds = value;
+      credsError = null;
+    }, error => {
+      if (credsRequest !== request) return;
+      creds = null;
+      credsError = error;
+    }).finally(() => {
+      if (credsRequest !== request) return;
+      credsRequest = null;
+      if (state?.keeps_agents && (needsCredentials() || (onPage() && at()[0]))) draw();
+    });
+    credsRequest = request;
+    return request;
+  }
+  function load() {
+    const roster = loadList(true);
+    return needsCredentials() ? Promise.all([roster, loadCredentials(true)]) : roster;
+  }
+  // Sign-in needs the new credential, even if it happened inside the New Hire dialog.
+  async function loadDrawn() {
+    loadList(true);
+    for (let read = loadCredentials(true); read; read = credsRequest) await read;
+  }
+  function credentialWait() {
+    if (!credsError || credsRequest) return el("span", { role: "status", class: "muted" }, "Loading credentials…");
+    const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => { loadCredentials(true); draw(); } }, "Reload Credentials");
+    return el("div", {}, el("p", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + credsError.message), retry);
   }
 
   // ———— Small pieces ————
@@ -126,19 +135,20 @@
   // standing is how an agent is doing, as a status and the words for it.
   const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
-  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  const providerName = (a) => (a.provider && a.provider !== "custom" ? a.subscription || provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
   const modelName = (a) => a.sender_plan ? "Sender’s choice" : (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) ||
+    plans().filter(p => p.kind === a.provider || p.id === a.provider).flatMap(p => p.models).find(m => m.id === a.model) || { name: a.model }).name;
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
   const pictureOf = (a) => a.photo || (a.sources.flatMap((s) => s.apps).find((app) => app.icon) || {}).icon || "";
   // agentAvatar is an agent's picture, or the initials of its name.
   const agentAvatar = (a, cls) => fillAvatar(el("span", { class: "avatar agent-avatar" + (cls ? " " + cls : ""), "aria-hidden": "true" }),
-    pictureOf(a), initials(a.name.replace(/[-_.]+/g, " ")));
+    pictureOf(a), initials(a.name.replace(/[-_.]+/g, " ")), !cls);
   // photoPath is where an agent's picture is changed. It names the agent as this page has it, by when it was
   // made: one removed and made again since is another agent, and the server refuses the change.
   const photoPath = (a, rest) => {
@@ -198,10 +208,10 @@
   }
   // shownProviders are the providers a person brings a key from. A router is one only where a key is saved,
   // or where it is the one an agent is on; the kinds of subscription are one choice before them all (SUB).
-  const shownProviders = (keysOnly, on) => list.providers.filter((p) => !p.sub && (keysOnly || !p.router || p.id === on || savedFor(false, creds?.can_org).some(i => i.kind === p.id)));
+  const shownProviders = (keysOnly, on) => baseProviders().filter(p => keysOnly || !p.router || p.id === on || savedFor(false, creds?.can_org).some(i => i.kind === p.id));
   // SUB is the choice of a subscription among the providers: which plan is chosen beside it.
   const SUB = "~subscription";
-  const plans = () => list.providers.filter(p => p.sub).flatMap(p => {
+  const plans = () => subProviders().flatMap(p => {
     const accounts = (creds?.mine || []).filter(i => i.subscription && i.kind === p.id);
     if (!accounts.length) return [p];
     return accounts.map(i => ({ ...p, id: slotOf(i), kind: i.kind,
@@ -609,6 +619,18 @@
   };
 
   function draw() {
+    if ((onPage() || onCreds()) && listError) {
+      if (listError.status === 404) { location.hash = "#agents"; return; }
+      if (!list) {
+        show("hire-panel", false);
+        tabSizes.disconnect();
+        $("hire-detail").replaceChildren();
+        $("hire-list").querySelector(".page-actions .bone")?.remove();
+        $("hire-saved").replaceChildren();
+      }
+      fail("Couldn't load the hires: " + listError.message);
+      if (!list) return;
+    }
     if (!list) return hireHooks.pending();
     $("n-hires").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
@@ -621,15 +643,15 @@
     if (onCreds()) {
       if (!saves) { location.hash = "#agents"; return; }
       if (!creds) {
+        if (!credsError || credsRequest) return hireHooks.pending();
         const box = $("hire-saved");
         delete box.dataset.key;
-        box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
-          el("div", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + (credsError?.message || "try again")),
-          el("button", { class: "btn outline sm", type: "button", onclick: load }, "Reload Credentials"));
+        box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")), credentialWait());
         return;
       }
       return drawCreds();
     }
+    if (!onPage()) return;
     const [name, tab] = at();
     const a = name ? named(name) : null;
     // Old bookmarks still point at the same agent.
@@ -657,9 +679,10 @@
           el("p", {}, "Create an agent, then grant access to the machines it needs."),
           list.can_make ? el("button", { type: "button", class: "btn primary sm", onclick: newAgent }, icon("plus"), "New Hire") : null]));
     }
-    const body = $("hire-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.owner, x.provider, x.model, x.sources, x.photo]));
+    const body = $("hire-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.owner, x.by, modelName(x), x.sources, x.photo]));
     if (body.dataset.key === key) return;
     body.dataset.key = key;
+    const focused = body.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
     body.replaceChildren(...list.agents.map((x) => {
       const [kind, words] = standing(x);
       const reached = x.sources.map((s) => el("span", { class: "hire-source" }, icon(s.kind, "conn-logo"), answersAs(s),
@@ -671,6 +694,7 @@
         el("td", { class: "muted" }, modelName(x)),
         el("td", {}, el("div", { class: "hire-sources" }, reached)));
     }));
+    if (focused) [...body.querySelectorAll(".hire-name")].find(a => a.getAttribute("href") === focused)?.focus({ preventScroll: true });
   }
 
   // ———— An agent's page ————
@@ -742,12 +766,14 @@
         a.can_edit ? pictureButton(a) : agentAvatar(a, "lg"),
         el("h1", {}, a.name), status(kind, words),
         el("span", { class: "hire-facts" }, el("span", { class: "chip" }, "Created by " + (a.owner || a.by || "—")),
-          a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
+          a.model ? el("span", { class: "chip hire-model-label" }, modelLabel(a)) : null,
           !a.sender_plan ? a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))) : el("span", { class: "chip" }, "Sender’s choice"),
           a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
       el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
     }
+    const modelChip = head.querySelector(".hire-model-label");
+    if (modelChip && modelChip.textContent !== modelLabel(a)) modelChip.textContent = modelLabel(a);
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
@@ -1041,9 +1067,9 @@
     // serves what it did, and is drawn as signed in.
     const signIns = plans().map(p => savedPlan(p.id)?.at);
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
-    return [part(a, "model", [a.agent, a.creator_edits, signIns, a.provider, a.model, a.base_url, a.credential, a.own_key, a.key_from, a.can_edit, list.providers, provider(a.provider).sub ? a.failed : "", kinds, ended], () => {
+    return [part(a, "model", [a.agent, a.creator_edits, signIns, a.provider, a.model, a.base_url, a.credential, a.own_key, a.key_from, a.can_edit, list.providers, subProviders(), a.subscription, a.failed, kinds, ended, !!creds, credsError?.message, !!credsRequest && !creds], () => {
       if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
-      const onSub = !!provider(a.provider).sub;
+      const onSub = !!a.subscription || !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
       const m = provider(a.provider).models.find((x) => x.id === a.model);
       const summary = el("div", {}, providerName(a) ? row("Provider", providerName(a)) : null,
@@ -1053,6 +1079,7 @@
         onSub ? row("Subscription", a.own_key ? whose : a.key_from ? whose + " (not authorized)" : "Not authorized") : row("API Key", whose),
         onSub && a.failed ? el("div", { class: "notice warning hire-note", role: "status" }, a.failed) : null);
       if (!a.can_edit) return card("Model", {}, summary);
+      if (!creds) return card("Model", {}, summary, credentialWait());
 
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
@@ -1135,9 +1162,10 @@
 
   function computer(a) {
     const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
-    return [part(a, "computer", [a.agent, a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B], () => {
+    return [part(a, "computer", [a.agent, a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B, !!creds, credsError?.message, !!credsRequest && !creds], () => {
       const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
       if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
+      if (a.org_keys && !creds) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account), credentialWait());
       // Whose E2B account its computer is in is one choice, as its model's provider is: where it is now, the
       // saved key where there is one to move it to, and a key of its own, which is typed below.
       const on = !a.sandbox ? "" : a.e2b_from ? "saved" : a.own_e2b ? "own" : "server";
@@ -1661,7 +1689,7 @@
           places.delete(current.name);
         }
         // A list fetch that started before commit could overwrite the reply.
-        if (loading || before !== list) load();
+        if (listRequest || before !== list) load();
       } catch (e) {
         if (toolEdits.get(id) !== edit) return;
         const labels = [...edit.saving.keys()].map(t => edit.labels.get(t) || t);
@@ -1803,9 +1831,32 @@
 
   // Keys typed here stay with this hire unless an owner opts into sharing them.
   function newAgent() {
-    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
+    if (!list?.can_make) return;
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
+    const open = () => newAgentForm(name);
+    // Open immediately and let the person start naming the hire. Don't offer a
+    // default model until we know which saved credentials they can use.
+    const options = el("div");
+    const waiting = el("div", { class: "form" }, el("label", { class: "field left" }, el("span", {}, "Name"), name), options,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel")));
+    openDialog("New Hire", NEW_HIRE_TIP, waiting);
+    name.focus();
+    async function optionsFor(force = false) {
+      const read = loadCredentials(force);
+      options.replaceChildren(read ? el("span", { role: "status", class: "muted" }, "Loading credentials…") : null);
+      for (let pending = read; pending; pending = credsRequest) await pending;
+      if (!waiting.isConnected || !$("dialog").open || !list?.can_make) return;
+      if (creds) return open();
+      options.replaceChildren(el("p", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + (credsError?.message || "try again")),
+        el("button", { type: "button", class: "btn outline sm", onclick: () => optionsFor(true) }, "Reload Credentials"));
+    }
+    optionsFor(true);
+  }
+
+  const NEW_HIRE_TIP = "New hires have no machine access. Request specific access from Permissions after creating the hire.";
+  function newAgentForm(name) {
+    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
     const makeFields = () => {
       const saved = creds?.can_org && savedModel();
       const start = saved ? { provider: saved.kind, base: saved.base_url } : {};
@@ -1940,7 +1991,7 @@
       field("Prompt", told),
       error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
-    openDialog("New Hire", "New hires have no machine access. Request specific access from Permissions after creating the hire.", form);
+    openDialog("New Hire", NEW_HIRE_TIP, form);
     name.focus();
   }
 
@@ -2228,11 +2279,11 @@
   // org poll. Account inventory changes retire old entries, as does leaving the page.
   const credentialLimits = new Map();
   const usageKey = i => keyOf([me.user?.id, credentialPath(i, "mine", "/usage"), credentialVersion(i)]);
-  const day = 24 * 60;
+  const minutesPerDay = 24 * 60;
   function windowLabel(minutes) {
-    if (minutes === 7 * day) return "Weekly";
-    if (minutes === 30 * day) return "Monthly";
-    if (minutes % day === 0) return minutes / day + " Day";
+    if (minutes === 7 * minutesPerDay) return "Weekly";
+    if (minutes === 30 * minutesPerDay) return "Monthly";
+    if (minutes % minutesPerDay === 0) return minutes / minutesPerDay + " Day";
     return minutes % 60 === 0 ? minutes / 60 + " Hour" : minutes + " Minute";
   }
   function resetLabel(value) {
@@ -2241,7 +2292,7 @@
     const now = new Date();
     const when = date.toDateString() === now.toDateString()
       ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-      : date - now < 7 * day * 60_000
+      : date - now < 7 * minutesPerDay * 60_000
         ? date.toLocaleString(undefined, { weekday: "short", hour: "numeric" })
         : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
     return "Resets " + when;
@@ -2310,7 +2361,6 @@
               el("button", { class: "icon-btn hire-disconnect", type: "button", title: disconnect, "aria-label": disconnect,
                 onclick: () => remove(i, "mine") }, icon("trash"))),
             i.account ? el("p", { class: "hire-account-meta" }, i.account) : null,
-            namesOf(i) ? el("p", { class: "hire-account-meta" }, "Used by " + namesOf(i)) : null,
             i.reconnect ? el("p", { class: "hire-account-usage" }, "Sign-in ended. Sign in again to resume using this account.")
               : eligible.has(usageKey(i)) ? credentialUsage(i)
               : el("p", { class: "hire-account-usage" }, "Usage is not available for this provider."));
@@ -2391,42 +2441,49 @@
 
   $("hire-new").addEventListener("click", newAgent);
 
-  // The sidebar shows the page on a server that has hires, which the org's state says, so it is
-  // there as soon as the rest of the sidebar is. The page loads once for the count beside it, and then with
-  // the rest of the org while it is the page on screen.
-  let asked = false;
+  // Start the roster alongside the full console state on a direct Hires link.
+  // Both reads authorize the selected org; nothing is drawn before state succeeds.
+  let preloaded = false, asked = false;
+  hireHooks.preload = () => {
+    if (onPage()) {
+      preloaded = true;
+      loadList();
+    }
+  };
+  function readPage(usePreload = false) {
+    // Detail headers may need subscription model names; fetch them without blocking the page.
+    if (needsCredentials() || (onPage() && at()[0])) loadCredentials();
+    if (!usePreload) loadList();
+    draw();
+  }
   hireHooks.render = () => {
     show("nav-hires", !!state.keeps_agents);
-    // Credentials is in the sidebar from the first load for a person, who always has their own to save.
     show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
-    if (!state.keeps_agents) return;
-    if (asked && !onPage() && !onCreds()) return;
+    if (!state.keeps_agents || (asked && !onPage() && !onCreds())) return;
     asked = true;
-    draw();
-    if (!loading || list) load();
+    readPage(preloaded);
+    preloaded = false;
   };
   hireHooks.reset = () => {
-    list = null;
-    creds = null;
-    credsError = null;
+    list = creds = listError = credsError = listRequest = credsRequest = null;
     credentialLimits.clear();
     $("hire-saved").replaceChildren();
     delete $("hire-saved").dataset.key;
+    $("hire-detail").replaceChildren();
+    tabSizes.disconnect();
+    $("hire-rows").replaceChildren();
+    delete $("hire-rows").dataset.key;
     places.clear();
-    asked = false;
-    loads++;
+    asked = preloaded = false;
     parts.clear();
     toolEdits.clear();
     machineAccess.clear();
-    loading = false;
   };
   addEventListener("hashchange", () => {
     if (!onCreds()) {
       credentialLimits.clear();
       delete $("hire-saved").dataset.key;
     }
-    if (!state || !(onPage() || onCreds())) return;
-    draw();
-    if (!loading || list) load();
+    if (state && (onPage() || onCreds())) readPage();
   });
 })();

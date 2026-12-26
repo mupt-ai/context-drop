@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
@@ -82,9 +81,42 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensionapi
 	extensionapi.WriteJSON(w, http.StatusOK, res)
 }
 
-// appChecked is when each org's app was last found in Slack, so the dashboard and status do not ask Slack
-// each time they are read.
-var appChecked sync.Map // org + "/" + app ID -> time.Time
+// tryRefresh starts at most one check for a key. The console polls again, so never
+// queue up a backlog of provider requests when many organizations open it at once.
+func (e *Ext) tryRefresh(key string, check func()) {
+	e.refreshMu.Lock()
+	if e.refreshing[key] || len(e.refreshing) >= 8 {
+		e.refreshMu.Unlock()
+		return
+	}
+	if e.refreshing == nil {
+		e.refreshing = map[string]bool{}
+	}
+	e.refreshing[key] = true
+	e.refreshMu.Unlock()
+	go func() {
+		defer func() {
+			e.refreshMu.Lock()
+			delete(e.refreshing, key)
+			e.refreshMu.Unlock()
+		}()
+		check()
+	}()
+}
+
+// Summaries report stored connection state, not the result of a live provider
+// round trip. Explicit setup/status still call forgetGoneApp themselves.
+func (e *Ext) refreshAppSummary(org string, st state) {
+	if st.App == nil || st.BotConfig == nil {
+		return
+	}
+	key := org + "/" + st.App.AppID
+	every := AppCheckEvery
+	if at, ok := e.appChecked.Load(key); ok && time.Since(at.(time.Time)) < every {
+		return
+	}
+	e.tryRefresh("app/"+key, func() { e.checkGoneApp(context.Background(), org, every, false) })
+}
 
 // AppCheckEvery is how long an app found in Slack is taken to be there still.
 var AppCheckEvery = time.Minute
@@ -98,13 +130,17 @@ var AppCheckEvery = time.Minute
 // routes and bots stay: they belong to the workspace and to the bots' own apps, which are still there. So
 // does who may reach agents, kept as the state's Policy until the org installs again.
 func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string {
+	return e.checkGoneApp(ctx, org, AppCheckEvery, fresh)
+}
+
+func (e *Ext) checkGoneApp(ctx context.Context, org string, every time.Duration, fresh bool) string {
 	st, err := e.get(org)
 	if err != nil || st.App == nil || st.BotConfig == nil {
 		return ""
 	}
 	app := *st.App
 	key := org + "/" + app.AppID
-	if at, ok := appChecked.Load(key); ok && !fresh && time.Since(at.(time.Time)) < AppCheckEvery {
+	if at, ok := e.appChecked.Load(key); ok && !fresh && time.Since(at.(time.Time)) < every {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -117,7 +153,7 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string 
 	var se *Error
 	if !errors.As(err, &se) || (se.Code != "app_not_found" && se.Code != "invalid_app_id") {
 		if err == nil {
-			appChecked.Store(key, time.Now())
+			e.appChecked.Store(key, time.Now())
 		}
 		return ""
 	}

@@ -290,6 +290,10 @@ func (e *Ext) workspace(org string) (Workspace, string, error) {
 	if err != nil {
 		return Workspace{}, "", err
 	}
+	return e.workspaceIn(st)
+}
+
+func (e *Ext) workspaceIn(st state) (Workspace, string, error) {
 	if len(st.Installs) == 0 {
 		return Workspace{}, "", ErrNotInstalled
 	}
