@@ -2310,7 +2310,6 @@
               el("button", { class: "icon-btn hire-disconnect", type: "button", title: disconnect, "aria-label": disconnect,
                 onclick: () => remove(i, "mine") }, icon("trash"))),
             i.account ? el("p", { class: "hire-account-meta" }, i.account) : null,
-            namesOf(i) ? el("p", { class: "hire-account-meta" }, "Used by " + namesOf(i)) : null,
             i.reconnect ? el("p", { class: "hire-account-usage" }, "Sign-in ended. Sign in again to resume using this account.")
               : eligible.has(usageKey(i)) ? credentialUsage(i)
               : el("p", { class: "hire-account-usage" }, "Usage is not available for this provider."));
