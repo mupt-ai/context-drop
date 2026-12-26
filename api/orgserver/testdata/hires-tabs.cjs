@@ -30,6 +30,7 @@ async function check(browser, mobile) {
     state = { keeps_agents: true };
     $("app").hidden = $("v-hires").hidden = false;
     window.machineWrites = [];
+    let legacy = ["offline-workstation"];
     const machineScope = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
     machines[1].grant = machineScope;
     api = async (method, path, body) => {
@@ -49,8 +50,9 @@ async function check(browser, mobile) {
         }
         return { machines: structuredClone(machines) };
       }
+      if (method === "PUT") legacy = body.machines;
       return { providers: [], tools: [], sandbox_tools: [], agents: [{
-        name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: ["*"], denied: [],
+        name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: legacy, denied: [],
         sources: [{ kind: "chat", title: "Chat", apps: [] }],
       }] };
     };
@@ -215,6 +217,13 @@ async function checkMachines(page) {
       body: { machine: "joined-520", scope: { read: false, start: true, folders: ["/work/demo"], all_folders: false, args: false } } },
     { method: "DELETE", path: "/agents/atlas/machine-access/joined-520", org: "studio", hire: "agent-atlas/pi-test", body: undefined },
   ]);
+  const remove = card.getByRole("button", { name: "Remove legacy access" });
+  await remove.click();
+  await dialog.getByRole("button", { name: "Remove legacy access" }).click();
+  await remove.waitFor({ state: "hidden" });
+  assert.deepEqual((await writes()).at(-1), { method: "PUT", path: "/agents/atlas", org: "studio", hire: "agent-atlas/pi-test", body: { machines: [] } });
+  await search.fill("desk-002");
+  await card.getByText("/work/demo", { exact: true }).waitFor();
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
 }
 

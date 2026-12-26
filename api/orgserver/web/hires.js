@@ -1397,7 +1397,8 @@
         const pending = (m.pending || []).filter(req => req.status === "pending");
         const scope = m.grant;
         const legacy = m.legacy;
-        const starts = scope?.start ? (scope.all_folders ? "Starts in any folder" : "Starts in selected folders") : "";
+        const starts = scope?.start ? (scope.all_folders ? "Start: any folder" : "Start: selected folders") : "";
+        const startOff = (starts || (given(m) && legacy?.lets)) && !a.tools.includes("start_agent");
         return el("div", { class: "hire-machine-row", "data-machine": m.id || m.name },
           el("div", { class: "hire-machine-identity" }, el("strong", {}, m.name), m.owner_name ? el("span", { class: "hire-faint" }, m.owner_name) : null),
           el("div", { class: "hire-machine-scope" }, scope ? [
@@ -1408,6 +1409,7 @@
           ] : given(m) ? [el("span", { class: "chip" }, "Legacy access"),
             legacy?.lets && legacy.folders?.length ? el("span", { class: "hire-folders" }, "Starts: ", legacy.folders.map(f => el("code", {}, f === "/" ? "Any folder" : f))) : null]
             : el("span", { class: "hire-faint" }, m.revoked ? "Revoked" : "No access"),
+          startOff ? el("a", { class: "link", href: href(a.name, "tools") }, "Start is off in Tools") : null,
           pending.map(req => el("div", { class: "hire-machine-pending" }, el("span", { class: "hire-faint" }, "Awaiting owner approval"), reviewLink(req, m.can_manage)))),
           el("div", { class: "hire-machine-actions" }, m.can_request ? action(given(m) ? "Change" : "Request", m, requestMachine, given(m) ? "Change access on" : "Request access on") : null,
             m.can_revoke && (given(m) || pending.length) ? action("Revoke", m, revokeMachine, "Revoke access on") : null));
@@ -1422,7 +1424,7 @@
       if (!matches.length && source.length) rows.append(el("p", { class: "hire-none" }, "No matching machines."));
     }
     const legacyRemove = el("div", { class: "hire-row", hidden: "" },
-      el("span", { class: "hire-faint" }, "Legacy access can apply to machines that join later."),
+      el("span", { class: "hire-faint" }, "Legacy access can include machines not listed here."),
       el("button", { type: "button", class: "btn outline sm", "aria-haspopup": "dialog", onclick: () => {
         const hire = a;
         const error = el("div", { class: "notice error", role: "alert", hidden: "" });
@@ -1439,7 +1441,7 @@
       searchRow, el("div", { class: "hire-machine-notice" }, notice, retry), rows, pager, legacyRemove);
     node.update = (hire, got, legacy) => {
       a = hire;
-      const key = keyOf([got?.machines, got?.error, got?.unavailable, legacy?.list, a.machines, a.can_edit]);
+      const key = keyOf([got?.machines, got?.error, got?.unavailable, legacy?.list, a.machines, a.can_edit, a.tools.includes("start_agent")]);
       if (key === last) return;
       last = key;
       const older = new Map((legacy?.list || []).map(m => [m.name, m]));
@@ -1450,7 +1452,7 @@
       notice.parentElement.hidden = !notice.textContent;
       retry.hidden = !got?.error || got.unavailable;
       searchRow.hidden = !source.length;
-      legacyRemove.hidden = !got?.machines || !a.can_edit || !(a.machines || []).some(m => m === "*" || m === "mine");
+      legacyRemove.hidden = !got?.machines || !a.can_edit || !a.machines?.length;
       render();
     };
     return node;
