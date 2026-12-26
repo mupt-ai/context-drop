@@ -688,10 +688,12 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if mux != "" && agents.LaunchApp(mux) == "" && !slices.Contains(agents.Multiplexers, mux) {
 		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agents.Multiplexers, ", "))
 	}
-	// The machine's own launch_in may be an app too. A start it cannot make there opens in a multiplexer.
+	// An app takes a folder, a name and a prompt. What asks for more than that needs a terminal.
+	terminal := in.Worktree != nil || in.Command != "" || in.Launcher != "" || !in.At().IsZero()
+	// The machine's own launch_in may be an app too: only a start it can make just as asked goes there.
 	if mux == "" {
 		mux = m.LaunchIn
-		if !agents.StartsUnattended(kind, mux, in.Prompt) || agents.LaunchApp(mux) != "" && (in.Worktree != nil || in.Command != "" || in.Launcher != "") {
+		if agents.LaunchApp(mux) != "" && (terminal || len(in.Args) > 0 || in.Unattended || !agents.StartsUnattended(kind, mux, in.Prompt)) {
 			mux = ""
 		}
 	}
@@ -699,8 +701,8 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	switch {
 	case app != "" && !agents.StartsUnattended(kind, mux, in.Prompt):
 		return StartResult{}, Errorf("bad_request", "--in %s: that app needs a prompt it can send itself, or someone at %s", mux, m.Name)
-	case app != "" && (in.Worktree != nil || in.Command != "" || in.Launcher != ""):
-		return StartResult{}, Errorf("bad_request", "--in %s takes no worktree, launch command, or launcher", mux)
+	case app != "" && terminal:
+		return StartResult{}, Errorf("bad_request", "--in %s takes no worktree, launch command, launcher, session, window, or pane", mux)
 	}
 	if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
 		return StartResult{}, Errorf("bad_request", "%v", err)
