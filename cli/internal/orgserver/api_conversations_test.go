@@ -12,7 +12,9 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	l := newLab(t)
 	desk := &fakeMachine{name: "desk"}
 	desk.run(named("lead", "idle", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")),
-		named("worker", "idle", agent("desk", "cx-00000002", "/app", pool.RoleMain, "", "")))
+		named("worker", "idle", agent("desk", "cx-00000002", "/app", pool.RoleMain, "", "")),
+		agent("desk", "cx-00000003", "/app", pool.RoleSubagent, "desk/cx-00000002", ""),
+		agent("desk", "cx-00000004", "/app", pool.RoleSubagent, "desk/cx-00000003", ""))
 	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
 	key := l.makeKey(l.ada, "graph").Key
 	waitFor(t, "both agents", func() bool { return len(l.apiAgents(key, "")) == 2 })
@@ -25,6 +27,11 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	for _, m := range [][2]string{{"cc-00000001", "desk/cx-00000002"}, {"cx-00000002", "desk/cc-00000001"}, {"cc-00000001", "gone/cc-00000009"}} {
 		_, _ = c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: m[1]}, Text: "hi", Agent: m[0]})
 	}
+	// A subagent's subagent writes for the agent it runs in, also once it is gone. A question nobody has
+	// answered yet is not counted.
+	_, _ = c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: "desk/cc-00000001"}, Text: "done", Agent: "cx-00000004"})
+	l.server.keepMessage("lab", ChatMessage{Kind: chatAsk, From: ChatAgent{ID: "desk/cc-00000001"}, To: ChatAgent{ID: "desk/cx-00000002"}, Text: "ready?"})
+	desk.run(desk.agents[:2]...)
 	var out struct {
 		Conversations []apiConversation `json:"conversations"`
 	}
@@ -37,7 +44,7 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	}
 	got := read("")
 	want := [2]string{min(ids["lead"], ids["worker"]), max(ids["lead"], ids["worker"])}
-	if len(got) != 1 || got[0].Agents != want || got[0].Messages != 2 {
+	if len(got) != 1 || got[0].Agents != want || got[0].Messages != 3 {
 		t.Fatalf("conversations = %+v, want one of %v", got, want)
 	}
 	if n := len(read("?agent=" + ids["lead"])); n != 1 {

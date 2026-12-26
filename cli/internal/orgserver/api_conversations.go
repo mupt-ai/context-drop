@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"time"
-
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // apiConversation is two agents that have written to each other: an edge of the graph whose nodes are
@@ -52,23 +50,13 @@ func (s *Server) apiConversations(org string, since time.Time) ([]apiConversatio
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.store.Agents(org)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range all {
-		if a.Role != pool.RoleMain {
-			if id, ok := ids[a.Root]; ok {
-				ids[a.ID] = id
-			}
-		}
-	}
 	var from int64
 	if !since.IsZero() {
 		from = since.UnixMilli()
 	}
-	rows, err := s.store.db.Query(`SELECT sender, recipient, count(*), min(at), max(at) FROM chat_messages
-		WHERE org = ? AND error_code = '' AND at >= ? GROUP BY sender, recipient`, org, from)
+	rows, err := s.store.db.Query(`SELECT COALESCE(NULLIF(sender_main, ''), sender), COALESCE(NULLIF(recipient_main, ''), recipient), count(*), min(at), max(at)
+		FROM chat_messages WHERE org = ? AND error_code = '' AND (kind <> ? OR answer_at > 0) AND at >= ?
+		GROUP BY 1, 2`, org, chatAsk, from)
 	if err != nil {
 		return nil, err
 	}
