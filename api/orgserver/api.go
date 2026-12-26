@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"cmp"
+	"fmt"
 	"net/http"
 	"path"
 	"slices"
@@ -21,6 +22,9 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/machines", s.apiAuthed(canRead, s.handleAPIMachines))
 	mux.HandleFunc("GET /v1/agents", s.apiAuthed(canRead, s.handleAPIAgents))
 	mux.HandleFunc("GET /v1/conversations", s.apiAuthed(canRead, s.handleAPIConversations))
+	mux.HandleFunc("GET /v1/people", s.apiAuthed(canRead, s.handleAPIPeople))
+	mux.HandleFunc("GET /v1/agents/{id}/screen", s.apiAuthed(canRead, s.handleAPIScreen))
+	mux.HandleFunc("POST /v1/agents/{id}/ask", s.apiAuthed(canMessage, s.handleAPIAsk))
 	mux.HandleFunc("POST /v1/agents", s.apiAuthed(canStart, s.handleAPIStart))
 	mux.HandleFunc("GET /v1/agents/{id}/events", s.apiAuthed(canRead, s.handleAPIEvents))
 	mux.HandleFunc("DELETE /v1/agents/{id}", s.apiAuthed(canStart, s.handleAPIStop))
@@ -203,4 +207,59 @@ func openIn(l *pool.Location) string {
 		return "terminal"
 	}
 	return cmp.Or(l.Mux, l.App)
+}
+
+// apiMember is someone in the org, as the list of them tells it.
+type apiMember struct {
+	apiPerson
+	Email string `json:"email,omitzero"`
+	Role  string `json:"role,omitzero"`
+	// You is set for the person the key belongs to.
+	You      bool     `json:"you,omitzero"`
+	Machines []string `json:"machines"`
+}
+
+func (s *Server) handleAPIPeople(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	people, err := s.people(r.Context(), c.org, "")
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	out := make([]apiMember, 0, len(people))
+	for _, p := range people {
+		out = append(out, apiMember{apiPerson: apiPerson{ID: p.ID, Name: p.Name}, Email: p.Email, Role: p.Role,
+			You: p.ID == c.user, Machines: append([]string{}, p.Machines...)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"people": out})
+}
+
+// handleAPIScreen is the last lines of the terminal an agent runs in, which shows what never reaches its
+// transcript.
+func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	lines := agents.DefaultPeekLines
+	if v := r.URL.Query().Get("lines"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > agents.MaxPeekLines {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("lines is 1 to %d", agents.MaxPeekLines))
+			return
+		}
+		lines = n
+	}
+	a, session, ok := s.apiTarget(w, r, c)
+	if !ok {
+		return
+	}
+	if pool.IsAgentMachine(a.Machine) {
+		writeError(w, http.StatusConflict, "hire", "a hire runs in no terminal, so it has no screen")
+		return
+	}
+	out, perr := s.peek(r.Context(), c.org, a.Machine, session, pool.PeekLines(lines))
+	switch {
+	case perr != nil && perr.Code == "no_pane":
+		writeError(w, http.StatusConflict, "no_pane", perr.Message)
+	case perr != nil:
+		apiFail(w, a.Machine, perr)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "screen": out.Screen})
+	}
 }

@@ -279,3 +279,34 @@ func apiStatus(status string) string {
 	}
 	return agents.StatusUnknown
 }
+
+// handleAgentEvents is `cdrop read --full` and `--follow`: an agent's events, as the API has them, for a
+// machine of the org.
+func (s *Server) handleAgentEvents(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	var in pool.LocalEvents
+	if !decode(w, r, &in) {
+		return
+	}
+	_, machine, session, err := s.resolveAgent(c.org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
+		return
+	}
+	in.ID = session
+	// Who asks is the server's to say, whatever the call says.
+	in.Origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+	if in.Limit < 1 || in.Limit > pool.MaxEvents {
+		in.Limit = pool.MaxEvents
+	}
+	in.WaitMS = max(0, min(in.WaitMS, int(apiEventsWait.Milliseconds())))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(apiEventsWait + time.Minute))
+	out, perr := s.machineEvents(r.Context(), c.org, machine, in)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

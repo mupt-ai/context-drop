@@ -139,6 +139,9 @@ type SendRequest struct {
 	// as "#channel", "@person", or "scheme:target". Replies to the sending agent's message come back
 	// to it as prompts.
 	To string `json:"to,omitempty"`
+	// IdempotencyKey makes a send to one agent safe to try again: with the same key it is delivered once
+	// within a day.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // PeopleTarget returns where the request sends to people, or "" when it sends to agents.
@@ -160,6 +163,10 @@ type SendResult = extensionapi.SendResult
 // SendResponse is what `send` returns.
 type SendResponse struct {
 	Results []SendResult `json:"results"`
+	// Idempotent says the server heeded the request's IdempotencyKey; an older one ignores it. Duplicate
+	// is set when the message had arrived already, so nothing was sent.
+	Idempotent bool `json:"idempotent,omitempty"`
+	Duplicate  bool `json:"duplicate,omitempty"`
 }
 
 // SentReport tells the org what one of this machine's agents sent to others on the same machine. Those
@@ -341,4 +348,24 @@ func SplitID(id string) (machine, session string, ok bool) {
 		return "", "", false
 	}
 	return machine, session, true
+}
+
+// Conversation is two agents that have written to each other. It says who and how often, never what was said.
+type Conversation struct {
+	// Agents are the two agents' IDs, in order.
+	Agents [2]string `json:"agents"`
+	// Messages counts the sends and questions that got through, either way.
+	Messages  int    `json:"messages"`
+	StartedAt string `json:"started_at"`
+	LastAt    string `json:"last_at"`
+}
+
+// ConversationsRequest asks who has been writing to whom, since a time in Unix milliseconds (0: ever).
+type ConversationsRequest struct {
+	Since int64 `json:"since,omitempty"`
+}
+
+// ConversationsResult is the answer, the latest first.
+type ConversationsResult struct {
+	Conversations []Conversation `json:"conversations"`
 }

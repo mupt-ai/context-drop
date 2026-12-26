@@ -615,7 +615,7 @@ func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]poo
 
 // orgList prints the agents `list` shows across the org. The server picks them, so a large org sends
 // only those; a server older than that sends every agent, and they are picked here the same way.
-func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
+func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, keep func(pool.Listed) bool, asJSON bool) error {
 	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(cmd.Context(), q)
@@ -631,7 +631,8 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	if page.Matched > pool.ListCap {
 		return errListTooLong(page.Matched)
 	}
-	list, hidden := page.Agents, page.Hidden
+	// An older server knows none of these filters, so they are applied here.
+	list, hidden := slices.DeleteFunc(page.Agents, func(a pool.Listed) bool { return !keep(a) }), page.Hidden
 	if asJSON {
 		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return writeJSON(cmd.OutOrStdout(), list)
@@ -914,4 +915,31 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 		case <-time.After(orgWaitEvery):
 		}
 	}
+}
+
+// sendOnce sends one org agent a message that is delivered once, however often it is sent with this key.
+func sendOnce(cmd *cobra.Command, target, text, from, key string) error {
+	m, _, _, isOrg, err := orgID(target)
+	if err != nil {
+		return err
+	}
+	if !isOrg {
+		return fmt.Errorf("--idempotency-key takes an agent's org ID (<machine>/<session>): the org's server is what remembers the key")
+	}
+	out, err := (pool.Client{Membership: m}).Send(cmd.Context(), pool.SendRequest{Target: pool.Selector{ID: target}, Text: text, From: from, Agent: callerAgent(cmd.Context()), IdempotencyKey: key})
+	if err != nil {
+		return err
+	}
+	if !out.Idempotent {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: the org's server is too old to know --idempotency-key: the message was sent, and sending it again would deliver it twice")
+	}
+	for _, r := range out.Results {
+		if out.Duplicate {
+			fmt.Fprintf(cmd.ErrOrStderr(), "already sent to %s\n", r.ID)
+		} else {
+			fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", r.ID, r.Via)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), r.ID)
+	}
+	return nil
 }

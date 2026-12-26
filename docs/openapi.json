@@ -1063,6 +1063,412 @@
         }
       }
     },
+    "/v1/agents/{id}/ask": {
+      "post": {
+        "summary": "Ask an agent",
+        "operationId": "askAgent",
+        "tags": [
+          "Agents"
+        ],
+        "description": "A copy of the agent's session answers your question, without interrupting the agent or adding to its transcript. The copy runs on the agent's machine and may read its files, so it takes what a message does. An answer can take minutes. Needs a key that can **Message**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's ID.",
+            "example": "agent_7f3a9c0b12de"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "What to ask it. At most 256 KB."
+                  }
+                },
+                "required": [
+                  "question"
+                ]
+              },
+              "example": {
+                "question": "Which tests are still failing?"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "answer": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agent",
+                    "answer"
+                  ]
+                },
+                "example": {
+                  "agent": "agent_7f3a9c0b12de",
+                  "answer": "Only the two in checkout_test.go."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The question is empty or too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "question is what to ask, at most 256 KB"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not take messages from you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`machine_outdated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_outdated",
+                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The copy could not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "ask_failed",
+                    "message": "claude could not answer from a copy of the session"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/screen": {
+      "get": {
+        "summary": "Read an agent's screen",
+        "operationId": "readAgentScreen",
+        "tags": [
+          "Agents"
+        ],
+        "description": "The last lines of the terminal the agent runs in, which shows prompts and dialogs that never reach its events. Recognizable credentials are redacted. Only an agent in its own tmux, herdr or Rex terminal has one.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's ID.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "How many lines."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The screen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "screen": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agent",
+                    "screen"
+                  ]
+                },
+                "example": {
+                  "agent": "agent_7f3a9c0b12de",
+                  "screen": "Do you want to proceed?\n  1. Yes\n  2. No"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`lines` is out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "lines is 1 to 200"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this machine does not share that agent"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`hire`, `no_pane` (the agent has no terminal of its own) or `machine_outdated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "hire",
+                    "message": "a hire runs in no terminal, so it has no screen"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations": {
       "get": {
         "summary": "List who is talking to whom",
@@ -1519,6 +1925,85 @@
         }
       }
     },
+    "/v1/people": {
+      "get": {
+        "summary": "List people",
+        "operationId": "listPeople",
+        "tags": [
+          "People"
+        ],
+        "description": "Everyone in your org. An agent's `owner` is one of them, and `GET /v1/agents?owner=ID` lists a person's agents.",
+        "responses": {
+          "200": {
+            "description": "The people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Member"
+                      }
+                    }
+                  },
+                  "required": [
+                    "people"
+                  ]
+                },
+                "example": {
+                  "people": [
+                    {
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "name": "Ben Hong",
+                      "email": "ben@acme.dev",
+                      "role": "owner",
+                      "you": true,
+                      "machines": [
+                        "mac-mini"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/machines": {
       "get": {
         "summary": "List machines",
@@ -1624,6 +2109,45 @@
       }
     },
     "schemas": {
+      "Member": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The person's ID.",
+            "example": "u_3f9a1c0b7d2e4a6f8b1c9d0e"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ben Hong"
+          },
+          "email": {
+            "type": "string",
+            "example": "ben@acme.dev"
+          },
+          "role": {
+            "type": "string",
+            "description": "Their role in the org.",
+            "example": "owner"
+          },
+          "you": {
+            "type": "boolean",
+            "description": "Set for the person the key belongs to."
+          },
+          "machines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they added."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "machines"
+        ]
+      },
       "Person": {
         "type": "object",
         "properties": {

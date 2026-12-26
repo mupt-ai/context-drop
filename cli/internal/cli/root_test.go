@@ -41,7 +41,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"_through", "agy", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "hire", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "opencode", "peek", "people", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
+	want := []string{"_through", "agy", "approvals", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "hire", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "opencode", "peek", "people", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -59,7 +59,7 @@ func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
 	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `cdrop
 	// MOD` runs call, init is `setup --new-org`, and the five that start a harness here are named in one
 	// line of the root's help.
-	want := []string{"ask", "extension", "hire", "list", "machines", "mods", "people", "read", "send", "setup", "share", "start", "stop", "uninstall", "unshare", "update", "upload", "web", "whoami"}
+	want := []string{"approvals", "ask", "extension", "hire", "list", "machines", "mods", "people", "read", "send", "setup", "share", "start", "stop", "uninstall", "unshare", "update", "upload", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed commands = %v, want %v", names, want)
 	}

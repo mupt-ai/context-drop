@@ -49,7 +49,7 @@ func newPeopleCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.AddCommand(newPeoplePreferCommand(), newPeopleKeyCommand(), newStyleCommand())
+	cmd.AddCommand(newPeoplePreferCommand(), newPeopleKeyCommand(), newPeopleInboxCommand(), newStyleCommand())
 	return cmd
 }
 
