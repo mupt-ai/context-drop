@@ -109,7 +109,7 @@ an offline client. Count by host/status only; never log URLs containing codes or
 After retirement, test old apex and both www roots with `/?from=a%2Fb#intro`: one noncached
 302 to B with the query unchanged and the browser retaining `#intro`. Check `/install.sh`,
 `/d/{id}` and CA `/new?org=lab` (to CB). Only listed page routes and benign query keys in
-`cli/internal/servermain/redirect.go` move. Expect 410 without Location for retired API,
+`api/servermain/redirect.go` move. Expect 410 without Location for retired API,
 upgrades, POSTs, auth callbacks, unknown queries and credential-bearing links. No wildcard proxy.
 
 On unexpected 410s, auth failures, event loss or loops, stop and restore the previous approved

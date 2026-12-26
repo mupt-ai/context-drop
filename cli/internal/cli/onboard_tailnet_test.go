@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
 

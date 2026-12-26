@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/config"
-	"contextdrop.dev/context-drop/internal/update"
+	"contextdrop.dev/context-drop/cli/internal/update"
 )
 
 // The daemon keeps cdrop up to date: update.Auto checks for a new release now and then, installs it as

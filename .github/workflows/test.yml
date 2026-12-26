@@ -19,8 +19,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
@@ -56,12 +56,11 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./internal/orgserver ./internal/mods ./internal/modsserver ./internal/managed ./extensions/...
-        working-directory: cli
+        run: go test -race -count=1 ./api/orgserver ./internal/mods ./internal/modsserver ./internal/managed ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
