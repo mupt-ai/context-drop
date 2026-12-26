@@ -22,7 +22,7 @@ func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
 		scope    []string
 		accepted bool
 	}{{[]string{"octo/docs"}, false}, {nil, true}, {[]string{"*"}, true}} {
-		if err := o.server.store.SaveExtension(hires.Name, "acme", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "repos": test.scope}}}); err != nil {
+		if err := o.server.store.SaveExtension(hires.Name, "acme", map[string]any{"agents": map[string]any{"ops": map[string]any{"name": "ops", "session": "pi-00000001", "repos": test.scope}}}); err != nil {
 			t.Fatal(err)
 		}
 		var err error

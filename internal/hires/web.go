@@ -117,6 +117,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("POST /api/agent-credentials/subscriptions/{kind}/finish", h.Web(e.handleWebSubFinish))
 	mux.HandleFunc("POST /api/agent-credentials/mine/{kind}/usage", h.Web(e.handleWebSubUsage))
 	e.registerPhoto(mux, h)
+	e.registerMachineAccess(mux, h)
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
 	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
@@ -256,6 +257,9 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	case c.UserID == "":
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop hire create`")
 		return
+	case !legacyReduction(nil, in.Machines):
+		bad(w, "Create the hire first, then request machine access in its Settings.")
+		return
 	case (in.SenderPlan || (in.Front != nil && *in.Front)) && !c.Owner:
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "owner approval required")
 		return
@@ -285,6 +289,10 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensiona
 	}
 	in, ok := e.webSettings(w, r, c)
 	if !ok {
+		return
+	}
+	if !legacyReduction(cur.Machines, in.Machines) {
+		bad(w, "To add machine access, request it in Settings and have the machine owner confirm.")
 		return
 	}
 	in.Name = cur.Name

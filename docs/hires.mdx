@@ -25,7 +25,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 ## Permissions
 
-- A new hire has **no machine access**. Grant it under **Permissions** or with `--machines`. Access allows reading and messaging agents, not starting them; starting needs `cdrop hire start-here` from the machine's owner.
+- A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire acts as itself and never inherits its creator's machine permissions.
 - With a known creator, messaging defaults to `owner`. Only the creator reads its history, even after messaging is opened up. A hire where each sender pays accepts member console messages in a shared conversation. Messaging access never grants machine access.
 - Creators manage their own credentials and the hires using them. Org credentials, app routing and sender-funded setup need owner control. Owners can remove any hire without seeing its private history or credentials.
@@ -146,6 +146,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 | `read_slack(channel, thread, limit)` | Reads a channel, DM or thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | Agents on its machines, their transcripts, agent-to-agent messages |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
+| `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in hire editor |
 | `message_agent(id, text)` | Sends an agent its next prompt; the answer comes back |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
 | `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
@@ -165,6 +166,18 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 
 **Hire to hire.** `message_agent` reaches other hires (`agent-NAME` or full ID) regardless of `--machines`; `--deny message_agent` disables messaging. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
 
+## Set up a hire on your machine without a terminal
+
+Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
+
+1. Choose **Read and message shared agents**, **Start agents**, or both. For starts, choose exact absolute folders (including subfolders) or explicitly allow any folder. Custom launch arguments are a separate choice; they can bypass folder restrictions.
+2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. A hire editor can request access but cannot approve for another owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
+3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine owner or a hire editor can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
+
+Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. The launch grant does not authorize keystrokes or stopping agents, even ones the hire started. Ask the machine owner to close them when done. A daemon too old for scoped launches refuses rather than falling back to wider access.
+
+Existing CLI grants continue working unless explicitly replaced or revoked for that hire and machine. Existing automatic machine lists can still be reduced in the console. Older local-only setups without signed-in machine owners use the CLI controls below.
+
 ## Starting agents
 
 `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
@@ -178,7 +191,7 @@ cdrop hire start-here ops --off                # revoke
 cdrop hire create ops --machines laptop --start-here
 ```
 
-`cdrop setup` and `hire create` also offer this, and `cdrop hire list` shows who may start where. The console cannot grant it; it is run on the machine. `--deny start_agent,stop_agent,send_keys,list_sessions` removes the tools.
+`cdrop setup` and `hire create` also offer these local grants. `cdrop hire list` shows local start configuration; the console shows [owner-approved scopes](#set-up-a-hire-on-your-machine-without-a-terminal). `--deny start_agent,stop_agent,send_keys,list_sessions` removes the tools.
 
 **Who is allowed**
 
@@ -261,7 +274,7 @@ Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. 
 | Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
 | Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
 
-Saving a machine checkbox replaces automatic access (`all`) with the selected list, including hidden selections. Restore with `--machines all`. `--people` is set only at a terminal; `--machines none` revokes all access.
+Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**. `--people` is set only at a terminal.
 
 ### Its picture
 

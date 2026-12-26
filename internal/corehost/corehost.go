@@ -60,6 +60,7 @@ type CheckMembership func(userID, since string) (bool, error)
 // components such as hires.
 type CoreHost interface {
 	extensionapi.Host
+	MachineAccessHost
 	// UpdateWithMembership is Update with a membership check on the same transaction.
 	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
 	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on

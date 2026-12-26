@@ -58,7 +58,7 @@ async function check(browser, width) {
   me();
   for (const hash of ["agents", "messages/one", "machines", "people", "connections", "settings/profile", "org-settings",
     "activity", "billing", "mods", "mods/tool", "credentials", "hires", "hires/luka", "hires/luka/api",
-    "hires/luka/messaging", "hires/luka/permissions", "hires/luka/prompt", model]) {
+    "hires/luka/messaging", "hires/luka/permissions", "hires/luka/tools", "hires/luka/prompt", model]) {
     await go(hash);
     const view = "#v-" + hash.split("/")[0];
     await page.locator(view + " :is(.bone,.hire-sk-bar):visible").first().waitFor();
@@ -69,17 +69,19 @@ async function check(browser, width) {
   await page.getByRole("link", { name: "Prompt", exact: true }).click();
   await page.locator(".hire-prompt-input .bone").first().waitFor();
   await go(model);
-  await page.locator(".hire-model .bone").first().waitFor();
+  await page.locator('.hire-card[aria-label="Model"] .bone').first().waitFor();
   assert.deepEqual(await layout(), initial);
   hires();
-  await page.locator("button.hire-model").first().waitFor();
-  assert.deepEqual(await layout(), initial);
+  const change = page.getByRole("button", { name: "Change", exact: true });
+  await change.waitFor();
+  assert.deepEqual((await layout()).map(n => n.slice(0, 3)), initial.map(n => n.slice(0, 3)));
   assert.ok(await fits());
-  const first = await page.locator("button.hire-model").first().elementHandle();
+  const first = await change.elementHandle();
   await page.evaluate(() => refresh());
   assert.ok(await first.evaluate(n => n.isConnected));
   const link = name => page.locator(".hire-tabs").getByText(name, { exact: true });
   const save = page.locator("#hire-detail").getByRole("button", { name: "Save", exact: true });
+  await change.click();
   await page.locator("button.hire-model").filter({ hasText: "Mini" }).click();
   await link("Computer").click();
   await page.getByRole("combobox", { name: "E2B Account" }).click();

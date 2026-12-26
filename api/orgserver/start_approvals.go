@@ -60,6 +60,7 @@ type pendingStartRun struct {
 	ByName     bool              `json:"by_name,omitempty"`
 	Requester  string            `json:"requester_id,omitempty"`
 	Request    pool.StartRequest `json:"request"`
+	Grant      string            `json:"machine_access_generation,omitempty"`
 }
 
 // storedStart is what approvals.detail stores for an agents.start request.
@@ -336,7 +337,7 @@ func (s *Store) machineOwners(org, machine string) ([]string, error) {
 // machine is the requester's, or nobody's, or its owner approved this start, which is then spent; restore
 // gives a spent approval back, for a start that never began. Otherwise it returns what to tell the agent,
 // having asked the owner if nobody had yet. asker is the hire's machine.
-func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req pool.StartRequest) (restore func(), err error) {
+func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req pool.StartRequest, generation string) (restore func(), err error) {
 	restore = func() {}
 	requester := c.requester()
 	owner := s.store.Owner(c.Org, req.Machine)
@@ -348,7 +349,11 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 	if requester != "" {
 		whose = s.store.nameOf(requester) + " asked for it"
 	}
-	ch := change{action: actAgentStart, subject: req.Machine, binding: startBinding(requester, req)}
+	binding := startBinding(requester, req)
+	if generation != "" {
+		binding = hash(binding + "\n" + generation)
+	}
+	ch := change{action: actAgentStart, subject: req.Machine, binding: binding}
 	deadline := time.Now().Add(startApprovalWait)
 	waited := false
 	for {
@@ -408,6 +413,7 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 			ByName:     c.ByName,
 			Requester:  requester,
 			Request:    req,
+			Grant:      generation,
 		}
 		code, err := s.store.openStartRun(c.Org, asker, ch, detail, run)
 		if err != nil {
@@ -498,10 +504,10 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 			}
 			return false
 		}
-		if _, err = s.starter(c, run.Request.Machine, given); err != nil {
+		if _, err = s.hireStarter(c, run.Request.Machine, given, s.hirePolicy(c, run.Request.Machine)); err != nil {
 			restore()
 		} else {
-			text, err = s.finishStart(ctx, c, asker, run.Request, restore)
+			text, err = s.finishStart(ctx, c, asker, run.Request, run.Grant, restore)
 		}
 		if !restored {
 			s.store.finishClaimedStart(org, asker, ch)

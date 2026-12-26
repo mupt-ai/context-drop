@@ -199,34 +199,33 @@
 }
 
 /* Machines: the org's machines as an agent reaches them and starts agents on them. */
-.hire-place-head, .hire-place { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, 0.8fr) 64px minmax(0, 2fr); align-items: center; column-gap: 12px; padding: 0 16px; }
-.hire-place-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
-.hire-place { min-height: 44px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
 .hire-machine-search .input { flex: 1 1 200px; min-width: 0; height: 32px; font-size: 13px; }
-.hire-place > *, .hire-place-name .status { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.hire-access:has(input) { display: flex; }
+.hire-machine-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) auto; align-items: start; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.hire-machine-identity { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.hire-machine-identity strong { font-weight: 550; }
+.hire-machine-scope, .hire-machine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.hire-machine-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex-basis: 100%; }
+.hire-machine-notice { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.hire-machine-notice p { padding: 0; border: 0; }
+.hire-machine-notice .btn { margin-top: 8px; }
 .hire-pages { display: flex; gap: 4px; }
 .hire-pages .icon-btn:disabled { opacity: .35; pointer-events: none; }
-@media (max-width: 860px) {
+.hire-faint { color: hsl(var(--faint)); }
+.hire-folders { display: inline-flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
+.hire-folders code, .hire-card .hire-value .id { font-size: 12px; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.hire-scope-fields { display: grid; gap: 10px; }
+.hire-scope-fields .hire-check { margin: 0; min-height: 34px; }
+.hire-scope-fields .hire-scope-fields { padding-left: 16px; border-left: 1px solid hsl(var(--border)); }
+.hire-tools-break { flex-basis: 100%; }
+#machine-access-body { display: grid; gap: 16px; }
+#machine-access-body .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .hire-machine-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .hire-machine-scope { grid-column: 1 / -1; }
+  .hire-machine-actions { grid-column: 2; grid-row: 1; justify-content: end; }
   .hire-pages { gap: 20px; padding-inline: 10px; }
 }
-@media (max-width: 680px) {
-  .hire-place-head { display: none; }
-  .hire-place { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding-block: 10px; }
-  .hire-place .hire-access { grid-column: 2; grid-row: 1 / 3; }
-  .hire-place > :last-child { grid-column: 1 / -1; }
-  .hire-place > :last-child[aria-label] { display: none; }
-}
-.hire-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
-.hire-faint { color: hsl(var(--faint)); }
-.hire-place-off { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.hire-place-off .btn.sm { height: 28px; padding: 0 8px; font-size: 12px; }
-.hire-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.hire-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* An agent's picture: a rounded square, as its bot's in Slack, beside its name in the list and on its page. */
-.agent-avatar { border-radius: 6px; }
-.agent-avatar.lg { border-radius: 8px; }
 .hire-picture { border-radius: 8px; }
 .hire-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
 .hire-picture-note > span { flex: 1 1 auto; }

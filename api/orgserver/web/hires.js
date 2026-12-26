@@ -19,9 +19,9 @@
   ];
   // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
   const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model"], ["computer", "Computer"]];
-  const LAST = [["permissions", "Permissions"]];
+  const LAST = [["permissions", "Permissions"], ["tools", "Tools"]];
   // Tabs that were once their own, for a link kept from then.
-  const MOVED = { overview: "activity", machines: "permissions", access: "permissions", tools: "permissions" };
+  const MOVED = { overview: "activity", machines: "permissions", access: "permissions", github: "tools" };
 
   let list = null; // what the server last said: the agents, and what any of them can be given
   // creds are the saved credentials, the org's and the viewer's own (mine, null for a machine's session).
@@ -35,6 +35,7 @@
   // agent → its API keys and where apps send to, asked when its API tab is open: when, and what came; and
   // the key made last from here, shown until the page is left
   const apiKeys = new Map();
+  const machineAccess = new Map();
 
   const onPage = () => page() === "hires";
   const onCreds = () => page() === "credentials";
@@ -281,6 +282,10 @@
     });
   }
   const edit = (a, control, error, body) => change(control, error, () => api("PUT", path(a), body));
+  const guardedPath = (a, rest) => {
+    const url = path(a, rest);
+    return url + (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent);
+  };
 
   // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
   // the model there already, which the fields open on. first, if given, is a choice before the providers
@@ -398,7 +403,7 @@
   function modelPicker(start) {
     const eligible = plans();
     const onPlan = () => eligible.some((p) => p.id === (start.credential || start.provider));
-    const was = () => (onPlan() ? SUB : start.provider || "");
+    const was = () => (provider(start.provider).sub ? (eligible.length ? SUB : "") : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
       eligible.length ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
@@ -442,8 +447,7 @@
         // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
         // have signed in to one, and else only the one the agent is on, of someone else's.
         out.push(planRow);
-        if (start.failed && start.provider === p.id) out.push(el("div", { class: "notice warning hire-note", role: "status" }, start.failed));
-        if (!p.models.length && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
+          if (!listed() && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
         if (!signedIn(p)) out.push(connect.node);
         for (const m of p.models) {
           out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
@@ -496,7 +500,7 @@
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
       who.value = was();
-      plan.value = "";
+      plan.value = onPlan() ? start.credential || start.provider : "";
       slots.show(chosen(), start.keyFrom ? start.credential || start.provider : "");
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
@@ -568,13 +572,8 @@
         return [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" },
           [88, 94, 60, 78, 40].map(w => bone(w + "%"))))];
       case "model":
-        return [card("Model", { side: control(116) },
-          el("div", { class: "hire-model-head" }, ["Model", "In", "Out"].map(t => el("span", {}, t))),
-          [104, 88, 112].map(w => el("div", { class: "hire-model" }, bone(16, 16),
-            el("div", { class: "hire-model-name" }, bone(w), bone(w + 32, 8)),
-            el("span", { class: "hire-price" }, bone(36)), el("span", { class: "hire-price" }, bone(40)))),
-          el("div", { class: "hire-model other" }, el("span", { class: "hire-model-pick" }, bone(16, 16), bone(88))),
-          field("API Key"))];
+        return [card("Model", { side: control(68) },
+          row("Provider", bone(72)), row("Model", bone(96)), row("Price per Million Tokens", bone(116)), row("API Key", bone(96)))];
       case "computer":
         return [card("Computer", { side: control(188) })];
       case "messaging":
@@ -582,8 +581,9 @@
       case "api":
         return [card("Keys", { side: bone(64) }, loadingKey())];
       case "permissions":
-        return [card("Machines", {}, field("Search"), line(84), line(108)),
-          card("Tools", { side: bone(56) }, line(72), line(84), line(64))];
+        return [card("Machines", {}, field("Search"), line(84), line(108))];
+      case "tools":
+        return [card("Base Tools", { side: bone(56) }, line(72), line(84)), card("Extension Tools", {}, line(60))];
       default:
         return [el("div", { class: "entries hire-log" }, loadingLog()),
           el("div", { class: "hire-say hire-say-row" }, control("100%"), control(68))];
@@ -613,6 +613,7 @@
     $("n-hires").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
     for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
+    for (const id of machineAccess.keys()) if (!list.agents.some(x => x.agent === id)) machineAccess.delete(id);
     for (const id of toolEdits.keys()) if (!list.agents.some(x => x.agent === id)) toolEdits.delete(id);
     // Credentials are there for whoever has some to change: a person their own, an owner the org's.
     const saves = creds ? !!creds.mine || creds.can_org : !!me.user;
@@ -750,7 +751,7 @@
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
-    const draws = { activity, prompt, model, computer, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions };
+    const draws = { activity, prompt, model, computer, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, permissions, tools: toolCards };
     const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.creator_edits, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
@@ -1044,59 +1045,91 @@
       if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
       const onSub = !!provider(a.provider).sub;
       const whose = a.key_from ? from(a.key_from) + (onSub ? " Subscription" : " Saved Key") : a.own_key ? "The Org's Own" : "The Server's";
-      if (!a.can_edit) {
-        const m = provider(a.provider).models.find((x) => x.id === a.model);
-        return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
-          m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
-          provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
-            : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
-          onSub ? row("Subscription", a.own_key ? whose : "Not authorized") : row("API Key", whose));
-      }
-      const foot = saving(() => fields.reset());
+      const m = provider(a.provider).models.find((x) => x.id === a.model);
+      const summary = el("div", {}, providerName(a) ? row("Provider", providerName(a)) : null,
+        row("Model", a.model ? el("span", {}, modelLabel(a), m && m.name !== a.model ? [" · ", el("code", { class: "id" }, a.model)] : null) : "None"),
+        m?.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
+        provider(a.provider).router ? row("Router", a.base_url || "The Account's Default") : a.base_url ? row("Endpoint", a.base_url) : null,
+        onSub ? row("Subscription", a.own_key ? whose : a.key_from ? whose + " (not authorized)" : "Not authorized") : row("API Key", whose),
+        onSub && a.failed ? el("div", { class: "notice warning hire-note", role: "status" }, a.failed) : null);
+      if (!a.can_edit) return card("Model", {}, summary);
+
       const open = resumed && resumed.agent === a.name ? resumed.plan : "";
       resumed = null;
-      const fields = modelPicker({ allowKeys: a.org_keys, provider: a.provider, model: a.model, base: a.base_url, credential: a.credential, ownKey: a.own_key, keyFrom: onSub ? "" : a.key_from, failed: a.failed, open,
-        // The card drawn again takes it; one that was not drawn again has nothing to open on.
+      const fields = modelPicker({ allowKeys: a.org_keys, provider: a.provider, model: a.model,
+        base: a.base_url, credential: a.credential, keyFrom: onSub ? "" : a.key_from, failed: a.failed, open,
         signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
-      // The key it has is its provider's: another provider's model takes that provider's key, saved or
-      // typed, and so does any model of its own while it runs on the server's.
+      const consentLabel = a.creator_edits ? "Use my subscription for this hire" : "Use my subscription for all requests to this hire";
+      const consent = tick(consentLabel, false);
+      const consentRow = pick(consentLabel, consent);
+      const payer = el("p", { class: "hire-none" }, a.creator_edits
+        ? "Saving replaces the current payer with your subscription."
+        : "Saving replaces the current payer with your subscription, including requests from other people and integrations.");
+      const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
+      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save");
+      const changeButton = el("button", { type: "button", class: "btn outline sm", "data-hold": "model-change", "aria-expanded": "false",
+        onclick: () => toggle(true) }, "Change");
+      const cancel = el("button", { type: "button", class: "btn outline sm", onclick: () => toggle(false) }, "Cancel");
+      let consented, busy = false;
       const needsKey = () => fields.differs() && !(a.own_key && !a.key_from && fields.chosen() === a.provider) && !fields.body().key_saved;
-      const consent = tick("Use my subscription for this hire", false);
-      const consentRow = el("label", { class: "hire-row hire-check" }, consent, "Use my subscription for this hire");
-      const typed = () => {
-        const out = fields.body();
-        const sub = provider(out.provider).sub;
-        consentRow.hidden = !sub || !out.plan_at;
-        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : kinds.includes(fields.chosen()) && fields.differs() ? "The Saved Key" : a.own_key ? "Its Own Key" : whose;
-        const ready = sub ? !fields.unsigned() && out.plan_at && consent.checked : !needsKey() || out.key;
-        foot.show(!fields.needsPlan() && (sub || fields.differs() || !!out.key), !!out.model && !!ready);
-      };
-      fields.onchange(() => { consent.checked = false; typed(); });
-      consent.addEventListener("change", typed);
-      const submit = () => {
-        if (fields.needsPlan() || foot.save.disabled) return;
-        const body = fields.body();
-        if (provider(body.provider).sub) {
-          body.use_plan = a.agent;
-
-        }
-        return edit(a, foot.save, foot.error, body);
-      };
-      typed();
-      // One with a key of its own, or on the server's model, is put on what is saved from beside its key. The
-      // server is told which, as the button names it: one on a key of its own for that provider keeps its model,
-      // and a key rotation never changes its model.
-      // So is one whose saved key is gone, as when the person it was left the org.
-      if (onSaved && (!a.key_from || !a.own_key)) {
-        const body = { key_saved: true, provider: onSaved.kind };
-        body.model = a.model;
-        const use = el("button", { type: "button", class: "btn outline sm", onclick: () => edit(a, use, foot.error, body) }, "Use " + savedName(onSaved));
-        fields.key.after(use);
+      function update() {
+        const out = fields.body(), sub = !!provider(out.provider).sub;
+        fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : a.own_key ? "Its Own Key" : whose;
+        consentRow.hidden = payer.hidden = !sub;
+        consent.disabled = !!fields.unsigned() || !out.model || !out.plan_at;
+        save.disabled = busy || fields.needsPlan() || !out.model || (sub
+          ? !consent.checked || consent.disabled || consented?.at !== out.plan_at || consented?.slot !== out.credential
+          : !(fields.differs() || out.key) || (needsKey() && !out.key));
       }
-      const sharing = a.creator_edits ? "" : " If you choose a subscription, it covers requests from other people and integrations too. Org owners can still edit this hire.";
-      return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again." + sharing,
-        side: fields.side, form: submit }, onSub ? row("Current subscription", a.own_key ? whose : "Not authorized") : null,
-        onSub ? row("Current model", modelLabel(a)) : null, ...fields.nodes, consentRow, ...foot.nodes);
+      const use = onSaved && (!a.key_from || !a.own_key) ? el("button", { type: "button", class: "btn outline sm", onclick: () => submit(use,
+        { key_saved: true, provider: onSaved.kind, model: a.model }) }, "Use " + savedName(onSaved)) : null;
+      if (use) fields.key.after(use);
+      const editor = el("form", { "aria-label": "Change model", hidden: "", onsubmit: e => {
+        e.preventDefault();
+        update();
+        if (editor.hidden || save.disabled) return;
+        const body = fields.body();
+        if (provider(body.provider).sub) Object.assign(body, { use_plan: a.agent, plan_at: consented.at });
+        return submit(save, body);
+      } }, row("Provider", fields.side), ...fields.nodes, payer, consentRow, error,
+        el("div", { class: "hire-foot" }, cancel, save));
+      function toggle(on, focus = true) {
+        editor.hidden = !on;
+        changeButton.hidden = on;
+        changeButton.setAttribute("aria-expanded", String(on));
+        if (!on) {
+          fields.reset();
+          error.hidden = true;
+        }
+        if (focus) (on ? fields.side.querySelector("button") : changeButton)?.focus();
+      }
+      async function submit(button, body) {
+        if (editor.hidden || busy) return;
+        busy = true;
+        editor.inert = true;
+        try {
+          const saved = await change(button, error, () => api("PUT", guardedPath(a), body));
+          if (saved && editor.isConnected) toggle(false);
+          else if (editor.isConnected) { editor.inert = false; button.focus(); }
+          if (saved && !document.activeElement.closest(".hire-card")) $("hire-detail").querySelector('[data-hold="model-change"]')?.focus();
+        } finally {
+          editor.inert = busy = false;
+          update();
+        }
+      }
+      fields.onchange(() => {
+        consent.checked = false;
+        consented = undefined;
+        update();
+      });
+      consent.addEventListener("change", () => {
+        const out = fields.body();
+        consented = { at: out.plan_at, slot: out.credential };
+        update();
+      });
+      toggle(!!open, false);
+      update();
+      return card("Model", { tip: "A new model or key is tried before it is kept. Keys are sealed on the server and never shown again.", side: changeButton }, summary, editor);
     })];
   }
 
@@ -1291,179 +1324,274 @@
     if (onPage()) draw();
   }
 
-  // Cache the editor by saved policy, not by the live machine report. Polling or
-  // saving another card must not replace a draft, its search or its current page.
+  const requestLink = id => dashboard(org) + "&machine_access_request=" + encodeURIComponent(id);
+  const requestPath = (id, rest = "") => inOrg("agent-machine-access/" + encodeURIComponent(id) + rest);
+  const machinePath = id => "/machine-access" + (id ? "/" + encodeURIComponent(id) : "");
+
+  function scopeDetails(scope) {
+    return [row("Read and message", scope.read ? "Shared agents and sessions" : "No"),
+      row("Start agents", !scope.start ? "No" : scope.all_folders ? "Any folder" :
+        el("span", { class: "hire-folders" }, (scope.folders || []).map(f => el("code", {}, f)))),
+      row("Custom launch arguments", scope.start && scope.args ? "Allowed" : "Not allowed")];
+  }
+
+  function reviewLink(request, mine) {
+    return el("a", { class: "btn outline sm", href: requestLink(request.id) }, mine ? "Review request" : "Open approval link");
+  }
+
+  function requestMachine(a, m) {
+    const current = m.grant || {};
+    const read = tick("Read and message shared agents and sessions", !!current.read);
+    const start = tick("Start agents", !!current.start);
+    const anywhere = tick("Any folder", !!current.all_folders);
+    const args = tick("Allow custom launch arguments", !!current.args);
+    const folders = el("textarea", { class: "input", rows: 3, "aria-label": "Allowed folders", spellcheck: "false", placeholder: "/path/to/project" }, (current.folders || []).join("\n"));
+    const listed = el("label", { class: "field" }, el("span", {}, "Allowed folders (one absolute path per line)"), folders);
+    const check = (box, label) => el("label", { class: "hire-check" }, box, label);
+    const startFields = el("div", { class: "hire-scope-fields" }, check(anywhere, "Any folder"), listed, check(args, "Allow custom launch arguments"));
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const save = el("button", { type: "submit", class: "btn primary" }, "Request access");
+    const cancel = el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel");
+    const paths = () => [...new Set(folders.value.split("\n").map(f => f.trim()).filter(Boolean))];
+    const update = () => {
+      startFields.hidden = !start.checked;
+      listed.hidden = anywhere.checked;
+      save.disabled = !(read.checked || start.checked) || (start.checked && !anywhere.checked && !paths().length);
+    };
+    const form = el("form", { class: "form", onsubmit: async e => {
+      e.preventDefault();
+      if (save.disabled || form.inert) return;
+      const scope = { read: read.checked, start: start.checked, all_folders: start.checked && anywhere.checked,
+        folders: start.checked && !anywhere.checked ? paths() : [], args: start.checked && args.checked };
+      error.hidden = true;
+      form.inert = true;
+      try {
+        const request = await api("POST", guardedPath(a, machinePath()), { machine: m.id, scope });
+        refreshMachines(a, true);
+        if (!form.isConnected || !$("dialog").open) return;
+        openDialog("Machine Access Requested", "", note("No access changes until " + (m.owner_name || "the machine owner") + " approves this exact scope."),
+          copyRow(new URL(requestLink(request.id), location.origin).href, "Share this link with the machine owner"),
+          el("div", { class: "actions" }, reviewLink(request, m.can_manage),
+            el("button", { type: "button", class: "btn outline sm", onclick: () => $("dialog").close() }, "Done")));
+      } catch (e) {
+        said(error, e.message);
+      } finally {
+        form.inert = false;
+        if (form.isConnected && $("dialog").open) save.focus();
+      }
+    } }, note(a.name + " on " + m.name + ". The machine owner must approve the requested scope. Until approval, existing access is unchanged."),
+    el("div", { class: "hire-scope-fields" }, check(read, "Read and message shared agents and sessions"), check(start, "Start agents"), startFields),
+    error, el("div", { class: "actions" }, cancel, save));
+    form.addEventListener("input", update);
+    update();
+    openDialog(m.grant || m.legacy_given ? "Change Machine Access" : "Request Machine Access", "", form);
+  }
+
+  function revokeMachine(a, m) {
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const revoke = el("button", { type: "button", class: "btn destructive", onclick: () => working(revoke, async () => {
+      error.hidden = true;
+      try {
+        await api("DELETE", guardedPath(a, machinePath(m.id)));
+      } catch (e) {
+        return said(error, e.message);
+      }
+      if (revoke.isConnected && $("dialog").open) $("dialog").close();
+      refreshMachines(a, true);
+    }) }, "Revoke access");
+    openDialog("Revoke Machine Access?", "", note("Remove all access for " + a.name + " on " + m.name + " and cancel pending requests for this machine."), error,
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), revoke));
+  }
+
+  function refreshMachines(a, force = false) {
+    const got = machineAccess.get(a.agent);
+    if (got?.loading && !force) return;
+    const entry = { ...got, loading: true };
+    machineAccess.set(a.agent, entry);
+    api("GET", guardedPath(a, machinePath())).then(out => {
+      Object.assign(entry, { machines: out.machines, error: "", unavailable: false });
+    }).catch(e => {
+      Object.assign(entry, { machines: null, error: e.message, unavailable: e.status === 404 });
+    }).finally(() => {
+      Object.assign(entry, { at: Date.now(), loading: false });
+      if (machineAccess.get(a.agent) === entry && onPage()) draw();
+    });
+  }
+
   function machinesCard(a) {
-    const got = places.get(a.name);
-    if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
-    const node = part(a, "machines", [a.agent, a.machines, a.creator_edits, a.owner, a.can_edit], () => machineEditor(a));
-    node.updateMachines(got, a.tools.includes("start_agent"));
+    const got = machineAccess.get(a.agent);
+    if (!got || (!got.loading && Date.now() - got.at > 10000)) refreshMachines(a);
+    const legacy = places.get(a.name);
+    if ((got?.unavailable || got?.machines?.some(m => m.legacy_given && !m.grant && !m.revoked)) &&
+      (!legacy || (!legacy.asking && Date.now() - legacy.at > 10000))) askPlaces(a);
+    const node = part(a, "machines", [a.agent], () => machineEditor(a));
+    node.update(a, got, legacy);
     return node;
   }
 
-  function machineEditor(a) {
-    // Keep automatic grants intact until the user saves a per-machine change.
-    const all = a.machines.includes("*"), mine = a.machines.includes("mine");
-    const automatic = all || mine;
-    const saved = new Set(automatic ? [] : a.machines);
-    const edits = new Map();
-    const original = m => all || (mine ? m.given : saved.has(m.name));
-    const granted = m => edits.get(m.name) ?? original(m);
-    const warning = el("p", { class: "hire-note note", hidden: "" });
+  function machineEditor(agent) {
     const search = text("Search by machine or owner", "Search by machine or owner");
     search.type = "search";
     const filter = choice("Show machines", [["all", "All"], ["granted", "Granted"]], "all");
     const count = el("span", { class: "hire-count", role: "status" });
     const rows = el("div", {});
-    const note = el("div", { class: "hire-note hire-faint" });
+    const notice = el("p", { class: "hire-none", role: "status" });
+    const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => {
+      retry.hidden = true;
+      notice.textContent = "Loading machine access…";
+      refreshMachines(a);
+    } }, "Retry");
     const range = el("span", { class: "hire-count", role: "status" });
     const size = 6;
-    let page = 0, machines = [], starts, report, failed;
-    const arrow = (label, symbol, step) => el("button", { type: "button", class: "icon-btn sm", title: label, "aria-label": label,
+    let page = 0, a = agent, source = [], last;
+    const arrow = (label, symbol, step) => el("button", { type: "button", class: "icon-btn sm", "aria-label": label,
       onclick: () => { page += step; render(); } }, icon(symbol));
     const prev = arrow("Previous page", "chevron-left", -1), next = arrow("Next page", "chevron", 1);
     const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, prev, next));
-    const foot = saving(() => { edits.clear(); render(); });
+    const searchRow = el("div", { class: "hire-row hire-machine-search" }, search, filter.node);
     const reset = () => { page = 0; render(); };
     search.addEventListener("input", reset);
-    search.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
     filter.onchange(reset);
-
+    const given = m => !!m.grant || (m.legacy_given && !m.revoked);
+    const action = (label, m, handler, aria) => el("button", { type: "button", class: "btn outline sm", "aria-label": aria + " " + m.name,
+      "aria-haspopup": "dialog", "data-action": aria, onclick: () => handler(a, m) }, label);
     function render() {
-      if (!machines) {
-        foot.show(false, false);
-        warning.hidden = true;
-        count.textContent = "";
-        rows.replaceChildren();
-        pager.hidden = true;
-        return;
-      }
       const query = search.value.trim().toLowerCase();
-      const matches = machines.filter(m => (filter.value === "all" || granted(m)) &&
-        (m.name + " " + (m.added_by || "")).toLowerCase().includes(query));
-      const total = machines.filter(granted).length;
-      const changed = edits.size > 0;
-
-      foot.show(changed, !(automatic && failed));
-      warning.hidden = !changed || (!automatic && total > 0);
-      warning.textContent = total ? "Saving limits access to the selected machines. New machines won’t be added automatically." : "Saving removes access to all machines.";
-      count.textContent = total + " of " + machines.length + (changed ? " selected" : " granted");
+      const matches = source.filter(m => (filter.value === "all" || given(m)) &&
+        (m.name + " " + (m.owner_name || "")).toLowerCase().includes(query));
+      count.textContent = source.length ? source.filter(given).length + " of " + source.length + " granted" : "";
       page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
       const start = page * size;
       pager.hidden = matches.length <= size;
       prev.disabled = !page;
       next.disabled = start + size >= matches.length;
       range.textContent = (start + 1) + "–" + Math.min(start + size, matches.length) + " of " + matches.length;
-      // Live reports can replace a focused control, including the dialog's return target.
       const inDialog = $("dialog").open;
       const target = inDialog ? opener : document.activeElement;
       const restore = rows.contains(target);
       rows.replaceChildren(...matches.slice(start, start + size).map(m => {
-        const on = granted(m);
-        let access = on ? "Yes" : "No";
-        if (a.can_edit) {
-          access = tick("Grant access to " + m.name, on);
-          access.value = m.name;
-          access.addEventListener("change", () => {
-            if (access.checked === original(m)) edits.delete(m.name);
-            else edits.set(m.name, access.checked);
-            render();
-          });
-        }
-        return el("div", { class: "hire-place" },
-          el("span", { class: "hire-place-name" }, status(m.online ? "online" : "offline", m.name)),
-          el("span", { class: "hire-faint" }, m.added_by || "—"),
-          el("span", { class: "hire-access" }, access),
-          startPlace(a, m, starts, on));
+        const pending = (m.pending || []).filter(req => req.status === "pending");
+        const scope = m.grant;
+        const legacy = m.legacy;
+        const starts = scope?.start ? (scope.all_folders ? "Start: any folder" : "Start: selected folders") : "";
+        const startOff = (starts || (given(m) && legacy?.lets)) && !a.tools.includes("start_agent");
+        return el("div", { class: "hire-machine-row", "data-machine": m.id || m.name },
+          el("div", { class: "hire-machine-identity" }, el("strong", {}, m.name), m.owner_name ? el("span", { class: "hire-faint" }, m.owner_name) : null),
+          el("div", { class: "hire-machine-scope" }, scope ? [
+            scope.read ? el("span", { class: "chip" }, "Read and message") : null,
+            starts ? el("span", { class: "chip" }, starts) : null,
+            scope.start && scope.args ? el("span", { class: "chip" }, "Custom launch arguments") : null,
+            !scope.all_folders && scope.start ? el("span", { class: "hire-folders" }, (scope.folders || []).map(f => el("code", {}, f))) : null,
+          ] : given(m) ? [el("span", { class: "chip" }, "Legacy access"),
+            legacy?.lets && legacy.folders?.length ? el("span", { class: "hire-folders" }, "Starts: ", legacy.folders.map(f => el("code", {}, f === "/" ? "Any folder" : f))) : null]
+            : el("span", { class: "hire-faint" }, m.revoked ? "Revoked" : "No access"),
+          startOff ? el("a", { class: "link", href: href(a.name, "tools") }, "Start is off in Tools") : null,
+          pending.map(req => el("div", { class: "hire-machine-pending" }, el("span", { class: "hire-faint" }, "Awaiting owner approval"), reviewLink(req, m.can_manage)))),
+          el("div", { class: "hire-machine-actions" }, m.can_request ? action(given(m) ? "Change" : "Request", m, requestMachine, given(m) ? "Change access on" : "Request access on") : null,
+            m.can_revoke && (given(m) || pending.length) ? action("Revoke", m, revokeMachine, "Revoke access on") : null));
       }));
       if (restore) {
-        const replacement = [...rows.querySelectorAll("input, button")].find(c => c.type === target.type && c.value === target.value) || search;
+        const id = target.closest("[data-machine]")?.dataset.machine;
+        const replacement = [...rows.querySelectorAll("button, a")].find(c => c.closest("[data-machine]").dataset.machine === id &&
+          (c.dataset.action ? c.dataset.action === target.dataset.action : c.href === target.href)) || search;
         if (inDialog) opener = replacement;
         else replacement.focus({ preventScroll: true });
       }
-      if (!matches.length) rows.append(el("p", { class: "hire-none" }, machines.length ? "No matching machines." : "No machines in the org yet."));
+      if (!matches.length && source.length) rows.append(el("p", { class: "hire-none" }, "No matching machines."));
     }
-
-    const tip = "Access lets this hire read and message agents. To allow starts, the machine owner runs `cdrop hire start-here " + a.name + "` there.";
-    const form = a.can_edit ? async () => {
-      if (!edits.size || foot.save.disabled || node.inert) return;
-      node.inert = true;
-      try {
-        await change(foot.save, foot.error, async () => {
-          let source = machines;
-          if (automatic) {
-            // Resolve automatic grants at save time, not from the cached page.
-            // Include new machines, but never convert a missing or incomplete report.
-            const fresh = await api("GET", path(a, "/machines"));
-            const names = new Set(fresh?.map(m => m.name));
-            if (!names.size || source.some(m => !names.has(m.name)) || !node.isConnected)
-              throw new Error("Machine list changed. Reload and review access before saving.");
-            source = fresh;
+    const legacyRemove = el("div", { class: "hire-row", hidden: "" },
+      el("span", { class: "hire-faint" }, "Legacy access can include machines not listed here."),
+      el("button", { type: "button", class: "btn outline sm", "aria-haspopup": "dialog", onclick: () => {
+        const hire = a;
+        const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+        const remove = el("button", { type: "button", class: "btn destructive", onclick: async () => {
+          if (await change(remove, error, () => api("PUT", guardedPath(hire), { machines: [] }))) {
+            if (remove.isConnected && $("dialog").open) $("dialog").close();
+            refreshMachines(hire, true);
           }
-          const selected = source.filter(granted).map(m => m.name).sort();
-
-          const url = path(a);
-          const guard = a.agent ? (url.includes("?") ? "&" : "?") + "agent=" + encodeURIComponent(a.agent) : "";
-          await api("PUT", url + guard, { machines: selected });
-        });
-      } finally {
-        node.inert = false;
-      }
-    } : null;
-    const node = card("Machines", { tip, side: count, form },
-      el("div", { class: "hire-row hire-machine-search" }, search, filter.node), note,
-      el("div", { class: "hire-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Access"), el("span", {}, "Starts Agents In")),
-      rows, pager, warning, ...(a.can_edit ? foot.nodes : []));
-    node.updateMachines = (got, enabled) => {
-      const inventory = automatic ? [] : state.machines.filter(m => !m.name.startsWith("agent-")).map(({ name, added_by, online }) => ({ name, added_by, online }));
-      const key = keyOf([got?.list, got?.error, enabled, inventory]);
-      if (key === report) return;
-      report = key;
-      starts = enabled;
-      failed = !!got?.error;
-      note.textContent = got?.error ? "Can't ask the machines: " + got.error : !got?.list ? "Asking the machines…" : starts ? "" : "Start is off in Tools.";
-      note.hidden = !note.textContent;
-      const byName = new Map(inventory.map(m => [m.name, m]));
-      for (const m of got?.list || []) byName.set(m.name, { ...byName.get(m.name), ...m });
-      // Keep saved names even when their machines are absent from the latest report.
-      for (const name of [...saved, ...edits.keys()]) if (!byName.has(name)) byName.set(name, { name });
-      machines = automatic && !got?.list ? null : [...byName.values()].sort((x, y) => x.name.localeCompare(y.name));
+        } }, "Remove legacy access");
+        openDialog("Remove All Legacy Access?", "", note("Remove this hire’s legacy machine access, including on future machines. Owner-approved grants are not removed here."),
+          error, el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), remove));
+      } }, "Remove legacy access"));
+    const node = card("Machines", { side: count, tip: "The machine owner approves exact scope. Access here never overrides the machine’s own sharing rules or enables tools that are off." },
+      searchRow, el("div", { class: "hire-machine-notice" }, notice, retry), rows, pager, legacyRemove);
+    node.update = (hire, got, legacy) => {
+      a = hire;
+      const key = keyOf([got?.machines, got?.error, got?.unavailable, legacy?.list, a.machines, a.can_edit, a.tools.includes("start_agent")]);
+      if (key === last) return;
+      last = key;
+      const older = new Map((legacy?.list || []).map(m => [m.name, m]));
+      source = (got?.machines || (got?.unavailable ? [...older.values()].map(m => ({ name: m.name, owner_name: m.added_by, legacy_given: m.given })) : []))
+        .map(m => ({ ...m, legacy: older.get(m.name) })).sort((x, y) => x.name.localeCompare(y.name));
+      notice.textContent = got?.unavailable ? "Machine permission changes are not available on this server yet." : got?.error ? "Couldn’t load machine access: " + got.error
+        : !got?.machines ? "Loading machine access…" : !source.length ? "No machines in the organization yet." : "";
+      notice.parentElement.hidden = !notice.textContent;
+      retry.hidden = !got?.error || got.unavailable;
+      searchRow.hidden = !source.length;
+      legacyRemove.hidden = !got?.machines || !a.can_edit || !a.machines?.length;
       render();
     };
     return node;
   }
 
-  function startPlace(a, m, starts, on) {
-    if (!on) return el("span", { class: "hire-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
-    if (m.lets === undefined) return el("span", { class: "hire-faint" }, "Unknown");
-    if (!m.lets) return startSetup(a, m);
-    if (!starts) return el("span", { class: "hire-faint" }, "Start Is Off");
-    if (m.folders === null) return el("span", { class: "hire-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
-    if (!m.folders.length) return startSetup(a, m);
-    return el("span", { class: "hire-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
-      m.named ? null : el("span", { class: "hire-faint" }, "Shared"));
-  }
-
-  function startSetup(a, m) {
-    const setup = () => openDialog("Set Up Agent Starts", "",
-      copyRow("cdrop hire start-here " + a.name, "Run on " + m.name + " as the machine owner"));
-    return el("div", { class: "hire-place-off" },
-      el("span", { class: "chip" }, m.lets ? "No Folders" : "Starts Not Allowed"),
-      el("button", { type: "button", class: "btn outline sm", value: m.name, "aria-haspopup": "dialog",
-        "aria-label": "Set up agent starts on " + m.name, onclick: setup }, icon("terminal"), "Set Up"));
-  }
+  hireHooks.reviewMachineAccess = async id => {
+    const screen = $("machine-access-review"), body = $("machine-access-body");
+    document.title = "Review Machine Access · context-drop";
+    solo("machine-access-review");
+    const status = el("p", { class: "note", role: "status" }, "Loading request…");
+    body.replaceChildren(status);
+    const consoleLink = el("a", { class: "btn outline", href: dashboard(org) + "#hires" }, "Back to hires");
+    if (!me.user) {
+      status.textContent = "Sign in as the machine owner to review this request.";
+      body.append(consoleLink);
+      return;
+    }
+    const showRequest = request => {
+      const canDecide = request.status === "pending" && request.can_confirm === true;
+      const words = { pending: canDecide ? "Review the exact scope before approving." : "Only the authenticated machine owner can decide this request.",
+        approved: "Access approved.", denied: "Request denied. No access changed.", expired: "This request expired. No access changed." };
+      const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+      const decide = async approve => {
+        approveButton.disabled = denyButton.disabled = true;
+        error.hidden = true;
+        try {
+          showRequest(await api("POST", requestPath(id, "/confirm"), { approve }));
+          screen.querySelector("h1").focus();
+        } catch (e) {
+          // Read back before retrying. A lost response can be a successful decision.
+          try { showRequest(await api("GET", requestPath(id))); }
+          catch { body.replaceChildren(el("p", { role: "alert" }, "Couldn’t verify the request. Reload this page to check its status."), consoleLink); return; }
+          const warning = body.querySelector("[role=alert]");
+          if (warning) said(warning, e.message);
+        }
+      };
+      const approveButton = el("button", { type: "button", class: "btn primary", onclick: () => decide(true) }, "Approve access");
+      const denyButton = el("button", { type: "button", class: "btn outline", onclick: () => decide(false) }, "Deny request");
+      body.replaceChildren(el("p", { class: "note", role: "status" }, words[request.status] || "This request is no longer available."),
+        card("Requested Scope", {}, row("Organization", me.orgs.find(o => o.id === org)?.name || org), row("Hire", request.hire),
+          row("Machine", request.machine_name), ...scopeDetails(request.scope),
+          request.status === "pending" && request.expires_at ? row("Expires", dayTime(request.expires_at)) : null),
+        ...(canDecide ? [error] : []), el("div", { class: "actions" }, consoleLink, canDecide ? [denyButton, approveButton] : null));
+    };
+    try { showRequest(await api("GET", requestPath(id))); }
+    catch (e) {
+      if (e.status === 401) return signedOut();
+      status.textContent = e.status === 404 || e.status === 403 ? "This request is unavailable, or you don’t have access to it." : "Couldn’t load this request: " + e.message;
+      body.append(consoleLink);
+    }
+  };
 
   hireHooks.redraw = () => { if (list && onPage()) draw(); };
 
   function repoCard(a, connection, catalog) {
     const title = connection.title || connection.name;
     const heading = title + " Repositories";
+    const saved = a.repos || [];
     if (!catalog.connected && !catalog.key) return card(heading, {},
-      row("Repositories", el("span", { class: "hire-linked" }, el("span", {}, title + " isn't connected"),
-        el("a", { class: "btn outline sm", href: "#connections/" + encodeURIComponent(connection.name) }, "Connect " + title))));
+      row("Saved scope", saved.includes("*") ? "Every Repository" : saved.join(", ")),
+      el("p", { class: "hire-none" }, title + " is disconnected in organization Connections."));
     if (catalog.error) return card(heading, {}, el("div", { class: "notice error hire-note", role: "alert" }, catalog.error));
     if (!catalog.repos) return card(heading, {}, el("p", { class: "hire-none", role: "status" }, "Loading repositories…"));
-    const saved = a.repos || [];
     const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
     const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
     const copy = selected => !selected.length ? "None" : !a.sandbox || !a.tools.some(t => list.sandbox_tools.includes(t)) ? "Computer tools unavailable"
@@ -1495,7 +1623,8 @@
     which.onchange(update);
     for (const box of ticks) box.onchange = update;
     update();
-    return card(heading, { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
+    return card(heading, { form: () => !foot.save.disabled && !foot.nodes[1].hidden && change(foot.save, foot.error,
+      () => api("PUT", guardedPath(a), { repos: grant() })) },
       row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
   }
 
@@ -1548,51 +1677,65 @@
   function permissions(a) {
     // Messaging policy stays CLI-only (--people), independent of machine and tool grants.
     const connection = (state.integrations || []).find(i => i.repos_endpoint);
-    const catalog = connection ? repositories(connection) : null;
+    const cards = [machinesCard(a)];
+    if (connection && (connection.connected || a.repos?.length)) {
+      const catalog = repositories(connection);
+      cards.push(part(a, "repos", [a.agent, connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit],
+        () => repoCard(a, connection, catalog)));
+    }
+    return cards;
+  }
+
+  function toolCards(a) {
+    const integrations = connections();
+    const connection = integrations.find(i => i.repos_endpoint);
     const tools = list.tools;
     const extTools = list.extension_tools || [];
     const extByName = new Map(extTools.map(et => [et.name, et]));
     const reposReady = Boolean(connection?.connected && a.repos?.length);
     const available = t => {
       const et = extByName.get(t);
-      if (et && et.requires_repos && !reposReady) return false;
+      if (et?.connected === false || (et?.requires_repos && !reposReady)) return false;
       return a.sandbox || !list.sandbox_tools.includes(t);
     };
-    const cards = [machinesCard(a)];
-    if (connection && catalog) {
-      cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
-    }
     if (!toolEdits.has(a.agent)) toolEdits.set(a.agent, { next: new Map(), labels: new Map() });
     const changes = toolEdits.get(a.agent);
-    const toolCard = part(a, "tools", [a.agent, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
+    const toolCard = part(a, "tools", [a.agent, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools, integrations.map(i => [i.name, i.title, i.connected, i.server])], () => {
       const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
       // An extension's tools go under its connection's title, in the order the Connections page lists them.
-      const titles = new Map(connections().map((i) => [i.name, i.title]));
+      const titles = new Map(integrations.map((i) => [i.name, i.title]));
       const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
       const toolLabel = name => name.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
       const extGroups = new Map();
       for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
-        const g = titles.get(et.extension) || et.extension || "Extensions";
+        const g = et.extension || "";
         if (!extGroups.has(g)) extGroups.set(g, {});
         extGroups.get(g)[et.name] = et.label || toolLabel(et.name);
       }
-      const allGroups = [...TOOLS, ...extGroups.entries()];
+      if (connection && !extGroups.has(connection.name)) extGroups.set(connection.name, {});
+      const extensionGroups = [...extGroups].map(([name, words]) => [titles.get(name) || name || "Extensions", words,
+        integrations.find(i => i.name === name)]);
       // An MCP server lists many tools. The ones that change something wait under Advanced, where it says
       // which those are.
       const servers = new Set((state.integrations || []).filter(i => i.server).map(i => i.name.replace(/^mcp:/, ""))
         .filter(name => extTools.some(et => et.extension === name && et.safe)));
       const serverWrite = et => servers.has(et.extension) && et.name.startsWith(et.extension.replaceAll("-", "_") + "_") && !et.safe;
-      const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
+      const known = new Set([...TOOLS, ...extensionGroups].flatMap(([, words]) => Object.keys(words)));
       // Keep newer server tools editable even when this console doesn't know them yet.
-      const groups = [...allGroups, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
-      const count = el("span", { class: "hire-count", role: "status" });
+      const baseGroups = [...TOOLS, ["Additional Tools", Object.fromEntries(tools.filter(t => !known.has(t)).map(t => [t, toolLabel(t)]))]];
       const buttons = new Map();
       const disclosures = [];
-      const grid = card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: count },
-        ...groups.flatMap(([title, words]) => {
+      const makeCard = (heading, groups, empty, tip) => {
+        const names = groups.flatMap(([, words]) => Object.keys(words)).filter(t => tools.includes(t));
+        const count = el("span", { class: "hire-count", role: "status" });
+        const rows = groups.flatMap(([title, words, integration]) => {
           const has = Object.entries(words).filter(([t]) => tools.includes(t));
-          if (!has.length) return [];
-          const chips = el("div", { class: "hire-tools" });
+          const repoLinks = integration?.repos_endpoint ? [
+            integration.connected ? el("a", { class: "link", href: href(a.name, "permissions") }, "Repository scope") : el("span", { class: "hire-faint" }, "Not connected"),
+            el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization connection"),
+          ] : [];
+          if (!has.length && !repoLinks.length) return [];
+          const chips = el("div", { class: "hire-tools" }, repoLinks, repoLinks.length && has.length ? el("span", { class: "hire-tools-break" }) : null);
           const advanced = [];
           for (const [t, label] of has) {
             const press = el("button", { type: "button", class: "hire-tool", title: title + ": " + label + " (" + t + ")",
@@ -1621,15 +1764,19 @@
             buttons.get(advanced[0]).before(toggle);
           }
           return [row(title, chips)];
-        }), error);
+        });
+        return { names, count, node: card(heading, { tip, side: names.length ? count : null }, ...rows,
+          rows.length ? null : el("p", { class: "hire-none" }, empty)) };
+      };
+      const base = makeCard("Base Tools", baseGroups, "No base tools available.", "Tools built into Context Drop. Turning on a tool does not grant machine access.");
+      const extensions = makeCard("Extension Tools", extensionGroups, "No extension tools available.", "An extension tool also needs its organization connection and any required scope.");
+      const grid = el("div", { class: "hire-stack" }, base.node, extensions.node, error);
       grid.update = denied => {
         const pending = new Map([...(changes.saving || []), ...changes.next]);
-        let on = 0;
         for (const [t, press] of buttons) {
           const pressed = available(t) && (pending.get(t) ?? !denied.includes(t));
           press.setAttribute("aria-pressed", String(pressed));
           press.setAttribute("aria-busy", String(pending.has(t)));
-          if (pressed) on++;
         }
         for (const { toggle, advanced } of disclosures) {
           for (const t of advanced) {
@@ -1639,16 +1786,17 @@
             press.hidden = hide;
           }
         }
-        const text = (pending.size ? "Saving… · " : "") + on + " of " + tools.length;
-        if (count.textContent !== text) count.textContent = text;
+        for (const { names, count } of [base, extensions]) {
+          const text = (names.some(t => pending.has(t)) ? "Saving… · " : "") + names.filter(t => buttons.get(t)?.getAttribute("aria-pressed") === "true").length + " of " + names.length;
+          if (count.textContent !== text) count.textContent = text;
+        }
         if (changes.error) said(error, changes.error);
         else error.hidden = true;
       };
       return grid;
     });
     toolCard.update(a.denied);
-    cards.push(toolCard);
-    return cards;
+    return [toolCard];
   }
 
   // ———— A new agent ————
@@ -1664,11 +1812,12 @@
       const first = !saved && list.server_model ? "The Server's Model" : plans().length && !saved ? "Choose a provider" : "";
       return modelFields({ start, first, wrap: field });
     };
+    const consent = tick("Use my subscription for this hire", false);
+    const consentField = el("label", { class: "hire-check", hidden: "" }, consent, "Use my subscription for this hire");
+    let consented;
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
     let fields = makeFields();
-    const consent = tick("Use my subscription for this hire", false);
-    const consentRow = el("label", { class: "hire-check", hidden: "" }, consent, "Use my subscription for this hire");
     const e2b = text("E2B API key", "From e2b.dev", true);
     const e2bField = field("E2B API Key", e2b);
     const keep = tick("Save keys for the organization", false);
@@ -1679,11 +1828,15 @@
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
     const asOrg = () => !!creds && creds.can_org;
+    const planConfirmed = () => {
+      const out = fields.body();
+      return consent.checked && !!consented?.at && consented.at === out.plan_at && consented.slot === out.credential;
+    };
     const typed = () => {
       senderField.hidden = !list.sender_plans || !plans().length;
-      const plan = !sender.checked && provider(fields.chosen()).sub;
-      consentRow.hidden = !plan || !fields.body().plan_at;
-      go.disabled = !sender.checked && (fields.needsPlan() || (plan && !fields.unsigned() && !consent.checked));
+      consentField.hidden = sender.checked || !provider(fields.chosen()).sub;
+      consent.disabled = !fields.body().plan_at || !!fields.unsigned();
+      go.disabled = !sender.checked && (fields.needsPlan() || (!consentField.hidden && !planConfirmed()));
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const body = fields.body();
@@ -1703,6 +1856,7 @@
     };
     const watch = () => fields.onchange(() => {
       consent.checked = false;
+      consented = undefined;
       typed();
       error.hidden = true;
     });
@@ -1710,8 +1864,8 @@
     const rebuild = () => {
       for (const node of fields.nodes) node.remove();
       fields = makeFields();
-      go.disabled = false;
-      if (!sender.checked) e2bField.before(...fields.nodes);
+      consented = undefined;
+      if (!sender.checked) consentField.before(...fields.nodes);
       e2b.value = "";
       keep.checked = false;
       consent.checked = false;
@@ -1721,15 +1875,25 @@
     };
 
     sender.addEventListener("change", rebuild);
-    consent.addEventListener("change", typed);
     e2b.addEventListener("input", typed);
+    consent.addEventListener("change", () => {
+      const out = fields.body();
+      consented = { at: out.plan_at, slot: out.credential };
+      typed();
+    });
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
       typed();
-      if (go.disabled || (!sender.checked && fields.needsPlan())) return;
+      if (!sender.checked && fields.needsPlan()) return;
+      if (!sender.checked && provider(fields.chosen()).sub && !planConfirmed()) {
+        consent.checked = false;
+        typed();
+        return said(error, "Confirm use of your current subscription first");
+      }
       const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
       const chosen = !sender.checked && fields.chosen();
+      if (chosen && provider(chosen).sub) body.plan_at = consented.at;
       if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
       if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
@@ -1770,13 +1934,13 @@
       field("Name", name),
       senderField,
       ...fields.nodes,
-      consentRow,
+      consentField,
       e2bField,
       keepField,
       field("Prompt", told),
       error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
-    openDialog("New Hire", "No machines are granted. Choose machines in Permissions after creation. Each machine owner controls starts.", form);
+    openDialog("New Hire", "New hires have no machine access. Request specific access from Permissions after creating the hire.", form);
     name.focus();
   }
 
@@ -2253,6 +2417,7 @@
     loads++;
     parts.clear();
     toolEdits.clear();
+    machineAccess.clear();
     loading = false;
   };
   addEventListener("hashchange", () => {

@@ -923,6 +923,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
+		draft.MachineAccess = ch.MachineAccess
 		draft.Names = ch.Names // A rename may have committed during the model checks.
 		draft.Unsettled = ch.Unsettled
 		*ch = draft
