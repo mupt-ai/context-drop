@@ -9,6 +9,14 @@ curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 
 Every agent goes through the same calls: the ones on your machines and your [hires](/hires).
 
+## Graph your agents
+
+`GET /v1/agents` gives the nodes, and `GET /v1/conversations` the edges between them.
+
+```bash
+curl "https://cdrop.dev/v1/conversations?since=2026-12-24T00:00:00Z" -H "Authorization: Bearer $CDROP_KEY"
+```
+
 ## Base URL
 
 `https://cdrop.dev`, or your own server's if you [run one](/server). Requests and answers are JSON. There are no CORS headers, so call the API from a server or your own computer, not from a web page.
@@ -19,7 +27,7 @@ Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send i
 
 | A key can | It lets you |
 | --- | --- |
-| See | List agents and machines, and read and watch agents. |
+| See | List agents and machines, read and watch agents, and see which agents message each other. |
 | Message | Also send messages. |
 | Start | Also start and stop agents. |
 | Approve | Answer permission prompts. Separate: none of the above includes it. |

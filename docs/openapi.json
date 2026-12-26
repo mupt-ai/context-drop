@@ -1009,6 +1009,152 @@
         }
       }
     },
+    "/v1/conversations": {
+      "get": {
+        "summary": "List who is talking to whom",
+        "operationId": "listConversations",
+        "tags": [
+          "Agents"
+        ],
+        "description": "Each pair of agents that have messaged or asked each other, the latest first: the edges of a graph whose nodes are `GET /v1/agents`. Only pairs where you can see both agents now are listed, a subagent's messages count as its agent's, and no message text is included. A server keeps messages for 30 days unless set otherwise.",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only pairs with this agent."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only count messages from this time on, such as `2026-12-24T17:00:00Z`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pairs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversations": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Conversation"
+                      }
+                    }
+                  },
+                  "required": [
+                    "conversations"
+                  ]
+                },
+                "example": {
+                  "conversations": [
+                    {
+                      "agents": [
+                        "agent_2b8e1d4f6a90",
+                        "agent_7f3a9c0b12de"
+                      ],
+                      "messages": 6,
+                      "started_at": "2026-12-24T17:05:00Z",
+                      "last_at": "2026-12-24T17:38:12Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`since` is not a time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "since is a time like 2026-12-24T17:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server keeps no messages between agents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "this server keeps no messages between agents"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/approvals": {
       "get": {
         "summary": "List approvals",
@@ -1699,6 +1845,47 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "Conversation": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The two agents' IDs.",
+            "example": [
+              "agent_2b8e1d4f6a90",
+              "agent_7f3a9c0b12de"
+            ]
+          },
+          "messages": {
+            "type": "integer",
+            "description": "Messages and questions that got through, either way.",
+            "example": 6
+          },
+          "started_at": {
+            "type": "string",
+            "description": "The first one counted.",
+            "example": "2026-12-24T17:05:00Z",
+            "format": "date-time"
+          },
+          "last_at": {
+            "type": "string",
+            "description": "The latest.",
+            "example": "2026-12-24T17:38:12Z",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "agents",
+          "messages",
+          "started_at",
+          "last_at"
         ]
       }
     }
