@@ -63,7 +63,7 @@ cdrop hire credentials remove --org e2b
 
 In the console, **Setup → Credentials** separates your private subscriptions from shared model keys, E2B, and custom endpoints. Members can view shared metadata; only owners can add, rename, replace or remove shared credentials. Other people, including owners, cannot manage your subscriptions.
 
-Add more than one named key per model provider, then select the exact **Saved Credential** for a hire. Named keys added in the console are never chosen by default. The original provider slot still works with `--key saved`; `cdrop hire credentials` shows the IDs of named slots for removal. Web saves check the key without running inference. If the provider doesn’t confirm it, the row says so. The secret is sealed, and only the last four characters and a fingerprint are shown for newly saved model and E2B keys.
+Add more than one named key per model provider, then select the exact **Saved Credential** for a hire. Named keys added in the console are never chosen by default. The original provider slot still works with `--key saved`; `cdrop hire credentials` shows the IDs of named slots for removal. Adding or replacing a model key from Credentials checks it without running inference. If the provider doesn’t confirm it, the row says so. The secret is sealed, and only the last four characters and a fingerprint are shown for newly saved model and E2B keys.
 
 Save a key once, then pick a model per hire:
 

@@ -1674,6 +1674,7 @@
     const keep = tick("Save keys for the organization", false);
     const keepWords = el("span", {}, "Save Keys for the Organization");
     const keepField = el("label", { class: "hire-check", hidden: "" }, keep, keepWords);
+    let shareScope = "";
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
@@ -1686,11 +1687,17 @@
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const body = fields.body();
-      // A non-default endpoint is added under Credentials, but a separate E2B key can still be shared here.
-      const shareModel = !!body.key && !body.base_url;
-      const shareE2B = !e2bField.hidden && !!e2b.value.trim();
-      keepField.hidden = !(shareModel || shareE2B) || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
-      const shareLabel = !shareModel && shareE2B ? "Save E2B Key for the Organization" : "Save Keys for the Organization";
+      // An inline model key (including a custom endpoint) makes a personal hire,
+      // unless the owner elects to use the shared key. Only org hires can use shared E2B.
+      const shareModel = !sender.checked && !!body.key && !body.base_url;
+      const shareE2B = (!body.key || shareModel || sender.checked) && !e2bField.hidden && !!e2b.value.trim();
+      const scope = asOrg() && (sender.checked || !provider(fields.chosen()).sub)
+        ? [shareModel ? body.provider : "", shareE2B ? "e2b" : ""].filter(Boolean).join("+") : "";
+      if (scope !== shareScope) keep.checked = false;
+      shareScope = scope;
+      keepField.hidden = !scope;
+      const shareLabel = shareModel && shareE2B ? "Save Keys for the Organization"
+        : shareE2B ? "Save E2B Key for the Organization" : "Save Model Key for the Organization";
       keepWords.textContent = shareLabel;
       keep.setAttribute("aria-label", shareLabel);
     };
@@ -1719,6 +1726,7 @@
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
+      typed();
       if (go.disabled || (!sender.checked && fields.needsPlan())) return;
       const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
       const chosen = !sender.checked && fields.chosen();

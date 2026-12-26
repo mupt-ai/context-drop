@@ -49,6 +49,10 @@ async function check(browser, mobile) {
         credentialFixture.writes.push({ method, pathname, body });
         if (pathname === "agents") return {};
         if (method === "PUT" && !scope) {
+          if (body.e2b_key) {
+            assertFixture(body.org && body.e2b_key === "synthetic-e2b-lab" && !body.key, "unexpected keys shared");
+            return {};
+          }
           const item = inventory.org.find(x => x.id === body.id);
           if (item) Object.assign(item, { last_four: body.key.slice(-4), at: "2026-12-19T18:00:00Z" });
           else {
@@ -142,6 +146,34 @@ async function check(browser, mobile) {
     await make.click();
     assert.deepEqual(await page.evaluate(() => credentialFixture.writes.find(x => x.pathname === "agents").body),
       { name: "lab", model: "sol", provider: "openai_codex", credential: "plan-lab", plan_at: "2026-12-18T18:00:00Z" });
+    await go("credentials");
+    await page.evaluate(() => {
+      const items = credentialFixture.inventory.org;
+      items.splice(items.findIndex(i => i.kind === "e2b"), 1);
+      items.push({ kind: "custom", id: "saved-endpoint", label: "Team Route", base_url: "https://router.example.invalid/v1" });
+      hireHooks.reset();
+    });
+    await go("hires");
+    await page.locator("#hire-new").click();
+    await dialog.getByLabel("Name", { exact: true }).fill("router");
+    await choose("Provider", "Anthropic");
+    await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-model-test");
+    const keep = title => dialog.getByRole("checkbox", { name: title, exact: true });
+    await keep("Save Model Key for the Organization").check();
+    await dialog.getByLabel("E2B API key", { exact: true }).fill("synthetic-e2b-lab");
+    assert.equal(await keep("Save Keys for the Organization").isChecked(), false);
+    await choose("Provider", "Custom Endpoint");
+    await dialog.getByLabel("Endpoint", { exact: true }).fill("https://personal.example.invalid/v1");
+    await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-personal-test");
+    assert.equal(await keep(/Save .* for the Organization/).count(), 0);
+    await choose("Saved Credential", "Team Route");
+    await dialog.getByLabel("Model ID", { exact: true }).fill("demo-model");
+    await keep("Save E2B Key for the Organization").check();
+    await make.click();
+    assert.deepEqual(await page.evaluate(() => credentialFixture.writes.slice(-2).map(x => x.body)), [
+      { org: true, e2b_key: "synthetic-e2b-lab" },
+      { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model" },
+    ]);
     await go("credentials");
     await action("Lab Plan", "Disconnect…");
     await button("Disconnect", dialog).click();
