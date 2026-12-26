@@ -695,10 +695,24 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	if _, token := givenKey(t, w, 0); token != "at-2" {
 		t.Fatal("wrong account used")
 	}
+	scout := hires.Settings{Name: "scout", Model: edit.Model, PlanAt: second.At}
+	if code := l.ada.call("POST", "agents"+org, true, scout, nil); code != http.StatusCreated {
+		t.Fatalf("creating a personal hire on the named plan: %d", code)
+	}
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, pool.AcceptOrg)
+	fromCLI := hires.Settings{Name: scout.Name, Model: hires.Model{Provider: subChatGPT, Model: subSol}}
+	var changed hires.Status
+	if err := laptop.Post(t.Context(), "agents/edit", fromCLI, &changed); err != nil || changed.Model.Credential != second.ID || changed.Model.Model != subSol {
+		t.Fatalf("editing the model without changing the payer: %+v %v", changed.Model, err)
+	}
 	again := start(map[string]any{"slot": second.ID})
 	s.set(func(s *fakeSubs) { s.approved = true })
 	if finish(l.ada, again) != http.StatusOK {
 		t.Fatal("reconnect failed")
+	}
+	fromCLI.Model.Model = subAstra
+	if err := laptop.Post(t.Context(), "agents/edit", fromCLI, nil); err == nil || !strings.Contains(err.Error(), "sign-in changed") {
+		t.Fatalf("an old consent was reused after reconnect: %v", err)
 	}
 	say(t, l, "do not infer new consent")
 	failedWith(t, l, "sign-in changed")

@@ -435,7 +435,7 @@ type RemoveCredentials struct {
 }
 
 // save tries the keys given and saves them as whose. It reports whether it did; when not, it has answered.
-func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string, in SaveCredentials, op credentialWrite) bool {
+func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string, in SaveCredentials, op credentialWrite, console bool) bool {
 	if !in.Org || id != CredsOrg {
 		bad(w, "API keys can only be saved for the organization; use --org")
 		return false
@@ -486,7 +486,7 @@ func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string,
 		if err := op.checkKey(cr, slot, dest); err != nil {
 			return credsChanged(w, err)
 		}
-		if (op.Add || (op.ID != "" && dest.BaseURL != "")) && !allowedCredentialEndpoint(dest) {
+		if console && !allowedCredentialEndpoint(dest) {
 			bad(w, "this endpoint is not enabled for new credentials on this server")
 			return false
 		}
@@ -686,7 +686,7 @@ func (e *Ext) handleCredsSet(w http.ResponseWriter, r *http.Request, c extension
 		return
 	}
 	id, name, ok := e.credsCaller(w, r, c, in.Org, "set", in)
-	if !ok || !e.save(w, r, c.Org, id, name, in, credentialWrite{}) {
+	if !ok || !e.save(w, r, c.Org, id, name, in, credentialWrite{}, false) {
 		return
 	}
 	e.credsSaid(w, r, c.Org, id, c.Machine, "saved")
@@ -769,7 +769,7 @@ func (e *Ext) handleWebSaveCreds(w http.ResponseWriter, r *http.Request, c exten
 		return
 	}
 	id, ok := webCreds(w, c, in.Org)
-	if !ok || !in.credentialWrite.valid(w) || !e.save(w, r, c.Org, id, c.Name, in.SaveCredentials, in.credentialWrite) {
+	if !ok || !in.credentialWrite.valid(w) || !e.save(w, r, c.Org, id, c.Name, in.SaveCredentials, in.credentialWrite, true) {
 		return
 	}
 	e.webCredsAnswer(w, r, c, id, "saved")

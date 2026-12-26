@@ -561,6 +561,7 @@ func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.
 }
 
 func TestOrganizationKeyRotationKeepsEachHiresModel(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_CREDENTIAL_ENDPOINT_HOSTS", "models.example.test")
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
@@ -714,6 +715,9 @@ func TestConsoleCustomCredentialPinsAllowlistedDestination(t *testing.T) {
 		if code := l.ada.call("PUT", path, true, body, nil); code != http.StatusBadRequest {
 			t.Fatalf("endpoint %s: %d", endpoint, code)
 		}
+	}
+	if code := l.ada.call("PUT", path, true, hires.SaveCredentials{Org: true, Key: "synthetic-router-key", Model: hires.Model{Provider: "custom", BaseURL: "https://other.example.invalid/v1"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("legacy console save to a disallowed endpoint: %d", code)
 	}
 	body["base_url"] = "https://router.example.invalid:8443/v1"
 	var out hires.Credentials

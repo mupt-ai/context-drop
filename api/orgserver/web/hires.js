@@ -484,7 +484,7 @@
       // Back on the plan it is on, it is on the model it has.
       picked = p.id === (start.credential || start.provider) ? start.model || "" : p.sub ? usualModel(p) : p.models.length ? p.models[0].id : "";
       other.value = "";
-      slots.show(p, p.id === start.provider && start.keyFrom ? start.credential || start.provider : undefined);
+      slots.show(p, p.id === start.provider ? (start.keyFrom ? start.credential || start.provider : "") : undefined);
       base.value = p.id === start.provider ? start.base || "" : "";
       key.value = "";
       draw();
@@ -1685,8 +1685,10 @@
       go.disabled = !sender.checked && (fields.needsPlan() || (plan && !fields.unsigned() && !consent.checked));
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
-      const keys = !!fields.body().key || (!e2bField.hidden && !!e2b.value.trim());
-      keepField.hidden = !keys || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
+      const body = fields.body();
+      const keys = !!body.key || (!e2bField.hidden && !!e2b.value.trim());
+      // Use Credentials to add a non-default endpoint; its host must be enabled by the deployment.
+      keepField.hidden = !keys || !asOrg() || !!body.base_url || (!sender.checked && provider(fields.chosen()).sub);
     };
     const watch = () => fields.onchange(() => {
       consent.checked = false;
@@ -2098,9 +2100,9 @@
       canWrite && creds.custom_endpoints ? add("Add Endpoint", () => saveKey(null, "custom")) : null, "No shared custom endpoints."));
 
     hideCredentialHelp();
-    box.replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+    box.replaceChildren(...[el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
       !creds.can_org ? el("p", { class: "page-sub" }, "Only organization owners can change shared credentials.") : null,
-      creds.can_org && !canWrite ? el("p", { class: "page-sub" }, "Adding and replacing keys requires a hires worker.") : null, ...sections);
+      creds.can_org && !canWrite ? el("p", { class: "page-sub" }, "Adding and replacing keys requires a hires worker.") : null, ...sections].filter(Boolean));
   }
 
   $("hire-new").addEventListener("click", newAgent);

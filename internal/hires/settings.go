@@ -406,6 +406,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	scope := was.credentialSource(who, model.Provider)
 	if isSub(model.Provider) && in.sharedPayer != "" && in.sharedPayer != CredsOrg {
 		scope = in.sharedPayer
+	} else if isSub(model.Provider) && in.PlanAt.IsZero() && was.Credential != "" && was.Provider == model.Provider &&
+		firstOf(model.Credential, was.Credential) == was.Credential && !was.SharedPlanAt.IsZero() && was.ModelFrom == who && who != CredsOrg {
+		// The approved CLI edit may keep the same payer and sign-in, not pick a new one.
+		scope = who
 	}
 	saved := func(provider string) bool {
 		// Once something saved could not be read, nothing else is looked for in its place.
@@ -524,7 +528,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	if sub != nil {
 		// A subscription serves the models it lists, and is not tried: nothing is spent on a plan to make a hire.
 		switch {
-		case model.Credential != "" && in.PlanAt.IsZero(), !in.PlanAt.IsZero() && !sub.At.Equal(in.PlanAt):
+		case !in.PlanAt.IsZero() && !sub.At.Equal(in.PlanAt), model.Credential != "" && in.PlanAt.IsZero() &&
+			(model.Credential != was.Credential || was.Provider != model.Provider || from != was.ModelFrom ||
+				(was.SharedPlanAt.IsZero() && was.PersonalPlanAt.IsZero()) || !was.matchesPlan(sub)):
 			bad(w, "Your sign-in changed. Reload and confirm your subscription again.")
 		case sub.Sub.Ended:
 			bad(w, "that %s sign-in ended: %s", sub.Sub.Name, subAgain)
@@ -874,7 +880,14 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
 			return errChanged
 		}
-		if !in.PlanAt.IsZero() && isSub(model.Provider) && !planUnchanged(st, from, model, in.PlanAt) {
+		at := in.PlanAt
+		if at.IsZero() && model.Credential != "" && isSub(model.Provider) && (in.Model != (Model{}) || in.KeySaved) {
+			at = draft.PersonalPlanAt
+			if at.IsZero() {
+				at = draft.SharedPlanAt
+			}
+		}
+		if !at.IsZero() && isSub(model.Provider) && !planUnchanged(st, from, model, at) {
 			return errChanged
 		}
 		if (isSub(ch.Provider) || isSub(model.Provider)) &&
