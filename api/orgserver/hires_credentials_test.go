@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -608,4 +609,123 @@ func TestOrganizationKeyRotationKeepsEachHiresModel(t *testing.T) {
 	check("first")
 	save("replacement", endpoint, 200)
 	check("replacement")
+}
+
+func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	const creds = "agent-credentials"
+	const org = "?org=lab"
+	const primary = "sk-ant-synthetic-primary"
+	const secondary = "sk-ant-synthetic-secondary"
+	const replacement = "sk-ant-synthetic-rotation"
+	add := func(b *browser, label, key string, status int) hires.Credentials {
+		t.Helper()
+		var out hires.Credentials
+		body := map[string]any{"org": true, "add": true, "label": label, "provider": "anthropic", "key": key}
+		if code := b.call("PUT", creds+org, true, body, &out); code != status {
+			t.Fatalf("adding %s: %d (want %d)", label, code, status)
+		}
+		return out
+	}
+	add(l.bob, "Not allowed", primary, http.StatusForbidden)
+	first := item(add(l.ada, "Primary", primary, http.StatusOK).Org, "anthropic")
+	if first.ID == first.Kind || first.ID == "" {
+		t.Fatalf("a console add used the CLI default slot: %+v", first)
+	}
+	list := add(l.ada, "Secondary", secondary, http.StatusOK).Org
+	n := slices.IndexFunc(list, func(i hires.SavedItem) bool { return i.ID != first.ID && i.Kind == first.Kind })
+	if n < 0 {
+		t.Fatalf("a second named key overwrote its provider's slot: %+v", list)
+	}
+	other := list[n]
+	read := credentials(t, l.bob, "")
+	if read.CanOrg || len(read.Org) != 2 || other.Label != "Secondary" || other.LastFour != "dary" || len(other.Fingerprint) != 16 {
+		t.Fatalf("unexpected inventory: %+v", read)
+	}
+	path := creds + "/org/" + other.ID
+	rename := map[string]any{"label": "Operations", "at": other.At}
+	if code := l.bob.call("PATCH", path+org, true, rename, nil); code != http.StatusForbidden {
+		t.Fatalf("member rename: %d", code)
+	}
+	if code := l.ada.call("PATCH", path+org, false, rename, nil); code != http.StatusForbidden {
+		t.Fatalf("rename without CSRF header: %d", code)
+	}
+	if code := l.ada.call("PATCH", path+org, true, rename, nil); code != http.StatusOK {
+		t.Fatalf("owner rename: %d", code)
+	}
+	in := hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-sonnet-5-5", Credential: other.ID}}
+	if code := l.bob.call("POST", "agents"+org, true, in, nil); code != http.StatusBadRequest {
+		t.Fatalf("member used org key: %d", code)
+	}
+	if code := l.ada.call("POST", "agents"+org, true, in, nil); code != http.StatusCreated {
+		t.Fatalf("making a hire on the second key: %d", code)
+	}
+	say(t, l, "first use of selected credential")
+	waitFor(t, "operation to reach worker", func() bool { return len(w.given()) == 1 })
+	if w.given()[0].Key != secondary {
+		t.Fatal("hire did not use the selected slot")
+	}
+	rotate := map[string]any{"org": true, "id": other.ID, "at": other.At, "provider": "anthropic", "key": replacement}
+	if code := l.ada.call("PUT", creds+org, true, rotate, nil); code != http.StatusOK {
+		t.Fatalf("rotation: %d", code)
+	}
+	if code := l.ada.call("PUT", creds+org, true, rotate, nil); code != http.StatusConflict {
+		t.Fatalf("stale rotation: %d", code)
+	}
+	if code := l.ada.call("DELETE", path+org+"&at="+other.At.Format(time.RFC3339Nano), true, nil, nil); code != http.StatusConflict {
+		t.Fatalf("stale deletion: %d", code)
+	}
+	say(t, l, "next use after rotation")
+	waitFor(t, "rotation to reach worker", func() bool { return len(w.given()) == 2 })
+	if w.given()[1].Key != replacement || w.given()[1].Model.Model != in.Model.Model {
+		t.Fatal("rotation did not preserve model and slot")
+	}
+	rows := credentials(t, l.ada, "").Org
+	n = slices.IndexFunc(rows, func(i hires.SavedItem) bool { return i.ID == other.ID })
+	if n < 0 || rows[n].Label != "Operations" || !slices.Equal(rows[n].UsedBy, []string{"ops"}) || item(rows, first.Kind).ID == "" || len(rows) != 2 {
+		t.Fatalf("unexpected rotated inventory: %+v", rows)
+	}
+	raw, _ := json.Marshal(rows)
+	for _, secret := range []string{primary, secondary, replacement} {
+		if strings.Contains(string(raw), secret) || strings.Contains(agentsState(t, l), secret) {
+			t.Fatal("plaintext secret in inventory or storage")
+		}
+	}
+	if code := l.ada.call("DELETE", path+org+"&at="+rows[n].At.Format(time.RFC3339Nano), true, nil, nil); code != http.StatusOK {
+		t.Fatalf("removal: %d", code)
+	}
+	add(l.ada, "Operations", primary, http.StatusOK)
+	say(t, l, "do not fall back")
+	failedWith(t, l, "key, which is gone")
+	if len(w.given()) != 2 {
+		t.Fatal("a different key paid after removal")
+	}
+}
+
+func TestConsoleCustomCredentialPinsAllowlistedDestination(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_CREDENTIAL_ENDPOINT_HOSTS", "router.example.invalid:8443")
+	l := newLab(t, newAgents(t, ""))
+	const path = "agent-credentials?org=lab"
+	body := map[string]any{"org": true, "add": true, "label": "Routing", "provider": "custom", "model_ids": []string{"writer-v2"}, "key": "synthetic-router-key"}
+	for _, endpoint := range []string{"http://router.example.invalid:8443/v1", "https://router.example.invalid/v1", "https://router.example.invalid:8443/v1?token=no", "https://other.example.invalid/v1"} {
+		body["base_url"] = endpoint
+		if code := l.ada.call("PUT", path, true, body, nil); code != http.StatusBadRequest {
+			t.Fatalf("endpoint %s: %d", endpoint, code)
+		}
+	}
+	body["base_url"] = "https://router.example.invalid:8443/v1"
+	var out hires.Credentials
+	if code := l.ada.call("PUT", path, true, body, &out); code != http.StatusOK {
+		t.Fatalf("allowed endpoint: %d", code)
+	}
+	saved := item(out.Org, "custom")
+	if !out.CustomEndpoints || !slices.Equal(saved.ModelIDs, []string{"writer-v2"}) {
+		t.Fatalf("endpoint details not saved: %+v", saved)
+	}
+	body = map[string]any{"org": true, "id": saved.ID, "at": saved.At, "provider": "custom", "key": "synthetic-new-router-key", "base_url": "https://router.example.invalid:8443/other"}
+	if code := l.ada.call("PUT", path, true, body, nil); code != http.StatusBadRequest {
+		t.Fatalf("a replacement changed the endpoint: %d", code)
+	}
 }

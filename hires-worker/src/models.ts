@@ -7,6 +7,7 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { metaProvider } from "@earendil-works/pi-ai/providers/meta";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { SUBSCRIPTION, SUBSCRIPTION_URL, served } from "./subscriptions.ts";
 import type { Model } from "./types.ts";
@@ -19,6 +20,7 @@ const PROVIDERS = {
 	xai: [xaiProvider, "XAI_API_KEY"],
 	meta: [metaProvider, "META_API_KEY"],
 	openrouter: [openrouterProvider, "OPENROUTER_API_KEY"],
+	"vercel-ai-gateway": [vercelAIGatewayProvider, "AI_GATEWAY_API_KEY"],
 } as const;
 
 // A subscription names its models <provider>/<id>. Only forward images to a named model when pi-ai lists image

@@ -52,8 +52,8 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 	if cr == nil || cr.Since == "" {
 		return senderGrant{}, errors.New(needPlan)
 	}
-	k := cr.Keys[choice.Provider]
-	if k == nil || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
+	k := cr.Keys[choice.slot()]
+	if k == nil || k.Provider != choice.Provider || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
 		return senderGrant{}, errors.New(needPlan)
 	}
 	return senderGrant{Choice: choice, Since: cr.Since, At: k.At}, nil
@@ -61,7 +61,7 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 
 // Only an authenticated person can authorize this one message. In particular,
 // Requester on a forwarded tool call or a notification is not consent.
-func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensionapi.WebCaller, a hire, text string, choice Model) {
+func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensionapi.WebCaller, a hire, text string, choice Model, at time.Time) {
 	grant, err := e.senderGrant(ctx, c.Org, a, c.UserID, choice)
 	if errors.Is(err, errSenderUnavailable) {
 		extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
@@ -69,6 +69,10 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensi
 	}
 	if err != nil {
 		bad(w, "%s", err)
+		return
+	}
+	if (choice.Credential != "" || !at.IsZero()) && !grant.At.Equal(at) {
+		credsChanged(w, errCredentialChanged)
 		return
 	}
 	now := time.Now().UTC()
@@ -124,7 +128,7 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 	}
 	// Resolve with the same renewal lock as a fixed subscription. The copy points at
 	// this sender only for this call, never in persistent state.
-	defer r.e.subLock(r.org, j.Requester, choice.Provider)()
+	defer r.e.subLock(r.org, j.Requester, choice.slot())()
 	ref := a
 	ref.ModelFrom, ref.Model = j.Requester, choice
 	key, err := r.e.subRenewed(ctx, r.org, ref, true)
@@ -183,7 +187,7 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 	probe, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
 	model, _ := r.e.modelOf(st)
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "model": modelSpec(model)}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "model": workerModel(model)}
 	var res struct {
 		Status string `json:"status"`
 	}

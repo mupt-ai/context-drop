@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
@@ -110,9 +111,11 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensionapi.Host) {
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
 	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))
+	mux.HandleFunc("PATCH /api/agent-credentials/{whose}/{kind}", h.Web(e.handleWebRenameCredential))
 	mux.HandleFunc("DELETE /api/agent-credentials/{whose}/{kind}", h.Web(e.handleWebRemoveCreds))
 	mux.HandleFunc("POST /api/agent-credentials/subscriptions/{kind}", h.Web(e.handleWebSubConnect))
 	mux.HandleFunc("POST /api/agent-credentials/subscriptions/{kind}/finish", h.Web(e.handleWebSubFinish))
+	mux.HandleFunc("POST /api/agent-credentials/mine/{kind}/usage", h.Web(e.handleWebSubUsage))
 	e.registerPhoto(mux, h)
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
@@ -398,7 +401,8 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	var in struct {
 		Text string `json:"text"`
 		Model
-		UsePlan string `json:"use_plan,omitempty"`
+		UsePlan string    `json:"use_plan,omitempty"`
+		PlanAt  time.Time `json:"plan_at,omitzero"`
 	}
 	if !extensionapi.Decode(w, r, &in) {
 		return
@@ -412,7 +416,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 			bad(w, needConsent)
 			return
 		}
-		e.sendWithPlan(r.Context(), w, c, cur, in.Text, in.Model)
+		e.sendWithPlan(r.Context(), w, c, cur, in.Text, in.Model, in.PlanAt)
 		return
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,

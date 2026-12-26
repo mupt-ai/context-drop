@@ -49,6 +49,8 @@ type modelSpec struct {
 	BaseURL  string `json:"base_url,omitempty"`
 }
 
+func workerModel(m Model) modelSpec { return modelSpec{m.Provider, m.Model, m.BaseURL} }
+
 type turnRequest struct {
 	SteerUntil int64    `json:"steer_until,omitempty"`
 	Replay     []string `json:"steer_replay,omitempty"`
@@ -202,7 +204,7 @@ func (e *Ext) check(ctx context.Context, m Model, key string) error {
 	var res struct {
 		Failed string `json:"failed"`
 	}
-	err := e.worker(ctx, "check", map[string]any{"model": modelSpec(m), "key": key}, &res)
+	err := e.worker(ctx, "check", map[string]any{"model": workerModel(m), "key": key}, &res)
 	switch {
 	case ctx.Err() != nil:
 		return errors.New("the model did not answer within 90 seconds")
@@ -280,7 +282,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
 	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
+		Model: workerModel(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
@@ -473,7 +475,7 @@ func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.M
 			Failed bool      `json:"failed"`
 		} `json:"entries"`
 	}
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": modelSpec(model), "limit": transcriptEntries}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}

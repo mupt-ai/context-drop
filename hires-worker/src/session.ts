@@ -3,6 +3,7 @@
 // The worker keeps nothing an agent needs. What it holds of an agent is a copy, in memory, of the log the org server
 // keeps of pi-durable's writes (journal.ts), so a message may land on any instance, and an instance that dies in the
 // middle of one leaves the log as far as it got: whoever takes the agent next carries on from there.
+import { checkSavedKey } from "./credential-keys.ts";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
@@ -322,6 +323,10 @@ export async function turnStatus(req: ReadRequest & { id: string }) {
 
 // check tries a model with one prompt, before an agent is made with it.
 export async function check(req: CheckRequest): Promise<string> {
+	if (!req.model.model && req.model.provider === "vercel-ai-gateway") {
+		const result = await checkSavedKey(req);
+		return result.failed ?? (result.checked ? "" : "Could not verify the Vercel AI Gateway key. Try again.");
+	}
 	// These providers have no default model. Validate a reusable key without
 	// picking an arbitrary model or following a redirect with its credentials.
 	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {

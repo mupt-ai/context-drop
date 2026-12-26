@@ -268,3 +268,8 @@
 .hire-value.wide:has(> .input + .btn) { flex-basis: 520px; }
 .hire-value > .input + .btn { flex-shrink: 0; }
 .hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }
+
+.hire-usage { display: grid; gap: 12px; margin-bottom: 16px; }
+.hire-usage-window { display: grid; gap: 4px; }
+.hire-usage-window progress { width: 100%; height: 8px; accent-color: hsl(var(--brand)); }
+#hire-saved > .page-sub { margin-bottom: 16px; }

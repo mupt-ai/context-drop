@@ -114,10 +114,10 @@ async function check(browser, width) {
   }
   await go("credentials");
   const saved = page.locator("#hire-saved");
-  await saved.getByRole("button", { name: "Connect ChatGPT" }).waitFor();
+  await saved.getByRole("button", { name: "Connect", exact: true }).waitFor();
   assert.deepEqual(await saved.locator("h2").allTextContents(), ["Subscriptions", "Model Keys", "Sandboxes"]);
-  assert.equal(await saved.locator(".hire-card").count(), 0);
-  assert.doesNotMatch(await saved.innerText(), /Personal|Organization/i);
+  assert.match(await saved.innerText(), /No private subscriptions connected/);
+  assert.match(await saved.innerText(), /No shared model API keys/);
   for (const [title, scope] of [["Subscriptions", "personal"], ["Model Keys", "organization"], ["Sandboxes", "organization"]]) {
     const about = saved.getByRole("button", { name: "About " + title });
     const tip = saved.getByRole("tooltip");
@@ -163,8 +163,8 @@ async function check(browser, width) {
   assert.ok(await fits());
   credentials.can_org = false;
   await page.evaluate(() => hireHooks.render());
-  await saved.getByLabel("More for the Nova key").waitFor({ state: "hidden" });
-  assert.ok(await saved.getByLabel("More for your ChatGPT subscription").isVisible());
+  await saved.getByLabel("Manage Nova").waitFor({ state: "hidden" });
+  assert.ok(await saved.getByLabel("Manage ChatGPT").isVisible());
   failure = "chat";
   await page.goto("about:blank");
   await cold("messages");

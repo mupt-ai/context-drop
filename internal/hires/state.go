@@ -21,22 +21,28 @@ import (
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
 type thinking struct {
-	model           Model
-	sealed, fromWho string
-	sharedPlanAt    time.Time
+	model                        Model
+	sealed, fromWho              string
+	sharedPlanAt, personalPlanAt time.Time
 }
 
-func (c hire) thinking() thinking { return thinking{c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt} }
+func (c hire) thinking() thinking {
+	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt, c.PersonalPlanAt}
+}
 
 // Model is the model a hire thinks with, and where it is served.
 type Model struct {
-	// Provider is anthropic, openai, google, xai, meta, openrouter, dari for a Dari router (BaseURL is one of the
+	// Provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, dari for a Dari router (BaseURL is one of the
 	// account's routers, empty for its default), a kind of subscription (see subscriptions.go), or custom for an
 	// OpenAI-compatible endpoint at BaseURL.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
+	// Credential is an explicit saved slot; empty uses the historic provider slot.
+	Credential string `json:"credential,omitempty"`
 }
+
+func (m Model) slot() string { return firstOf(m.Credential, m.Provider) }
 
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
 // for them (see credentials.go), by whose they are: a person's ID, or CredsOrg for the org's own.
@@ -83,9 +89,11 @@ type hire struct {
 	// SharedPlanAt binds an administrator's explicit offer to pay to one sign-in.
 	// Legacy shared ModelFrom values alone never authorize spending.
 	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
-	Unsettled    string    `json:"unsettled,omitempty"`
-	By           string    `json:"by,omitempty"`
-	At           time.Time `json:"at,omitzero"`
+	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
+	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
+	Unsettled      string    `json:"unsettled,omitempty"`
+	By             string    `json:"by,omitempty"`
+	At             time.Time `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
 	Machines []string `json:"machines"`
 	People   string   `json:"people,omitempty"`
@@ -415,14 +423,15 @@ func (c hire) has(tool string) bool { return slices.Contains(c.tools(), tool) }
 // defaultModels are the model providers an org can bring a key for, with the model used when it names
 // none.
 var defaultModels = map[string]string{
-	"anthropic":  "claude-sonnet-5-5",
-	"openai":     "gpt-6.2-sol",
-	"google":     "gemini-flash-latest",
-	"xai":        "grok-4.7",
-	"meta":       "muse-spark-1.3",
-	"openrouter": "",
-	dari:         dariRouter,
-	custom:       "",
+	"anthropic":         "claude-sonnet-5-5",
+	"openai":            "gpt-6.2-sol",
+	"google":            "gemini-flash-latest",
+	"xai":               "grok-4.7",
+	"meta":              "muse-spark-1.3",
+	"openrouter":        "",
+	"vercel-ai-gateway": "",
+	dari:                dariRouter,
+	custom:              "",
 }
 
 // dari is the provider of a Dari router: the account's default one, or one at its own endpoint. A router
@@ -488,9 +497,9 @@ func (m Model) providerEndpoint(key string) (Model, error) {
 	case isSub(m.Provider):
 		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
 	case m.Provider == "":
-		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, or dari; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:
-		return m, errors.New("provider is anthropic, openai, google, xai, meta, openrouter, or dari; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case m.Provider == custom && m.BaseURL == "":
 		return m, errors.New("a custom provider needs --base-url")
 	case m.Provider != custom && m.Provider != dari && m.BaseURL != "":

@@ -113,8 +113,9 @@ async function checkPlans(page) {
   assert.ok(await make.isDisabled());
   await choose("Plan", "ChatGPT");
   assert.equal(await old.count(), 0);
+  await dialog.getByLabel("Use my subscription for this hire").check();
   await make.click();
-  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol" } }]);
+  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
   await dialog.waitFor({ state: "hidden" });
   await page.evaluate(() => { location.hash = "#hires/atlas/model"; });
   const card = page.locator('form[aria-label="Model"]');
@@ -127,6 +128,7 @@ async function checkPlans(page) {
   await card.evaluate(form => form.requestSubmit());
   assert.equal((await writes()).length, 1);
   await choose("Plan", "ChatGPT");
+  await card.getByLabel("Use my subscription for this hire").check();
   await save.click();
   assert.deepEqual((await writes())[1], { method: "PUT", body: { provider: "openai_codex", model: "sol",
     use_plan: "agent-atlas", plan_at: "2026-01-01T00:00:00Z" } });
