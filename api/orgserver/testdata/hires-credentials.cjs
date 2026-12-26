@@ -37,8 +37,8 @@ async function check(browser, mobile) {
       const key = { id: "key-studio", kind: "anthropic", label: "Studio Key", at, last_four: "demo", fingerprint: "eb92f0ad13a219e3", used_by: ["atlas"] };
       const mine = { id: "plan-studio", kind: chat.id, label: "Studio Plan", name: chat.name, subscription: true, at, models: chat.models, account: "ada@example.invalid" };
       const inventory = { mine: [mine], org: [key, { id: "e2b", kind: "e2b", at, label: "Team Computer", used_by: ["atlas"] }],
-        can_org: true, can_validate: true, custom_endpoints: true, subscriptions: [{ id: chat.id, name: chat.name, usage: true }] };
-      window.credentialFixture = { inventory, writes: [], failure: true };
+        can_org: true, can_validate: true, custom_endpoints: true, subscriptions: [{ id: chat.id, name: chat.name, usage: true }, { id: "xai_grok", name: "Grok" }] };
+      window.credentialFixture = { inventory, writes: [], reads: [], failure: true, usageFailure: true };
       api = async (method, url, body) => {
         const [pathname, query] = url.split("?");
         const [, scope, slot, action] = pathname.split("/");
@@ -46,6 +46,18 @@ async function check(browser, mobile) {
         if (pathname === "agents" && method === "GET") return { agents: [], can_make: true, providers: [chat,
           { id: "anthropic", name: "Anthropic", models: [{ id: "sonnet", name: "Sonnet" }] }, { id: "custom", name: "Custom Endpoint", custom: true, models: [] }] };
         if (method === "GET") return structuredClone(inventory);
+        if (scope === "mine" && action === "usage") {
+          assertFixture(inventory.mine.some(i => i.id === slot), "usage must be for an account the viewer owns");
+          credentialFixture.reads.push(slot);
+          if (credentialFixture.holdUsage) await new Promise(resolve => { credentialFixture.releaseUsage = resolve; });
+          if (slot === "plan-lab" && credentialFixture.usageFailure) {
+            credentialFixture.usageFailure = false;
+            throw new Error("provider unavailable");
+          }
+          const resetIn = ms => new Date(Date.now() + ms).toISOString();
+          return { windows: [{ minutes: 300, utilization: .28, resets_at: resetIn(60 * 60_000) },
+            { minutes: 10080, utilization: slot === "plan-lab" ? 1 : .62, resets_at: resetIn(3 * 24 * 60 * 60_000) }] };
+        }
         credentialFixture.writes.push({ method, pathname, body });
         if (pathname === "agents") return {};
         if (method === "PUT" && !scope) {
@@ -75,7 +87,6 @@ async function check(browser, mobile) {
           inventory.mine.push({ ...mine, id: "plan-lab", label: "Lab Plan", account: "lab@example.invalid" });
           return { status: "connected" };
         }
-        if (scope === "mine" && action === "usage") return { windows: [{ minutes: 300, utilization: .28, resets_at: "2026-12-26T16:30:00Z" }] };
         return structuredClone(inventory);
       };
       function assertFixture(ok, message) { if (!ok) throw new Error(message); }
@@ -84,7 +95,7 @@ async function check(browser, mobile) {
     const button = (name, root = page) => root.getByRole("button", { name, exact: true });
     const dialog = page.getByRole("dialog");
     const action = async (name, cmd) => {
-      await button("Manage " + name).click();
+      await button("Actions for " + name).click();
       await page.getByRole("menuitem", { name: cmd, exact: true }).click();
     };
     const choose = async (label, value) => {
@@ -104,35 +115,55 @@ async function check(browser, mobile) {
     };
     await page.getByRole("heading", { name: "Credentials", exact: true }).waitFor();
     assert.doesNotMatch(await page.locator("#hire-saved").innerText(), /null/);
+    const studio = page.getByRole("listitem", { name: "Studio Plan", exact: true });
+    await studio.getByRole("meter", { name: "5 Hour Usage" }).waitFor();
+    assert.equal(await studio.getByRole("meter", { name: "Weekly Usage" }).getAttribute("aria-valuenow"), "62");
+    const shared = page.getByRole("region", { name: "Model API Keys" });
+    assert.match(await shared.innerText(), /Anthropic · API Key · Ends in demo · Fingerprint eb92f0ad13a219e3/);
+    assert.ok(await shared.getByLabel("1 credential").isVisible());
+    assert.ok(await page.getByText("Not connected", { exact: true }).isVisible());
+    assert.deepEqual(await page.evaluate(async () => {
+      hireHooks.render();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      return credentialFixture.reads;
+    }), ["plan-studio"]);
     await screen(mobile ? "credentials-mobile" : "credentials-desktop");
-    await button("Add Key").click();
+    await button("Add API Key").click();
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Lab Key");
-    await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-lab-demo");
+    const secret = dialog.getByLabel("API Key", { exact: true });
+    await secret.fill("synthetic-lab-demo");
+    assert.equal(await secret.getAttribute("type"), "password");
+    await button("Show Secret", dialog).click();
+    assert.equal(await secret.getAttribute("type"), "text");
+    await button("Hide Secret", dialog).click();
+    await screen(mobile ? "add-key-mobile" : "add-key-desktop");
     await button("Save Key", dialog).click();
     await dialog.getByRole("alert").getByText(/did not accept/).waitFor();
     await pause();
     await button("Save Key", dialog).click();
-    await button("Manage Lab Key").waitFor();
-    await action("Lab Key", "Rename");
+    await button("Actions for Lab Key").waitFor();
+    await action("Lab Key", "Edit");
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Operations Key");
     await button("Save Name", dialog).click();
-    await action("Operations Key", "Replace Key…");
+    await action("Operations Key", "Replace");
     await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-lab-next");
     await pause();
     await button("Replace Key", dialog).click();
-    await page.getByText(/next · 123456789abcdef0/).waitFor();
-    await action("Operations Key", "Remove…");
-    await button("Remove Key", dialog).click();
-    await button("Manage Operations Key").waitFor({ state: "detached" });
-    await button("Connect").click();
+    await page.getByText(/Ends in next · Fingerprint 123456789abcdef0/).waitFor();
+    await action("Operations Key", "Delete");
+    await button("Delete Key", dialog).click();
+    await button("Actions for Operations Key").waitFor({ state: "detached" });
+    await button("Add Codex Account").click();
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Lab Plan");
     await button("Continue to Sign In", dialog).click();
     await dialog.getByText("DEMO-ONLY", { exact: true }).waitFor();
-    await button("Manage Lab Plan").waitFor();
-    await action("Lab Plan", "View Usage");
-    await dialog.getByText("5-Hour · 28% Used", { exact: true }).waitFor();
+    const lab = page.getByRole("listitem", { name: "Lab Plan", exact: true });
+    await lab.getByText("Could not read usage.", { exact: false }).waitFor();
+    await button("Retry", lab).click();
+    await lab.getByText("Limit Reached", { exact: true }).waitFor();
+    assert.equal(await lab.getByRole("meter", { name: "Weekly Usage" }).getAttribute("aria-valuenow"), "100");
+    assert.deepEqual(await page.evaluate(() => credentialFixture.reads), ["plan-studio", "plan-lab", "plan-lab"]);
     await screen(mobile ? "usage-mobile" : "usage-desktop");
-    await button("Done", dialog).click();
     await go("hires");
     await page.locator("#hire-new").click();
     await dialog.getByLabel("Name", { exact: true }).fill("lab");
@@ -175,9 +206,16 @@ async function check(browser, mobile) {
       { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model" },
     ]);
     await go("credentials");
-    await action("Lab Plan", "Disconnect…");
+    await button("Disconnect Codex · Lab Plan").click();
     await button("Disconnect", dialog).click();
-    await button("Manage Lab Plan").waitFor({ state: "detached" });
+    await button("Actions for Lab Plan").waitFor({ state: "detached" });
+    // A pending read from the former viewer must not show under a new viewer.
+    await page.evaluate(() => {
+      credentialFixture.inventory.mine[0].at = "2026-12-25T18:00:00Z";
+      credentialFixture.holdUsage = true;
+      hireHooks.render();
+    });
+    await studio.getByText("Reading provider usage…", { exact: true }).waitFor();
     await page.evaluate(() => {
       me.user = { id: "sam", name: "Sam" };
       credentialFixture.inventory.can_org = false;
@@ -186,11 +224,13 @@ async function check(browser, mobile) {
       hireHooks.render();
     });
     await page.getByText("Only organization owners can change shared credentials.", { exact: true }).waitFor();
-    assert.equal(await button("Add Key").count(), 0);
-    assert.equal(await button("Manage Studio Key").count(), 0);
+    assert.equal(await button("Add API Key").count(), 0);
+    assert.equal(await button("Actions for Studio Key").count(), 0);
     assert.equal(await page.getByText("Studio Plan", { exact: true }).count(), 0);
     assert.ok(await page.getByText("Studio Key", { exact: true }).isVisible());
-    assert.ok(await button("Connect").isVisible());
+    assert.ok(await button("Add Codex Account").isVisible());
+    await page.evaluate(() => credentialFixture.releaseUsage());
+    assert.equal(await page.getByRole("meter").count(), 0);
     assert.ok(await page.locator("#hire-saved").evaluate(n => n.scrollWidth <= n.clientWidth));
     assert.deepEqual(errors, []);
     await pause();

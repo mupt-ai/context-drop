@@ -594,9 +594,9 @@
     if (onCreds()) {
       delete $("hire-saved").dataset.key;
       return pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
-        credentialSection("Subscriptions", bone(96, 32)),
-        credentialSection("Model Keys", bone(92, 32)),
-        credentialSection("Sandboxes", bone(124, 32)));
+        credentialSection("My Subscriptions", null, credentialSkeleton(1)),
+        credentialSection("Model API Keys", bone(112, 32), credentialSkeleton(3)),
+        credentialSection("Sandboxes", bone(124, 32), credentialSkeleton(2)));
     }
     if (!onPage()) return;
     const [name, tab] = at();
@@ -1821,7 +1821,7 @@
     const custom = scope === "org" && i.kind === "custom";
     const models = text("Model IDs", "Optional · comma-separated");
     models.value = (i.model_ids || []).join(", ");
-    credentialForm(custom ? "Edit Endpoint Details" : "Rename Credential", "This does not change what existing hires use.",
+    credentialForm(custom ? "Edit Endpoint Details" : scope === "mine" ? "Rename Subscription" : "Edit Credential", "This does not change what existing hires use.",
       [credentialField("Name", name), custom ? credentialField("Model IDs", models) : null], custom ? "Save Details" : "Save Name",
       () => api("PATCH", credentialPath(i, scope), { label: name.value.trim(), at: credentialVersion(i), ...(custom ? { model_ids: modelIDs(models) } : {}) }), name);
   }
@@ -1834,6 +1834,7 @@
     if (!available.length) return;
     const titleOf = (kind) => kind === "e2b" ? "E2B" : kind === "custom" ? "OpenAI-Compatible Endpoint" : keyName(kind);
     const who = el("select", { "aria-label": "Provider" }, available.map(kind => el("option", { value: kind }, titleOf(kind))));
+    if (available.includes("openai")) who.value = "openai";
     const identity = available.length === 1 ? el("input", { class: "input", "aria-label": "Provider", value: titleOf(available[0]), readonly: "" }) : picker(who);
     const name = credentialLabel();
     const endpoint = el("input", { class: "input", type: "url", "aria-label": "Endpoint", placeholder: "https://…/v1", autocomplete: "off" });
@@ -1841,14 +1842,30 @@
     endpoint.readOnly = !!was;
     const base = credentialField("Endpoint", endpoint);
     const key = text("API Key", "Enter an API key", true);
+    const reveal = el("button", { type: "button", class: "icon-btn", "aria-label": "Show Secret", onclick: () => {
+      if (key.type === "password") {
+        key.type = "text";
+        reveal.setAttribute("aria-label", "Hide Secret");
+        reveal.replaceChildren(icon("eye-off"));
+      } else hideSecret();
+    } }, icon("eye"));
+    function hideSecret() {
+      key.type = "password";
+      reveal.setAttribute("aria-label", "Show Secret");
+      reveal.replaceChildren(icon("eye"));
+    }
     const models = text("Model IDs", "Optional · comma-separated");
+    name.placeholder = custom ? "e.g. Team router" : "e.g. Team account";
     key.required = true;
+    key.id = "hire-credential-secret";
+    key.maxLength = 4096;
     const update = () => {
       base.hidden = !custom && who.value !== "dari";
       endpoint.required = custom;
       endpoint.placeholder = custom ? "https://…/v1" : "Default Dari router";
+      key.placeholder = ({ openai: "sk-…", anthropic: "sk-ant-…", e2b: "e2b_…" })[who.value] || "Enter an API key";
     };
-    who.addEventListener("change", () => { endpoint.value = key.value = ""; update(); });
+    who.addEventListener("change", () => { endpoint.value = key.value = ""; hideSecret(); update(); });
     update();
     const description = was ? (sandbox ? "A key for a different E2B account deletes the existing computers and their data. A key for the same account keeps them." :
       "Hires using this credential keep their models and use the new key on their next message.") : "This key is shared with the organization’s hires. It is encrypted and won’t be shown again.";
@@ -1856,9 +1873,13 @@
     const acknowledge = was && sandbox && namesOf(was) ? tick("I understand the computer impact", false) : null;
     if (acknowledge) acknowledge.required = true;
     credentialForm(was ? "Replace Key · " + credentialName(was) : sandbox ? "Add Sandbox" : custom ? "Add Endpoint" : "Add API Key",
-      description, [impact, !was ? credentialField("Name", name) : null, credentialField("Provider", identity), base, credentialField("API Key", key),
+      description, [impact, !custom ? credentialField(sandbox ? "Sandbox" : "Provider", identity) : null,
+        !was ? credentialField("Name", name) : null, base,
         custom && !was ? credentialField("Model IDs", models) : null,
+        el("div", { class: "field left" }, el("label", { for: "hire-credential-secret" }, "API Key"),
+          el("div", { class: "hire-credential-secret" }, key, reveal)),
         acknowledge ? el("label", { class: "hire-check" }, acknowledge, "I understand the computer impact") : null], was ? "Replace Key" : "Save Key", () => {
+        hideSecret();
         const value = key.value.trim();
         if (!value) throw new Error("Enter an API key");
         return api("PUT", credsPath(), { org: true,
@@ -1866,6 +1887,7 @@
           ...(!was && custom ? { model_ids: modelIDs(models) } : {}),
           ...(sandbox ? { e2b_key: value } : { provider: who.value, key: value, base_url: endpoint.value.trim() }) });
       }, was ? key : name);
+    $("dialog").addEventListener("close", () => { key.value = ""; hideSecret(); }, { once: true });
   }
 
   const namesOf = (i) => {
@@ -1891,8 +1913,8 @@
       open: (kind) => el("a", { class: "btn " + kind, href: start.url, target: "_blank", rel: "noopener" }, "Open " + start.name, icon("out")),
     };
   }
-  function signIn(kind, item) {
-    const label = credentialLabel();
+  function signIn(kind, item, initialName) {
+    const label = credentialLabel(initialName);
     const action = item ? "Sign In Again" : "Continue to Sign In";
     const words = item ? "Signing in again replaces this account’s sign-in. Hires with consent tied to the previous sign-in require confirmation again." :
       "Your sign-in is private and encrypted. Connecting does not authorize a hire to use it. Do not paste a provider token here.";
@@ -1902,7 +1924,7 @@
         const start = await api("POST", path,
           item ? { slot: slotOf(item) } : { add: true, label: label.value.trim() });
         if (!stillOpen() || path !== credsPath("/subscriptions/" + encodeURIComponent(kind.id))) return false;
-        const parts = signInParts(start, () => signIn(kind, item));
+        const parts = signInParts(start, () => signIn(kind, item, label.value));
         openDialog("Sign In to " + start.name, "",
           el("div", { class: "form hire-signin" }, parts.code, parts.wrong,
             el("div", { class: "actions" }, parts.state, parts.again, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), parts.open("primary"))));
@@ -1981,9 +2003,9 @@
   }
 
   const credentialTips = {
-    "Subscriptions": "These are your personal subscriptions. Connect a plan, then choose it explicitly when creating a hire.",
+    "My Subscriptions": "These are your personal subscriptions. Connect a plan, then choose it explicitly when creating a hire.",
     "Legacy Keys": "These are your personal keys from an earlier version. You can remove them here.",
-    "Model Keys": "These API keys are saved for the organization’s hires.",
+    "Model API Keys": "These API keys are saved for the organization’s hires.",
     "Sandboxes": "These keys provide E2B computers for the organization’s hires. Other sandbox providers are not supported.",
     "Custom Endpoints": "Use a deployment-approved HTTPS endpoint that serves OpenAI Chat Completions.",
   };
@@ -2003,8 +2025,12 @@
     if (e.key === "Escape" || e.key === "Tab") hideCredentialHelp();
   });
 
-  // Keep the action available without drawing an empty panel for it.
-  function credentialSection(title, action, rows = [], error = null) {
+  function credentialSkeleton(count) {
+    return el("div", { class: "hire-card" }, Array.from({ length: count }, () =>
+      el("div", { class: "hire-credential-line" }, el("div", { class: "hire-credential-identity" }, bone(144), bone(192, 10)))));
+  }
+
+  function credentialSection(title, action, panel, count) {
     const info = help(title, credentialTips[title]);
     const button = info.querySelector("button"), tip = info.querySelector(".tip");
     tip.hidden = true;
@@ -2029,90 +2055,172 @@
     button.addEventListener("click", () => { button.focus(); showTip(); });
     button.addEventListener("focus", () => { if (button.matches(":focus-visible")) showTip(); });
     return el("section", { class: "hire-credentials", "aria-label": title },
-      el("div", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), info), action || null),
-      tip, rows.length ? el("div", { class: "hire-card" }, rows) : null, error);
+      el("header", { class: "hire-card-head" }, el("div", { class: "heading" }, el("h2", {}, title),
+        count === undefined ? null : el("span", { class: "hire-count", "aria-label": count + (count === 1 ? " credential" : " credentials") }, count), info), action),
+      tip, panel);
   }
 
+  // Read once per account and sign-in while Credentials is open, not on every
+  // org poll. Account inventory changes retire old entries, as does leaving the page.
+  const credentialLimits = new Map();
+  const usageKey = i => keyOf([me.user?.id, credentialPath(i, "mine", "/usage"), credentialVersion(i)]);
+  const day = 24 * 60;
+  function windowLabel(minutes) {
+    if (minutes === 7 * day) return "Weekly";
+    if (minutes === 30 * day) return "Monthly";
+    if (minutes % day === 0) return minutes / day + " Day";
+    return minutes % 60 === 0 ? minutes / 60 + " Hour" : minutes + " Minute";
+  }
+  function resetLabel(value) {
+    const date = new Date(value);
+    if (!value || !Number.isFinite(date.getTime())) return "";
+    const now = new Date();
+    const when = date.toDateString() === now.toDateString()
+      ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : date - now < 7 * day * 60_000
+        ? date.toLocaleString(undefined, { weekday: "short", hour: "numeric" })
+        : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return "Resets " + when;
+  }
+  function usageMeters(windows) {
+    return el("dl", { class: "hire-usage" }, windows.map(({ minutes, utilization, resets_at }) => {
+      const label = windowLabel(minutes);
+      const percent = Math.max(0, Math.min(100, Math.round(utilization * 100)));
+      const fill = el("span");
+      fill.style.width = Math.max(percent, 1) + "%";
+      return el("div", { class: percent === 100 ? "reached" : "" },
+        el("dt", {}, label),
+        el("dd", { class: "hire-usage-bar" }, el("span", { role: "meter", "aria-label": label + " Usage",
+          "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": percent }, fill)),
+        el("dd", { class: "hire-usage-number" }, percent === 100 ? "Limit Reached" : percent + "%"),
+        el("dd", { class: "hire-usage-reset" }, resetLabel(resets_at)));
+    }));
+  }
   function credentialUsage(i) {
-    const detail = el("div", { class: "hire-usage", role: "status" }, "Reading provider usage…");
-    openDialog("Usage · " + credentialName(i), "", detail,
-      el("div", { class: "actions" }, el("button", { class: "btn outline", type: "button", onclick: () => $("dialog").close() }, "Done")));
-    api("POST", credentialPath(i, "mine", "/usage")).then(({ windows }) => {
-      detail.replaceChildren(...(windows.length ? windows.map(({ minutes, utilization, resets_at }) => {
-        const range = minutes === 10080 ? "Weekly" : minutes % 60 === 0 ? minutes / 60 + "-Hour" : minutes + "-Minute";
-        const percent = Math.round(utilization * 100);
-        return el("div", { class: "hire-usage-window" },
-          el("strong", {}, range + " · " + percent + "% Used"),
-          el("progress", { "aria-label": range + " Usage", max: "100", value: String(Math.min(percent, 100)) }),
-          el("span", { class: "page-sub" }, "Resets " + new Date(resets_at).toLocaleString()));
-      }) : [el("p", { class: "page-sub" }, "This provider did not report any usage windows for this account.")]));
-    }).catch(e => said(detail, e.message));
+    const detail = el("div", { class: "hire-account-usage", "aria-live": "polite" });
+    const key = usageKey(i);
+    function read() {
+      if (!credentialLimits.has(key)) credentialLimits.set(key, api("POST", credentialPath(i, "mine", "/usage"))
+        .then(value => Array.isArray(value?.windows) ? value : { unavailable: true }, () => ({ unavailable: true })));
+      const request = credentialLimits.get(key);
+      detail.textContent = "Reading provider usage…";
+      request.then(({ windows, unavailable }) => {
+        if (!onCreds() || !detail.isConnected || credentialLimits.get(key) !== request) return;
+        if (unavailable) detail.replaceChildren("Could not read usage. ", el("button", {
+          type: "button", class: "text-btn", onclick: () => { credentialLimits.delete(key); read(); },
+        }, "Retry"));
+        else detail.replaceChildren(windows.length ? usageMeters(windows) : "The provider did not report any usage windows.");
+      });
+    }
+    read();
+    return detail;
+  }
+
+  const subscriptionDisplay = {
+    openai_codex: { name: "Codex", vendor: "OpenAI", icon: "openai" },
+    xai_grok: { name: "Grok", vendor: "xAI", icon: "key" },
+    opencode_go: { name: "OpenCode Go", vendor: "OpenCode", icon: "opencode" },
+  };
+  function subscriptionList(accounts, remove, more, add) {
+    const kinds = new Map(subKinds().map(k => [k.id, k]));
+    const eligible = new Set(accounts.filter(i => !i.reconnect && kinds.get(i.kind)?.usage).map(usageKey));
+    for (const key of credentialLimits.keys()) if (!eligible.has(key)) credentialLimits.delete(key);
+    const ids = new Set([...kinds.keys(), ...accounts.map(i => i.kind)]);
+    if (!ids.size) return el("p", { class: "hire-card hire-credential-empty" }, "Private sign-in is unavailable on this deployment.");
+    return el("div", { class: "hire-card hire-subscriptions" }, [...ids].map(id => {
+      const kind = kinds.get(id);
+      const rows = accounts.filter(i => i.kind === id);
+      const { name, vendor, icon: mark } = subscriptionDisplay[id] || { name: kind?.name || subName(rows[0]), icon: "key" };
+      return el("div", { class: "hire-subscription-provider" },
+        el("div", { class: "hire-subscription-head" }, icon(mark),
+          el("div", { class: "hire-credential-identity" }, el("h3", {}, name),
+            el("p", {}, !kind ? "Sign-in unavailable" : !rows.length ? "Not connected" : vendor || "Connected")),
+          kind ? add("Add", () => signIn(kind, null, nextAccountName(rows)), "Add " + name + " Account") : null),
+        rows.length ? el("ul", {}, rows.map(i => {
+          const label = credentialName(i);
+          const disconnect = "Disconnect " + name + " · " + label;
+          return el("li", { class: "hire-subscription-account", "aria-label": label },
+            el("div", { class: "hire-subscription-name" }, el("h4", { title: label }, label),
+              more(i, [{ icon: "pencil", label: "Rename", run: () => renameCredential(i, "mine") },
+                ...(kind ? [{ icon: "refresh", label: "Sign In Again", run: () => signIn(kind, i) }] : [])]),
+              el("button", { class: "icon-btn hire-disconnect", type: "button", title: disconnect, "aria-label": disconnect,
+                onclick: () => remove(i, "mine") }, icon("trash"))),
+            i.account ? el("p", { class: "hire-account-meta" }, i.account) : null,
+            namesOf(i) ? el("p", { class: "hire-account-meta" }, "Used by " + namesOf(i)) : null,
+            i.reconnect ? el("p", { class: "hire-account-usage" }, "Sign-in ended. Sign in again to resume using this account.")
+              : eligible.has(usageKey(i)) ? credentialUsage(i)
+              : el("p", { class: "hire-account-usage" }, "Usage is not available for this provider."));
+        })) : null);
+    }));
+  }
+  function nextAccountName(rows) {
+    const names = new Set(rows.map(i => credentialName(i).toLowerCase()));
+    if (!names.size) return "Personal";
+    let n = names.size + 1;
+    while (names.has("account " + n)) n++;
+    return "Account " + n;
+  }
+  function credentialKeyLine(i, menu) {
+    const prefix = sandboxFor(i) ? "E2B" : keyName(i.kind);
+    const metadata = [prefix, " · API Key", i.last_four ? " · Ends in " + i.last_four : null,
+      i.fingerprint ? [" · Fingerprint ", el("code", {}, i.fingerprint)] : null,
+      i.base_url ? [" · ", el("code", {}, i.base_url)] : null,
+      i.model_ids?.length ? " · " + i.model_ids.join(", ") : null,
+      i.unchecked ? " · Provider Could Not Verify" : null,
+      namesOf(i) ? " · Used by " + namesOf(i) : null].flat();
+    return el("li", { class: "hire-credential-line" },
+      el("div", { class: "hire-credential-identity" }, el("p", { title: credentialName(i) }, credentialName(i)),
+        el("p", { class: "hire-credential-meta", title: metadata.map(x => x instanceof Node ? x.textContent : x).join("") }, metadata)), menu);
   }
 
   function drawCreds() {
-    const box = $("hire-saved"), key = keyOf(creds);
+    const box = $("hire-saved"), key = keyOf([me.user?.id, org, creds]);
     if (box.dataset.key === key) return;
     box.dataset.key = key;
     const remove = (i, scope) => {
-      const label = i.subscription ? "Disconnect" : "Remove Key";
+      const label = i.subscription ? "Disconnect" : "Delete Key";
       const path = credentialPath(i, scope);
       const qs = (path.includes("?") ? "&" : "?") + "at=" + encodeURIComponent(credentialVersion(i));
       return confirmDo(label + " · " + credentialName(i) + "?", onIt(i), label, "destructive", () => api("DELETE", path + qs), load);
     };
     const more = (i, actions) => {
-      const label = "Manage " + credentialName(i);
-      return el("button", { type: "button", class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
+      const label = "Actions for " + credentialName(i);
+      return el("button", { type: "button", class: "icon-btn", title: label, "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, label) }, icon("more"));
     };
-    const add = (label, run) => el("button", { type: "button", class: "btn outline sm", onclick: run }, icon("plus"), label);
-    const line = (i, menu, ...detail) => el("div", { class: "hire-row hire-saved-key" },
-      el("div", { class: "hire-identity" }, el("span", {}, credentialName(i)), ...detail,
-        namesOf(i) ? el("span", { class: "id" }, "Used by " + namesOf(i)) : null), menu);
-    const empty = (words) => el("p", { class: "hire-row page-sub" }, words);
+    const add = (label, run, accessibleName) => el("button", { type: "button", class: "btn outline sm", onclick: run,
+      ...(accessibleName ? { "aria-label": accessibleName } : {}) }, icon("plus"), label);
     const sections = [];
-    const accounts = (creds.mine || []).filter(i => i.subscription);
-    if (creds.mine) {
-      const available = subKinds();
-      const kindOf = (i) => available.find(k => k.id === i.kind);
-      const connect = available.length === 1 ? add("Connect", () => signIn(available[0])) : available.length > 1 ? el("button", {
-        type: "button", class: "btn outline sm", "aria-haspopup": "menu", "aria-expanded": "false",
-        onclick: (e) => itemMenu(e.currentTarget, "", available.map(k => ({ icon: "plus", label: k.name, run: () => signIn(k) })), "Connect a Subscription"),
-      }, icon("plus"), "Connect") : null;
-      sections.push(credentialSection("Subscriptions", connect, accounts.length ? accounts.map(i => line(i,
-        more(i, [{ icon: "pencil", label: "Rename", run: () => renameCredential(i, "mine") },
-          ...(kindOf(i) ? [{ icon: "key", label: "Sign In Again", run: () => signIn(kindOf(i), i) }] : []),
-          ...(kindOf(i)?.usage && !i.reconnect ? [{ icon: "clock", label: "View Usage", run: () => credentialUsage(i) }] : []), null,
-          { icon: "remove", label: "Disconnect…", run: () => remove(i, "mine") }]),
-        el("span", { class: "id" }, (i.label ? subName(i) + " · " : "") + (i.account || (i.reconnect ? "Sign-In Ended" : "Connected"))),
-        i.account && i.reconnect ? el("span", { class: "id" }, "Sign-In Ended") : null))
-        : [empty(connect ? "No private subscriptions connected." : "Private sign-in is unavailable on this deployment.")]));
-    }
+    if (creds.mine) sections.push(credentialSection("My Subscriptions", null,
+      subscriptionList(creds.mine.filter(i => i.subscription), remove, more, add)));
+    else credentialLimits.clear();
     const legacy = (creds.mine || []).filter(i => !i.subscription);
-    if (legacy.length) sections.push(credentialSection("Legacy Keys", null, legacy.map(i => line(i,
-      more(i, [{ icon: "remove", label: "Remove…", run: () => remove(i, "mine") }])))));
+    const keyPanel = (items, actions) => items.length
+      ? el("ul", { class: "hire-card hire-credential-keys" }, items.map(i => credentialKeyLine(i, actions(i))))
+      : el("p", { class: "hire-card hire-credential-empty" }, "No credentials yet.");
+    if (legacy.length) sections.push(credentialSection("Legacy Keys", null, keyPanel(legacy, i =>
+      more(i, [{ icon: "trash", label: "Delete", run: () => remove(i, "mine") }])), legacy.length));
 
     const canWrite = creds.can_org && creds.can_validate !== false;
     const keys = creds.org || [];
-    const group = (title, category, items, action, words) => credentialSection(title, action, items.length ? items.map(i => line(i,
+    const group = (title, category, items, action) => credentialSection(title, action, keyPanel(items, i =>
       creds.can_org ? more(i, [
-        { icon: "pencil", label: category === "custom" ? "Edit Details" : "Rename", run: () => renameCredential(i, "org") },
-        ...(canWrite && i.can_replace !== false && (category !== "custom" || creds.custom_endpoints) ? [{ icon: "key", label: "Replace Key…", run: () => saveKey(i, category) }] : []),
-        null, { icon: "remove", label: "Remove…", run: () => remove(i, "org") },
-      ]) : null,
-      i.label ? el("span", { class: "id" }, sandboxFor(i) ? "E2B" : keyName(i.kind)) : null,
-      i.base_url ? el("code", { class: "id" }, i.base_url) : null,
-      i.fingerprint ? el("code", { class: "id" }, (i.last_four ? "•••• " + i.last_four + " · " : "") + i.fingerprint) : null,
-      i.unchecked ? el("span", { class: "id" }, "Provider Could Not Verify") : null)) : [empty(words)]);
+        { icon: "pencil", label: "Edit", run: () => renameCredential(i, "org") },
+        ...(canWrite && i.can_replace !== false && (category !== "custom" || creds.custom_endpoints) ? [{ icon: "refresh", label: "Replace", run: () => saveKey(i, category) }] : []),
+        null, { icon: "trash", label: "Delete", run: () => remove(i, "org") },
+      ]) : null), items.length);
     const models = keys.filter(i => !sandboxFor(i) && i.kind !== "custom");
     const sandboxes = keys.filter(sandboxFor);
     const endpoints = keys.filter(i => i.kind === "custom");
-    sections.push(group("Model Keys", "model", models, canWrite && shownProviders(true).some(p => !p.custom) ? add("Add Key", () => saveKey(null, "model")) : null, "No shared model API keys."));
-    sections.push(group("Sandboxes", "sandbox", sandboxes, canWrite && !sandboxes.length ? add("Add Sandbox", () => saveKey(null, "sandbox")) : null, "No shared E2B key."));
+    sections.push(group("Model API Keys", "model", models, canWrite && shownProviders(true).some(p => !p.custom) ? add("Add API Key", () => saveKey(null, "model")) : null));
+    sections.push(group("Sandboxes", "sandbox", sandboxes, canWrite && !sandboxes.length ? add("Add Sandbox", () => saveKey(null, "sandbox")) : null));
     if (creds.custom_endpoints || endpoints.length) sections.push(group("Custom Endpoints", "custom", endpoints,
-      canWrite && creds.custom_endpoints ? add("Add Endpoint", () => saveKey(null, "custom")) : null, "No shared custom endpoints."));
+      canWrite && creds.custom_endpoints ? add("Add Endpoint", () => saveKey(null, "custom")) : null));
 
     hideCredentialHelp();
-    box.replaceChildren(...[el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+    const shared = (me.orgs || []).find(o => o.id === org)?.name || org || "the organization";
+    box.replaceChildren(...[el("header", { class: "page-head" }, el("div", {}, el("h1", {}, "Credentials"), el("p", { class: "page-sub" },
+      (creds.mine ? "Only you can authorize a hire to use your subscriptions. " : "") + (creds.mine ? "Other credentials are shared with " : "Shared with ") + shared + "."))),
       !creds.can_org ? el("p", { class: "page-sub" }, "Only organization owners can change shared credentials.") : null,
       creds.can_org && !canWrite ? el("p", { class: "page-sub" }, "Adding and replacing keys requires a hires worker.") : null, ...sections].filter(Boolean));
   }
@@ -2137,6 +2245,9 @@
     list = null;
     creds = null;
     credsError = null;
+    credentialLimits.clear();
+    $("hire-saved").replaceChildren();
+    delete $("hire-saved").dataset.key;
     places.clear();
     asked = false;
     loads++;
@@ -2145,6 +2256,10 @@
     loading = false;
   };
   addEventListener("hashchange", () => {
+    if (!onCreds()) {
+      credentialLimits.clear();
+      delete $("hire-saved").dataset.key;
+    }
     if (!state || !(onPage() || onCreds())) return;
     draw();
     if (!loading || list) load();
