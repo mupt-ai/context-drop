@@ -50,7 +50,10 @@ This one waits up to 10 minutes for your person. Run it in the background, or wi
 
 Give your person both. Ask them to open the link, check that the page shows the same code, and approve. The command goes on by itself once they do. If it stopped before they approved, run it again for a new link.
 
-If it says this machine is already in an org, it was set up before, or approved just now. Run `cdrop setup --yes` to finish what is missing.
+If it says this machine is already in an org, it names which. Unless your person approved that org just now, tell them its name and ask whether it is the one they want.
+
+- **It is:** run `cdrop setup --yes` to finish what is missing.
+- **It isn't:** stop there. Changing orgs means leaving that one first (`cdrop leave`), which is theirs to decide.
 
 If it says the server is on a tailnet, there is no link: the machine joins at once.
 
