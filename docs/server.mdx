@@ -8,19 +8,19 @@ The server coordinates orgs of coding agents across machines (messaging, start/s
 
 | Binary | First-party extensions |
 |---|---|
-| `context-drop-server` (`cli/cmd/context-drop-server`) | None. Add [remote](/extensions/remote) ones with `cdrop extension add`, or compile in [Go](/extensions/go) ones |
-| `context-drop-managed` (`cli/cmd/context-drop-managed`, `make build-managed`) | Slack, Linear, GitHub |
+| `context-drop-server` (`api/cmd/context-drop-server`) | None. Add [remote](/extensions/remote) ones with `cdrop extension add`, or compile in [Go](/extensions/go) ones |
+| `context-drop-managed` (`api/cmd/context-drop-managed`, `make build-managed`) | Slack, Linear, GitHub |
 
 ## Self-host in a minute
 
 With nothing configured, orgs live in a SQLite file and drops on disk, both under `CONTEXT_DROP_DATA_DIR`.
 
 ```sh
-cd cli && go build -o context-drop-server ./cmd/context-drop-server
+go build -o context-drop-server ./api/cmd/context-drop-server
 CONTEXT_DROP_ADMIN_TOKEN=$(openssl rand -hex 24) CONTEXT_DROP_DATA_DIR=/var/lib/context-drop ./context-drop-server
 ```
 
-Or with Docker: `docker build -t context-drop-server cli && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
+Or with Docker: `docker build -f api/Dockerfile -t context-drop-server . && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
 
 Then [start an org](#orgs). Accounts are optional ([Sign-in](#sign-in)).
 
@@ -74,7 +74,7 @@ CONTEXT_DROP_STORAGE=local \
 CONTEXT_DROP_DATA_DIR=.data \
 CONTEXT_DROP_BASE_URL=http://localhost:8080 \
 CONTEXT_DROP_ADDR=:8080 \
-(cd cli && go run ./cmd/context-drop-server)
+go run ./api/cmd/context-drop-server
 ```
 
 Then upload:
@@ -95,12 +95,12 @@ CONTEXT_DROP_STORAGE=gcs \
 CONTEXT_DROP_GCS_BUCKET=your-bucket \
 CONTEXT_DROP_GCS_PREFIX=cdrop \
 CONTEXT_DROP_BASE_URL=https://drop.example.com \
-(cd cli && go run ./cmd/context-drop-server)
+go run ./api/cmd/context-drop-server
 ```
 
 ## Docker
 
-`cli/Dockerfile` has two targets:
+`api/Dockerfile` has two targets:
 
 | Target | Contents |
 |---|---|
@@ -111,8 +111,8 @@ To run mods in a separate container (required for `server`):
 
 ```sh
 docker network create context-drop
-docker build -t context-drop-server cli
-docker build -f cli/Dockerfile.mods -t context-drop-mods cli
+docker build -f api/Dockerfile -t context-drop-server .
+docker build -f api/Dockerfile.mods -t context-drop-mods .
 docker run --rm --network context-drop --name mods \
   -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
   -e CONTEXT_DROP_MODS_DB=/data/mods.db \

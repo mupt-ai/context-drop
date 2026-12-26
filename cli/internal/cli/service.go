@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/localhome"
-	"contextdrop.dev/context-drop/internal/update"
+	"contextdrop.dev/context-drop/cli/internal/update"
 )
 
 // The daemon runs as a launchd agent on macOS and a systemd user service on Linux, so it starts at login

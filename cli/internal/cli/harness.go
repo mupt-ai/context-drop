@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/localhome"
-	"contextdrop.dev/context-drop/internal/update"
+	"contextdrop.dev/context-drop/cli/internal/update"
 	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 )

@@ -1,0 +1,11 @@
+.git
+**/.env
+**/.env.*
+**/node_modules
+**/.data
+**/.data-*
+**/bin
+**/coverage.out
+**/*.credentials.json
+**/*gcp-service-account*.json
+**/*.key

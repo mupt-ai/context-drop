@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/cli"
+	"contextdrop.dev/context-drop/cli/internal/cli"
 )
 
 func TestRunReturnsCommandError(t *testing.T) {

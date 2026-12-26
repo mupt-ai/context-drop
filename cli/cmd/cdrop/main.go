@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"contextdrop.dev/context-drop/internal/cli"
+	"contextdrop.dev/context-drop/cli/internal/cli"
 )
 
 var (

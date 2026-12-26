@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/clipboard"
+	"contextdrop.dev/context-drop/cli/internal/clipboard"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
 	"contextdrop.dev/context-drop/internal/hires"

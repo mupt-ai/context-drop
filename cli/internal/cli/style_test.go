@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
