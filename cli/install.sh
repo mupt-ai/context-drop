@@ -116,10 +116,12 @@ fi
 # `curl … | bash -s setup` goes on to run `cdrop setup`, by its full path, since it may not be on PATH yet.
 # This script is what is on standard input, so setup is given the terminal, when there is one.
 if [[ $# -gt 0 ]]; then
-  if { : </dev/tty; } 2>/dev/null; then
-    exec "${install_dir}/cdrop" "$@" </dev/tty
-  fi
-  exec "${install_dir}/cdrop" "$@" </dev/null
+  # Not exec: the trap above has the download to clean up.
+  input=/dev/null
+  if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; fi
+  status=0
+  "${install_dir}/cdrop" "$@" <"$input" || status=$?
+  exit "$status"
 fi
 echo
 echo "Next, run:"
