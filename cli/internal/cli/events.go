@@ -156,7 +156,7 @@ func writeEvent(w io.Writer, e pool.Event) {
 	case pool.EventMessage:
 		head = map[string]string{"self": "assistant", "agent": "agent " + e.Agent}[e.From]
 		if head == "" {
-			head = e.From
+			head = firstNonEmptyString(e.From, e.Type)
 		}
 	case pool.EventTool:
 		head, body = strings.Join(strings.Fields("tool "+e.Name+" "+e.State), " "), e.Input+e.Output
