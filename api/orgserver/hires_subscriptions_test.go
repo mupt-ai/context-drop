@@ -96,8 +96,8 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 	switch what {
 	case "providers":
 		// As the SDK lists them: one signed in to in a browser and one given a key are not ones a hire uses.
-		return http.StatusOK, map[string]any{"providers": []map[string]string{
-			{"id": subChatGPT, "name": "ChatGPT", "authorization": "device_code"},
+		return http.StatusOK, map[string]any{"providers": []map[string]any{
+			{"id": subChatGPT, "name": "ChatGPT", "authorization": "device_code", "usage": true},
 			{"id": "anthropic_claude_code", "name": "Claude Code", "authorization": "authorization_code"},
 			{"id": "xai_grok", "name": "Grok", "authorization": "device_code"},
 			{"id": "vercel_token_pass", "name": "Vercel Token Pass", "authorization": "api_key"},
@@ -123,6 +123,13 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 		}
 		s.state = ""
 		return http.StatusOK, with(map[string]any{"status": "connected", "credentials": s.give(strings.Split(state, "-")[1])})
+	case "usage":
+		var had struct{ AccessToken string }
+		_ = json.Unmarshal(given, &had)
+		if had.AccessToken == "" {
+			return refused(http.StatusUnauthorized, "invalid_credentials")
+		}
+		return http.StatusOK, map[string]any{"windows": []map[string]any{{"minutes": 300, "utilization": .42, "resets_at": time.Now().Add(time.Hour)}}}
 	case "refresh":
 		var had struct{ Provider, RefreshToken string }
 		_ = json.Unmarshal(given, &had)
@@ -199,7 +206,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 
 	// The server takes the kinds a person signs in to with a code, and the Model tab offers them.
 	has := credentials(t, l.ada, "")
-	if got := has.Subscriptions; len(got) != 2 || got[0] != (hires.SubKind{ID: subChatGPT, Name: "ChatGPT"}) || got[1].ID != "xai_grok" {
+	if got := has.Subscriptions; len(got) != 2 || got[0] != (hires.SubKind{ID: subChatGPT, Name: "ChatGPT", Usage: true}) || got[1].ID != "xai_grok" {
 		t.Fatalf("the subscriptions a person can connect: %+v", got)
 	}
 	if code := l.ada.call("POST", "agent-credentials/subscriptions/anthropic_claude_code?org=lab", true, nil, nil); code != http.StatusBadRequest {
@@ -622,5 +629,103 @@ func TestLegacyHirePlanSwitch(t *testing.T) {
 				t.Fatal("not back on key")
 			}
 		})
+	}
+}
+
+func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
+	l, s, w := subsLab(t)
+	const account = "agent-credentials/mine/"
+	const org = "?org=lab"
+	const sign = "agent-credentials/subscriptions/" + subChatGPT
+	start := func(body map[string]any) hires.SubConnect {
+		t.Helper()
+		var out hires.SubConnect
+		if code := l.ada.call("POST", sign+org, true, body, &out); code != http.StatusOK || out.Attempt == "" {
+			t.Fatalf("starting account sign-in: %d", code)
+		}
+		return out
+	}
+	finish := func(b *browser, a hires.SubConnect) int {
+		return b.call("POST", sign+"/finish"+org, true, map[string]string{"attempt": a.Attempt}, nil)
+	}
+	connect := func(label string) {
+		a := start(map[string]any{"add": true, "label": label})
+		s.set(func(s *fakeSubs) { s.approved = true })
+		if finish(l.ada, a) != http.StatusOK {
+			t.Fatal("could not connect named account")
+		}
+	}
+	stale := start(map[string]any{"add": true, "label": "Abandoned"})
+	a := start(map[string]any{"add": true, "label": "First"})
+	if finish(l.ada, stale) != http.StatusGone || finish(l.bob, a) != http.StatusGone || s.count("complete") != 0 {
+		t.Fatal("a stale or peer attempt reached the provider")
+	}
+	s.set(func(s *fakeSubs) { s.approved = true })
+	if finish(l.ada, a) != http.StatusOK {
+		t.Fatal("current attempt did not complete")
+	}
+	connect("Second")
+	mine := *credentials(t, l.ada, "").Mine
+	if len(mine) != 2 || len(*credentials(t, l.bob, "").Mine) != 0 {
+		t.Fatalf("unexpected private inventory: %+v", mine)
+	}
+	second := mine[slices.IndexFunc(mine, func(i hires.SavedItem) bool { return i.Label == "Second" })]
+	path := account + second.ID
+	var usage struct {
+		Windows []struct {
+			Minutes     int
+			Utilization float64
+		}
+	}
+	if code := l.bob.call("POST", path+"/usage"+org, true, nil, nil); code != http.StatusNotFound || s.count("usage") != 0 {
+		t.Fatalf("peer usage: %d", code)
+	}
+	if code := l.ada.call("POST", path+"/usage"+org, true, nil, &usage); code != http.StatusOK || len(usage.Windows) != 1 || usage.Windows[0].Utilization != .42 {
+		t.Fatalf("own usage: %d %+v", code, usage)
+	}
+	if code := l.bob.call("DELETE", path+org, true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("peer disconnect: %d", code)
+	}
+	ops := consoleAgents(t, l.ada)["ops"]
+	edit := hires.Settings{Model: hires.Model{Provider: subChatGPT, Model: subAstra, Credential: second.ID}, UsePlan: ops.Agent, PlanAt: second.At}
+	if code := l.ada.call("PUT", "agents/ops"+org, true, edit, nil); code != http.StatusOK {
+		t.Fatalf("selecting named account: %d", code)
+	}
+	say(t, l, "on the second account")
+	if _, token := givenKey(t, w, 0); token != "at-2" {
+		t.Fatal("wrong account used")
+	}
+	scout := hires.Settings{Name: "scout", Model: edit.Model, PlanAt: second.At}
+	if code := l.ada.call("POST", "agents"+org, true, scout, nil); code != http.StatusCreated {
+		t.Fatalf("creating a personal hire on the named plan: %d", code)
+	}
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, pool.AcceptOrg)
+	fromCLI := hires.Settings{Name: scout.Name, Model: hires.Model{Provider: subChatGPT, Model: subSol}}
+	var changed hires.Status
+	if err := laptop.Post(t.Context(), "agents/edit", fromCLI, &changed); err != nil || changed.Model.Credential != second.ID || changed.Model.Model != subSol {
+		t.Fatalf("editing the model without changing the payer: %+v %v", changed.Model, err)
+	}
+	again := start(map[string]any{"slot": second.ID})
+	s.set(func(s *fakeSubs) { s.approved = true })
+	if finish(l.ada, again) != http.StatusOK {
+		t.Fatal("reconnect failed")
+	}
+	fromCLI.Model.Model = subAstra
+	if err := laptop.Post(t.Context(), "agents/edit", fromCLI, nil); err == nil || !strings.Contains(err.Error(), "sign-in changed") {
+		t.Fatalf("an old consent was reused after reconnect: %v", err)
+	}
+	say(t, l, "do not infer new consent")
+	failedWith(t, l, "sign-in changed")
+	if code := l.ada.call("PUT", "agents/ops"+org, true, edit, nil); code != http.StatusBadRequest {
+		t.Fatalf("stale selection consent: %d", code)
+	}
+	// Disconnect invalidates an in-flight attempt, not just the installed token.
+	pending := start(map[string]any{"slot": second.ID})
+	if code := l.ada.call("DELETE", path+org, true, nil, nil); code != http.StatusOK {
+		t.Fatalf("disconnect: %d", code)
+	}
+	s.set(func(s *fakeSubs) { s.approved = true })
+	if finish(l.ada, pending) != http.StatusGone || len(*credentials(t, l.ada, "").Mine) != 1 {
+		t.Fatal("disconnect revived an account or removed the other account")
 	}
 }

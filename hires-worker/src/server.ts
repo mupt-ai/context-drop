@@ -17,6 +17,7 @@
 // own computer is in, for an agent that has one (sandbox/). A metered computer is paused at the end of each message,
 // and computer_seconds is how long it ran for it, which the server bills the org for. steer_until lets other messages
 // join the turn until then, and steered names those that did (steer.ts).
+import { checkSavedKey } from "./credential-keys.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
@@ -73,6 +74,7 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 	"/v1/turn/retire": (req) => retireTurn(need<ReadRequest & { id: string; next: string }>(req, "org", "agent", "id", "next", "api", "token", "model")),
 	"/v1/turn/status": (req) => turnStatus(need<ReadRequest & { id: string }>(req, "org", "agent", "id", "api", "token", "model")),
 	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),
+	"/v1/credentials/check": (req) => checkSavedKey(need<CheckRequest>(req, "key", "model")),
 	"/v1/check": async (req) => ({ failed: await check(need<CheckRequest>(req, "key", "model")) }),
 	"/v1/forget": async (req) => {
 		const { org, agent } = need<Agent>(req, "org", "agent");

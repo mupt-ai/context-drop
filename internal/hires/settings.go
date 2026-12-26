@@ -367,8 +367,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		return Model{}, "", "", false
 	}
 	key, model := strings.TrimSpace(in.Key), in.Model
-	if key != "" && in.KeySaved {
+	if key != "" && (in.KeySaved || model.Credential != "") {
 		bad(w, "give it a key of its own or put it on saved credentials, not both")
+		return Model{}, "", "", false
+	}
+	if model.Credential != "" && model.Provider == "" {
+		bad(w, "name the provider for a saved credential")
 		return Model{}, "", "", false
 	}
 	named := model != Model{}
@@ -402,6 +406,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	scope := was.credentialSource(who, model.Provider)
 	if isSub(model.Provider) && in.sharedPayer != "" && in.sharedPayer != CredsOrg {
 		scope = in.sharedPayer
+	} else if isSub(model.Provider) && in.PlanAt.IsZero() && was.Credential != "" && was.Provider == model.Provider &&
+		firstOf(model.Credential, was.Credential) == was.Credential && !was.SharedPlanAt.IsZero() && was.ModelFrom == who && who != CredsOrg {
+		// The approved CLI edit may keep the same payer and sign-in, not pick a new one.
+		scope = who
 	}
 	saved := func(provider string) bool {
 		// Once something saved could not be read, nothing else is looked for in its place.
@@ -413,12 +421,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 			unread = err
 			return false
 		}
-		k, err := e.pick(st, org, scope, provider)
+		k, err := e.pick(st, org, scope, firstOf(model.Credential, provider))
 		if err != nil {
 			unread = err
 			return false
 		}
-		if k == nil {
+		if k == nil || (provider != "" && k.Provider != provider) {
 			return false
 		}
 		if k.Sub != nil {
@@ -449,10 +457,14 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		}
 		return true
 	}
+	if named && key == "" && !in.KeySaved && model.Credential == "" && was.Credential != "" &&
+		firstOf(model.Provider, was.Provider) == was.Provider {
+		model.Provider, model.Credential = was.Provider, was.Credential
+	}
 	var err error
 	switch {
 	case key != "":
-	case in.KeySaved:
+	case in.KeySaved || model.Credential != "":
 		// With no model named, it stays on the one it has where a key is saved for its provider.
 		stays := false
 		if !named && wasTaken {
@@ -516,7 +528,9 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 	if sub != nil {
 		// A subscription serves the models it lists, and is not tried: nothing is spent on a plan to make a hire.
 		switch {
-		case !in.PlanAt.IsZero() && !sub.At.Equal(in.PlanAt):
+		case !in.PlanAt.IsZero() && !sub.At.Equal(in.PlanAt), model.Credential != "" && in.PlanAt.IsZero() &&
+			(model.Credential != was.Credential || was.Provider != model.Provider || from != was.ModelFrom ||
+				(was.SharedPlanAt.IsZero() && was.PersonalPlanAt.IsZero()) || !was.matchesPlan(sub)):
 			bad(w, "Your sign-in changed. Reload and confirm your subscription again.")
 		case sub.Sub.Ended:
 			bad(w, "that %s sign-in ended: %s", sub.Sub.Name, subAgain)
@@ -525,7 +539,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org string, in Setti
 		case !slices.Contains(sub.Sub.Models, model.Model):
 			bad(w, "that %s subscription does not serve %s; it serves %s", sub.Sub.Name, firstOf(model.Model, "a model"), firstOf(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
 		default:
-			return Model{Provider: sub.Provider, Model: model.Model}, "", from, true
+			return Model{Provider: sub.Provider, Model: model.Model, Credential: model.Credential}, "", from, true
 		}
 		return Model{}, "", "", false
 	}
@@ -698,11 +712,17 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	if sealed != "" || from != "" {
 		draft.Model = model
 	}
+	if isSub(model.Provider) && model.Credential != "" {
+		draft.PersonalPlanAt = in.PlanAt.UTC()
+	}
 	err := e.change(org, func(st *orgState) error {
 		if st.named(in.Name) != nil {
 			return errTaken
 		}
 
+		if !in.PlanAt.IsZero() && isSub(model.Provider) && !planUnchanged(st, from, model, in.PlanAt) {
+			return errCredentialChanged
+		}
 		if draft.Front {
 			for _, o := range st.Agents {
 				o.Front = false
@@ -717,8 +737,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return false
+		return credsChanged(w, err)
 	}
 	e.forget(org)
 	e.host.Connection(r, org, m.by, "Hire "+in.Name, model.Provider+" "+model.Model, true)
@@ -840,10 +859,13 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	defDenied := cur.defaultDeniedTools(tools)
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
-	if in.sharedPayer != "" {
-		draft.SharedPlanAt = in.PlanAt.UTC()
-	} else if !isSub(model.Provider) {
-		draft.SharedPlanAt = time.Time{}
+	switch {
+	case in.sharedPayer != "":
+		draft.SharedPlanAt, draft.PersonalPlanAt = in.PlanAt.UTC(), time.Time{}
+	case isSub(model.Provider) && model.Credential != "" && !in.PlanAt.IsZero():
+		draft.PersonalPlanAt, draft.SharedPlanAt = in.PlanAt.UTC(), time.Time{}
+	case !isSub(model.Provider) || model.Credential == "" && !in.PlanAt.IsZero():
+		draft.SharedPlanAt, draft.PersonalPlanAt = time.Time{}, time.Time{}
 	}
 	errBusy := errors.New("Wait for outstanding messages to finish before switching subscriptions.")
 	errChanged := errors.New("billing or grants changed during validation")
@@ -858,14 +880,18 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
 			return errChanged
 		}
-		if !in.PlanAt.IsZero() && isSub(model.Provider) {
-			cr := st.Creds[from]
-			if cr == nil || cr.Keys[model.Provider] == nil || !cr.Keys[model.Provider].At.Equal(in.PlanAt) {
-				return errChanged
+		at := in.PlanAt
+		if at.IsZero() && model.Credential != "" && isSub(model.Provider) && (in.Model != (Model{}) || in.KeySaved) {
+			at = draft.PersonalPlanAt
+			if at.IsZero() {
+				at = draft.SharedPlanAt
 			}
 		}
+		if !at.IsZero() && isSub(model.Provider) && !planUnchanged(st, from, model, at) {
+			return errChanged
+		}
 		if (isSub(ch.Provider) || isSub(model.Provider)) &&
-			ch.thinking() != (thinking{model, sealed, from, draft.SharedPlanAt}) &&
+			ch.thinking() != (thinking{model, sealed, from, draft.SharedPlanAt, draft.PersonalPlanAt}) &&
 			(len(ch.Pending) != 0 || ch.Turn != "" || ch.Unsettled != "") {
 			return errBusy
 		}

@@ -61,7 +61,9 @@ cdrop hire credentials set --e2b-key e2b_... --org  # org E2B key; needs owner a
 cdrop hire credentials remove --org e2b
 ```
 
-In the console, under **Setup → Credentials**: **Connect** (Subscriptions), and for owners **Add Key** (Model Keys) and **Add Sandbox** (Sandboxes). Keys are tested, sealed and never shown again.
+In the console, **Setup → Credentials** separates your private subscriptions from shared model keys, E2B, and custom endpoints. Members can view shared metadata; only owners can add, rename, replace or remove shared credentials. Other people, including owners, cannot manage your subscriptions.
+
+Add more than one named key per model provider, then select the exact **Saved Credential** for a hire. Named keys added in the console are never chosen by default. The original provider slot still works with `--key saved`; `cdrop hire credentials` shows the IDs of named slots for removal. Adding or replacing a model key from Credentials checks it without running inference. If the provider doesn’t confirm it, the row says so. The secret is sealed, and only the last four characters and a fingerprint are shown for newly saved model and E2B keys.
 
 Save a key once, then pick a model per hire:
 
@@ -70,13 +72,13 @@ cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-
 ```
 
 - Saving a key does not set any hire's model. A replacement key must match the saved endpoint.
-- Custom OpenAI-compatible endpoints: save with `--base-url` (it must support `GET /models`), then use `--provider custom --model MODEL`. OpenRouter and custom hires need an explicit model.
+- **Custom Endpoints** supports HTTPS OpenAI Chat Completions. A deployment enables console add/replace with `CONTEXT_DROP_CREDENTIAL_ENDPOINT_HOSTS` (comma-separated hostnames for port 443, or `host:port`). Suggest model IDs in the endpoint’s details; each hire still chooses a model. OpenRouter, Vercel AI Gateway and custom hires need an explicit model. Existing CLI endpoint behavior is unchanged.
 - Hires hold no copy. A re-saved key applies from the next message; a removed one stops its hires, which say why.
 - A computer lives in its E2B key's account. Switching accounts replaces computers (files are lost); another key on the same account changes nothing; removing the key deletes them.
 - `cdrop hire edit NAME --key saved` (or `--e2b-key saved`) moves a hire to saved credentials.
 - When a person leaves the org, their saved credentials and sign-ins are deleted.
 - Subscription hires use the server's E2B account or their own `--e2b-key`. Inline keys apply to one hire only.
-- Older private keys are no longer used or copied to the org. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` (no `--org`), and reconfigure hires that used them or a shared sign-in.
+- Older private keys are no longer used or copied to the org. Remove them under **Credentials → Legacy Keys** or with `cdrop hire credentials remove KIND` (no `--org`), and reconfigure hires that used them or a shared sign-in.
 
 ## A Dari router
 
@@ -87,7 +89,7 @@ cdrop hire create ops --key dari_...                                            
 cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router
 ```
 
-`dari router get` prints a router's endpoint. The hire requests `dari/routing` with its session ID. Routers are not listed by `create` or **New Hire**; in the console use **Credentials → Add Key** with the key and endpoint.
+`dari router get` prints a router's endpoint. The hire requests `dari/routing` with its session ID. Routers are not listed by `create` or **New Hire**; in the console use **Credentials → Model API Keys → Add API Key** with the key and endpoint.
 
 ## Bring your own subscription
 
@@ -101,7 +103,7 @@ cdrop hire edit ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire credentials remove openai_codex
 ```
 
-In the console: **New Hire → Provider → Subscription**, or for an existing hire **Model → Subscription**.
+Connect named accounts under **Credentials → My Subscriptions**. To use one, select it explicitly in **New Hire → Provider → Subscription** or on an existing hire’s **Model** tab. Usage bars and reset times appear under each connected account when the provider supplies them for that sign-in. For example, Codex usage is not available for every ChatGPT authorization method.
 
 **What choosing a plan authorizes**
 
@@ -114,11 +116,15 @@ In the console: **New Hire → Provider → Subscription**, or for an existing h
 **Your sign-in**
 
 - It is stored sealed on the Context Drop server, never shown, and held by no other service. It goes to the hires worker with each message; the worker uses Dari's SDK and keeps nothing.
-- It is renewed automatically. If the provider ends it, hires say so; use **Sign In Again**. Signing in again on a shared hire requires re-selecting your plan and saving.
+- It is renewed automatically. If the provider ends it, hires say so; use **Sign In Again**. Signing in again requires fresh consent when the hire’s billing is bound to its previous sign-in. An already queued sender-funded message never switches accounts.
 - **Disconnect** or `credentials remove` deletes it here, not at the provider. End it there too if you want it gone everywhere.
 - Plans are not test-prompted. Only the models a plan lists are accepted.
 
 The server offers what its [worker](#the-worker) can sign in to by code through Dari's SDK (`@mupt-ai/dari-gateway`); a worker built without it offers none. Claude plans serve only Claude Code, so are not offered.
+
+### Differences from SelfBench
+
+Context Drop does not import credentials or sign-ins. It only offers credentials a hire can actually use. Claude Code’s sign-in is limited to Claude Code; Amazon Bedrock (including IAM role and key-pair auth), Modal, Daytona and Vercel sandboxes are not supported here. Hires use one shared E2B account per org; evaluation/build concurrency, sandbox resource discovery and limits, Dari Link’s legacy workspace connections, and custom authorization headers are not part of this vault. Context Drop still supports Dari router keys directly.
 
 ## Its computer
 

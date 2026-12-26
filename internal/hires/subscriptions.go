@@ -70,8 +70,9 @@ func shortModel(id string) string {
 
 // SubKind is a kind of subscription a person can connect here.
 type SubKind struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Usage bool   `json:"usage,omitempty"`
 }
 
 // subInfo is what is known of a subscription that is kept, beside what the provider gave, which is sealed.
@@ -94,12 +95,17 @@ type subStart struct {
 	ID       string    `json:"id"`
 	Provider string    `json:"provider"`
 	State    string    `json:"state"`
+	Slot     string    `json:"slot,omitempty"`
+	Label    string    `json:"label,omitempty"`
 	Until    time.Time `json:"until"`
 }
+
+func (s subStart) slot() string { return firstOf(s.Slot, s.Provider) }
 
 // SubConnect is what a person is shown to sign in: where to go and the code to type there. Interval is how
 // many seconds to leave between asking whether they have.
 type SubConnect struct {
+	Attempt  string    `json:"attempt"`
 	Kind     string    `json:"kind"`
 	Name     string    `json:"name"`
 	URL      string    `json:"url"`
@@ -141,6 +147,7 @@ func (e *Ext) subKinds(ctx context.Context) []SubKind {
 			ID            string `json:"id"`
 			Name          string `json:"name"`
 			Authorization string `json:"authorization"`
+			Usage         bool   `json:"usage"`
 		} `json:"providers"`
 	}
 	// Pages that list them wait on this, so not for long.
@@ -154,7 +161,7 @@ func (e *Ext) subKinds(ctx context.Context) []SubKind {
 	kinds := []SubKind{}
 	for _, p := range out.Providers {
 		if isSub(p.ID) && p.Authorization == subCode {
-			kinds = append(kinds, SubKind{ID: p.ID, Name: firstOf(p.Name, p.ID)})
+			kinds = append(kinds, SubKind{ID: p.ID, Name: firstOf(p.Name, p.ID), Usage: p.Usage})
 		}
 	}
 	e.subs, e.subUntil = kinds, time.Now().Add(time.Minute)
@@ -180,7 +187,7 @@ func (e *Ext) subLock(org, whose, kind string) func() {
 
 // subConnect starts a person's sign-in to a kind of subscription, and answers with what they are shown. One
 // they started before and did not finish is dropped. When it could not, it has answered.
-func (e *Ext) subConnect(w http.ResponseWriter, r *http.Request, org, who, name, kind string) (SubConnect, bool) {
+func (e *Ext) subConnect(w http.ResponseWriter, r *http.Request, org, who, name, kind, slot, label string) (SubConnect, bool) {
 	kind = strings.TrimSpace(kind)
 	if e.off() {
 		noWorker(w)
@@ -230,11 +237,25 @@ func (e *Ext) subConnect(w http.ResponseWriter, r *http.Request, org, who, name,
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return SubConnect{}, false
 	}
-	start := &subStart{ID: newID(), Provider: kind, State: sealed, Until: until.UTC()}
-	if !credsChanged(w, e.changeCreds(org, who, name, func(cr *creds) error { cr.SubStart = start; return nil })) {
+	start := &subStart{ID: newID(), Provider: kind, Slot: slot, Label: label, State: sealed, Until: until.UTC()}
+	if !credsChanged(w, e.changeCreds(org, who, name, func(cr *creds) error {
+		// Only Add may create a new non-default slot. A reconnect can never
+		// revive a slot disconnected during the authorization request.
+		if slot != "" && label == "" {
+			if k := cr.Keys[slot]; k == nil || k.Sub == nil || k.Provider != kind {
+				return errNoCredential
+			}
+		}
+		if label != "" && len(cr.Keys) >= maxSavedKeys {
+			return errCredentialLimit
+		}
+		cr.SubStart = start
+		return nil
+	})) {
 		return SubConnect{}, false
 	}
-	return SubConnect{Kind: kind, Name: kinds[at].Name, URL: a.URL, Code: a.Code, Interval: max(a.Interval, 1), Expires: start.Until}, true
+	w.Header().Set("Cache-Control", "no-store")
+	return SubConnect{Attempt: start.ID, Kind: kind, Name: kinds[at].Name, URL: a.URL, Code: a.Code, Interval: max(a.Interval, 1), Expires: start.Until}, true
 }
 
 // subWhy is why the worker's SDK refused, as people read it.
@@ -258,7 +279,7 @@ func subWhy(err error) error {
 
 // subFinish asks whether the person has approved the sign-in they started, and keeps the subscription once they
 // have. When there is nothing to say of it, it has answered: the sign-in ran out, or was refused.
-func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, kind string) (SubFinished, bool) {
+func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, kind, attempt string) (SubFinished, bool) {
 	kind = strings.TrimSpace(kind)
 	gone := func() (SubFinished, bool) {
 		extensionapi.WriteError(w, http.StatusGone, "expired", "that sign-in ran out or was finished already: start it again")
@@ -278,7 +299,8 @@ func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, 
 		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return SubFinished{}, false
 	}
-	if cr == nil || cr.SubStart == nil || cr.SubStart.Provider != kind {
+	if cr == nil || cr.SubStart == nil || cr.SubStart.Provider != kind ||
+		(attempt == "" && cr.SubStart.Slot != "") || (attempt != "" && cr.SubStart.ID != attempt) {
 		return gone()
 	}
 	start := *cr.SubStart
@@ -359,10 +381,17 @@ func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, 
 			cr.Keys = map[string]*savedKey{}
 		}
 		// A hire that names no model stays on the one the subscription before this started them on.
-		if was := cr.Keys[kind]; was != nil && slices.Contains(k.Sub.Models, was.Model.Model) {
-			k.Model.Model = was.Model.Model
+		slot := start.slot()
+		if was := cr.Keys[slot]; was != nil {
+			k.Meta.Label = was.Meta.Label
+			if slices.Contains(k.Sub.Models, was.Model.Model) {
+				k.Model.Model = was.Model.Model
+			}
 		}
-		cr.Keys[kind], cr.SubStart = k, nil
+		if start.Label != "" {
+			k.Meta.Label = start.Label
+		}
+		cr.Keys[slot], cr.SubStart = k, nil
 		return nil
 	})
 	if !credsChanged(w, err) {
@@ -414,7 +443,7 @@ func (e *Ext) subAccess(ctx context.Context, org string, c hire) (Model, string,
 	if !c.authorizedSource() {
 		return Model{}, "", fmt.Errorf("subscription requires payer control; choose another model")
 	}
-	defer e.subLock(org, c.ModelFrom, c.Provider)()
+	defer e.subLock(org, c.ModelFrom, c.slot())()
 	plain, err := e.subRenewed(ctx, org, c, true)
 	if err != nil {
 		return Model{}, "", err
@@ -433,13 +462,13 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 	}
 	var k *savedKey
 	if cr != nil {
-		k = cr.Keys[c.Provider]
+		k = cr.Keys[c.slot()]
 	}
 	owner := whose(st, c.ModelFrom)
-	if k == nil || k.Sub == nil {
+	if k == nil || k.Provider != c.Provider || k.Sub == nil {
 		return "", fmt.Errorf("it thinks with %s %s subscription, which is gone: %s", owner, e.subName(ctx, c.Provider), subAgain)
 	}
-	if !c.SharedPlanAt.IsZero() && !k.At.Equal(c.SharedPlanAt) {
+	if !c.matchesPlan(k) {
 		return "", errors.New("subscription sign-in changed; confirm payment again on the Model tab")
 	}
 	label := k.Sub.Name
@@ -476,7 +505,7 @@ func (e *Ext) subRenewed(ctx context.Context, org string, c hire, again bool) (s
 				return "", ctx.Err()
 			}
 			if now, err := e.all(org); err == nil {
-				if cr := now.Creds[c.ModelFrom]; cr != nil && cr.Keys[c.Provider] != nil && cr.Keys[c.Provider].Sealed != k.Sealed {
+				if cr := now.Creds[c.ModelFrom]; cr != nil && cr.Keys[c.slot()] != nil && cr.Keys[c.slot()].Sealed != k.Sealed {
 					return e.subRenewed(ctx, org, c, false)
 				}
 			}
@@ -536,10 +565,10 @@ func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) (kept 
 		err = e.change(org, func(st *orgState) error {
 			kept = false
 			cr := st.Creds[c.ModelFrom]
-			if cr == nil || cr.Keys[c.Provider] == nil || cr.Keys[c.Provider].Sub == nil || cr.Keys[c.Provider].Sealed != was {
+			if cr == nil || cr.Keys[c.slot()] == nil || cr.Keys[c.slot()].Sub == nil || cr.Keys[c.slot()].Sealed != was {
 				return errNoChange
 			}
-			fn(cr.Keys[c.Provider])
+			fn(cr.Keys[c.slot()])
 			kept = true
 			return nil
 		})
@@ -549,6 +578,19 @@ func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) (kept 
 	}
 	e.forget(org)
 	return kept && err == nil, err
+}
+
+func (c hire) matchesPlan(k *savedKey) bool {
+	return (c.SharedPlanAt.IsZero() || k.At.Equal(c.SharedPlanAt)) && (c.PersonalPlanAt.IsZero() || k.At.Equal(c.PersonalPlanAt))
+}
+
+func planUnchanged(st *orgState, who string, model Model, at time.Time) bool {
+	cr := st.Creds[who]
+	if cr == nil {
+		return false
+	}
+	k := cr.Keys[model.slot()]
+	return k != nil && k.Sub != nil && !k.Sub.Ended && k.Provider == model.Provider && k.At.Equal(at) && slices.Contains(k.Sub.Models, model.Model)
 }
 
 // subItem is a subscription among a person's saved credentials, as it is shown.
@@ -566,19 +608,29 @@ func subItem(kind string, k *savedKey, used []string) SavedItem {
 // The calls that sign a person in, from a machine and from the console. They do the same thing.
 
 type subAsk struct {
-	Org  bool   `json:"org,omitempty"`
-	Kind string `json:"kind"`
+	Org     bool   `json:"org,omitempty"`
+	Kind    string `json:"kind"`
+	Attempt string `json:"attempt,omitempty"`
+}
+
+type webSubStart struct {
+	subAsk
+	Add   bool   `json:"add,omitempty"`
+	Label string `json:"label,omitempty"`
+	Slot  string `json:"slot,omitempty"`
 }
 
 func (e *Ext) handleSubConnect(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	e.handleSub(w, r, c, func(id, name, kind string) (any, bool) { return e.subConnect(w, r, c.Org, id, name, kind) })
+	e.handleSub(w, r, c, func(id, name, kind, _ string) (any, bool) { return e.subConnect(w, r, c.Org, id, name, kind, "", "") })
 }
 
 func (e *Ext) handleSubFinish(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	e.handleSub(w, r, c, func(id, name, kind string) (any, bool) { return e.subFinish(w, r, c.Org, id, name, kind) })
+	e.handleSub(w, r, c, func(id, name, kind, attempt string) (any, bool) {
+		return e.subFinish(w, r, c.Org, id, name, kind, attempt)
+	})
 }
 
-func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, do func(id, name, kind string) (any, bool)) {
+func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, do func(id, name, kind, attempt string) (any, bool)) {
 	if !extensionapi.MachinesOnly(w, c) {
 		return
 	}
@@ -594,13 +646,13 @@ func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c extensionapi.C
 	if !ok {
 		return
 	}
-	if out, ok := do(id, name, in.Kind); ok {
+	if out, ok := do(id, name, in.Kind, in.Attempt); ok {
 		extensionapi.WriteJSON(w, http.StatusOK, out)
 	}
 }
 
 func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
-	var in subAsk
+	var in webSubStart
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
@@ -609,7 +661,16 @@ func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c exte
 		return
 	}
 	if id, ok := webCreds(w, c, false); ok {
-		if out, ok := e.subConnect(w, r, c.Org, id, c.Name, r.PathValue("kind")); ok {
+		if in.Add || in.Label != "" {
+			var valid bool
+			in.Label, valid = credentialLabel(in.Label)
+			if !valid || in.Slot != "" {
+				bad(w, "enter a name of up to 80 characters for the new account")
+				return
+			}
+			in.Slot = newID()
+		}
+		if out, ok := e.subConnect(w, r, c.Org, id, c.Name, r.PathValue("kind"), in.Slot, in.Label); ok {
 			extensionapi.WriteJSON(w, http.StatusOK, out)
 		}
 	}
@@ -625,7 +686,7 @@ func (e *Ext) handleWebSubFinish(w http.ResponseWriter, r *http.Request, c exten
 		return
 	}
 	if id, ok := webCreds(w, c, false); ok {
-		if out, ok := e.subFinish(w, r, c.Org, id, c.Name, r.PathValue("kind")); ok {
+		if out, ok := e.subFinish(w, r, c.Org, id, c.Name, r.PathValue("kind"), in.Attempt); ok {
 			extensionapi.WriteJSON(w, http.StatusOK, out)
 		}
 	}

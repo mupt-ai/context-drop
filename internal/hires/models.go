@@ -71,5 +71,6 @@ func loadProviderChoices() []providerChoice {
 		out = append(out, choice)
 	}
 	return append(out, providerChoice{name: "OpenRouter", id: "openrouter"},
+		providerChoice{name: "Vercel AI Gateway", id: "vercel-ai-gateway"},
 		providerChoice{name: "Dari", id: dari, models: []modelChoice{{name: "Dari Router", id: dariRouter}}})
 }

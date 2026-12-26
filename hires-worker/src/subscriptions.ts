@@ -11,6 +11,7 @@
 // authorization is what the person is shown: a link, and for most providers a code to type there. state is the other
 // half, which the server keeps to itself and sends back with complete until the person has approved. A message on a
 // subscription is a turn whose model's provider is "subscription" and whose key is the credentials, as JSON.
+import type { PlanCredentials, readUsage } from "@mupt-ai/dari-gateway/sdk";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
 import { HttpError, messageOf } from "./util.ts";
 
@@ -32,6 +33,7 @@ export interface Sdk {
 	complete(state: string, input?: { code: string } | { key: string }): Promise<Completed>;
 	refresh(credentials: Credentials): Promise<Credentials>;
 	listModels(credentials: Credentials): Promise<string[]>;
+	readUsage?: typeof readUsage;
 	handle(request: Request, options: { routes: readonly { model: string; credentials: Credentials }[] }): Promise<Response>;
 }
 
@@ -98,7 +100,20 @@ export function credentialsOf(value: unknown): Credentials {
 type Body = Record<string, unknown>;
 
 export const subscriptionRoutes: Record<string, (req: Body) => Promise<object>> = {
-	"/v1/subscriptions/providers": async () => ({ providers: (await sdk())?.providers ?? [] }),
+	"/v1/subscriptions/providers": async () => {
+		const loaded = await sdk();
+		return { providers: (loaded?.providers ?? []).map((p) => ({
+			...p, usage: typeof loaded?.readUsage === "function" && ["openai_codex", "opencode_go"].includes(p.id),
+		})) };
+	},
+	"/v1/subscriptions/usage": (req) => asked(async (s) => {
+		const credential = credentialsOf(req.credentials);
+		if (!s.readUsage || !["openai_codex", "opencode_go"].includes(credential.provider)) return { windows: [] };
+		// Only the SDK's own provider hosts; stored credential metadata cannot redirect this call.
+		const plan = { ...credential, id: "account", baseUrl: undefined } as PlanCredentials;
+		const usage = await s.readUsage(plan);
+		return { windows: (usage?.windows ?? []).map(({ minutes, utilization, until }) => ({ minutes, utilization, resets_at: until })) };
+	}),
 	"/v1/subscriptions/authorize": (req) => asked((s) => s.authorize(text(req.provider))),
 	"/v1/subscriptions/complete": (req) =>
 		asked(async (s) => {

@@ -232,7 +232,7 @@ func awaitSignIn(ctx context.Context, c pool.Client, kind string, start SubConne
 		case <-time.After(time.Duration(max(wait, 1)) * subTick):
 		}
 		var out SubFinished
-		err := c.Post(ctx, "agents/credentials/connect/finish", subAsk{Kind: kind}, &out)
+		err := c.Post(ctx, "agents/credentials/connect/finish", subAsk{Kind: kind, Attempt: start.Attempt}, &out)
 		var perr *pool.Error
 		switch {
 		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
@@ -333,6 +333,12 @@ func savedLine(i SavedItem) string {
 	default:
 		what = fmt.Sprintf("%-9s API key", i.Kind)
 	}
+	if i.Label != "" {
+		what = i.Label + " — " + what
+	}
+	if i.ID != "" && i.ID != i.Kind {
+		what += " [" + i.ID + "]"
+	}
 	if len(i.UsedBy) == 0 {
 		return what + "  (no agent on it)"
 	}
@@ -345,7 +351,7 @@ func savedFor(c Credentials) (model, computer string) {
 	var last *SavedItem
 	for n := range items {
 		i := &items[n]
-		if i.Subscription {
+		if i.Subscription || (i.ID != "" && i.ID != i.Kind) {
 			continue
 		}
 		if i.Kind == KindE2B {

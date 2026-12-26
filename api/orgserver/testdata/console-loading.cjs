@@ -116,11 +116,11 @@ async function check(browser, width) {
   }
   await go("credentials");
   const saved = page.locator("#hire-saved");
-  await saved.getByRole("button", { name: "Connect ChatGPT" }).waitFor();
-  assert.deepEqual(await saved.locator("h2").allTextContents(), ["Subscriptions", "Model Keys", "Sandboxes"]);
-  assert.equal(await saved.locator(".hire-card").count(), 0);
-  assert.doesNotMatch(await saved.innerText(), /Personal|Organization/i);
-  for (const [title, scope] of [["Subscriptions", "personal"], ["Model Keys", "organization"], ["Sandboxes", "organization"]]) {
+  await saved.getByRole("button", { name: "Add ChatGPT Account", exact: true }).waitFor();
+  assert.deepEqual(await saved.locator("h2").allTextContents(), ["My Subscriptions", "Model API Keys", "Sandboxes"]);
+  assert.match(await saved.innerText(), /Not connected/);
+  assert.match(await saved.innerText(), /No credentials yet/);
+  for (const [title, scope] of [["My Subscriptions", "personal"], ["Model API Keys", "organization"], ["Sandboxes", "organization"]]) {
     const about = saved.getByRole("button", { name: "About " + title });
     const tip = saved.getByRole("tooltip");
     if (width < 600) await about.tap();
@@ -129,11 +129,11 @@ async function check(browser, width) {
     assert.equal(await about.getAttribute("aria-describedby"), await tip.getAttribute("id"));
     const bounds = await tip.boundingBox();
     if (title !== "Sandboxes") {
-      const next = saved.getByRole("button", { name: title === "Subscriptions" ? "Add Key" : "Add Sandbox" });
+      const next = saved.getByRole("button", { name: title === "My Subscriptions" ? "Add API Key" : "Add Sandbox" });
       assert.ok(bounds.y + bounds.height <= (await next.boundingBox()).y);
     }
-    if (width < 600 && title === "Subscriptions") continue;
-    if (width < 600 && title === "Model Keys") await tip.tap();
+    if (width < 600 && title === "My Subscriptions") continue;
+    if (width < 600 && title === "Model API Keys") await tip.tap();
     else if (width < 600) await saved.locator("h1").tap();
     else await page.keyboard.press("Escape");
     await tip.waitFor({ state: "hidden" });
@@ -147,12 +147,12 @@ async function check(browser, width) {
     await sandboxes.click();
     await saved.locator("h1").hover();
     assert.match(await saved.getByRole("tooltip").innerText(), /computers/);
-    await saved.getByRole("button", { name: "About Subscriptions" }).hover();
+    await saved.getByRole("button", { name: "About My Subscriptions" }).hover();
     assert.match(await saved.getByRole("tooltip").innerText(), /personal/);
     await saved.locator("h1").hover();
     await saved.getByRole("tooltip").waitFor({ state: "hidden" });
   }
-  for (const label of ["Add Key", "Add Sandbox"]) {
+  for (const label of ["Add API Key", "Add Sandbox"]) {
     await saved.getByRole("button", { name: label }).click();
     await page.getByRole("dialog").getByText("Cancel").click();
   }
@@ -165,8 +165,8 @@ async function check(browser, width) {
   assert.ok(await fits());
   credentials.can_org = false;
   await page.evaluate(() => hireHooks.render());
-  await saved.getByLabel("More for the Nova key").waitFor({ state: "hidden" });
-  assert.ok(await saved.getByLabel("More for your ChatGPT subscription").isVisible());
+  await saved.getByLabel("Actions for Nova").waitFor({ state: "hidden" });
+  assert.ok(await saved.getByLabel("Actions for ChatGPT").isVisible());
   failure = "chat";
   await page.goto("about:blank");
   await cold("messages");

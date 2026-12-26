@@ -260,12 +260,12 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/check":
+	case "/v1/check", "/v1/credentials/check":
 		if strings.Contains(in.Key, "wrong") {
 			send(http.StatusOK, map[string]string{"failed": "401: invalid x-api-key"})
 			return
 		}
-		send(http.StatusOK, map[string]string{"failed": ""})
+		send(http.StatusOK, map[string]any{"failed": "", "checked": true})
 	case "/v1/forget":
 		send(http.StatusOK, struct{}{})
 	case "/v1/computer/check":
