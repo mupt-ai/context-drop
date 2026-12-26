@@ -29,7 +29,7 @@
   let credsError = null;
   let listError = null;
   let listRequest = null, credsRequest = null;
-  let listAt = 0, credsAt = 0;
+  let credsAt = 0;
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
@@ -79,11 +79,9 @@
   // is drawn again with what the plan serves.
   let resumed = null;
   const needsCredentials = () => onCreds() || (onPage() && ["model", "computer"].includes(at()[1]));
-  // A mutation must read back after it committed. Passive refreshes share an in-flight read and
-  // don't immediately repeat a response that just arrived (for example after preloading).
+  // A mutation must read back after it committed. Passive refreshes share an in-flight read.
   function loadList(force = false) {
     if (!force && listRequest) return listRequest;
-    if (!force && list && Date.now() - listAt < 1000) return;
     const request = api("GET", inOrg("agents?catalog=base")).then(res => {
       if (listRequest !== request) return;
       list = res;
@@ -95,7 +93,6 @@
     }).finally(() => {
       if (listRequest !== request) return;
       listRequest = null;
-      listAt = Date.now();
       if (state?.keeps_agents) { draw(); hear(); }
     });
     listRequest = request;
@@ -2446,11 +2443,16 @@
 
   // Start the roster alongside the full console state on a direct Hires link.
   // Both reads authorize the selected org; nothing is drawn before state succeeds.
-  hireHooks.preload = () => { if (onPage()) loadList(); };
-  let asked = false;
-  function readPage() {
+  let preloaded = false, asked = false;
+  hireHooks.preload = () => {
+    if (onPage()) {
+      preloaded = true;
+      loadList();
+    }
+  };
+  function readPage(usePreload = false) {
     if (needsCredentials()) loadCredentials();
-    loadList();
+    if (!usePreload) loadList();
     draw();
   }
   hireHooks.render = () => {
@@ -2458,11 +2460,12 @@
     show("nav-credentials", !!state.keeps_agents && (creds ? !!creds.mine || creds.can_org : !!me.user));
     if (!state.keeps_agents || (asked && !onPage() && !onCreds())) return;
     asked = true;
-    readPage();
+    readPage(preloaded);
+    preloaded = false;
   };
   hireHooks.reset = () => {
     list = creds = listError = credsError = listRequest = credsRequest = null;
-    listAt = credsAt = 0;
+    credsAt = 0;
     credentialLimits.clear();
     $("hire-saved").replaceChildren();
     delete $("hire-saved").dataset.key;
@@ -2471,7 +2474,7 @@
     $("hire-rows").replaceChildren();
     delete $("hire-rows").dataset.key;
     places.clear();
-    asked = false;
+    asked = preloaded = false;
     parts.clear();
     toolEdits.clear();
     machineAccess.clear();
