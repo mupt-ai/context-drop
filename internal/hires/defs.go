@@ -61,6 +61,16 @@ var toolDefs = map[string]toolSpec{
 		"message_agent for anything it must act on. An answer takes from seconds to over a minute, so ask about the one or two " +
 		"agents a question is about, never about each of many: list_agents and read_agent answer at once.",
 		Schema: object([]string{"id", "question"}, map[string]any{"id": agentID, "question": text("The question")})},
+	requestMachineAccess: {Name: requestMachineAccess, Description: "Stage a request for this hire's access to exactly one joined machine, without changing anything. " +
+		"Only call to request access for the signed-in person who asked. A cloud hire cannot tell which computer 'this machine' means: call without a machine for candidates and ask which one; never pick for them. " +
+		"Specify the access they asked for. Give them the confirmation link; the signed-in machine owner must confirm the exact scope in the console. Chat is never approval.",
+		Schema: object(nil, map[string]any{"machine": text("The exact joined machine name; omit only to discover candidates"), "scope": object([]string{"read", "start"}, map[string]any{
+			"read":        map[string]any{"type": "boolean", "description": "Allow reading already shared sessions, without sharing anything new"},
+			"start":       map[string]any{"type": "boolean", "description": "Allow launching agents on the machine"},
+			"folders":     words("Exact absolute folder paths to allow for starts, including their subdirectories"),
+			"all_folders": map[string]any{"type": "boolean", "description": "Allow starts in any folder; use only when explicitly requested, instead of folders"},
+			"args":        map[string]any{"type": "boolean", "description": "Allow launch arguments which may escape the folder restriction; use only if explicitly requested"},
+		})})},
 	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
 		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
 		"On a machine owned by someone other than the person you are working for, it first asks the owner to approve the start, and gives you a link to send them: call it again with the same arguments once they have decided. " +
@@ -80,8 +90,8 @@ var toolDefs = map[string]toolSpec{
 			"name":     text("A short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\""),
 			"launcher": map[string]any{"type": "string", "enum": []string{"dari"}, "description": "A launcher to start it through, in place of the machine's own way: dari runs `dari <harness> <launcher_args...> <args...>`"},
 			"launcher_args": words("The launcher's flags, straight after the harness, each one word as written: [\"--private\"] or [\"--local\"], optionally followed by a local model's name. " +
-				"A start on a local model takes no other arguments. Any other words need the machine's owner to have run `cdrop hire start-here <you> --args` there"),
-			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner ran `cdrop hire start-here <you> --args` there")})},
+				"A start on a local model takes no other arguments. Any other words require the machine owner to allow launch arguments"),
+			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner allowed launch arguments")})},
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; list_agents lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},

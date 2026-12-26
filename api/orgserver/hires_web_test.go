@@ -458,14 +458,17 @@ func TestNewHireRequiresExplicitMachineGrants(t *testing.T) {
 	if got.Machines == nil || len(got.Machines) != 0 || got.Front || got.DelegateCreator || !got.PrivateHistory || !got.CanEdit {
 		t.Fatalf("unexpected grants: %+v", got.Status)
 	}
-	for _, machines := range [][]string{{"desk"}, {}} {
-		if status := l.ada.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: machines}, nil); status != 403 {
+	for _, tc := range []struct {
+		machines []string
+		status   int
+	}{{[]string{"desk"}, 400}, {[]string{hires.All}, 400}, {[]string{}, 200}} {
+		if status := l.ada.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: tc.machines}, nil); status != 403 {
 			t.Fatal(status)
 		}
-		if status := l.bob.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: machines}, nil); status != 200 {
+		if status := l.bob.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: tc.machines}, nil); status != tc.status {
 			t.Fatal(status)
 		}
-		if a := consoleAgents(t, l.ada)["test"]; a.CanMessage || a.Machines == nil || !slices.Equal(a.Machines, machines) {
+		if a := consoleAgents(t, l.ada)["test"]; a.CanMessage || a.Machines == nil || len(a.Machines) != 0 {
 			t.Fatalf("wrong access: %+v", a.Status)
 		}
 	}

@@ -31,7 +31,8 @@ type SessionsResult struct {
 
 // LocalSessions is the input of a "sessions" call to a daemon.
 type LocalSessions struct {
-	In string `json:"in,omitempty"`
+	HireScope *AuthorizedHireStart `json:"hire_scope,omitempty"`
+	In        string               `json:"in,omitempty"`
 	// Origin is who asked, which the daemon accepts or refuses as it does a start.
 	Origin *Origin `json:"origin,omitempty"`
 }
@@ -47,6 +48,10 @@ func (s Shared) Sessions(ctx context.Context, in LocalSessions) (SessionsResult,
 	if err := s.starts(in.Origin, "start"); err != nil {
 		return SessionsResult{}, err
 	}
+	return s.sessions(ctx, in)
+}
+
+func (s Shared) sessions(ctx context.Context, in LocalSessions) (SessionsResult, error) {
 	lister, ok := s.Local.(SessionLister)
 	if !ok {
 		return SessionsResult{}, Errorf("unsupported", "%s cannot list its sessions", s.Machine)
