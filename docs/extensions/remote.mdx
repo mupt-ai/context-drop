@@ -5,7 +5,7 @@ description: "Host an extension as an HTTP service in any language and attach it
 icon: "cloud"
 ---
 
-Run an extension as an independent HTTP service and attach it to any org — without touching or rebuilding the Context Drop server:
+Run an extension as your own HTTP service and add it to an org without rebuilding the server:
 
 ```bash
 cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
@@ -13,15 +13,15 @@ cdrop extension list
 cdrop extension remove pagerduty
 ```
 
-When you run `cdrop extension add <url>`:
+`cdrop extension add <url>`:
 
-1. The org server fetches `GET <url>/manifest` and validates it.
-2. If the org has an owner, the CLI prints a code and opens the console so an owner can review the extension's name, version, URL, and requested `needs` (Host API permissions) before approving. The approval is bound to the exact URL and manifest.
-3. Once approved, the server stores the extension for the org, registers it in the registry, and prints the generated signing secret (if `--secret` was omitted) and an org-scoped Host API token (`cdet_…`) for asynchronous callbacks.
+1. The server fetches and validates `GET <url>/manifest`.
+2. If the org has an owner, the CLI prints a code and opens the console, where an owner reviews the name, version, URL and requested `needs` (Host API permissions). Approval is bound to that exact URL and manifest.
+3. The server stores the extension and prints the signing secret (if you omitted `--secret`) and an org-scoped Host API token (`cdet_…`) for async callbacks.
 
-Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and hires **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
+Its tools and `send` targets appear to agents (`cdrop mcp`) and hires **only while connected** (`summary.connected == true`). Running sessions pick up changes within a minute.
 
-Your service exposes a [manifest](/extensions/manifest) and answers the signed calls in the [HTTP protocol](/extensions/protocol). The Go SDK handles both for you.
+The service serves a [manifest](/extensions/manifest) and answers the [HTTP protocol](/extensions/protocol). The Go SDK handles both.
 
 ## Go SDK (`contextdrop.dev/context-drop/extensionapi/remote`)
 

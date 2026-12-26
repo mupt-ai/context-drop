@@ -390,10 +390,8 @@ func newDaemonCommand() *cobra.Command {
 				if cfg, err := config.LoadCLIConfig(); err != nil {
 					log.Warn("agents started from other machines use the defaults", "err", err)
 				} else {
-					// An app needs a person to send the first message; remote starts use a multiplexer.
-					if agents.LaunchApp(cfg.LaunchIn) == "" {
-						machine.LaunchIn = strings.ToLower(cfg.LaunchIn)
-					}
+					// An app that cannot take a start opens it in a multiplexer instead (Machine.Start).
+					machine.LaunchIn = strings.ToLower(cfg.LaunchIn)
 					machine.LaunchCommand = cfg.LaunchCommand
 					machine.LaunchCommands = cfg.LaunchCommands
 				}

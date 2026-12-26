@@ -142,7 +142,16 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 		}
 	}
 	// No name to say it is from: the agent sees the person's words as they wrote them.
-	_, perr := s.call(r.Context(), c.org, a.Machine, "send", pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, Origin: s.apiOrigin(c, a.Machine)})
+	msg := pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, Origin: s.apiOrigin(c, a.Machine)}
+	if pool.IsAgentMachine(a.Machine) {
+		// A hire answers many people, so it is told who this is.
+		msg.From = c.name
+		// And may start agents as them, which only a key that can start lets it do.
+		if c.can == canStart {
+			msg.Origin.Requester = c.user
+		}
+	}
+	_, perr := s.call(r.Context(), c.org, a.Machine, "send", msg)
 	s.recordAPI(r, c, a.ID, "send", perr)
 	if perr != nil {
 		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
@@ -174,6 +183,10 @@ type apiStart struct {
 	OpenIn  string `json:"open_in"`
 }
 
+// apiOpenIn are where an agent started through the API can open: nobody is at the machine, so only an app
+// that sends the prompt itself.
+var apiOpenIn = append(slices.Clone(agents.Multiplexers), "t3", agents.MuxDesktop)
+
 // request is the start as machines take it, or what is wrong with it.
 func (in apiStart) request() (pool.StartRequest, string) {
 	switch {
@@ -185,8 +198,12 @@ func (in apiStart) request() (pool.StartRequest, string) {
 		return pool.StartRequest{}, "harness is one of " + strings.Join(agents.Kinds, ", ")
 	case !path.IsAbs(in.Path):
 		return pool.StartRequest{}, "path is a folder on that machine, in full, such as /Users/ada/code/app"
-	case in.OpenIn != "" && !slices.Contains(agents.Multiplexers, in.OpenIn):
-		return pool.StartRequest{}, "open_in is one of " + strings.Join(agents.Multiplexers, ", ")
+	case in.OpenIn != "" && !slices.Contains(apiOpenIn, in.OpenIn):
+		return pool.StartRequest{}, "open_in is one of " + strings.Join(apiOpenIn, ", ")
+	case !agents.StartsUnattended(in.Harness, in.OpenIn, in.Prompt):
+		return pool.StartRequest{}, "open_in " + in.OpenIn + " starts claude and codex in t3, and codex in desktop"
+	case agents.LaunchApp(in.OpenIn) != "" && in.Branch != "":
+		return pool.StartRequest{}, "an agent started in an app takes no branch"
 	case in.Base != "" && in.Branch == "":
 		return pool.StartRequest{}, "base is what a new branch starts from, so it needs a branch"
 	}
@@ -285,6 +302,10 @@ func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResu
 func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	a, session, ok := s.apiTarget(w, r, c)
 	if !ok {
+		return
+	}
+	if pool.IsAgentMachine(a.Machine) {
+		writeError(w, http.StatusConflict, "hire", "a hire is not stopped through the API; remove it in the console, under Hires")
 		return
 	}
 	force := r.URL.Query().Get("force") == "true"

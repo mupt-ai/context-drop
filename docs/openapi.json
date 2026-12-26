@@ -1,0 +1,1706 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Context Drop API",
+    "version": "1",
+    "description": "See, watch, message, approve, start and stop every coding agent your org runs."
+  },
+  "servers": [
+    {
+      "url": "https://cdrop.dev"
+    }
+  ],
+  "security": [
+    {
+      "key": []
+    }
+  ],
+  "paths": {
+    "/v1/agents": {
+      "get": {
+        "summary": "List agents",
+        "operationId": "listAgents",
+        "tags": [
+          "Agents"
+        ],
+        "description": "Every agent you can see, hires included, the ones that need someone first. Subagents are part of the agent that started them.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One or more of `blocked`, `working`, `idle`, `unknown`, `offline`, separated by commas."
+          },
+          {
+            "name": "machine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only agents on this machine."
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only this person's agents, by their ID. `me` is whoever made the key."
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only agents working in a folder with this name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Agent"
+                      }
+                    }
+                  },
+                  "required": [
+                    "agents"
+                  ]
+                },
+                "example": {
+                  "agents": [
+                    {
+                      "id": "agent_7f3a9c0b12de",
+                      "name": "Billing migration",
+                      "harness": "codex",
+                      "status": "blocked",
+                      "machine": "ben-mbp",
+                      "owner": {
+                        "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                        "name": "Ben Hong"
+                      },
+                      "folder": "app",
+                      "path": "/Users/ben/code/app",
+                      "open_in": "tmux",
+                      "started_at": "2026-12-24T17:02:11Z",
+                      "active_at": "2026-12-24T17:40:03Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start an agent",
+        "operationId": "startAgent",
+        "tags": [
+          "Agents"
+        ],
+        "description": "Start an agent on one of your org's machines. It opens in a terminal there, where a person can watch and take over. Needs a key that can **Start** and a machine whose owner lets you.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "prompt": {
+                    "type": "string",
+                    "description": "What to do."
+                  },
+                  "machine": {
+                    "type": "string",
+                    "description": "The machine to start it on."
+                  },
+                  "harness": {
+                    "type": "string",
+                    "description": "Installed and signed in there.",
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "opencode",
+                      "pi",
+                      "agy"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "Full path of the folder to work in. The folder is trusted."
+                  },
+                  "branch": {
+                    "type": "string",
+                    "description": "Give the agent its own copy of the repository, on this branch."
+                  },
+                  "base": {
+                    "type": "string",
+                    "description": "Create `branch` from this one. Without it, `branch` must exist."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "What to call it. Defaults to the first line of the prompt."
+                  },
+                  "open_in": {
+                    "type": "string",
+                    "description": "Where it opens. `t3` starts `claude` or `codex` in T3 Code, and `desktop` starts `codex` in its desktop app; neither takes a `branch`. Conductor and Claude's desktop app need a person to send the first message, so the API cannot start them. Defaults to the machine's choice.",
+                    "enum": [
+                      "tmux",
+                      "herdr",
+                      "rex",
+                      "t3",
+                      "desktop"
+                    ]
+                  }
+                },
+                "required": [
+                  "prompt",
+                  "machine",
+                  "harness",
+                  "path"
+                ]
+              },
+              "example": {
+                "prompt": "Fix the flaky checkout test",
+                "machine": "mac-mini",
+                "harness": "claude",
+                "path": "/Users/avyay/code/app",
+                "branch": "fix-checkout-test",
+                "base": "origin/main"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The agent. Its status can be `starting` until its machine first reports it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de",
+                  "name": "Billing migration",
+                  "harness": "codex",
+                  "status": "starting",
+                  "machine": "ben-mbp",
+                  "owner": {
+                    "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                    "name": "Ben Hong"
+                  },
+                  "folder": "app",
+                  "path": "/Users/ben/code/app",
+                  "open_in": "tmux",
+                  "started_at": "2026-12-24T17:02:11Z",
+                  "active_at": "2026-12-24T17:40:03Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Something in the request is wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "harness is one of claude, codex, opencode, pi, agy"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The machine or agent cannot do this right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_outdated",
+                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The agent did not start. The message says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_ready",
+                    "message": "the agent did not start"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}": {
+      "delete": {
+        "summary": "Stop an agent",
+        "operationId": "stopAgent",
+        "tags": [
+          "Agents"
+        ],
+        "description": "End an agent, close the terminal the API or `cdrop start` opened for it, and remove the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Needs a key that can **Start**. A [hire](/hires) is removed in the console instead, and answers `409 hire`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's ID.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Stop anyway and throw that work away."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It ended. `warning` says why its copy of the repository could not be removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ended"
+                      ]
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status"
+                  ]
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de",
+                  "status": "ended"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mid-task (`busy`) or uncommitted work (`uncommitted`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "uncommitted",
+                    "message": "the agent has work it has not committed; add ?force=true to stop it and throw that work away"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/messages": {
+      "post": {
+        "summary": "Message an agent",
+        "operationId": "messageAgent",
+        "tags": [
+          "Agents"
+        ],
+        "description": "Your words become the agent's next prompt. A busy agent takes them in without dropping what it is doing. A hire is also told your name. Needs a key that can **Message**. See [messaging agents](/guides/message-agents).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's ID.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Retry with the same value and the message is delivered once within a day."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "What to tell it. At most 256 KB."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "example": {
+                "text": "Also check the mobile layout"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Delivered. A retry of a message already delivered with the same Idempotency-Key answers `200` with `\"duplicate\": true`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "delivered"
+                      ]
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "agent",
+                    "status"
+                  ]
+                },
+                "example": {
+                  "agent": "agent_7f3a9c0b12de",
+                  "status": "delivered"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`unconfirmed`, `conflict` (the key was used for other text) or `machine_outdated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unconfirmed",
+                    "message": "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/events": {
+      "get": {
+        "summary": "Watch an agent",
+        "operationId": "watchAgent",
+        "tags": [
+          "Agents"
+        ],
+        "description": "What an agent says and does. Send `Accept: text/event-stream` to stream it live, or leave it out for the latest 100 events as JSON, oldest first. See [watching agents](/guides/watch-agents).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's ID.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Events before this `id`. JSON only."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Events after this `id`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100."
+          },
+          {
+            "name": "full",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Return whole tool inputs and outputs."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resume a stream after this event."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events, or an event stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "There are earlier events."
+                    }
+                  },
+                  "required": [
+                    "events",
+                    "more"
+                  ]
+                },
+                "example": {
+                  "events": [
+                    {
+                      "id": "cc-6a79295a.40231",
+                      "type": "message",
+                      "from": "user",
+                      "text": "Fix the flaky test"
+                    }
+                  ],
+                  "more": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: status\ndata: {\"status\":\"idle\"}\n\nid: cc-6a79295a.40231\nevent: message\ndata: {\"id\":\"cc-6a79295a.40231\",\"type\":\"message\",\"from\":\"user\",\"text\":\"Fix the flaky test\"}\n"
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The machine or agent cannot do this right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_outdated",
+                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The `before` or `after` event is from before the agent cleared its context.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "cleared",
+                    "message": "the agent cleared its context since that event; ask without after or before for what it has done since"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals": {
+      "get": {
+        "summary": "List approvals",
+        "operationId": "listApprovals",
+        "tags": [
+          "Approvals"
+        ],
+        "description": "The permission prompts your agents are waiting at. Needs a key with **Approve**, and covers only your own machines. Claude Code, Codex and Antigravity.",
+        "responses": {
+          "200": {
+            "description": "What is waiting, and any machines that could not be asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Approval"
+                      }
+                    },
+                    "unavailable": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "machine": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "machine",
+                          "message"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "approvals",
+                    "unavailable"
+                  ]
+                },
+                "example": {
+                  "approvals": [
+                    {
+                      "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+                      "agent": "agent_7f3a9c0b12de",
+                      "name": "Billing migration",
+                      "harness": "claude",
+                      "machine": "ben-mbp",
+                      "prompt": " Bash command\n npm run migrate\n Do you want to proceed?"
+                    }
+                  ],
+                  "unavailable": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals/{id}/answer": {
+      "post": {
+        "summary": "Answer an approval",
+        "operationId": "answerApproval",
+        "tags": [
+          "Approvals"
+        ],
+        "description": "Allow or deny one prompt. The answer counts only while the agent is still asking it. You can still answer at the computer; whoever is first wins. Needs a key with **Approve**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The approval's ID.",
+            "example": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "choice": {
+                    "type": "string",
+                    "description": "`allow` is for this once, never \"don't ask again\".",
+                    "enum": [
+                      "allow",
+                      "deny"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "With `deny`, typed to the agent as what to do instead. Cannot start with `/`, `!` or `#`."
+                  }
+                },
+                "required": [
+                  "choice"
+                ]
+              },
+              "example": {
+                "choice": "deny",
+                "reason": "Not on the shared database"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "allowed",
+                        "denied"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status"
+                  ]
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+                  "status": "denied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already answered, or the agent moved on. Nothing was pressed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_asking",
+                    "message": "it was already answered, or the agent moved on"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The machine did not answer in time. The action may still have happened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "the machine did not answer in time"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/machines": {
+      "get": {
+        "summary": "List machines",
+        "operationId": "listMachines",
+        "tags": [
+          "Machines"
+        ],
+        "description": "The computers connected to your org, online ones first.",
+        "responses": {
+          "200": {
+            "description": "The machines.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "machines": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Machine"
+                      }
+                    }
+                  },
+                  "required": [
+                    "machines"
+                  ]
+                },
+                "example": {
+                  "machines": [
+                    {
+                      "id": "mac-mini",
+                      "status": "online",
+                      "owner": {
+                        "id": "u_5b1d0e9a7c3f2a6481e0c9d2",
+                        "name": "Avyay"
+                      },
+                      "agents": 4,
+                      "seen_at": "2026-12-24T17:40:05Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key, made in the console under API Keys."
+      }
+    },
+    "schemas": {
+      "Person": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The person's ID.",
+            "example": "u_3f9a1c0b7d2e4a6f8b1c9d0e"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ben Hong"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Agent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stays the same when the agent clears its context and when its session is resumed."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is working on, in a few words."
+          },
+          "harness": {
+            "type": "string",
+            "description": "The agent program.",
+            "enum": [
+              "claude",
+              "codex",
+              "opencode",
+              "pi",
+              "agy"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "`blocked` needs a person. `working` is mid-turn and `idle` has finished one. `offline` is on a disconnected machine. `unknown` is a program that does not say. A Codex asking for permission still shows `working`.",
+            "enum": [
+              "blocked",
+              "working",
+              "idle",
+              "unknown",
+              "offline",
+              "starting"
+            ]
+          },
+          "machine": {
+            "type": "string",
+            "description": "The machine it runs on."
+          },
+          "owner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              }
+            ],
+            "nullable": true,
+            "description": "Whose agent it is."
+          },
+          "folder": {
+            "type": "string",
+            "description": "Name of the folder it works in."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where that folder is."
+          },
+          "open_in": {
+            "type": "string",
+            "description": "Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. Left out when unknown."
+          },
+          "started_at": {
+            "type": "string",
+            "description": "Left out when unknown.",
+            "format": "date-time"
+          },
+          "active_at": {
+            "type": "string",
+            "description": "When it last did something. Left out when unknown.",
+            "format": "date-time"
+          },
+          "hire": {
+            "type": "boolean",
+            "description": "Set for a [hire](/hires), an agent the server runs itself. Its `machine` is `agent-NAME`."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "harness",
+          "status",
+          "machine",
+          "owner",
+          "folder",
+          "path"
+        ]
+      },
+      "Machine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The machine's name."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline"
+            ]
+          },
+          "owner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              }
+            ],
+            "nullable": true,
+            "description": "Who it belongs to."
+          },
+          "agents": {
+            "type": "integer",
+            "description": "How many agents it shares."
+          },
+          "seen_at": {
+            "type": "string",
+            "description": "When it last reported. Left out if it never has.",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "owner",
+          "agents"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Where to go on from: pass it as `Last-Event-ID`, `before` or `after`."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "message",
+              "tool",
+              "compaction",
+              "error"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "description": "On a message: `user`, `self` (the agent) or `agent` (another one).",
+            "enum": [
+              "user",
+              "self",
+              "agent"
+            ]
+          },
+          "agent": {
+            "type": "string",
+            "description": "Which other agent a message is from."
+          },
+          "text": {
+            "type": "string",
+            "description": "A message's or error's text."
+          },
+          "call": {
+            "type": "string",
+            "description": "Joins a tool's start to its end."
+          },
+          "name": {
+            "type": "string",
+            "description": "The tool."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "done",
+              "failed"
+            ]
+          },
+          "input": {
+            "type": "string",
+            "description": "What the tool was given."
+          },
+          "output": {
+            "type": "string",
+            "description": "What it answered."
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "The text, input or output is longer than what is here."
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ]
+      },
+      "Approval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "This one question. An answer can never land on a different one."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "agy"
+            ]
+          },
+          "machine": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "What the agent wants to do and its question, as its screen shows them."
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "name",
+          "harness",
+          "machine",
+          "prompt"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "For your program."
+              },
+              "message": {
+                "type": "string",
+                "description": "For you. Says what to do next."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    }
+  }
+}

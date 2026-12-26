@@ -696,3 +696,32 @@ func TestUnattendedStartReturnsScreenBeforeRegistration(t *testing.T) {
 		}
 	}
 }
+
+// A machine that opens agents in an app still starts, in a terminal, what the app cannot take.
+func TestAnAppDefaultFallsBackToATerminal(t *testing.T) {
+	for what, in := range map[string]LocalStart{
+		"an agent the app does not run": {Kind: agents.Pi},
+		"arguments":                     {Kind: agents.Claude, Prompt: "go", StartOptions: StartOptions{Args: []string{"--model", "haiku"}}},
+		"a named session":               {Kind: agents.Claude, Prompt: "go", StartOptions: StartOptions{Session: "work"}},
+		"nobody to approve":             {Kind: agents.Claude, Prompt: "go", Unattended: true},
+	} {
+		m, ran := tmuxMachine(t, Machine{Name: "desk", LaunchIn: "t3", StartTimeout: time.Millisecond})
+		newEnv := m.NewEnv
+		m.NewEnv = func() (*agents.Env, error) {
+			env, err := newEnv()
+			env.Getenv = func(name string) string {
+				if name == "TMUX" {
+					return "/tmp/tmux,1,0"
+				}
+				return ""
+			}
+			return env, err
+		}
+		m.Providers = agents.Providers
+		in.Dir, in.Name = t.TempDir(), "Test"
+		_, _ = m.Start(t.Context(), in)
+		if !slices.ContainsFunc(ran(), func(c string) bool { return strings.Contains(c, "new-window") || strings.Contains(c, "split-window") }) {
+			t.Errorf("%s was not opened in a terminal: %q", what, ran())
+		}
+	}
+}

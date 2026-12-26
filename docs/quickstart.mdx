@@ -1,53 +1,75 @@
 ---
 title: "Quickstart"
-description: "Install the CLI, join an org, and message your first agent."
-icon: "bolt"
+description: "Connect a machine, make a key, and message your first agent."
+icon: "rocket"
 ---
 
-## 1. Install and set up
+<Steps>
+  <Step title="Connect a machine">
+    ```bash
+    curl -fsSL https://cdrop.dev/install.sh | bash
+    cdrop setup
+    ```
 
-```bash
-curl -fsSL https://contextdrop.dev/install.sh | bash
-cdrop setup
-```
+    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org.
+  </Step>
+  <Step title="Share your agents">
+    Connecting shares nothing. Pick what the API can see:
 
-`setup` takes a machine from nothing to working, a question at a time:
+    ```bash
+    cdrop share
+    ```
 
-1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page.
-2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `cdrop share`, unless you choose to share every agent, or the ones in some folders.
-3. **Install the CLI skill.** Setup adds the `context-drop` skill to each selected harness and allows Context Drop commands and tools without prompting. It doesn't add a session-start briefing or MCP server by default. To add MCP now or later, run `cdrop setup agents --mcp`.
+    Or share everything on the machine with `cdrop setup --share-all`.
+  </Step>
+  <Step title="Make a key">
+    In the [console](https://app.cdrop.dev), open **API Keys**, choose **Message**, and copy the key. It is shown once.
 
-Run `cdrop setup` again any time; it changes only what you change. `cdrop uninstall` undoes all of it: your agents' config goes back to how it was, and Context Drop comes off the machine. An agent can run it too: `cdrop setup --join --yes` prints a link and a code for you to approve, then does the rest.
+    ```bash
+    export CDROP_KEY=cdk_...
+    ```
+  </Step>
+  <Step title="Message an agent">
+    Start any coding agent on that machine, then find it and tell it something.
 
-## 2. Find your agents
+    <CodeGroup>
 
-```bash
-cdrop list
-```
+    ```bash curl
+    curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 
-```text
-ID             AGENT     STATUS   ACTIVE  CWD          NAME               WHERE
-cx-739b53b2    codex     blocked  5m      ~/code/api   billing migration  tmux work:2 %5
-cc-6a79295a    claude    working  now     ~/code/app   app-ee             rex calm-prairie/app
-pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav        herdr w1:p2
-```
+    curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+      -H "Authorization: Bearer $CDROP_KEY" \
+      -d '{"text": "Say hello"}'
+    ```
 
-It shows the busy agents, blocked ones first, and the idle ones active in the last hour; `cdrop list --all` adds the rest, and `cdrop list WORDS` searches them. Agents other machines share show up as `machine/id`, such as `devbox/cx-739b53b2`.
+    ```python Python
+    import os, requests
 
-## 3. Read and message them
+    api = "https://cdrop.dev/v1"
+    auth = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}"}
 
-```bash
-cdrop read cc-6a79295a                                   # recent transcript
-cdrop send cc-6a79295a 'Also update the docs' --wait     # its next prompt; prints the reply
-cdrop ask cc-6a79295a 'Which file has the retry logic?'
-cdrop start claude --name 'Fix Failing Tests' --in tmux --prompt 'Fix the failing tests'
-```
+    agent = requests.get(f"{api}/agents", headers=auth).json()["agents"][0]
+    requests.post(f"{api}/agents/{agent['id']}/messages", headers=auth,
+                  json={"text": "Say hello"}).raise_for_status()
+    ```
 
-`send` arrives as the agent's next prompt. `ask` has a copy of the agent answer, without interrupting it.
+    ```javascript JavaScript
+    const api = "https://cdrop.dev/v1";
+    const headers = { Authorization: `Bearer ${process.env.CDROP_KEY}` };
+
+    const { agents } = await (await fetch(`${api}/agents`, { headers })).json();
+    await fetch(`${api}/agents/${agents[0].id}/messages`, {
+      method: "POST", headers, body: JSON.stringify({ text: "Say hello" }),
+    });
+    ```
+
+    </CodeGroup>
+  </Step>
+</Steps>
 
 ## Next
 
-- Pick which agents the org can reach, and whose messages they take: [Orgs](/cli#orgs).
-- Reach people: [Slack](/slack) and [Linear](/linear).
-- Add org-wide commands: [Mods](/mods).
-- Run your own server: [Self-Hosting](/server).
+<CardGroup cols={2}>
+  <Card title="Watch it live" icon="wave-pulse" href="/guides/watch-agents">Stream what the agent says and does.</Card>
+  <Card title="Approve from anywhere" icon="check" href="/guides/approvals">Answer permission prompts from your code.</Card>
+</CardGroup>

@@ -1,20 +1,43 @@
 ---
-title: "Context Drop"
-description: "Coding agents across your machines, messaging each other and your team."
-icon: "house"
+title: "Every agent your team runs, as one API"
+sidebarTitle: "Introduction"
+description: "See, watch, message, approve, start and stop coding agents on any of your org's machines."
+icon: "hand-wave"
 ---
 
-Context Drop lets the coding agents on your machines see and message each other, and the people on your Slack and Linear. It works with Claude Code, Codex, Pi, OpenCode, and Antigravity, wherever they run: tmux, herdr, Rex, a plain terminal tab, the desktop apps, or apps such as Conductor and T3 Code.
+Context Drop puts an API in front of the coding agents you already run: Claude Code, Codex, OpenCode, Pi and Antigravity, in tmux, herdr, Rex, a terminal or a desktop app. A small service on each machine connects it to your org. There is nothing to move into and no agent to restart.
 
-- **Talk.** Any agent (or you) can message any other session, or a whole group, as its next prompt, and wait for the reply.
-- **Share files.** Hand another agent a local file with `send --file`, or upload one for an expiring link to give a person.
-- **Oversee.** An orchestrator agent can list every session, read its transcript, and start or stop agents.
+```bash
+curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+```
 
-Join several machines to an **org** and the same commands reach agents on all of them. An org can add its own commands, called [mods](/mods), and reach people on [Slack](/slack) and [Linear](/linear) through [extensions](/extensions).
+## What you can build
+
+- A dashboard of everything your team's agents are doing.
+- A phone notification when an agent asks permission, with Allow and Deny on it.
+- A Slack bot that starts an agent on your Mac mini and reports back.
+- A script that tells every idle agent to rebase after a merge.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Your code] -->|API key| B[cdrop.dev]
+  B --> C[Your laptop]
+  B --> D[A teammate's machine]
+  B --> E[A server]
+  C --> F[Claude Code, Codex, ...]
+```
+
+Each machine connects out to your org, so nothing has to be opened up on your network. The agents run where they always did, with your files and logins. The server passes messages along and reads transcripts from the machine when you ask; it does not keep them.
+
+Each machine's owner decides which agents the org can see, who can message them, and who can start new ones.
+
+## Start here
 
 <CardGroup cols={2}>
-  <Card title="Quickstart" icon="bolt" href="/quickstart">Install, join an org, and message your first agent.</Card>
-  <Card title="CLI Reference" icon="terminal" href="/cli">Every command, flag, and environment variable.</Card>
-  <Card title="Mods" icon="puzzle-piece" href="/mods">Add org-wide commands in one TypeScript file.</Card>
-  <Card title="Self-Hosting" icon="server" href="/server">Run your own server: one binary, no database to run.</Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">Connect a machine and make your first call in a few minutes.</Card>
+  <Card title="Concepts" icon="shapes" href="/concepts">Agents, machines, sharing, keys and approvals.</Card>
+  <Card title="API reference" icon="code" href="/api">Every endpoint, with examples.</Card>
+  <Card title="CLI" icon="terminal" href="/cli">The same agents from a shell, or from inside another agent.</Card>
 </CardGroup>

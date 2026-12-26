@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -273,5 +274,68 @@ func TestAKeyIsHeldToItsRate(t *testing.T) {
 	}
 	if _, ok := r.allow("a", now.Add(15*time.Second)); !ok {
 		t.Error("refused in the next minute")
+	}
+}
+
+// A hire is an agent like any other: the same key lists it, messages it and reads what it said.
+func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	key := l.makeKeyTo(l.ada, "board", canMessage).Key
+	var id string
+	waitFor(t, "ops in the list", func() bool {
+		for _, a := range l.apiAgents(key, "") {
+			if a.Hire && a.Machine == "agent-ops" {
+				id = a.ID
+			}
+		}
+		return id != ""
+	})
+	if status, out, _ := l.do(key, "POST", "/v1/agents/"+id+"/messages", map[string]string{"text": "status?"}); status != http.StatusAccepted {
+		t.Fatalf("message: %d %v", status, out)
+	}
+	waitFor(t, "the question and the answer as events", func() bool {
+		_, out, _ := l.do(key, "GET", "/v1/agents/"+id+"/events", nil)
+		events, _ := out["events"].([]any)
+		var asked, answered bool
+		for _, x := range events {
+			e := x.(map[string]any)
+			asked = asked || e["from"] == "user" && e["text"] == "status?"
+			answered = answered || e["from"] == "self" && e["text"] == "handled: status?"
+		}
+		return asked && answered
+	})
+	var machines struct{ Machines []apiMachine }
+	l.get(key, "/v1/machines", &machines)
+	for _, m := range machines.Machines {
+		if m.ID == "agent-ops" {
+			t.Error("a hire is listed as a computer")
+		}
+	}
+	allKey := l.makeKeyTo(l.ada, "all", canStart).Key
+	if status, _, code := l.do(allKey, "DELETE", "/v1/agents/"+id, nil); status != http.StatusConflict || code != "hire" {
+		t.Errorf("stopping a hire: %d %s", status, code)
+	}
+}
+
+// Nobody is at the machine for a start from the API, so it opens only where the prompt sends itself.
+func TestTheAPIStartsInAppsThatNeedNobody(t *testing.T) {
+	for _, c := range []struct {
+		harness, in string
+		ok          bool
+	}{
+		{"claude", "tmux", true}, {"claude", "t3", true}, {"codex", "t3", true}, {"codex", "desktop", true},
+		{"claude", "desktop", false}, {"claude", "conductor", false}, {"pi", "t3", false},
+	} {
+		in := apiStart{Machine: "desk", Harness: c.harness, Path: "/app", Prompt: "go", OpenIn: c.in}
+		if _, wrong := in.request(); (wrong == "") != c.ok {
+			t.Errorf("%s in %s: %q", c.harness, c.in, wrong)
+		}
+	}
+}
+
+// With nothing to say, T3 Code has no first message to send.
+func TestAnAppNeedsAPromptToStartUnattended(t *testing.T) {
+	if agents.StartsUnattended(agents.Claude, "t3", " ") || !agents.StartsUnattended(agents.Claude, "tmux", "") {
+		t.Error("an app without a prompt, or a terminal without one, is judged wrongly")
 	}
 }

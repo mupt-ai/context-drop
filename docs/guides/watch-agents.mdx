@@ -1,0 +1,55 @@
+---
+title: "Watch agents"
+description: "Stream what an agent says and does, or read back through it."
+icon: "wave-pulse"
+---
+
+Add `Accept: text/event-stream` to stream events as they happen. The shape is the same for every harness, and it works on agents you opened yourself.
+
+<CodeGroup>
+
+```bash curl
+curl -N https://cdrop.dev/v1/agents/AGENT_ID/events \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -H "Accept: text/event-stream"
+```
+
+```python Python
+import os, json, requests
+
+headers = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}", "Accept": "text/event-stream"}
+url = "https://cdrop.dev/v1/agents/AGENT_ID/events"
+
+with requests.get(url, headers=headers, stream=True) as res:
+    kind = None
+    for line in res.iter_lines(decode_unicode=True):
+        if line.startswith("event: "):
+            kind = line[7:]
+        elif line.startswith("data: "):
+            print(kind, json.loads(line[6:]))
+```
+
+</CodeGroup>
+
+| Event | Meaning |
+| --- | --- |
+| `message` | Someone said something. `from` is `user`, `self` (the agent) or `agent`. |
+| `tool` | A tool call: `started` with its `input`, then `done` or `failed` with its `output`. Both share a `call`. |
+| `compaction` | It summarized its context to make room. |
+| `error` | Something went wrong, such as the model refusing a request. |
+| `status` | Its status. The first event is the current one; `ended` is the last. |
+| `cleared` | It cleared its context. What follows is a new conversation. |
+
+Reasoning and what the harness adds itself are left out.
+
+## Reconnect
+
+Send the last `id` you received as `Last-Event-ID`; event stream libraries do this for you. On `cdrop.dev` a stream lasts at most an hour.
+
+## Read back
+
+Without the `Accept` header you get the latest 100 events as JSON. To go further back, pass the first `id` as `before` while `more` is `true`. An `id` from before the agent cleared its context answers `410`.
+
+## Where it comes from
+
+The machine reads events from the agent's own transcript, so there is nothing to read while it is offline or after the agent ends. Common kinds of passwords and keys are blanked before anything leaves the machine, but not every kind.

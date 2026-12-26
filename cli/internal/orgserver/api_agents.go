@@ -57,7 +57,7 @@ func apiAgentRows(q querier, org string) ([]*apiAgentRow, error) {
 }
 
 // APIAgents is the agents the API tells of, the most recently active first, with the API's ID of each by the
-// ID its machine gives it. They are the ones people's machines share, without their subagents. also are agents known to run that their
+// ID its machine gives it. They are the ones people's machines share and the org's hires, without subagents. also are agents known to run that their
 // machine may not have reported yet.
 func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[string]string, error) {
 	var list []pool.Agent
@@ -73,7 +73,7 @@ func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[str
 			}
 		}
 		list = slices.DeleteFunc(byLastActive(all), func(a pool.Agent) bool {
-			return a.Role != pool.RoleMain || pool.IsAgentMachine(a.Machine)
+			return a.Role != pool.RoleMain
 		})
 		rows, err := apiAgentRows(q, org)
 		if err != nil {

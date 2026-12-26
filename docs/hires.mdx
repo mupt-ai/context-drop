@@ -1,10 +1,10 @@
 ---
 title: "Hires"
-description: "Agents on the server that are always on, for the org or for one person, with a computer of their own."
+description: "Always-on agents on the server, for the org or one person, with a computer of their own."
 icon: "tower-broadcast"
 ---
 
-A hire is an agent that lives on the org's server, not on anyone's computer. Its conversation is one session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
+A hire is an agent that runs on the org's server, not on anyone's computer. Its conversation is stored in the server's database, so it resumes after a restart. An org has none until someone makes one.
 
 ```sh
 cdrop hire create                  # asks for everything
@@ -12,29 +12,23 @@ cdrop hire create ops              # no machine access
 cdrop hire create sam --machines laptop
 ```
 
-With no name, at a terminal, `create` asks one question at a time, each a list to pick from: a name, which model ([a subscription](#bring-your-own-subscription) first, where the server takes any, then Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of its models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop hire edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+- With no name, at a terminal, `create` asks for a name, model (a [subscription](#bring-your-own-subscription) or provider key), machines, [start access](#starting-agents), an E2B key if the server has no account, and Slack setup. `cdrop hire edit NAME` with no flags asks the same way. With flags, nothing is asked.
+- With [saved credentials](#saved-credentials) or a server model, a name is enough.
+- Model keys are tested first, then stored sealed.
 
-With [credentials saved](#saved-credentials), or on a server with a model of its own for hires, a name is all it needs. Otherwise it asks which model and for its API key, and whether to save what you type for the agents you make after. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
-
-Each one gets a Slack bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click. People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too. `cdrop hire app NAME` is the bot on its own: it gives one to an agent made without, opens the install link again for one that was never approved or that asks to be approved again, and removes it (`--remove`). The bot follows the agent when it is renamed.
+**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs and mentions of the org's own app go to the person's own hire, else the org's.
 
 ```text
 you    @ops who is on the login bug?
 ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test in auth_test.go and is fixing the token refresh.
 ```
 
-The org's own app still reaches them too: a DM or mention there goes to the one that takes the app's messages (below).
-
 ## Permissions
 
-A new hire has no machine access. Grant a named list under **Permissions** or with `--machines`. Access lets it read and message agents, not launch them. The machine owner separately allows starts and folders with `cdrop hire start-here NAME`. Removing the last machine leaves no access, even after a restart.
-
-With a known creator, messaging defaults to `owner`. The creator alone reads the history, even after opening messaging to more people. A hire configured for each sender to pay instead accepts member console messages in a shared conversation. Changing who can message a hire never grants machine access.
-
-A creator manages their own credentials and hires using them. Organization credentials, app routing and sender-funded setup require owner control. An owner can still remove a hire without gaining access to its private history or credentials.
-
-**Upgrading:** Existing history, editor, messaging, delegation and credential restrictions are preserved. Existing automatic machine lists remain until replaced. Update the server and workers together before updating clients. Do not run older server versions against rewritten records; back up state first. Old creation requests specifying a hire type are rejected.
-Configure the hire’s other permissions when you make it, or later with `edit`:
+- A new hire has **no machine access**. Grant it under **Permissions** or with `--machines`. Access allows reading and messaging agents, not starting them; starting needs `cdrop hire start-here` from the machine's owner.
+- A hire acts as itself and never inherits its creator's machine permissions.
+- With a known creator, messaging defaults to `owner`. Only the creator reads its history, even after messaging is opened up. A hire where each sender pays accepts member console messages in a shared conversation. Messaging access never grants machine access.
+- Creators manage their own credentials and the hires using them. Org credentials, app routing and sender-funded setup need owner control. Owners can remove any hire without seeing its private history or credentials.
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
@@ -42,178 +36,192 @@ cdrop hire edit sam --people org          # accept messages from all org agents 
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
-| Flag | What it gives |
+| Flag | What it sets |
 | --- | --- |
-| `--machines` | A list of names, `all` (including future machines), or `none` |
-| `--people` | `owner` or `org` for DMs and incoming agents. Also controls console messages unless member access is already granted |
-| `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged, and one with a bot of its own also posts in and reads the channels its bot was invited to, given or not. One with no bot of its own also [hears](/slack#what-hires-overhear), in auto mode, what nobody tagged in these channels when it is a question or request it could help with, or its business, by its prompt; one with a bot hears that in the channels its bot was invited to |
-| `--deny`, `--allow` | Takes tools away, or gives them back |
-| `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message, and says what in its channels is its business |
-| `--front` | Route mentions and otherwise unmatched DMs to this hire. Requires owner approval; never automatic |
-| `--e2b-key` | An E2B key of its own for its computer, or `saved` to put it on the [saved](#saved-credentials) one |
-| `--key`, `--model`, `--provider`, `--base-url` | Its model. `--key saved` puts it on [saved credentials](#saved-credentials). A [Dari router](#a-dari-router) takes a Dari key, and `--base-url` for a router other than the account's default |
+| `--machines` | Names, `all` (including future ones), or `none` |
+| `--people` | `owner` or `org`: DMs and incoming agents. Also console messages unless member access is already granted |
+| `--channels` | Slack channels to post in and read: `#names`, IDs, `all`, `none`. It always answers where messaged; a hire with a bot also uses channels the bot is invited to. See [overhearing](/slack#what-hires-overhear) for untagged messages |
+| `--deny`, `--allow` | Remove or restore tools |
+| `--prompt`, `--prompt-file` | Added to its system prompt (up to 20,000 characters). `-` reads stdin; `edit --prompt ''` removes it. Applies from the next message |
+| `--front` | Route mentions and unmatched DMs to this hire. Needs owner approval; never automatic |
+| `--e2b-key` | Its own E2B key, or `saved` |
+| `--key`, `--model`, `--provider`, `--base-url` | Its model. `--key saved` uses [saved credentials](#saved-credentials). See [Dari routers](#a-dari-router) |
 
-The server checks every tool call against these, not the model: a hire told to post somewhere it was not given is refused.
+The server, not the model, enforces these on every tool call.
+
+**Upgrading:** existing history, editor, messaging, delegation, credential restrictions and automatic machine lists are preserved. Update server and workers before clients. Don't run older servers against rewritten records; back up first. Old creation requests with a hire type are rejected.
 
 ## Saved credentials
 
-Choose your own [subscription](#bring-your-own-subscription) or use organization model and sandbox keys with owner approval.
-
 ```sh
-cdrop hire credentials                              # what is saved, and the agents on each
+cdrop hire credentials                              # what is saved, and who uses it
 cdrop hire credentials connect                      # sign in to a plan you pay for
 cdrop hire credentials set --org --key sk-ant-...   # organization model key
-cdrop hire credentials set --e2b-key e2b_... --org  # the org's E2B key, which an owner approves
+cdrop hire credentials set --e2b-key e2b_... --org  # org E2B key; needs owner approval
 cdrop hire credentials remove --org e2b
-cdrop hire create ops                               # asks for nothing
 ```
 
-Hires using a subscription use the server’s sandbox account or a key supplied for that hire with `--e2b-key`. Inline keys stay with a single hire. Existing private keys are not copied to the organization or used for new requests. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` without `--org`. Reconfigure hires that referenced a private key or a shared sign-in before using them again.
+In the console, under **Setup → Credentials**: **Connect** (Subscriptions), and for owners **Add Key** (Model Keys) and **Add Sandbox** (Sandboxes). Keys are tested, sealed and never shown again.
 
-Save a provider key once, then choose a model for each hire. For example:
+Save a key once, then pick a model per hire:
 
 ```sh
 cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-5-5
-cdrop hire create editor --key saved --provider anthropic --model claude-opus-5-5
 ```
 
-Saving a key does not save a model. Providers with a standard model use it for a validation request. For a custom OpenAI-compatible endpoint, save with `--base-url` and choose the model on each hire with `--provider custom --model MODEL`. The endpoint must support `GET /models` to validate a reusable key. OpenRouter and custom hires need an explicit model. A replacement key must match the saved endpoint. It never changes a hire’s model.
-
-An agent on saved credentials holds no copy of them. A key saved again reaches every agent on it with its next message, and one removed stops them, each saying why, until it is given another. An agent's computer is in the E2B account of the key it is on: saving a key to another account gives each agent on it a new computer there and throws away the one it had, another key to the same account changes nothing, and removing the E2B key throws their computers away. `cdrop hire edit NAME --key saved` puts an agent that has a key of its own, or runs on the server's model, on the saved one, and `--e2b-key saved` does the same for its computer, which is made anew when that is another E2B account. When a person leaves the org, their saved credentials are deleted, their subscriptions' sign-ins with them.
-
-Under **Setup → Credentials**, use **Connect** beside **Subscriptions** for a personal plan. Owners can use **Add Key** beside **Model Keys** or **Add Sandbox** beside **Sandboxes** for the organization. Keys are tried, sealed on the server, and never displayed again.
+- Saving a key does not set any hire's model. A replacement key must match the saved endpoint.
+- Custom OpenAI-compatible endpoints: save with `--base-url` (it must support `GET /models`), then use `--provider custom --model MODEL`. OpenRouter and custom hires need an explicit model.
+- Hires hold no copy. A re-saved key applies from the next message; a removed one stops its hires, which say why.
+- A computer lives in its E2B key's account. Switching accounts replaces computers (files are lost); another key on the same account changes nothing; removing the key deletes them.
+- `cdrop hire edit NAME --key saved` (or `--e2b-key saved`) moves a hire to saved credentials.
+- When a person leaves the org, their saved credentials and sign-ins are deleted.
+- Subscription hires use the server's E2B account or their own `--e2b-key`. Inline keys apply to one hire only.
+- Older private keys are no longer used or copied to the org. Remove them under **Personal → Legacy Keys** or with `cdrop hire credentials remove KIND` (no `--org`), and reconfigure hires that used them or a shared sign-in.
 
 ## A Dari router
 
-A hire can think with a [Dari](https://dari.dev) router, which picks the model for each request. Give it a **Routing** key from **API Keys** in the Dari dashboard; a key that starts `dari_` is told apart, so `--provider` can be left out.
+A hire can use a [Dari](https://dari.dev) router, which picks the model per request. Use a **Routing** key from **API Keys** in the Dari dashboard. Keys starting `dari_` are detected, so `--provider` is unnecessary.
 
 ```bash
-cdrop hire create ops --key dari_...                                            # the account's default router
-cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router, by its endpoint
+cdrop hire create ops --key dari_...                                            # default router
+cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router
 ```
 
-A router's endpoint is on its page in the dashboard, and `dari router get` prints it. The agent asks the router for `dari/routing`, and sends its conversation's session ID with each request, as Dari's setup for coding agents does. A router is given by its key: it is not one of the providers `create` asks about or **New Hire** lists. In the console, **Add Key** on the **Credentials** page takes a Dari key and its router's endpoint, and an agent on a router shows **Dari** on its **Model** tab.
+`dari router get` prints a router's endpoint. The hire requests `dari/routing` with its session ID. Routers are not listed by `create` or **New Hire**; in the console use **Credentials → Add Key** with the key and endpoint.
 
 ## Bring your own subscription
 
-A hire can think with a plan you already pay for, such as ChatGPT, in place of an API key. You sign in to it once, with a code:
+Use a plan you already pay for (ChatGPT, Grok or OpenCode Go) instead of an API key.
 
 ```sh
-cdrop hire credentials connect                # prints a link and a code, and waits until you approve
-cdrop hire credentials connect openai_codex   # which plan, where the server takes more than one
+cdrop hire credentials connect                # prints a link and code, waits for approval
+cdrop hire credentials connect openai_codex   # choose the plan
 cdrop hire create ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire edit ops --provider openai_codex --model openai/gpt-6.2-sol
 cdrop hire credentials remove openai_codex
 ```
 
-Under **New Hire → Provider**, choose **Subscription**, select your plan and model, then click **Make Agent**. This authorizes your plan for every request the hire accepts. You can connect a plan there or in **Credentials**. Connecting alone never selects it. If enabled, **Each sender uses their own subscription** instead requires each sender to confirm their own plan for each console message.
+In the console: **New Hire → Provider → Subscription**, or for an existing hire **Model → Subscription**.
 
-For an existing hire, open **Model → Subscription**, select your plan and model, then click **Save** to authorize payment. On a shared hire, an org owner can offer their own plan in the console. This covers everyone the hire accepts, including integrations. Other owners can still edit the hire. Switching preserves history and permissions. Wait for outstanding messages to finish before switching to or from a subscription. Signing in again on a shared hire requires selecting your plan and saving again. To stop paying, switch to an API key or disconnect the plan under **Credentials**.
+**What choosing a plan authorizes**
 
-- **The server keeps your sign-in.** What the provider gives back when you approve, which is enough to use your plan until you end it, is sealed on the Context Drop server like a saved key, and is never shown again. No other service holds it. Each message of an agent on it goes to the hires' worker with it, and the worker calls the provider with Dari's SDK, which keeps nothing.
-- **Only your sign-in is offered.** Naming a subscription provider in the CLI authorizes that plan for all accepted messages, including any other senders or integrations you allow. Reconnecting replaces that sign-in.
-- **It is renewed before it runs out.** A sign-in close to its end is renewed before a message, one at a time, and the new one is kept before it is used. If the provider says the sign-in is over, the agents on it say so, **Sign In Again** shows beside it, and nothing new is put on it until you have.
-- **Removing it deletes it here.** **Disconnect**, or `cdrop hire credentials remove KIND`, deletes what the server keeps, and the agents on it get no answer until they are given another model. It does not sign you out at the provider: end the sign-in there too if you want it gone everywhere.
-- **Making or changing an agent spends nothing.** A subscription is not tried with a prompt as a key is. It serves the models it lists and no other, and a model it does not serve is refused when it is chosen.
+- Your plan pays for **every message the hire accepts**, including other senders and integrations you allow. Connecting alone selects nothing.
+- With **Each sender uses their own subscription**, each sender instead confirms their plan for each console message.
+- On a shared hire, an org owner can offer their own plan in the console. Other owners can still edit the hire.
+- Wait for pending messages before switching to or from a subscription. History and permissions are kept.
+- To stop paying, switch to an API key or disconnect the plan under **Credentials**.
 
-A server offers the kinds its [worker](#the-worker) signs people in to with a code, among those that serve any app: ChatGPT, Grok and OpenCode Go. A Claude plan serves only Claude Code's own requests, so it is not one. The worker takes them from Dari's SDK (`@mupt-ai/dari-gateway`); one built without it offers none, and the server then says so.
+**Your sign-in**
+
+- It is stored sealed on the Context Drop server, never shown, and held by no other service. It goes to the hires worker with each message; the worker uses Dari's SDK and keeps nothing.
+- It is renewed automatically. If the provider ends it, hires say so; use **Sign In Again**. Signing in again on a shared hire requires re-selecting your plan and saving.
+- **Disconnect** or `credentials remove` deletes it here, not at the provider. End it there too if you want it gone everywhere.
+- Plans are not test-prompted. Only the models a plan lists are accepted.
+
+The server offers what its [worker](#the-worker) can sign in to by code through Dari's SDK (`@mupt-ai/dari-gateway`); a worker built without it offers none. Claude plans serve only Claude Code, so are not offered.
 
 ## Its computer
 
-A hire has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
+Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, Python and Node, used through `bash`, `read`, `write` and `edit`.
 
-- **It is the hire's alone.** No person's machine, and none of the org's agents run on it.
-- **It is made when the hire first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
-- **It holds none of the server's keys,** and not the model's: the hire's agent runs in the worker, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
-- **Removing the hire throws it away,** as does taking its computer away or moving it to another E2B account. If E2B lost it, the hire gets a new one, without its old files.
-
-Every hire has one: it is where it works. The server's E2B account is used unless the hire has its own (`--e2b-key`). On a server with no E2B account, `create` asks for a key, and makes no agent without one.
+- No person's machine or org agent runs on it.
+- Created on first use, paused after 10 idle minutes, resumed with its files.
+- It holds no server or model keys. Put anything it needs there yourself.
+- Deleted when the hire is removed, loses its computer, or changes E2B account. If E2B loses it, the hire gets an empty new one.
+- It uses the server's E2B account unless the hire has `--e2b-key`. With neither, `create` makes no hire.
 
 ## Its tools
 
-New hires start with app tools for coordination. They can read and post in [Slack](/slack) conversations they have access to, and check issues, PRs and runs or watch a PR in [GitHub](/github) repositories you attach. These are direct tools, not limits on what a separately authorized mod, computer or coding agent can do.
-
-The server saves these defaults when it creates the hire. Connecting an app can activate a tool already granted, but adding a new tool later doesn't grant it. Older hires keep their previous defaults and overrides. Use **Hires → Permissions** or `cdrop hire edit NAME --allow TOOL` or `--deny TOOL` to change access. The table includes optional tools.
-
-Nobody sees what a hire writes outside a tool call. It speaks by calling a tool that messages someone:
+A hire's plain output is seen by nobody; it speaks only through messaging tools.
 
 | Tool | What it does |
 | --- | --- |
-| `message_slack(to, text, thread)` | Posts as the org's Slack app (provided by the Slack [extension](/extensions)): a channel ID, a user ID or `@person` for a DM, or `#channel` |
-| `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread (provided by the Slack [extension](/extensions)) |
-| `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
-| `list_machines()` | Who owns each of its machines, which are owned by the person it is working for now, which are online, how many shared agents are running, and where it can start agents, with folder repos when known |
-| `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the hire |
-| `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
-| `peek_pane(id, lines?)` | Reads the live terminal of a shared coding agent on a machine the hire may read |
-| `send_keys(id, key)` | Presses one control key in a shared coding agent's terminal on a machine that lets the hire start agents |
-| `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
-| `message_linear` | Comments on a [Linear](/linear) issue; it requires `--allow` |
-| `<server>_<tool>` | The tools of the [MCP servers](/mcp) the org added. Each requires `--allow`: by its name, by the server's (`linear`) for every tool it has now, or as `linear:read` for the ones that only read. |
-| `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api), where it works with the rest of its tools as on Slack; it has this tool only once it has an API key |
-| `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
+| `message_slack(to, text, thread)` | Posts as the Slack app: channel ID, user ID, `@person`, `#channel` ([extension](/extensions)) |
+| `read_slack(channel, thread, limit)` | Reads a channel, DM or thread |
+| `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | Agents on its machines, their transcripts, agent-to-agent messages |
+| `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
+| `message_agent(id, text)` | Sends an agent its next prompt; the answer comes back |
+| `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
+| `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
+| `send_keys(id, key)` | Presses a control key in an agent's terminal (needs start access) |
+| `list_sessions(machine)` | Multiplexer sessions (needs start access) |
+| `message_linear` | Comments on a [Linear](/linear) issue; needs `--allow` |
+| `<server>_<tool>` | Org [MCP server](/mcp) tools; each needs `--allow`: tool name, server name (`linear`, all current tools), or `linear:read` (read-only ones) |
+| `message_app(text)` | Answers an app over the [Agent API](/agent-api); present once the hire has an API key |
+| `list_mods`, `call_mod` | Runs org [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
 
-A new hire acts under its own identity. It does not inherit the machine permissions of the person who created it.
+- New hires get coordination tools, plus [Slack](/slack) and [GitHub](/github) (issues, PRs, runs, watching a PR in attached repositories) where they have access.
+- Defaults are saved at creation. Connecting an app can activate a granted tool; new tools are not granted automatically. Older hires keep their defaults and overrides.
+- Change access under **Hires → Permissions** or with `edit --allow TOOL` / `--deny TOOL`. These do not limit what an authorized mod, computer or coding agent can do.
 
-Only the creator reads restricted history, from the machines they added or signed in to the console, whichever tool or command reads it (`read_agent`, `cdrop read`, the console's Activity). Anyone it takes messages from still messages it, and is told it got the message, but not shown its answer: `send --wait` and `send_to_agent` do not wait for one. What agents told each other, in `agent_messages` and the console's messages between agents, is not covered by this.
+**History privacy.** Only the creator reads restricted history (`read_agent`, `cdrop read`, console Activity), from machines they added or signed in from. Others who can message it get a delivery confirmation but not the answer (`send --wait` and `send_to_agent` don't wait). Agent-to-agent messages are not covered.
 
-`message_agent` reaches the org's other hires too, as `agent-NAME` or by their full ID, whichever machines the sender was given: `--machines` names the people's machines whose agents it reaches, and `--deny message_agent` takes messaging away. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Hires talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
+**Hire to hire.** `message_agent` reaches other hires (`agent-NAME` or full ID) regardless of `--machines`; `--deny message_agent` disables messaging. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
 
 ## Starting agents
 
-A hire can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), a short Title Case name for the task, shown as the tab's label, and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
+`start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
 ```sh
-cdrop hire start-here ops                      # on a machine: let ops start and stop agents here, in this folder
-cdrop hire start-here ops ~/code/app ~/code/api  # in these folders, and below them
-cdrop hire start-here ops --anywhere           # in any folder
-cdrop hire start-here ops --args               # and let it give the agents it starts arguments of their own
-cdrop hire start-here ops --off                # take it back
-cdrop hire create ops --machines laptop --start-here # make it, and let it start agents in this folder
+cdrop hire start-here ops                      # allow ops to start and stop agents here, in this folder
+cdrop hire start-here ops ~/code/app ~/code/api  # in these folders and below
+cdrop hire start-here ops --anywhere           # any folder
+cdrop hire start-here ops --args               # also allow its own arguments
+cdrop hire start-here ops --off                # revoke
+cdrop hire create ops --machines laptop --start-here
 ```
 
-`cdrop hire create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's hires under "Who can start agents here?", beside the people and machines it can let in, and `cdrop hire list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
+`cdrop setup` and `hire create` also offer this, and `cdrop hire list` shows who may start where. The console cannot grant it; it is run on the machine. `--deny start_agent,stop_agent,send_keys,list_sessions` removes the tools.
 
-**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every hire. A `mine` grant does not include new hires.
+**Who is allowed**
 
-**Following up.** If you send another message while a hire is working, it can pick it up after the current tool round. Messages stay in order. A different sender, an app message, a change in membership, or a message paid for by the sender requires a separate turn. If the hire finishes before it can take your follow-up, the message stays queued.
+- `start-here` adds the hire's full ID (`agent-NAME/pi-…`) to the machine's [`--allow-start` list](/cli#cdrop-daemon-install). A re-made hire of the same name must be allowed again.
+- Old `agent-NAME` entries cover only the hire that had the name then.
+- An `org` grant allows every hire. A `mine` grant excludes new hires. Removing a hire takes it off the list of the machine it is removed from.
 
-**For whom.** A hire works for whoever sent the message it is on. The server binds that person to the turn when the message arrives, from how they reached it, never from what the message says: the account they signed in to the console with, the machine their Slack account was linked from, or for a coding agent's message, whoever started that agent (else its machine's owner). New hires never substitute their creator for an unknown requester. On a machine that person owns, `start_agent` starts the agent at once. On anyone else's machine, or when the server knows of nobody on a hire (Linear, an app, a mod, a machine nobody owns), the machine's owner approves that one start first: `start_agent` starts nothing and answers with a link to the console, which the hire sends the owner. There the owner sees who asked, the harness, folder and prompt, and approves or turns it down; an owner of the org who does not own the machine cannot. Once the owner approves, the server starts the agent automatically (as the requester's) and sends the hire a message with the result, or tells it if the owner turned it down. An approval is for that one start, with those arguments, once. A machine nobody owns, in an org without sign-in, has nobody to ask, and starts agents as before.
+**Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack machine, or the calling agent's starter or machine owner), never from message text.
 
-**Finding the agents you started.** Call `list_agents({"started_by":"me"})` to list your direct starts, the agents they started in turn, and subagents of those sessions. You can also give a current hire name such as `agent-tingus`, an exact session ID, or the machine name of someone who ran `cdrop start`. A hire created again under the same name has its own fleet. The filter follows starts only through machines you can read, including recorded starts by a worker that has since exited. Starter records are retained for 30 days.
+- On a machine that person owns, the agent starts at once.
+- On another's machine, or when the requester is unknown (Linear, app, mod, unowned machine), the **machine's owner** must approve that one start. The hire sends them a console link showing requester, harness, folder and prompt; other org owners cannot approve. The server then starts it and tells the hire the outcome.
+- An unowned machine in an org without sign-in starts agents without approval.
 
-Each agent with a known, visible direct starter says `started by` followed by its starter's name or ID. A helper can therefore match `me` and still say `started by mac-mini1/cc-1a2b3c4d`. A subagent discovered through its root session has an annotation only when it also has its own recorded start.
+**Where.** Only in allowed folders or below; symlinks leading out are refused. With no `cwd`, the first folder. A hire allowed with no folders (`org` or setup) uses the machine's shared folders (`cdrop share DIR`), or none.
 
-**Terminal prompts.** Use `peek_pane` with the exact machine/session ID from `list_agents` to see a modal or error on a Rex, tmux, or herdr terminal. It returns the last 50 lines by default (`lines` accepts 1 to 200), up to 16 KiB. On a machine that grants start access, `send_keys` presses one of `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, or `ctrl+]`. Older daemons can report either operation as unsupported.
+**How.** The machine uses its own multiplexer (tmux, herdr, rex) and `launch_command`. **The agent runs without asking permission:** folder trust is accepted, and Claude Code gets `--dangerously-skip-permissions` and Codex `--dangerously-bypass-approvals-and-sandbox`, unless the launch command already sets a permission mode (`--permission-mode …`, `--yolo`). Folders limit where it starts, not what it then does.
 
-When a start ends with `not_registered` or `waiting_for_setup` before the agent has an ID, `start_agent` includes the last 15 screen lines if available, up to 4 KiB. Both kinds of screen output strip terminal escapes and redact recognizable credentials.
+**Git worktree.** `"worktree": {"branch": "fix", "base": "origin/main"}` creates a branch, `{"branch": "fix"}` resumes it (or tracks `origin/fix`), `{"detach": "origin/main"}` checks out detached. The repo root must be in an allowed folder. `stop_agent` keeps the checkout unless `remove_worktree: true`; a dirty one refuses the stop unless `force: true` discards edits.
 
-**Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
-
-**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The hire chooses the harness, the folder, and the prompt, never the multiplexer or the command line, except that it may name a launcher (below). Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
-
-**In a git worktree.** Pass `"worktree": {"branch": "fix", "base": "origin/main"}` to create a new branch, `{"branch": "fix"}` to resume a local branch (or track `origin/fix`), or `{"detach": "origin/main"}` to review without holding a branch. The repository root must be in the folders granted to the agent. A `cwd` below it keeps its relative path in the new checkout. The reply names the checkout and branch or detached commit. `stop_agent` leaves the checkout in place unless `remove_worktree: true` is requested. A dirty checkout refuses that stop and leaves the agent running, unless `force: true` is also set to discard the edits.
-
-**Through a launcher.** `start_agent` may name a launcher, `dari`, instead of the machine's own command, and `launcher_args`, the words that go to it straight after the harness: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` are words for the harness itself. Each word in either list is one argument as written: nothing is split, quoted, or expanded, and nothing is a command line. The machine looks for `dari` on its `PATH` and refuses the start if it has none; a machine whose Context Drop is too old to know launchers refuses it too (the call is new, `start_launch`). Neither ever starts the agent another way.
-
-What the hire may pass is the machine owner's to say:
+**Launcher.** `launcher: "dari"` runs through `dari`: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` go to the harness. Words are passed literally. The start is refused if `dari` isn't on `PATH` or the machine is too old (`start_launch`).
 
 | Asked for | Without `--args` | With `--args` |
 | --- | --- | --- |
-| `launcher: dari` alone (`dari pi`, on Dari's router) | Started | Started |
-| `launcher: dari` with `["--local"]` or `["--private"]`, and optionally a local model's name after it | Started | Started |
-| The same, with any other word in `launcher_args` or `args` | Refused, either way: one could pick a hosted model or provider | Refused |
+| `launcher: dari` alone | Started | Started |
+| `launcher: dari` with `["--local"]` or `["--private"]`, optionally a local model name | Started | Started |
+| The same plus any other word in `launcher_args` or `args` | Refused | Refused |
 | Any other `launcher_args`, or `args` | Refused | Started |
 | A command line (`command`) | Refused | Refused |
 
-`--args` means what it says: arguments run as the machine's owner, so they can take the agent past the folders it was given (another directory, a looser sandbox) or to another model. Like the list, `--args` is for that one agent, by its full ID: one made again under the name has to be let again.
+**`--args` runs arguments as the machine's owner**, which can escape the allowed folders, loosen sandboxing or change model. It applies to that one hire's full ID.
 
-**On a local model.** `dari pi --private` runs Pi on the machine's local model alone, through Dari's gateway, and its requests leave the machine only once private mode is left. Dari asks a person in Pi's own dialog, and nobody is at a started agent's terminal to agree; but the session holds the token that leaves it (`DARI_PRIVATE_SESSION`), so an agent with a shell can leave by itself (`dari private-session --leave`). That is Dari's to close; until it does, `--private` keeps a well-behaved agent local, not one told to leave. `dari pi --local` only starts it on the local model: Dari's hosted models stay in its menu, so prefer `--private` for work that has to stay on the machine. Dari decides which harnesses take which flag, and the first local launch on a machine sets the model up with a person there: a start that Dari refuses, or that waits on that setup, never shows up, and its prompt reaches no model. What stays local is the started agent's inference. Context Drop still carries, and the hire's own model still reads: the prompt it writes, the messages it sends, what `read_agent` returns, and what the agent sends back. `ask_agent`, and `cdrop ask`, refuse an agent running under `dari --local` or `--private`, since every way of answering runs another model on its transcript.
+**Local models.**
 
-**In which session.** The agent opens in a new window (a tab in herdr) of one of the multiplexer's sessions, and types into nothing that is already there. The hire may name the session, by its label or ID: `list_sessions` gives a machine's, to an agent that machine lets start agents and to nobody else, and a session that does not exist is refused with the names of the ones that do, never made. Sessions that share a label are listed with their IDs, which tell them apart. With none named the machine picks, as [`cdrop start`](/cli#cdrop-start-agent---name-name---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---command-cmd---prompt-text---wait---trust---share----agent_args) does: in Rex, the session labelled like the folder the agent starts in (or a folder above it, or its git worktree's repository), else the session `context-drop`; in tmux, `context-drop`; both made when missing. Either way `start_agent` answers with the session the agent opened in.
+- Prefer `--private` to keep inference on the machine. `--local` only starts on the local model; hosted ones stay selectable.
+- `--private` is not a hard boundary: the session holds `DARI_PRIVATE_SESSION`, so an agent with a shell can run `dari private-session --leave`.
+- The first local launch needs a person to set up the model; until then, or if Dari refuses the flag, the agent never appears.
+- Only inference stays local. The prompt, messages, `read_agent` output and replies still pass through Context Drop and the hire's model.
+- `ask_agent` and `cdrop ask` refuse `--local` and `--private` agents.
 
-It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent,send_keys,list_sessions` takes the tools away.
+**Session.** The agent opens in a new window (herdr: tab). The hire may name a session by label or ID from `list_sessions`; unknown names are refused. Otherwise it follows [`cdrop start`](/cli#cdrop-start): in Rex, the session named for the folder or repo, else `context-drop`; in tmux, `context-drop`.
+
+**Tracking and debugging**
+
+- `list_agents({"started_by":"me"})` lists its starts, their descendants and subagents. Also accepts a hire name, session ID or machine name. It covers only readable machines; records last 30 days. Entries show `started by …`.
+- `peek_pane` returns the last 50 lines (1 to 200, max 16 KiB) from Rex, tmux or herdr.
+- `send_keys` accepts `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, `ctrl+]`. Older daemons may support neither.
+- Starts ending in `not_registered` or `waiting_for_setup` include the last 15 screen lines (max 4 KiB). Screen output has escapes stripped and recognizable credentials redacted.
+
+**Follow-ups.** A message sent while a hire works may be picked up after the current tool round, in order. A different sender, app message, membership change or sender-paid message gets its own turn.
 
 ## Commands
 
@@ -222,92 +230,82 @@ cdrop hire create [NAME] [flags]
 cdrop hire edit NAME [flags]
 cdrop hire rename NAME NEW-NAME
 cdrop hire list
-cdrop hire app NAME [--remove] [--on slack] [--no-open]  # its own Slack bot: make it, finish installing it, or remove it
-cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
-cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
-cdrop hire remove NAME            # deletes it, its Slack bot, its computer and its conversation
+cdrop hire app NAME [--remove] [--on slack] [--no-open]  # its Slack bot
+cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]
+cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY  # Agent API keys
+cdrop hire remove NAME
 ```
 
-Choose **Rename** in the agent’s **…** menu or run `cdrop hire rename ops dispatch`. Use `agent-dispatch` to find and message it. Previous addresses and links still work and those names stay reserved until the agent is removed. Its full ID still starts with `agent-ops/`: it keeps its history, memory, tasks, API keys and permissions. Renaming takes the same approval as editing. Its own Slack bots still named for it take the new name in Slack too; a bot given another name, and an app the org brought, keep theirs. If Slack refuses, the agent is renamed all the same, and the console and `cdrop hire rename` say which bot kept its old name and why.
+Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. `agent-NAME` reaches whoever has the name now; the full ID (`agent-NAME/pi-…`) only that hire.
 
-Each hire is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
+**Rename** (also in the **…** menu) needs the same approval as editing. History, tasks, API keys, permissions and full ID are kept. Old names keep working and stay reserved. Bots still named for the hire are renamed; others keep their names, and Slack failures are reported.
 
-`agent-NAME` reaches whichever hire has the name now. Its full ID, `agent-NAME/pi-…`, reaches only that one: what it sends carries the full ID, so an answer goes back to the agent that asked.
-
-`hire remove` cannot be undone. It deletes the agent's Slack bot from Slack (a bot made from an app you brought is only let go, and the app stays yours), throws its computer away, and deletes its conversation, the log the server keeps (what was said in Slack stays in Slack, the bot's messages included). A removed agent is gone: its full ID, its Slack threads, its Linear issues and any bot of its that would not go reach nothing, and machines that let it start agents let in no other. One made again under the name is a new agent, with none of them, none of its conversation and none of its computer, even where something of the old one could not be deleted. When its bot would not go, `remove` says so.
+**Remove is permanent.** It deletes the conversation log, computer and Slack bot (a bot from an app you brought is only unlinked). Messages already in Slack remain. A new hire with the same name inherits nothing. You are told if the bot could not be deleted.
 
 ## In the console
 
-**Hires** lists the org's agents, and **New Hire** makes one. Where the org can make bots, a new agent gets its Slack bot as `hire create` gives one, to approve from its Messaging tab. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve.
+**Hires** lists agents and **New Hire** makes one. Everyone in the org sees each hire and its grants; whoever it belongs to edits it with no approval. Owners can remove any.
 
-| Tab | What it holds | At a terminal |
+| Tab | Holds | CLI |
 | --- | --- | --- |
-| Activity | Its conversation, and a box to message it in. Its answer shows there. Messaging and history access are separate | `read`, `send` |
-| Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
-| Model | Its provider and model, picked from a list with each model's price per million tokens, and its API key. A new model or key is tried before it is kept, and a key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key` |
-| Computer | The E2B account its computer runs on. Switching accounts discards the current computer and its files | `--e2b-key` |
-| Messaging | A small card for each place people message it, starting with Slack. In the card's title bar, whether its bot is installed, or that Slack isn't connected to the org. Under it, the bot: the picture people see in Slack, its name, **Install in Slack** until it is installed (**Approve in Slack** for a bot made before bots could open images), and a menu to change its icon, edit it in Slack, or remove it; or, with no bot, the button to make one or to connect Slack. It is given a channel by inviting its bot there, in Slack; the channels it was given otherwise are set at a terminal. Which agent answers the org's own Slack app (what people say to it when no other agent is waiting on them) an owner picks on the Slack connection page, under **Who Answers** | `--channels`, `cdrop hire app`, `--front` |
-| Permissions | Machine access, where the hire can start agents, and the tools it can use. Search by machine or owner, or choose **Granted** to see only machines it reaches. Only a machine's owner can allow starts there. | `--machines`, `cdrop hire start-here`, `--allow`, `--deny` |
+| Activity | Conversation and message box | `read`, `send` |
+| Prompt | Instructions | `--prompt`, `--prompt-file` |
+| Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
+| Computer | E2B account; switching discards the computer and files | `--e2b-key` |
+| Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
+| Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
 
-Saving a checkbox change replaces automatic machine access with the selected list. Machines hidden by a search or on other pages keep their selections. Use `cdrop hire edit NAME --machines all` to restore automatic access.
-
-Use `cdrop hire edit NAME --people owner` or `cdrop hire edit NAME --people org` at the terminal to choose whom the hire can DM and whose agents it hears from. To revoke all machine access, use `cdrop hire edit NAME --machines none`.
-
-Who created it, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`hire list`, `hire remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
+Saving a machine checkbox replaces automatic access (`all`) with the selected list, including hidden selections. Restore with `--machines all`. `--people` is set only at a terminal; `--machines none` revokes all access.
 
 ### Its picture
 
-An agent's picture is beside its name in the list and on its page. Whoever changes the agent puts it up or takes it down from the picture on its page: a PNG or JPEG, cropped square, which the server draws again at 512 pixels a side and keeps for that agent. An agent with no picture of its own shows the one its Slack bot shows people, as Slack says it, and otherwise its initials. Nothing is sent to Slack for an agent with no picture.
+Set in the console only: a PNG or JPEG, cropped square and resized to 512px. Without one, it shows its bot's picture, else initials.
 
-When an owner of the org puts up a picture, the console gives it to the agent's own installed Slack bots too, through the same route as **Change Icon**, and says what came of it, with **Retry** when Slack refused. **Use NAME's Picture** in a bot's menu sends it again. Only a bot that is still that agent's own when Slack is asked gets it; the org's own app never does. A person who puts up their own agent's picture changes it in the console alone, since only an owner changes the org's apps in Slack. If Slack won't take an icon from the server's configuration token, the icon is changed on the app's page in Slack.
-
-An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only. A bot is made with its agent's name and follows it when the agent is renamed; `cdrop slack bots rename` renames the bot alone.
-
-One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop hire start-here` run on it.
+An owner's upload also updates the hire's own installed Slack bots (never the org app), with **Retry** on failure; **Use NAME's Picture** resends it. Non-owners change it in the console only. If Slack refuses the server's configuration token, change the icon on the app's page in Slack. `cdrop slack bots rename` renames only the bot.
 
 ## What it keeps
 
-A hire runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the hire, each request to its model, and each tool call and result, as the records pi-durable stores (not one storage engine's tables, so a newer pi-durable reads an older log). Nothing a hire needs lives anywhere else.
+Hires run on pi-durable, Pi's durable agent harness. The server stores one log per hire (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
 
-- **Its conversation.** One log per hire, for as long as the hire is kept. `hire remove` deletes it.
-- **Images people attach on Slack.** An image a hire is given with a message (see [Files people attach](/slack#files-people-attach)) is stored in its conversation, as its text is. It is kept with the log, and sent to the model with later requests as the rest of the conversation is. Each is at most 1.5 MB after fitting, and a message gives at most four. The server keeps no other copy: only which file it was, until the message is done.
-- **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the hire carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
-- **Any worker, any server.** What pi-durable works from is only a copy of the log in the worker's memory, made on whichever worker takes the hire's next message and read a page at a time; a worker that kept it is sent only the commits it lacks. A log from before v0.69.0, of the SQLite statements pi-durable's SQLite storage ran, is no longer read: a server older than that moves its agents' logs by running v0.69.0 and sending each hire a message before it upgrades further. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a hire to each other.
+- **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
+- **Interrupted work** resumes from the last commit. Model requests and reads are redone. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
+- **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
+- **Upgrading from before v0.69.0:** old SQLite-format logs are no longer read. Run v0.69.0 first and send each hire a message.
 
 ## The worker
 
-The server does not run pi-durable itself. The hires' worker, in `hires-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the hire's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the hire, for its log and for every tool but those on its computer, which the server checks against what the hire was given and then runs. The hire's computer the worker reaches itself, with the E2B key the server sends for a hire that has one; it finds the hire's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running, and so a person's [subscription](#bring-your-own-subscription), which the server sends as it sends a key: the worker signs people in to one, renews it and serves a message with it through Dari's SDK, and keeps none of it.
+pi-durable runs in a separate Node service, `hires-worker`. The server sends it one message at a time with the model, key, instructions and tools. It calls back to the server, as the hire, for the log and all non-computer tools, which the server checks. It reaches the E2B sandbox directly. It holds model keys, E2B keys and subscription sign-ins only for the running message.
 
-Any number of workers can run; the more hires and messages, the more it scales. Only the server may call it.
+Run as many workers as you like. Only the server may call them.
 
 | Variable | Where | Purpose |
 | --- | --- | --- |
-| `CONTEXT_DROP_AGENTS_WORKER` | server | The worker's address. Unset, this server runs no hires. |
-| `CONTEXT_DROP_AGENTS_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
-| `CONTEXT_DROP_AGENTS_API` | server | The address the worker reaches this server at (default: the base URL). |
-| `AGENTS_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
-| `PORT`, `AGENTS_WORKER_CACHE_MB` | worker | Where it listens (8080), and how much of the logs it keeps copies of in memory between messages (256). |
+| `CONTEXT_DROP_AGENTS_WORKER` | server | Worker address. Unset, no hires run |
+| `CONTEXT_DROP_AGENTS_WORKER_TOKEN` | server | Secret for calling it. Required with the address |
+| `CONTEXT_DROP_AGENTS_API` | server | Address the worker reaches the server at (default: base URL) |
+| `AGENTS_WORKER_TOKEN` | worker | Secret it accepts. Required |
+| `PORT`, `AGENTS_WORKER_CACHE_MB` | worker | Listen port (8080); log cache in memory (256) |
 
-A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
+A `.run.app` worker is called with the server's Google identity, so only its service account may call it.
 
-To try one on a machine: `cd hires-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `hires-worker/Dockerfile`.
+Try it locally: `cd hires-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. Image: `hires-worker/Dockerfile`.
 
-## The server's side
+## On the server
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CONTEXT_DROP_AGENTS_KEY` | unset | A model key for orgs that bring none. Unset, every hire brings its own. |
-| `CONTEXT_DROP_AGENTS_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
-| `CONTEXT_DROP_AGENTS_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
-| `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for hires' computers, for hires with no key of their own. |
-| `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
-| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | The billing service and its shared secret. With them, a computer on the server's E2B account runs only for an org that pays for it: each message's computer time is held against what the org paid for this month, the computer is paused when the message ends, and the org is billed for the seconds it ran. A computer on the org's own E2B key is not billed. |
+| `CONTEXT_DROP_AGENTS_KEY` | unset | Model key for orgs with none. Unset, each hire brings its own |
+| `CONTEXT_DROP_AGENTS_PROVIDER`, `_MODEL` | from the key | Its provider and model |
+| `CONTEXT_DROP_AGENTS_BASE_URL` | unset | OpenAI-compatible endpoint for the key, instead of a provider |
+| `CONTEXT_DROP_E2B_KEY` | unset | E2B key for hires with none |
+| `CONTEXT_DROP_E2B_TEMPLATE` | `base` | Computer template |
+| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service and secret. Server-account computers then run only for paying orgs, billed by the second. Org E2B keys are not billed |
 
-A hire is on the org's network while a server hosts it, so a server that has a worker set keeps its hires up. On Cloud Run the server's CPU is always allocated for this. It works the same on a [tailnet](/server#on-a-tailnet): a hire's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service next to the server.
+A server with a worker keeps its hires up (on Cloud Run, CPU is always allocated). On a [tailnet](/server#on-a-tailnet), hires need no device or invite; Slack still needs Funnel. [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service.
 
 ## Limits
 
-- A hire cannot start or stop the org's agents, and does not answer `cdrop ask`.
+- A hire does not answer `cdrop ask`.
 - Older DM routes and thread replies keep their previous destinations.
-- With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack access restricted` limits who that is.
-- The log is kept whole, so a worker that starts cold replays all of it, a page at a time; a hire with a very long history starts slower.
+- **With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys.** Limit this with `slack access restricted`.
+- A cold worker replays the whole log, so very long histories start slower.

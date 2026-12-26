@@ -162,6 +162,11 @@ func TestWatchingAnAgent(t *testing.T) {
 		t.Errorf("after clearing, the stream has %q", seen)
 	}
 	w.stop()
+	// The new stream opens with the status the server has by then, so wait until that is the latest.
+	waitFor(t, "the new session's status", func() bool {
+		list := l.apiAgents(key, "")
+		return len(list) == 1 && list[0].Status == "working"
+	})
 	w = l.watch(key, id, fourth)
 	w.want("cleared")
 	w.want("status")

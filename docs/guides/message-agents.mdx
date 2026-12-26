@@ -1,0 +1,31 @@
+---
+title: "Message agents"
+description: "Your words become the agent's next prompt."
+icon: "paper-plane"
+---
+
+```bash
+curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"text": "Also check the mobile layout"}'
+```
+
+A busy agent takes the message in without dropping what it is doing.
+
+## Send safely
+
+If you did not get an answer, retry with the same `Idempotency-Key` header. Within a day the message is delivered once, and the retry answers `"duplicate": true`.
+
+- `409 unconfirmed`: the first try is still on its way, or its machine never answered. Look at the agent before sending with a new key.
+- `409 conflict`: that key was used for a different message.
+
+## The "another session" note
+
+cdrop adds nothing to your message. Claude Code adds its own note to anything not typed into it, so on your own machine cdrop types your message into an idle Claude Code, and it arrives as if you wrote it there.
+
+The note stays when:
+
+- the agent is busy
+- its input box already has text (your draft, or a suggested prompt)
+- your message starts with `/`, `!` or `#`
+- it is a teammate's agent

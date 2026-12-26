@@ -1,16 +1,14 @@
 ---
 title: "Use extensions from a mod"
 sidebarTitle: "Use extensions"
-description: "Reach Slack, Linear, GitHub, or any connected extension from a mod with cd.send and cd.ext."
+description: "Reach connected extensions from a mod with cd.send and cd.ext."
 icon: "plug"
 ---
 
-A mod has no network access of its own. It reaches an outside service through an [extension](/extensions) the org has connected, in two ways:
+A mod reaches outside services through [extensions](/extensions) the org has connected. Both ways need the capability in `can`:
 
-- `cd.send(target, text)` posts to a target an extension owns, such as `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`. A message a mod sends names the mod as its sender.
-- `cd.ext(name).call(method, input)` calls one of the extension's methods (`POST /v1/{org}/ext/{name}/{method}`) and returns its result.
-
-Both need the extension's capability in the mod's `can` list. Each extension supplies its own capabilities at deploy time.
+- `cd.send(target, text)` posts to a target such as `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`, naming the mod as sender.
+- `cd.ext(name).call(method, input)` calls a method (`POST /v1/{org}/ext/{name}/{method}`) and returns its result.
 
 ## First-party capabilities
 
@@ -26,11 +24,9 @@ const messages = await cd.ext("slack").call("read", { target: "#deploys" })
 const pr = await cd.ext("github").call("read_pr", { repo, pr })
 ```
 
-Each extension's page, linked above, lists its methods and their inputs.
-
 ## MCP servers
 
-An [MCP server](/mcp) the org added is called the same way: each of its tools is a method, under the server's own name for it. `<name>:read` covers the tools the server says only read, and `<name>:write` the rest. The types of its tools are at `@contextdrop/ext/<name>`:
+Each tool of an added [MCP server](/mcp) is a method, under the server's own name for it. `<name>:read` covers its read-only tools, `<name>:write` the rest. Types are at `@contextdrop/ext/<name>`:
 
 ```ts
 import { mod, z } from "@contextdrop/mod"
@@ -47,15 +43,15 @@ export default mod({
 })
 ```
 
-A mod gets the whole result: its structured content where the tool gives some, else its text. A tool that fails throws what it said.
+A call returns the tool's structured content, else its text. A failed tool throws what it said.
 
 ## Owner-gated capabilities
 
-An extension can mark a capability as needing an org owner, as GitHub does for `github:write` and every MCP server does for `<name>:write`. Claim org ownership before deploying a mod that requests one; an owner then approves the mod's source.
+Some capabilities need an org owner, such as `github:write` and every MCP `<name>:write`. Claim org ownership before deploying such a mod; an owner then approves its source.
 
 ## Versions and types
 
-`requires` maps extension names to semver ranges, checked against each extension's version when the mod is deployed. An extension can also publish TypeScript types, which a mod imports from `@contextdrop/ext/<name>`:
+`requires` maps extension names to semver ranges, checked at deploy. Extensions can publish types at `@contextdrop/ext/<name>`. Here for a [remote extension](/extensions/remote):
 
 ```ts
 import { mod, z } from "@contextdrop/mod"
@@ -71,5 +67,3 @@ export default mod({
   },
 })
 ```
-
-Here `pagerduty` is a [remote extension](/extensions/remote) the org added; its [manifest](/extensions/manifest) declares the `pagerduty` capability, the `incidents` method, and the `Incident` type.

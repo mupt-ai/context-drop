@@ -451,6 +451,9 @@ func (r *runner) warm(ctx context.Context) {
 	}
 }
 
+// transcriptEntries is how many of its latest entries a hire's conversation is read back as.
+const transcriptEntries = 400
+
 // readLog is what the worker reads of the hire's conversation, from its log.
 func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.Message, error) {
 	model, err := r.e.modelOf(st)
@@ -470,7 +473,7 @@ func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.M
 			Failed bool      `json:"failed"`
 		} `json:"entries"`
 	}
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": modelSpec(model), "limit": 400}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": modelSpec(model), "limit": transcriptEntries}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}

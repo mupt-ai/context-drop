@@ -15,7 +15,7 @@ import (
 
 // The API (docs/api.mdx) lets a person's own programs see the org's machines and agents, with a key they
 // made in the console (api_keys.go). A key sees what its person sees there: the agents each machine shares.
-// What a key may do beyond looking is in api_act.go. Hires are left out, whose own API is docs/agent-api.mdx.
+// What a key may do beyond looking is in api_act.go. A hire is an agent like any other here.
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/machines", s.apiAuthed(canRead, s.handleAPIMachines))
@@ -91,6 +91,8 @@ type apiAgent struct {
 	OpenIn    string `json:"open_in,omitzero"`
 	StartedAt string `json:"started_at,omitzero"`
 	ActiveAt  string `json:"active_at,omitzero"`
+	// Hire is set for one the server runs itself, on no machine of anyone's.
+	Hire bool `json:"hire,omitzero"`
 }
 
 // apiStatuses are an agent's statuses, in the order a list has them: who needs someone, then who is busy.
@@ -113,6 +115,9 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 	}
 	out := []apiMachine{}
 	for _, m := range list {
+		if pool.IsAgentMachine(m.Name) {
+			continue // a hire's is not a computer
+		}
 		am := apiMachine{ID: m.Name, Status: "offline", Agents: count[m.Name]}
 		if m.Online {
 			am.Status = "online"
@@ -179,7 +184,7 @@ func (s *Server) apiAgents(org string) ([]apiAgent, error) {
 // apiAgentOf is one agent as the API tells of it, under its API ID.
 func (s *Server) apiAgentOf(a pool.Agent, id string, owner func(pool.Agent) *pool.Owner) apiAgent {
 	out := apiAgent{ID: id, Name: a.Name, Harness: a.Kind, Status: apiStatus(a.Status), Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location),
-		StartedAt: a.StartedAt, ActiveAt: a.LastActive}
+		StartedAt: a.StartedAt, ActiveAt: a.LastActive, Hire: pool.IsAgentMachine(a.Machine)}
 	if a.Cwd != "" {
 		out.Folder = path.Base(a.Cwd)
 	}
