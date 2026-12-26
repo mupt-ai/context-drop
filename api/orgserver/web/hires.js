@@ -29,7 +29,7 @@
   let credsError = null;
   let listError = null;
   let listRequest = null, credsRequest = null;
-  let listAt = 0;
+  let listAt = 0, credsAt = 0;
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
@@ -107,6 +107,7 @@
       if (credsRequest !== request) return;
       creds = value;
       credsError = null;
+      credsAt = Date.now();
     }, error => {
       if (credsRequest !== request) return;
       creds = null;
@@ -1836,7 +1837,7 @@
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
     const open = () => newAgentForm(name);
-    if (creds) return open();
+    if (creds && !credsRequest && Date.now() - credsAt < 5000) return open();
     // Open immediately and let the person start naming the hire. Don't offer a
     // default model until we know which saved credentials they can use.
     const options = el("div");
@@ -1847,7 +1848,7 @@
     async function optionsFor(force = false) {
       const read = loadCredentials(force);
       options.replaceChildren(read ? el("span", { role: "status", class: "muted" }, "Loading credentials…") : null);
-      await read;
+      for (let pending = read; pending; pending = credsRequest) await pending;
       if (!waiting.isConnected || !$("dialog").open || !list?.can_make) return;
       if (creds) return open();
       options.replaceChildren(el("p", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + (credsError?.message || "try again")),
@@ -2461,7 +2462,7 @@
   };
   hireHooks.reset = () => {
     list = creds = listError = credsError = listRequest = credsRequest = null;
-    listAt = 0;
+    listAt = credsAt = 0;
     credentialLimits.clear();
     $("hire-saved").replaceChildren();
     delete $("hire-saved").dataset.key;

@@ -516,7 +516,10 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 	}
 	var creds hires.Credentials
 	credentialStatus := make(chan int, 1)
-	go func() { credentialStatus <- l.ada.call("GET", "agent-credentials?org=lab", true, nil, &creds) }()
+	go func() {
+		defer close(credentialStatus)
+		credentialStatus <- l.ada.call("GET", "agent-credentials?org=lab", true, nil, &creds)
+	}()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
@@ -530,6 +533,7 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 	roster := make(chan rosterResponse, 1)
 	const path = "agents?org=lab&catalog=base"
 	go func() {
+		defer close(roster)
 		var res rosterResponse
 		res.code = l.bob.call("GET", path, true, nil, &res.data)
 		roster <- res

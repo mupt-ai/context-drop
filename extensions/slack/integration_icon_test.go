@@ -141,7 +141,10 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	// The roster must return the installed bot even while its decorative picture
 	// is still held at the provider. Subsequent reads should pick up the image.
 	list := make(chan extensionapi.App, 1)
-	go func() { list <- bot() }()
+	go func() {
+		defer close(list)
+		list <- bot()
+	}()
 	select {
 	case b := <-list:
 		if !b.Installed || b.Icon != "" {
