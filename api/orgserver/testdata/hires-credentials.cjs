@@ -181,13 +181,18 @@ async function check(browser, mobile) {
     await page.evaluate(() => {
       const items = credentialFixture.inventory.org;
       items.splice(items.findIndex(i => i.kind === "e2b"), 1);
-      items.push({ kind: "custom", id: "saved-endpoint", label: "Team Route", base_url: "https://router.example.invalid/v1" });
+      items.push({ kind: "custom", id: "saved-endpoint", label: "Team Route", base_url: "https://router.example.invalid/v1" },
+        { kind: "anthropic", id: "anthropic", label: "Default Key" });
       hireHooks.reset();
     });
     await go("hires");
     await page.locator("#hire-new").click();
     await dialog.getByLabel("Name", { exact: true }).fill("router");
     await choose("Provider", "Anthropic");
+    await choose("Saved Credential", "Use Another Key");
+    await make.click();
+    await dialog.getByRole("alert").getByText("Enter an API key or select a saved credential.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => credentialFixture.writes.filter(x => x.pathname === "agents").length), 1);
     await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-model-test");
     const keep = title => dialog.getByRole("checkbox", { name: title, exact: true });
     await keep("Save Model Key for the Organization").check();

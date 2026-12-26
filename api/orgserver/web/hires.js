@@ -1837,7 +1837,7 @@
       consentField.hidden = sender.checked || !provider(fields.chosen()).sub;
       consent.disabled = !fields.body().plan_at || !!fields.unsigned();
       go.disabled = !sender.checked && (fields.needsPlan() || (!consentField.hidden && !planConfirmed()));
-      fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
+      fields.key.placeholder = "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const body = fields.body();
       // An inline model key (including a custom endpoint) makes a personal hire,
@@ -1897,7 +1897,7 @@
       if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
       if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
-      if (chosen && !body.key && !body.plan_at && !body.key_saved && !savedKind(true, chosen, asOrg())) return said(error, "Choosing its model takes a key of your own for that model");
+      if (chosen && !body.key && !body.plan_at && !body.key_saved) return said(error, "Enter an API key or select a saved credential");
       if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
       // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
