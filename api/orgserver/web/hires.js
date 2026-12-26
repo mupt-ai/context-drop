@@ -753,7 +753,7 @@
     }
     drawPictureNote(a.name);
     const [kind, words] = standing(a);
-    const headKey = keyOf([a.name, kind, a.creator_edits, a.owner, a.can_remove, a.provider, modelLabel(a), a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
+    const headKey = keyOf([a.name, kind, a.creator_edits, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
       const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
@@ -766,12 +766,14 @@
         a.can_edit ? pictureButton(a) : agentAvatar(a, "lg"),
         el("h1", {}, a.name), status(kind, words),
         el("span", { class: "hire-facts" }, el("span", { class: "chip" }, "Created by " + (a.owner || a.by || "—")),
-          a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
+          a.model ? el("span", { class: "chip hire-model-label" }, modelLabel(a)) : null,
           !a.sender_plan ? a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))) : el("span", { class: "chip" }, "Sender’s choice"),
           a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
       el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
     }
+    const modelChip = head.querySelector(".hire-model-label");
+    if (modelChip && modelChip.textContent !== modelLabel(a)) modelChip.textContent = modelLabel(a);
     // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
     // still being made, or not yet drawn, waits for the tab.
     if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;

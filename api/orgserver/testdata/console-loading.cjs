@@ -230,8 +230,11 @@ async function check(browser, width) {
   await cold("hires/luka");
   await page.locator("#hire-detail h1").getByText("luka").waitFor();
   await page.locator("#hire-detail .hire-facts").getByText("sol", { exact: true }).waitFor();
+  const back = page.locator("#hire-detail").getByRole("link", { name: "Back to Hires" });
+  await back.focus();
   detailCreds();
   await page.locator("#hire-detail .hire-facts").getByText("Sol", { exact: true }).waitFor();
+  assert.ok(await back.evaluate(node => node === document.activeElement));
   data.agents.agents[0].provider = "nova";
   data.agents.agents[0].model = "Pro";
 
