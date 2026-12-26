@@ -42,7 +42,7 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | Anything else in a channel | Not pushed, except to a hire that [overhears](#what-hires-overhear) it. Agents pull it with `slack read` or the `slack_read` tool |
 
 - With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It answers as the app.
-- Pushed messages name the person and end with the `cdrop reply` command to answer with. The app reacts 👀 on delivery. If the agent is offline, the person is told in the thread.
+- Pushed messages name the person and end with the `cdrop send` command to answer with. The app reacts 👀 on delivery. If the agent is offline, the person is told in the thread.
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
 

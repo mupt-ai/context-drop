@@ -122,10 +122,10 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	laptop.Mu.Lock()
 	dmText, mentionText := laptop.Sent[0].Text, laptop.Sent[1].Text
 	laptop.Mu.Unlock()
-	if !strings.Contains(dmText, `cdrop reply slack:D0000ALX "..." (or cdrop reply slack:D0000ALX/1700000020.000000 "..." to answer in a thread`) {
+	if !strings.Contains(dmText, `cdrop send slack:D0000ALX "..." (or cdrop send slack:D0000ALX/1700000020.000000 "..." to answer in a thread`) {
 		t.Fatalf("the DM was handed over as %q, want it answered at the top of the DM", dmText)
 	}
-	if !strings.Contains(mentionText, `cdrop reply slack:C0000DEP/1700000030.000000 "..."`) || strings.Contains(mentionText, "(or cdrop reply") {
+	if !strings.Contains(mentionText, `cdrop send slack:C0000DEP/1700000030.000000 "..."`) || strings.Contains(mentionText, "(or cdrop send") {
 		t.Fatalf("the mention was handed over as %q, want it answered in a thread under it", mentionText)
 	}
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.

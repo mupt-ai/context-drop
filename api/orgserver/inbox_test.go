@@ -105,7 +105,7 @@ func TestAPersonIsReachedOverTheAPIByTheirOwnApp(t *testing.T) {
 	last := desk.sent[len(desk.sent)-1]
 	desk.mu.Unlock()
 	if last.ID != "cc-00000001" || !strings.Contains(last.Text, "Ada Lovelace answered your message over the API (phone)") ||
-		!strings.Contains(last.Text, "approved") || !strings.Contains(last.Text, "cdrop reply "+adaID) {
+		!strings.Contains(last.Text, "approved") || !strings.Contains(last.Text, "cdrop send "+adaID) {
 		t.Fatalf("the agent got %+v", last)
 	}
 

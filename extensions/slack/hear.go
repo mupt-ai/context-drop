@@ -352,7 +352,7 @@ func (e *Ext) echoText(ctx context.Context, org, to, from, name, channel, thread
 	if e.shost.AsApp(ctx, org, to) {
 		return fmt.Sprintf("Slack message from agent %s (%s) in %s. %s\nchannel: %s\nthread: %s\nts: %s\n\n%s", name, from, where, why, channel, thread, ts, text)
 	}
-	out := fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop reply %s \"...\"",
+	out := fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop send %s \"...\"",
 		name, from, where, text, why, ref(channel, thread))
 	return pool.WithStyle(out, e.shost.Style(ctx, org))
 }
