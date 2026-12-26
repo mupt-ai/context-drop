@@ -312,22 +312,22 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/{org}/connect", s.authed(s.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/leave", s.authed(s.handleLeave))
 	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
-	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
+	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.joinedOrMod(s.handleRemoveMachine)))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
-	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
+	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.joinedOrMod(s.handleListView)))
 	mux.HandleFunc("POST /v1/{org}/people", s.authed(s.handlePeople))
 	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
-	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
-	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
-	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
+	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.joinedOrMod(s.handleRead)))
+	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.joinedOrMod(s.handleSend)))
+	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.joinedOrMod(s.handleAsk)))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
-	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
-	mux.HandleFunc("POST /v1/{org}/start/worktree", s.authed(s.handleStart))
-	mux.HandleFunc("POST /v1/{org}/stop/worktree", s.authed(s.handleStop))
-	mux.HandleFunc("POST /v1/{org}/start/sessions", s.authed(s.handleStartSessions))
+	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.joinedOrMod(s.handleStart)))
+	mux.HandleFunc("POST /v1/{org}/start/worktree", s.authed(s.joinedOrMod(s.handleStart)))
+	mux.HandleFunc("POST /v1/{org}/stop/worktree", s.authed(s.joinedOrMod(s.handleStop)))
+	mux.HandleFunc("POST /v1/{org}/start/sessions", s.authed(s.joinedOrMod(s.handleStartSessions)))
 	mux.HandleFunc("POST /v1/{org}/peek", s.authed(s.handlePeek))
 	mux.HandleFunc("POST /v1/{org}/keys", s.authed(s.handleKeys))
-	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.handleStop))
+	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.joinedOrMod(s.handleStop)))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
@@ -464,6 +464,18 @@ type caller struct {
 
 // may reports whether the caller may use a capability; machines may use them all.
 func (c caller) may(capability string) bool { return c.mod == nil || c.mod.Can[capability] }
+
+// Hosted workers use the hire-tool API, which checks current scope. A hosted credential is not a
+// joined computer's credential and cannot use its unscoped agent RPCs.
+func (s *Server) joinedOrMod(fn func(http.ResponseWriter, *http.Request, caller)) func(http.ResponseWriter, *http.Request, caller) {
+	return func(w http.ResponseWriter, r *http.Request, c caller) {
+		if c.host != "" {
+			writeError(w, http.StatusForbidden, "forbidden", "use the tools granted to your hire")
+			return
+		}
+		fn(w, r, c)
+	}
+}
 
 // authed admits a request carrying a credential for the org in the path: a machine's, or a running mod's.
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
@@ -1080,6 +1092,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // requester when the server knows whose request it is (a hire's turn), else the person behind
 // the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
+	return s.startOnWithScope(ctx, org, asker, replyTo, requester, origin, in, nil)
+}
+
+func (s *Server) startOnWithScope(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.StartCall(asker, in.StartOptions)
 	var repos []string
@@ -1100,10 +1116,13 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 			}
 		}
 	}
+	if scope != nil {
+		method = pool.CallHireStart
+	}
 	began := time.Now()
 	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: in.From, ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, StartOptions: in.StartOptions,
+		From: in.From, ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
 	})
 	s.explainUnowned(org, in.Machine, perr)
 	if perr != nil {

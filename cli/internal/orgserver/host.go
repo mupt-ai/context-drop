@@ -141,6 +141,9 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
 		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
+		if origin.Requester != "" && origin.MemberSince == "" {
+			_, origin.MemberSince, _, _ = h.Member(org, origin.Requester)
+		}
 	}
 	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)

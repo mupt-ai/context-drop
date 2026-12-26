@@ -92,6 +92,8 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	me := ch.session(org)
 
 	switch in.Tool {
+	case requestMachineAccess:
+		return e.toolMachineAccess(ctx, org, ch, in)
 	case "list_agents", "list_people", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
 		caller := e.toolCaller(org, ch)
 		switch in.Tool {

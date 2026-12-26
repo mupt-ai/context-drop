@@ -1,0 +1,37 @@
+package corehost
+
+import (
+	"context"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// MachineAccessTarget identifies a joined instance of a machine, not just its name.
+type MachineAccessTarget struct {
+	ID, Name, Owner, OwnerName, OwnerSince string
+	CredentialHash                         string
+}
+
+// AccessMember is the current role and membership epoch of a signed-in person.
+type AccessMember struct {
+	Owner bool
+	Since string
+}
+
+// CheckMachineAccess reads and locks the target and the given memberships until the hire update ends.
+// The target can be absent (zero value); a nonmember is omitted from the returned map.
+type CheckMachineAccess func(machine string, people ...string) (MachineAccessTarget, map[string]AccessMember, error)
+
+// MachineAccessHost is private to the server and built-in hires.
+type MachineAccessHost interface {
+	MachineAccessTargets(org string) ([]MachineAccessTarget, error)
+	UpdateMachineAccess(ctx context.Context, name, org string, v any, fn func(CheckMachineAccess) error) error
+	ConsoleBase() string
+}
+
+// MachineAccess is a current owner-approved policy for one hire/machine pair.
+// A zero policy with a nonempty ID is an explicit denial, not legacy fallback.
+type MachineAccess struct {
+	ID    string
+	Read  bool
+	Start *pool.AuthorizedHireStart
+}

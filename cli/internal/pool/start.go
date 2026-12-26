@@ -70,8 +70,9 @@ const CallStartsIn = "starts_in"
 
 // LocalStartsIn asks where the hire Origin names starts agents on this machine.
 type LocalStartsIn struct {
-	Origin  *Origin `json:"origin,omitempty"`
-	Details bool    `json:"details,omitempty"` // inspect the granted folders on disk
+	Origin    *Origin              `json:"origin,omitempty"`
+	HireScope *AuthorizedHireStart `json:"hire_scope,omitempty"`
+	Details   bool                 `json:"details,omitempty"` // inspect the granted folders on disk
 }
 
 // StartPlace is where a hire starts agents on a machine that lets it: the folders its owner
@@ -212,8 +213,9 @@ type LocalStart struct {
 	Origin *Origin `json:"origin,omitempty"`
 	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
 	// machine sets it itself, for an agent a hire starts; what a caller sends is not read.
-	Unattended   bool     `json:"-"`
-	AllowedRepos []string `json:"allowed_repos,omitempty"`
+	Unattended   bool                 `json:"-"`
+	AllowedRepos []string             `json:"allowed_repos,omitempty"`
+	HireScope    *AuthorizedHireStart `json:"hire_scope,omitempty"`
 	allowRepo    func(string) error
 	StartOptions
 }
@@ -358,6 +360,10 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	if err := s.starts(in.Origin, "start"); err != nil {
 		return StartResult{}, err
 	}
+	return s.start(ctx, in, nil)
+}
+
+func (s Shared) start(ctx context.Context, in LocalStart, scope *HireStartScope) (StartResult, error) {
 	starter, ok := s.Local.(Starter)
 	if !ok {
 		return StartResult{}, Errorf("unsupported", "%s cannot start agents", s.Machine)
@@ -366,14 +372,26 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	// at the terminal: an agent that stops to ask for permission there would wait for ever.
 	in.Unattended = IsAgentMachine(in.Origin.Machine)
 	if in.Unattended {
-		dir, err := s.startDir(in.Origin, in.Dir)
+		checkDir := func(dir string) (string, error) {
+			if scope == nil {
+				return s.startDir(in.Origin, dir)
+			}
+			if dir == "" && !scope.AllFolders {
+				dir = scope.Folders[0]
+			}
+			if dir == "" || scope.permits(dir) {
+				return dir, nil
+			}
+			return "", Errorf("folder", "the requested folder is outside the approved hire scope")
+		}
+		dir, err := checkDir(in.Dir)
 		if err != nil {
 			return StartResult{}, err
 		}
 		in.Dir = dir
 		if in.Worktree != nil {
 			in.allowRepo = func(root string) error {
-				if _, err := s.startDir(in.Origin, root); err != nil {
+				if _, err := checkDir(root); err != nil {
 					return err
 				}
 				if len(in.AllowedRepos) > 0 {
@@ -386,7 +404,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 				return nil
 			}
 		}
-		if err := s.agentOptions(in.Origin, in.StartOptions); err != nil {
+		if err := s.agentOptions(in.Origin, in.StartOptions, scope); err != nil {
 			return StartResult{}, err
 		}
 	}
@@ -399,7 +417,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 // was given (another directory, another sandbox) or to another model, it gives only where the machine's
 // owner let it (`cdrop hire start-here NAME --args`). A start on local inference is held to that alone:
 // the launcher's flag and model, and nothing that could choose another model or provider.
-func (s Shared) agentOptions(origin *Origin, o StartOptions) error {
+func (s Shared) agentOptions(origin *Origin, o StartOptions, scope *HireStartScope) error {
 	name := strings.TrimPrefix(origin.Machine, AgentPrefix)
 	if o.Command != "" {
 		return Errorf("forbidden", "a hire does not choose the command line an agent starts with on %s; it names a launcher (%s)", s.Machine, strings.Join(agents.Launchers, ", "))
@@ -413,7 +431,10 @@ func (s Shared) agentOptions(origin *Origin, o StartOptions) error {
 		}
 		return nil
 	}
-	if (len(o.LauncherArgs) > 0 || len(o.Args) > 0) && !s.startArgs(origin) {
+	if (len(o.LauncherArgs) > 0 || len(o.Args) > 0) && !(scope != nil && scope.Args || scope == nil && s.startArgs(origin)) {
+		if scope != nil {
+			return Errorf("forbidden", "the approved hire scope does not allow launch arguments")
+		}
 		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop hire start-here %s --args`", s.Machine, name, name)
 	}
 	return nil

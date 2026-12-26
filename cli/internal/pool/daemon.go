@@ -3,6 +3,8 @@ package pool
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -190,6 +192,19 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call Frame) {
 }
 
 func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
+	switch call.Name {
+	case CallHireStart, CallHireStartsIn, CallHireSessions:
+		var arg struct {
+			HireScope *AuthorizedHireStart `json:"hire_scope"`
+		}
+		if err := json.Unmarshal(call.Input, &arg); err != nil {
+			return nil, err
+		}
+		fingerprint := sha256.Sum256([]byte(d.Credential))
+		if d.Credential == "" || arg.HireScope == nil || arg.HireScope.TargetCredentialHash != hex.EncodeToString(fingerprint[:]) {
+			return nil, Errorf("forbidden", "this hire scope was not approved for this machine registration")
+		}
+	}
 	return Dispatch(ctx, d.Local, call.Name, call.Input)
 }
 
@@ -220,6 +235,36 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, err
 		}
 		return local.Seen(ctx, in)
+	case CallHireStart:
+		var in LocalStart
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		if m, ok := local.(interface {
+			startHire(context.Context, LocalStart) (StartResult, error)
+		}); ok {
+			return m.startHire(ctx, in)
+		}
+	case CallHireStartsIn:
+		var in LocalStartsIn
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		if m, ok := local.(interface {
+			hireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
+		}); ok {
+			return m.hireStartsIn(ctx, in)
+		}
+	case CallHireSessions:
+		var in LocalSessions
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		if m, ok := local.(interface {
+			hireSessions(context.Context, LocalSessions) (SessionsResult, error)
+		}); ok {
+			return m.hireSessions(ctx, in)
+		}
 	case CallStart, CallStartWith, CallStartLaunch, CallStartWorktree, CallStartWorktreeScoped:
 		var in LocalStart
 		if err := json.Unmarshal(input, &in); err != nil {

@@ -66,7 +66,7 @@ func (l mcpLab) signIn() {
 // hire makes a hire given tools, through the console.
 func (l mcpLab) hire(name string, allow ...string) string {
 	l.T.Helper()
-	in, _ := json.Marshal(map[string]any{"name": name, "key": "sk-ant-right", "machines": []string{"laptop"}, "people": "org", "allow": allow})
+	in, _ := json.Marshal(map[string]any{"name": name, "key": "sk-ant-right", "people": "org", "allow": allow})
 	code, body := l.Ada.Send("POST", "agents?org=lab", in)
 	var st hires.Status
 	if err := json.Unmarshal([]byte(body), &st); code >= 300 || err != nil {

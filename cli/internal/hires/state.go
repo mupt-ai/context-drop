@@ -87,8 +87,9 @@ type hire struct {
 	By           string    `json:"by,omitempty"`
 	At           time.Time `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
-	Machines []string `json:"machines"`
-	People   string   `json:"people,omitempty"`
+	Machines      []string                       `json:"machines"`
+	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
+	People        string                         `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
 	Repos        []string `json:"repos,omitempty"`
@@ -277,7 +278,7 @@ func (e *Ext) forgetSession(org string, c hire) error {
 // Tools are the core tools a hire can do, by the names its model calls them.
 // Extension tools are added dynamically from the org server's extension registry.
 var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
+	"start_agent", "stop_agent", requestMachineAccess, "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a hire without one does not have. They are
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.

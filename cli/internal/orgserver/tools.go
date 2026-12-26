@@ -153,8 +153,18 @@ func (s *Server) mine(c Caller) func(machine string) bool {
 // a caller kept to its person's machines, one of those.
 func (s *Server) given(c Caller) func(machine string) bool {
 	mine := s.mine(c)
+	policies := map[string]bool{}
 	return func(machine string) bool {
-		return (c.Machines == nil || slices.Contains(c.Machines, machine)) && (!c.Mine || mine(machine))
+		if p, ok := policies[machine]; ok {
+			return p
+		}
+		if p := s.hirePolicy(c, machine); p.ID != "" {
+			policies[machine] = p.Read
+			return p.Read
+		}
+		allow := (c.Machines == nil || slices.Contains(c.Machines, machine)) && (!c.Mine || mine(machine))
+		policies[machine] = allow
+		return allow
 	}
 }
 
@@ -182,21 +192,34 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 	given := s.given(c)
 	var wg sync.WaitGroup
 	for _, m := range machines {
-		if pool.IsAgentMachine(m.Name) || (reads != nil && !reads(m.Name)) {
+		if pool.IsAgentMachine(m.Name) {
 			continue
 		}
+		p := s.hirePolicy(c, m.Name)
 		origin := s.startOrigin(c, asker, m.Name)
-		out = append(out, corehost.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: reads != nil || given(m.Name),
-			Lets: (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)})
+		lets := (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)
+		method := pool.CallStartsIn
+		if p.ID != "" {
+			lets = (reads == nil || c.Starts) && p.Start != nil
+			method = pool.CallHireStartsIn
+		}
+		canRead := given(m.Name)
+		if reads != nil {
+			canRead = reads(m.Name)
+			if !canRead && (p.ID == "" || !lets) {
+				continue
+			}
+		}
+		out = append(out, corehost.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: canRead, Lets: lets})
 		at := &out[len(out)-1]
 		if !at.Lets || !at.Online {
 			continue
 		}
 		wg.Go(func() {
-			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin, Details: reads != nil})
+			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, method, pool.LocalStartsIn{Origin: origin, Details: reads != nil, HireScope: p.Start})
 			var place pool.StartPlace
 			switch {
-			case perr != nil && perr.Code == "forbidden":
+			case perr != nil && (perr.Code == "forbidden" || p.ID != "" && perr.Code == "unsupported"):
 				at.Lets = false
 			case perr == nil && json.Unmarshal(raw, &place) == nil:
 				at.Folders, at.Named = place.Folders, place.Named
@@ -241,7 +264,9 @@ func (s *Server) starter(c Caller, machine string, given func(string) bool) (str
 	case !pool.ValidMachineName(machine):
 		return "", fmt.Errorf("%q is not a machine name; list_agents shows the machines' names", machine)
 	case !given(machine):
-		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
+		return "", fmt.Errorf("%s was not given machine %s; request access in Hire Settings", c.Name, machine)
+	case s.hirePolicy(c, machine).ID != "":
+		return "", fmt.Errorf("%s's scoped hire policy on %s does not authorize control of existing terminals", c.Name, machine)
 	}
 	// A machine's daemon decides, by its list. A daemon from before hires had sessions of their own
 	// reads a list entry agent-NAME as any agent of the name, so a hire made since is not asked of a
@@ -279,8 +304,7 @@ func startRefused(perr *pool.Error, asker, machine string) error {
 	if perr.Code != "forbidden" {
 		return perr
 	}
-	name := strings.TrimPrefix(asker, pool.AgentPrefix)
-	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop hire start-here %s` on it", perr.Message, machine, name)
+	return fmt.Errorf("%s. Request access in Hire Settings for %s", perr.Message, machine)
 }
 
 // logMessage records a caller's message or question in the activity log.
@@ -624,7 +648,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", nil, fmt.Errorf("start_agent: %v", err)
 		}
-		asker, err := s.starter(c, in.Machine, given)
+		p := s.hirePolicy(c, in.Machine)
+		asker, err := s.hireStarter(c, in.Machine, given, p)
 		switch {
 		case err != nil:
 			return "", nil, err
@@ -646,23 +671,28 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		opts := pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
 		req := pool.StartRequest{Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(), StartOptions: opts}
 		// On a machine someone else owns, its owner approves the start first.
-		restore, err := s.startApproval(ctx, c, asker, req)
+		restore, err := s.startApproval(ctx, c, asker, req, p.ID)
 		if err != nil {
 			s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
 			return "", nil, err
 		}
-		text, err := s.finishStart(ctx, c, asker, req, restore)
+		text, err := s.finishStart(ctx, c, asker, req, p.ID, restore)
 		return text, nil, err
 	case "list_sessions":
 		var in struct {
 			Machine string `json:"machine"`
 		}
 		_ = json.Unmarshal(args, &in)
-		asker, err := s.starter(c, in.Machine, given)
+		p := s.hirePolicy(c, in.Machine)
+		asker, err := s.hireStarter(c, in.Machine, given, p)
 		if err != nil {
 			return "", nil, err
 		}
-		raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, pool.CallSessions, pool.LocalSessions{Origin: s.startOrigin(c, asker, in.Machine)})
+		method := pool.CallSessions
+		if p.Start != nil {
+			method = pool.CallHireSessions
+		}
+		raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, method, pool.LocalSessions{Origin: s.startOrigin(c, asker, in.Machine), HireScope: p.Start})
 		if perr != nil {
 			return "", nil, startRefused(perr, asker, in.Machine)
 		}
@@ -780,7 +810,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 	}
 	active := make(map[string]int, len(machines))
 	for _, m := range machines {
-		if m.Online {
+		if m.Online && m.Given {
 			active[m.Name] = 0
 		}
 	}
@@ -833,14 +863,21 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 
 // finishStart executes a validated start_agent request on its target machine, logs it, restores any spent
 // approval if the machine refused before starting, and formats the result for the requesting agent.
-func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req pool.StartRequest, restore func()) (string, error) {
-	res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.requester(), s.startOrigin(c, asker, req.Machine), req)
+func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req pool.StartRequest, generation string, restore func()) (string, error) {
+	p := s.hirePolicy(c, req.Machine)
+	if p.ID != generation || p.ID != "" && p.Start == nil {
+		return "", fmt.Errorf("machine access changed; nothing started. Ask for a new start")
+	}
+	res, perr := s.startOnWithScope(ctx, c.Org, asker, c.ReplyTo, c.requester(), s.startOrigin(c, asker, req.Machine), req, p.Start)
 	s.logMessage(c, req.Machine, "start", perr)
 	if perr != nil {
 		if refusedBeforeStart(perr) && ctx.Err() == nil {
 			// The machine turned the start down before opening anything: an approval this start spent is the
 			// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
 			restore()
+		}
+		if perr.Code == "unsupported" && p.Start != nil {
+			return "", fmt.Errorf("%s needs a Context Drop update to use owner-approved hire access. Nothing started", req.Machine)
 		}
 		if perr.Code == "unsupported" && req.Worktree != nil {
 			return "", fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", req.Machine)
