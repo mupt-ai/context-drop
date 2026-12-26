@@ -834,7 +834,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		if out.Prior, err = priorSent(before.Entries, in.Prompt, err); err != nil {
 			return out, Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
 		}
-		got, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
+		got, _, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 		if err != nil {
 			return out, Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)
 		}

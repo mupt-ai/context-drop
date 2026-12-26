@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"contextdrop.dev/context-drop/cli/internal/update"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/cli/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -748,7 +748,7 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 		opts.ReplyTo = me.ID
 	}
 	at := time.Now()
-	got, err := agents.Send(ctx, env, providers, idx, target, text, opts)
+	got, _, err := agents.Send(ctx, env, providers, idx, target, text, opts)
 	if selfErr == nil {
 		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, at: at, err: err}})
 	}

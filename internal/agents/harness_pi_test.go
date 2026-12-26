@@ -48,7 +48,7 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 	}
 
 	got := serveOnce(t, socket, `{"ok":true}`)
-	if _, err := Send(context.Background(), env, Providers(), idx, s, "also the tests", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, s, "also the tests", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if lines := <-got; len(lines) != 1 || lines[0] != `{"text":"also the tests","type":"user"}` {
@@ -56,7 +56,7 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 	}
 
 	got = serveOnce(t, socket, `{"ok":false,"error":"busy"}`)
-	if _, err := Send(context.Background(), env, Providers(), idx, s, "again", SendOptions{}); err == nil || !strings.Contains(err.Error(), "busy") {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, s, "again", SendOptions{}); err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("refusal err = %v", err)
 	}
 	<-got

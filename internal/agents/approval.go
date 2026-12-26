@@ -103,7 +103,8 @@ func tellInstead(ctx context.Context, env *Env, s Session, reason string) error 
 	// Claude Code's box may hold a suggestion or someone's draft, which look the same. Neither is typed over:
 	// the reason goes over its socket, which answers no prompt, as it does when the screen cannot be read.
 	if s.Agent == Claude && !(clear && emptyInput.MatchString(lastLines(screen, inputLines))) {
-		return claudeProvider{}.Send(ctx, env, s, reason, SendOptions{})
+		_, err := (claudeProvider{}).Send(ctx, env, s, reason, SendOptions{})
+		return err
 	}
 	if !clear {
 		return errors.Join(err, ErrNotAsking)

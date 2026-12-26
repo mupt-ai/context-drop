@@ -486,7 +486,7 @@ func sendPrompt(cmd *cobra.Command, s agents.Session, prompt string, wait bool, 
 	if wait {
 		prior = priorMatches(cmd.Context(), env, providers, idx, target, prompt, since)
 	}
-	got, err := agents.Send(cmd.Context(), env, providers, idx, target, prompt, agents.SendOptions{})
+	got, _, err := agents.Send(cmd.Context(), env, providers, idx, target, prompt, agents.SendOptions{})
 	if err != nil {
 		return s, fmt.Errorf("started %s but sending the prompt failed: %w", s.ID, err)
 	}

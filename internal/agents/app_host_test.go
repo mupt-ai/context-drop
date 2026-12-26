@@ -92,7 +92,7 @@ func TestCodexSendUsesTheThreadsOwnCodexWhenNoneIsInstalled(t *testing.T) {
 	if len(idx.Sessions) != 1 || idx.Sessions[0].App != AppConductor {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
-	if _, err := Send(context.Background(), env, Providers(), idx, idx.Sessions[0], "hi", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, idx.Sessions[0], "hi", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if cmd := strings.Join(h.commands[len(h.commands)-1], " "); cmd != own+" queue --thread hosted --message hi" {

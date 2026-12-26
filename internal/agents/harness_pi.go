@@ -215,14 +215,18 @@ func piTitle(file string) string {
 	return ""
 }
 
-func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) (Delivery, error) {
 	if s.socket == "" {
 		if s.Location != nil {
 			// Enter while Pi works queues a steer, taken after the running tool calls.
-			return typeMessage(ctx, env, s, text)
+			return delivery(DeliveryPiTerminal, FallbackPiExtensionUnavailable, typeMessage(ctx, env, s, text))
 		}
-		return fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `cdrop setup pi` and restart pi", s.ID)
+		return Delivery{}, fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `cdrop setup pi` and restart pi", s.ID)
 	}
+	return delivery(DeliveryPiSocket, "", sendPiSocket(ctx, s, text))
+}
+
+func sendPiSocket(ctx context.Context, s Session, text string) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", s.socket)
 	if err != nil {

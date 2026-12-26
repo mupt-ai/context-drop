@@ -633,7 +633,7 @@ func codexInjected(text string) bool {
 	return false
 }
 
-func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) (Delivery, error) {
 	args := []string{"queue", "--thread", s.NativeID, "--message", text}
 	var extraEnv []string
 	var remote, token string
@@ -648,7 +648,7 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 				if tokenFile != "" {
 					raw, err := os.ReadFile(tokenFile)
 					if err != nil {
-						return fmt.Errorf("read Codex app-server token: %w", err)
+						return Delivery{}, fmt.Errorf("read Codex app-server token: %w", err)
 					}
 					token = strings.TrimSpace(string(raw))
 					args = append(args, "--remote-auth-token-env", codexTokenEnv)
@@ -661,22 +661,24 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 	// A busy thread takes the message into its running turn; `codex queue`
 	// would hold it until that turn ends and then spend a turn on it. The
 	// desktop app's server is private to it, so its threads are only queued.
+	var fallback string
 	if s.App != AppCodexDesktop {
 		if steered, err := codexSteer(ctx, env, bin, remote, token, s.NativeID, text); steered || err != nil {
-			return err
+			return delivery(DeliveryCodexSteer, "", err)
 		}
+		fallback = FallbackCodexSteerUnavailable
 	}
 	if _, err := env.runEnv(ctx, extraEnv, nil, bin, args...); err != nil {
-		return err
+		return Delivery{}, err
 	}
 	if s.App == AppCodexDesktop {
 		// The desktop app's server is private to it; this link asks the app to
 		// pick up the queued message without bringing a window forward.
 		if err := openURL(ctx, env, "codex://threads/wake/"+s.NativeID, true); err != nil {
-			return fmt.Errorf("queued, but waking the Codex desktop app failed: %w", err)
+			return Delivery{}, fmt.Errorf("queued, but waking the Codex desktop app failed: %w", err)
 		}
 	}
-	return nil
+	return delivery(DeliveryCodexQueue, fallback, nil)
 }
 
 const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"

@@ -195,7 +195,7 @@ func launchCodexDesktop(ctx context.Context, newEnv func() (*Env, error), provid
 		return LaunchResult{}, fmt.Errorf("%w: %v", ErrAppCannotSend, err)
 	}
 	res := LaunchResult{Mux: MuxDesktop, Pane: thread.NativeID, Command: "codex://threads/wake/" + thread.NativeID, Status: LaunchStarted}
-	if err := provider.Send(ctx, env, thread, opts.Prompt, SendOptions{}); err != nil {
+	if _, err := provider.Send(ctx, env, thread, opts.Prompt, SendOptions{}); err != nil {
 		return res, fmt.Errorf("thread %s is made, but the Codex desktop app was not given its prompt: %w", thread.NativeID, err)
 	}
 	return awaitSession(ctx, newEnv, provider, opts, res, func(sessions []Session) (Session, bool) {

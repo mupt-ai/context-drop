@@ -1,17 +1,25 @@
 package orgserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -117,9 +125,12 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	key := l.makeKeyTo(l.ada, "phone", canMessage).Key
 	path := "/v1/agents/" + l.idOn(key, "desk") + "/messages"
 
-	if status, out, _ := l.do(key, "POST", path, map[string]string{"text": "Also check mobile"}); status != http.StatusAccepted || out["status"] != "delivered" {
+	status, out, _ := l.do(key, "POST", path, map[string]string{"text": "Also check mobile"})
+	if status != http.StatusAccepted || out["status"] != "delivered" || len(out) != 2 {
 		t.Fatalf("send: %d, %v", status, out)
 	}
+	receipt, _ := json.Marshal(out)
+	t.Logf("Legacy daemon | HTTP %d | %s", status, receipt)
 	if got := desk.sent[0]; got.Text != "Also check mobile" || got.From != "" || got.ReplyTo != "" {
 		t.Errorf("the agent was sent %+v", got)
 	}
@@ -168,6 +179,200 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	}
 	if status, _, _ := l.do(key, "POST", path, map[string]string{"text": " "}); status != http.StatusBadRequest {
 		t.Errorf("an empty message: %d", status)
+	}
+}
+
+// Use the real server, daemon, discovery, and Claude sender, with only the recipient simulated.
+func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
+	l := newLab(t)
+	const machine = "synthetic-claude"
+	membership, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.ada), machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	sockDir, err := os.MkdirTemp("/tmp", "cdt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "peer.sock")
+	peer, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	registry := filepath.Join(home, ".claude", "sessions")
+	if err := os.MkdirAll(registry, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(registry, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("42.json", fmt.Sprintf(`{"pid":42,"sessionId":"synthetic","cwd":"/fixture","status":"idle","messagingSocketPath":%q}`, sock))
+	write("42.fixture.key", `{"peerToken":"synthetic-token"}`)
+
+	received := make(chan string, 8)
+	go func() {
+		for {
+			conn, err := peer.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			scan := bufio.NewScanner(conn)
+			var content string
+			if scan.Scan() && scan.Scan() {
+				var frame struct{ Message struct{ Content string } }
+				if json.Unmarshal(scan.Bytes(), &frame) == nil {
+					content = frame.Message.Content
+				}
+			}
+			_ = conn.Close()
+			select {
+			case received <- content:
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+	var input, pasted atomic.Value
+	const rule = "────────────────────────"
+	input.Store("❯ ")
+	var enters atomic.Int32
+	var failSubmit atomic.Bool
+	local := pool.Machine{Name: machine, NewEnv: func() (*agents.Env, error) {
+		return &agents.Env{
+			Home: home, Getenv: func(string) string { return "" },
+			Processes: func(context.Context) (map[int]agents.Process, error) {
+				return map[int]agents.Process{42: {PID: 42, TTY: "/dev/synthetic-tty", Command: "claude"}}, nil
+			},
+			Run: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+				if name != "tmux" || len(args) == 0 {
+					return nil, errors.New("multiplexer unavailable")
+				}
+				switch args[0] {
+				case "list-panes":
+					return []byte("%1\t/dev/synthetic-tty\n"), nil
+				case "capture-pane":
+					return []byte(rule + "\n" + input.Load().(string) + "\n" + rule + "\n"), nil
+				case "load-buffer":
+					pasted.Store(string(stdin))
+				case "send-keys":
+					enters.Add(1)
+					if failSubmit.Load() {
+						return nil, errors.New("synthetic submit failure")
+					}
+				}
+				return nil, nil
+			},
+		}, nil
+	}}
+	shared := pool.Shared{Local: local, All: true, Machine: machine, Accept: pool.AcceptOrg}
+	go pool.Daemon{Membership: membership, Local: shared, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
+	owner := l.makeKeyTo(l.ada, "owner", canMessage).Key
+	guest := l.makeKeyTo(l.bob, "guest", canMessage).Key
+	id := l.idOn(owner, machine)
+	path := "/v1/agents/" + id + "/messages"
+	send := func(key, text string, headers ...string) (int, map[string]any) {
+		t.Helper()
+		status, out, _ := l.do(key, "POST", path, map[string]string{"text": text}, headers...)
+		return status, out
+	}
+	expect := func(name string, status int, out map[string]any, code int, method, reason string) {
+		t.Helper()
+		fields := 2
+		if method != "" {
+			fields++
+		}
+		if reason != "" {
+			fields++
+		}
+		if code == http.StatusOK {
+			fields++
+		}
+		gotMethod, _ := out["delivery_method"].(string)
+		gotReason, _ := out["fallback_reason"].(string)
+		if status != code || out["agent"] != id || out["status"] != "delivered" || gotMethod != method || gotReason != reason || len(out) != fields || (code == http.StatusOK && out["duplicate"] != true) {
+			t.Fatalf("%s: HTTP %d, %v; want %d %q %q", name, status, out, code, method, reason)
+		}
+		receipt, _ := json.Marshal(out)
+		t.Logf("%s | HTTP %d | %s", name, status, receipt)
+	}
+	expectPeer := func(text string) {
+		t.Helper()
+		select {
+		case got := <-received:
+			if got != text {
+				t.Fatal("unexpected prompt delivered to the peer socket")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("the peer socket received no prompt")
+		}
+	}
+	status, out := send(owner, "owner prompt")
+	expect("Empty input", status, out, http.StatusAccepted, "claude_terminal", "")
+	if enters.Load() != 1 || pasted.Load() != "owner prompt" {
+		t.Fatal("the terminal did not submit the owner's prompt")
+	}
+
+	input.Store("❯ synthetic draft must stay out of the receipt")
+	status, out = send(owner, "fallback prompt", "Idempotency-Key", "demo")
+	expect("Input unavailable", status, out, http.StatusAccepted, "claude_peer_socket", "claude_input_unavailable")
+	expectPeer("fallback prompt")
+	status, out = send(owner, "fallback prompt", "Idempotency-Key", "demo")
+	expect("Idempotent retry", status, out, http.StatusOK, "", "")
+
+	input.Store("❯ ")
+	status, out = send(owner, "/synthetic-command")
+	expect("Command-like text", status, out, http.StatusAccepted, "claude_peer_socket", "claude_text_not_typable")
+	expectPeer("/synthetic-command")
+	status, out = send(guest, "guest prompt")
+	expect("Teammate's key", status, out, http.StatusAccepted, "claude_peer_socket", "")
+	expectPeer("guest prompt")
+	if enters.Load() != 1 {
+		t.Fatal("a fallback or teammate's message was submitted into the terminal")
+	}
+
+	failSubmit.Store(true)
+	status, out = send(owner, "failed terminal submit")
+	if status < 400 || out["delivery_method"] != nil || out["fallback_reason"] != nil || enters.Load() != 2 {
+		t.Fatalf("failed terminal submit: HTTP %d, %v", status, out)
+	}
+	// A submit failure is not retried by socket, since the text may already be in the pane.
+	status, out = send(guest, "final peer prompt")
+	expect("Peer after failed submit", status, out, http.StatusAccepted, "claude_peer_socket", "")
+	expectPeer("final peer prompt")
+
+	write("busy.tmp", fmt.Sprintf(`{"pid":42,"sessionId":"synthetic","cwd":"/fixture","status":"busy","messagingSocketPath":%q}`, sock))
+	if err := os.Rename(filepath.Join(registry, "busy.tmp"), filepath.Join(registry, "42.json")); err != nil {
+		t.Fatal(err)
+	}
+	status, out = send(owner, "busy recipient prompt")
+	expect("Agent not idle", status, out, http.StatusAccepted, "claude_peer_socket", "claude_not_idle")
+	expectPeer("busy recipient prompt")
+}
+
+func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, want string
+		own                 bool
+	}{
+		{"unknown method", `{"delivered":true,"delivery_method":"private/path","fallback_reason":"claude_input_unavailable"}`, "", true},
+		{"unknown reason", `{"delivered":true,"delivery_method":"claude_peer_socket","fallback_reason":"private draft"}`, "claude_peer_socket", true},
+		{"mismatched reason", `{"delivered":true,"delivery_method":"claude_terminal","fallback_reason":"claude_input_unavailable"}`, "claude_terminal", true},
+		{"another owner's reason", `{"delivered":true,"delivery_method":"claude_peer_socket","fallback_reason":"claude_input_unavailable"}`, "claude_peer_socket", false},
+		{"malformed result", `{"delivered":true,"delivery_method":42}`, "", true},
+		{"not delivered", `{"delivered":false,"delivery_method":"claude_peer_socket"}`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if method, reason := apiDelivery(json.RawMessage(tc.payload), tc.own); method != tc.want || reason != "" {
+				t.Fatalf("returned %q %q; want %q and no reason", method, reason, tc.want)
+			}
+		})
 	}
 }
 

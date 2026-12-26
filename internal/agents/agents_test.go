@@ -24,7 +24,9 @@ func (p scriptedProvider) Transcript(context.Context, *Env, Session) ([]Message,
 	}
 	return p.frames[i], nil
 }
-func (scriptedProvider) Send(context.Context, *Env, Session, string, SendOptions) error { return nil }
+func (scriptedProvider) Send(context.Context, *Env, Session, string, SendOptions) (Delivery, error) {
+	return Delivery{}, nil
+}
 
 func TestWaitForReplyIgnoresTheTurnTheMessageWasQueuedBehind(t *testing.T) {
 	sent := time.Now()
@@ -85,7 +87,9 @@ func (p renamingProvider) Transcript(context.Context, *Env, Session) ([]Message,
 	}
 	return []Message{{Role: "user", Text: "hello pi"}, {Role: "assistant", Text: "hi"}}, nil
 }
-func (renamingProvider) Send(context.Context, *Env, Session, string, SendOptions) error { return nil }
+func (renamingProvider) Send(context.Context, *Env, Session, string, SendOptions) (Delivery, error) {
+	return Delivery{}, nil
+}
 
 func TestWaitForReplyFollowsAPiSessionWhoseIDChanges(t *testing.T) {
 	polls := 0

@@ -621,7 +621,7 @@
         },
         "responses": {
           "202": {
-            "description": "Delivered. A retry of a message already delivered with the same Idempotency-Key answers `200` with `\"duplicate\": true`.",
+            "description": "Delivered. The machine may report which transport it used. Older daemons omit the optional delivery fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -636,8 +636,31 @@
                         "delivered"
                       ]
                     },
-                    "duplicate": {
-                      "type": "boolean"
+                    "delivery_method": {
+                      "type": "string",
+                      "description": "The transport the daemon actually used. A relayed Claude Code message reports how it reached the parent, not confirmation that the parent forwarded it.",
+                      "enum": [
+                        "claude_terminal",
+                        "claude_peer_socket",
+                        "codex_steer",
+                        "codex_queue",
+                        "pi_extension_socket",
+                        "pi_terminal",
+                        "opencode_api",
+                        "antigravity_terminal",
+                        "t3_prompt"
+                      ]
+                    },
+                    "fallback_reason": {
+                      "type": "string",
+                      "description": "A coarse category for why another route was used. Only shown to the machine owner, when the daemon reported a known fallback.",
+                      "enum": [
+                        "claude_not_idle",
+                        "claude_text_not_typable",
+                        "claude_input_unavailable",
+                        "codex_steer_unavailable",
+                        "pi_extension_unavailable"
+                      ]
                     }
                   },
                   "required": [
@@ -647,7 +670,38 @@
                 },
                 "example": {
                   "agent": "agent_7f3a9c0b12de",
-                  "status": "delivered"
+                  "status": "delivered",
+                  "delivery_method": "claude_peer_socket",
+                  "fallback_reason": "claude_input_unavailable"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Already delivered under the same Idempotency-Key. No new send was attempted and delivery details are not replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": ["delivered"]
+                    },
+                    "duplicate": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": ["agent", "status", "duplicate"]
+                },
+                "example": {
+                  "agent": "agent_7f3a9c0b12de",
+                  "status": "delivered",
+                  "duplicate": true
                 }
               }
             }

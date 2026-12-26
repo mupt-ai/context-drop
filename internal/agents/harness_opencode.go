@@ -269,12 +269,12 @@ func openCodeTool(b map[string]any) *Tool {
 // server's model and disrupts the running turn. With resume false the message
 // only waits in the session's inbox, and the running turn takes it at its next
 // step boundary.
-func (p openCodeProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (p openCodeProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) (Delivery, error) {
 	body := map[string]any{"text": text, "delivery": "steer"}
 	if p.runningElsewhere(ctx, env, s.NativeID) {
 		body["resume"] = false
 	}
-	return p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", body)
+	return delivery(DeliveryOpenCodeAPI, "", p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", body))
 }
 
 // runningElsewhere reports whether a turn of the session is under way in a

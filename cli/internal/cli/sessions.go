@@ -457,7 +457,7 @@ func newSendCommand() *cobra.Command {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
 				at := time.Now()
-				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
+				got, _, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
 				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, at: at, err: err})
 				if err != nil {
 					if !all {

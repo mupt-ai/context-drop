@@ -40,6 +40,10 @@ type SendResult struct {
 	ID        string `json:"id"`
 	Delivered bool   `json:"delivered"`
 	Via       string `json:"via,omitempty"`
+	// DeliveryMethod is the agent transport actually used, when the daemon reports it.
+	DeliveryMethod string `json:"delivery_method,omitempty"`
+	// FallbackReason is a bounded category, present only when the send used an alternative route.
+	FallbackReason string `json:"fallback_reason,omitempty"`
 	// TS is the timestamp of a posted message, when the provider assigns one.
 	TS string `json:"ts,omitempty"`
 	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock.

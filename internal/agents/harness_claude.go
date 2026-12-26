@@ -208,12 +208,19 @@ func claudeStatus(status string) string {
 	return StatusUnknown
 }
 
-func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
+func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) (Delivery, error) {
+	var fallback string
 	if opts.AsPerson {
-		if typed, err := typeClaude(ctx, env, s, text); typed {
-			return err
+		reason, err := typeClaude(ctx, env, s, text)
+		if reason == "" {
+			return delivery(DeliveryClaudeTerminal, "", err)
 		}
+		fallback = reason
 	}
+	return delivery(DeliveryClaudePeerSocket, fallback, sendClaudePeer(ctx, env, s, text, opts))
+}
+
+func sendClaudePeer(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
 	if s.socket == "" {
 		return fmt.Errorf("%s has no messaging socket; it may be a non-interactive Claude Code session", s.ID)
 	}

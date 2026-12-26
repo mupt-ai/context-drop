@@ -225,21 +225,22 @@ func submit(ctx context.Context, term terminal, text string) error {
 	return term.press(ctx, "enter")
 }
 
-// typeClaude types a person's message into an idle Claude Code's input box, where it arrives as they wrote
-// it: one sent over its socket gets Claude Code's note that another session sent it. It reports false,
-// having typed nothing, when the box cannot be seen empty: someone may be writing there, or a prompt may
-// be up, which the Enter would answer.
-func typeClaude(ctx context.Context, env *Env, s Session, text string) (bool, error) {
+// typeClaude types a person's message into an idle Claude Code's empty input box. A fallback reason
+// means nothing was typed. A submit error must not fall back: the terminal may already have the text.
+func typeClaude(ctx context.Context, env *Env, s Session, text string) (fallback string, err error) {
 	text = pasted(text)
-	if s.Status != StatusIdle || text == "" || RunsCommand(text) {
-		return false, nil
+	if s.Status != StatusIdle {
+		return FallbackClaudeNotIdle, nil
+	}
+	if text == "" || RunsCommand(text) {
+		return FallbackClaudeTextNotTypable, nil
 	}
 	term := emptyBox(ctx, env, s)
 	if term == nil {
-		return false, nil
+		return FallbackClaudeInputUnavailable, nil
 	}
 	defer term.close()
-	return true, submit(ctx, term, text)
+	return "", submit(ctx, term, text)
 }
 
 // emptyBox is s's terminal when its input box is empty, and nil when that cannot be told. Text there may be a

@@ -39,12 +39,44 @@ func SenderLine(opts SendOptions) string {
 	return ""
 }
 
+// Delivery describes a successful send, not the session's advertised delivery options.
+type Delivery struct {
+	Method         string
+	FallbackReason string
+}
+
+const (
+	DeliveryClaudeTerminal      = "claude_terminal"
+	DeliveryClaudePeerSocket    = "claude_peer_socket"
+	DeliveryCodexSteer          = "codex_steer"
+	DeliveryCodexQueue          = "codex_queue"
+	DeliveryPiSocket            = "pi_extension_socket"
+	DeliveryPiTerminal          = "pi_terminal"
+	DeliveryOpenCodeAPI         = "opencode_api"
+	DeliveryAntigravityTerminal = "antigravity_terminal"
+	DeliveryT3Prompt            = "t3_prompt"
+
+	FallbackClaudeNotIdle          = "claude_not_idle"
+	FallbackClaudeTextNotTypable   = "claude_text_not_typable"
+	FallbackClaudeInputUnavailable = "claude_input_unavailable"
+	FallbackCodexSteerUnavailable  = "codex_steer_unavailable"
+	FallbackPiExtensionUnavailable = "pi_extension_unavailable"
+)
+
+// delivery reports a method only if the send succeeded.
+func delivery(method, fallback string, err error) (Delivery, error) {
+	if err != nil {
+		return Delivery{}, err
+	}
+	return Delivery{Method: method, FallbackReason: fallback}, nil
+}
+
 // Provider adapts one agent kind.
 type Provider interface {
 	Kind() string
 	Discover(ctx context.Context, env *Env) ([]Session, error)
 	Transcript(ctx context.Context, env *Env, s Session) ([]Message, error)
-	Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error
+	Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) (Delivery, error)
 }
 
 // ProviderFor returns the provider for an agent kind.

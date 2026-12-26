@@ -83,7 +83,7 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 		"ses_viewed": `{"delivery":"steer","resume":false,"text":"check logs"}`,
 	} {
 		s, _ := idx.Resolve(id)
-		if _, err := Send(context.Background(), env, Providers(), idx, s, "check logs", SendOptions{}); err != nil {
+		if _, _, err := Send(context.Background(), env, Providers(), idx, s, "check logs", SendOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(h.commands[len(h.commands)-1], " "); got != "opencode-test api POST /api/session/"+id+"/prompt -d "+want {

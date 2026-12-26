@@ -231,7 +231,7 @@ func TestPiInRexBlockIsTypedIntoThroughItsWrapper(t *testing.T) {
 	if len(idx.Sessions) != 1 || idx.Sessions[0].Delivery != "rex pane block:two" {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
-	if _, err := Send(context.Background(), env, Providers(), idx, idx.Sessions[0], "go", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, idx.Sessions[0], "go", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	n := len(h.commands)
@@ -364,9 +364,9 @@ type launchRecipient struct {
 	text string
 }
 
-func (p *launchRecipient) Send(_ context.Context, _ *Env, _ Session, text string, _ SendOptions) error {
+func (p *launchRecipient) Send(_ context.Context, _ *Env, _ Session, text string, _ SendOptions) (Delivery, error) {
 	p.text = text
-	return nil
+	return Delivery{}, nil
 }
 
 func TestPostLaunchPromptHasOneSender(t *testing.T) {
@@ -377,7 +377,7 @@ func TestPostLaunchPromptHasOneSender(t *testing.T) {
 	}
 	p := &launchRecipient{}
 	sender := SendOptions{From: "host", ReplyTo: opts.ReplyTo}
-	_, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
+	_, _, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
 	if err != nil || p.text != SenderLine(sender)+"\n\nfix it" {
 		t.Fatalf("post-launch delivery = %q, %v", p.text, err)
 	}

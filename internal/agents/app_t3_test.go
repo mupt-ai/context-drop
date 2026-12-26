@@ -249,7 +249,7 @@ func TestAThreadStartedInT3CodeStaysReachableWhileItsAgentIsNotRunning(t *testin
 		t.Fatalf("asleep session = %+v (listed %v)", s, ok)
 	}
 	h.commands, h.stdin = nil, nil
-	if _, err := Send(context.Background(), h.env(), providers, idx, s, "are you there?", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), h.env(), providers, idx, s, "are you there?", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.ran(); len(got) != 1 || got[0] != "t3 thread send "+t3Thread+" -" || h.stdin[0] != "are you there?" {
@@ -263,7 +263,7 @@ func TestAThreadStartedInT3CodeStaysReachableWhileItsAgentIsNotRunning(t *testin
 	h.sleep()
 	h.deleted = true
 	idx, s, _ = find()
-	if _, err := Send(context.Background(), h.env(), providers, idx, s, "hello?", SendOptions{}); err == nil || !strings.Contains(err.Error(), "no longer has the thread") {
+	if _, _, err := Send(context.Background(), h.env(), providers, idx, s, "hello?", SendOptions{}); err == nil || !strings.Contains(err.Error(), "no longer has the thread") {
 		t.Fatalf("send to a deleted thread: %v", err)
 	}
 	if _, _, ok := find(); ok {

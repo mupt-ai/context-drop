@@ -142,7 +142,7 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 		}
 	}
 	// No name to say it is from: the agent sees the person's words as they wrote them.
-	msg := pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, Origin: s.apiOrigin(c, a.Machine)}
+	msg := pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, ReportDelivery: true, Origin: s.apiOrigin(c, a.Machine)}
 	if pool.IsAgentMachine(a.Machine) {
 		// A hire answers many people, so it is told who this is.
 		msg.From = c.name
@@ -151,7 +151,7 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 			msg.Origin.Requester = c.user
 		}
 	}
-	_, perr := s.call(r.Context(), c.org, a.Machine, "send", msg)
+	raw, perr := s.call(r.Context(), c.org, a.Machine, "send", msg)
 	s.recordAPI(r, c, a.ID, "send", perr)
 	if perr != nil {
 		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
@@ -164,7 +164,49 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	if once != "" {
 		_, _ = s.store.db.Exec(`UPDATE api_sends SET delivered = TRUE WHERE id = ?`, once)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"agent": id, "status": "delivered"})
+	out := map[string]any{"agent": id, "status": "delivered"}
+	method, fallback := apiDelivery(raw, msg.Origin.SameOwner)
+	if method != "" {
+		out["delivery_method"] = method
+	}
+	if fallback != "" {
+		out["fallback_reason"] = fallback
+	}
+	writeJSON(w, http.StatusAccepted, out)
+}
+
+// apiDelivery only forwards known categories, never the daemon's legacy Via label or other data.
+// Missing or unfamiliar metadata does not turn an already delivered message into a failed send.
+func apiDelivery(raw json.RawMessage, own bool) (method, fallback string) {
+	var sent pool.SendResult
+	if json.Unmarshal(raw, &sent) != nil || !sent.Delivered {
+		return "", ""
+	}
+	switch sent.DeliveryMethod {
+	case agents.DeliveryClaudeTerminal, agents.DeliveryClaudePeerSocket, agents.DeliveryCodexSteer,
+		agents.DeliveryCodexQueue, agents.DeliveryPiSocket, agents.DeliveryPiTerminal,
+		agents.DeliveryOpenCodeAPI, agents.DeliveryAntigravityTerminal, agents.DeliveryT3Prompt:
+		method = sent.DeliveryMethod
+	}
+	if !own {
+		return method, ""
+	}
+	switch method {
+	case agents.DeliveryClaudePeerSocket:
+		switch sent.FallbackReason {
+		case agents.FallbackClaudeNotIdle, agents.FallbackClaudeTextNotTypable, agents.FallbackClaudeInputUnavailable:
+			fallback = sent.FallbackReason
+		}
+	case agents.DeliveryCodexQueue:
+		if sent.FallbackReason == agents.FallbackCodexSteerUnavailable {
+			fallback = sent.FallbackReason
+		}
+	case agents.DeliveryPiTerminal:
+		if sent.FallbackReason == agents.FallbackPiExtensionUnavailable {
+			fallback = sent.FallbackReason
+		}
+	}
+	return method, fallback
 }
 
 func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, perr *pool.Error) {

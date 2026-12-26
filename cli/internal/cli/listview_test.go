@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/api/orgserver"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -28,8 +28,8 @@ func (p listedProvider) Discover(context.Context, *agents.Env) ([]agents.Session
 func (listedProvider) Transcript(context.Context, *agents.Env, agents.Session) ([]agents.Message, error) {
 	return nil, nil
 }
-func (listedProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) error {
-	return nil
+func (listedProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) (agents.Delivery, error) {
+	return agents.Delivery{}, nil
 }
 
 // withSessions makes these the live sessions on a machine in no org.
