@@ -512,13 +512,8 @@
         return [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" },
           [88, 94, 60, 78, 40].map(w => bone(w + "%"))))];
       case "model":
-        return [card("Model", { side: control(116) },
-          el("div", { class: "hire-model-head" }, ["Model", "In", "Out"].map(t => el("span", {}, t))),
-          [104, 88, 112].map(w => el("div", { class: "hire-model" }, bone(16, 16),
-            el("div", { class: "hire-model-name" }, bone(w), bone(w + 32, 8)),
-            el("span", { class: "hire-price" }, bone(36)), el("span", { class: "hire-price" }, bone(40)))),
-          el("div", { class: "hire-model other" }, el("span", { class: "hire-model-pick" }, bone(16, 16), bone(88))),
-          field("API Key"))];
+        return [card("Model", { side: control(68) },
+          row("Provider", bone(72)), row("Model", bone(96)), row("Price per Million Tokens", bone(116)), row("API Key", bone(96)))];
       case "computer":
         return [card("Computer", { side: control(188) })];
       case "messaging":
