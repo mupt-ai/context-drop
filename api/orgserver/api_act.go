@@ -123,21 +123,13 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	once := ""
 	if k := r.Header.Get("Idempotency-Key"); k != "" {
 		once = hash(c.key + "\x00" + id + "\x00" + k)
-		mine, same, delivered, err := s.store.claimSend(once, c.org, in.Text)
-		switch {
-		case err != nil:
-			s.log.Warn("claiming an Idempotency-Key", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again")
-			return
-		case mine:
-		case !same:
-			writeError(w, http.StatusConflict, "conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message")
-			return
-		case delivered:
+		switch send, status, code, message := s.claimOnce(once, c.org, in.Text); {
+		case send:
+		case status == 0:
 			writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
 			return
 		default:
-			writeError(w, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
+			writeError(w, status, code, message)
 			return
 		}
 	}
@@ -153,16 +145,10 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	}
 	raw, perr := s.call(r.Context(), c.org, a.Machine, "send", msg)
 	s.recordAPI(r, c, a.ID, "send", perr)
+	s.settleOnce(once, perr)
 	if perr != nil {
-		// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
-		if once != "" && perr.Code != "timeout" {
-			_, _ = s.store.db.Exec(`DELETE FROM api_sends WHERE id = ?`, once)
-		}
 		apiFail(w, a.Machine, perr)
 		return
-	}
-	if once != "" {
-		_, _ = s.store.db.Exec(`UPDATE api_sends SET delivered = TRUE WHERE id = ?`, once)
 	}
 	out := map[string]any{"agent": id, "status": "delivered"}
 	method, fallback := apiDelivery(raw, msg.Origin.SameOwner)
@@ -211,6 +197,69 @@ func apiDelivery(raw json.RawMessage, own bool) (method, fallback string) {
 
 func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, perr *pool.Error) {
 	s.recordMessage(r, c.org, c.name, target, kind, perr)
+}
+
+// claimOnce takes a message's idempotency key before the message is sent. send is whether to send it: not
+// when it arrived already (status is 0 then), nor when that cannot be ruled out (status and code say why).
+func (s *Server) claimOnce(once, org, text string) (send bool, status int, code, message string) {
+	mine, same, delivered, err := s.store.claimSend(once, org, text)
+	switch {
+	case err != nil:
+		s.log.Warn("claiming an Idempotency-Key", "err", err)
+		return false, http.StatusServiceUnavailable, "unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again"
+	case mine:
+		return true, 0, "", ""
+	case !same:
+		return false, http.StatusConflict, "conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message"
+	case delivered:
+		return false, 0, "", ""
+	}
+	return false, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+}
+
+// settleOnce keeps or frees a claimed key by how its send went; once is empty for a send without one.
+func (s *Server) settleOnce(once string, perr *pool.Error) {
+	switch {
+	case once == "":
+	case perr == nil:
+		_, _ = s.store.db.Exec(`UPDATE api_sends SET delivered = TRUE WHERE id = ?`, once)
+	// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
+	case perr.Code != "timeout":
+		_, _ = s.store.db.Exec(`DELETE FROM api_sends WHERE id = ?`, once)
+	}
+}
+
+// handleAPIAsk has a copy of an agent answer a question. Its machine takes it as it would a message: the
+// copy runs there and reads files, so who may message the agent may ask it.
+func (s *Server) handleAPIAsk(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	var in struct {
+		Question string `json:"question"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Question) == "" || len(in.Question) > maxAPIText || !utf8.ValidString(in.Question) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("question is what to ask, at most %d KB", maxAPIText>>10))
+		return
+	}
+	a, session, ok := s.apiTarget(w, r, c)
+	if !ok {
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
+	raw, perr := s.callFor(r.Context(), pool.AskWait, c.org, a.Machine, "ask",
+		pool.LocalAsk{ID: session, Question: in.Question, From: c.name, Origin: s.apiOrigin(c, a.Machine)})
+	s.recordAPI(r, c, a.ID, "ask", perr)
+	if perr != nil {
+		apiFail(w, a.Machine, perr)
+		return
+	}
+	var res pool.AskResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "answer": res.Answer})
 }
 
 // apiStart is what an API call to start an agent says.

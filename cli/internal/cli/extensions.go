@@ -68,7 +68,7 @@ func sendToPeople(cmd *cobra.Command, target, text, from string) error {
 		return err
 	}
 	for _, r := range out.Results {
-		fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", r.ID, r.Via)
+		sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
 		fmt.Fprintln(cmd.OutOrStdout(), r.ID)
 	}
 	return nil

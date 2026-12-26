@@ -319,6 +319,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.joinedOrMod(s.handleRead)))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.joinedOrMod(s.handleSend)))
+	mux.HandleFunc("POST /v1/{org}/events", s.authed(s.handleAgentEvents))
+	mux.HandleFunc("POST /v1/{org}/conversations", s.authed(s.handleConversations))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.joinedOrMod(s.handleAsk)))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.joinedOrMod(s.handleStart)))
@@ -1287,6 +1289,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	to := in.PeopleTarget()
 	addressed := to // what the sender named: a person, or a place an extension knows
 	var ext extensionapi.Binding
+	if to != "" && in.IdempotencyKey != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message to one agent")
+		return
+	}
 	if to != "" {
 		if !pool.IsPeopleTarget(to) {
 			// Anything but an extension's own target names a person by their ID, who is reached over the first
@@ -1358,6 +1364,29 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var targets []string
+	once := ""
+	if in.IdempotencyKey != "" {
+		if c.mod != nil || in.Target.ID == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message to one agent")
+			return
+		}
+		// The key is of the agent, however it was named.
+		full, _, _, err := s.resolveAgent(c.org, in.Target.ID)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		once = hash("machine\x00" + c.org + "\x00" + c.machine + "\x00" + full + "\x00" + in.IdempotencyKey)
+		switch send, status, code, message := s.claimOnce(once, c.org, in.Text); {
+		case send:
+		case status == 0:
+			writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{{ID: full, Delivered: true}}, Idempotent: true, Duplicate: true})
+			return
+		default:
+			writeError(w, status, code, message)
+			return
+		}
+	}
 	if in.Target.ID != "" {
 		if _, _, err := splitAgent(in.Target.ID); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -1441,11 +1470,14 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			s.keepSent(c.org, m, results[i])
 		}
 	}
+	if once != "" {
+		s.settleOnce(once, results[0].Error)
+	}
 	if len(results) == 1 && results[0].Error != nil && in.Target.ID != "" {
 		writeError(w, statusFor(results[0].Error), results[0].Error.Code, results[0].Error.Message)
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.SendResponse{Results: results})
+	writeJSON(w, http.StatusOK, pool.SendResponse{Results: results, Idempotent: once != ""})
 }
 
 func (s *Server) modsOn(w http.ResponseWriter) bool {

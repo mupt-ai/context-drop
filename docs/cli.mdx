@@ -347,6 +347,7 @@ See the [Slack guide](/slack).
 
 ```text
 cdrop list [SEARCH...] [--all] [--json] [--agent KIND] [--started-by ID-OR-NAME] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]
+cdrop list [SEARCH...] --status S,... | --owner PERSON | --conversations [--since D]
 ```
 
 List sessions with their ID, status (`idle`, `working`, `blocked`, `unknown`, `offline`), last activity, directory, name, and where they run. `cdrop ls` is the same.
@@ -365,6 +366,8 @@ cdrop list devbox billing
 | `--machine M`, `--cwd PATH` | Agents on that machine, or in that directory or below. |
 | `--started-by WHO` | Agents started by a hire, session ID, or machine, and their descendants. Needs an org. |
 | `--top-level` | No subagents. |
+| `--status S,...` | Agents in these statuses, however long idle: `blocked`, `working`, `idle`, `unknown`, `offline`. |
+| `--owner PERSON` | A person's agents, idle and offline ones too: an ID, a name, an email, or `me`. Needs an org. |
 | `--local` | This machine only, with local IDs and why each is shared. |
 | `--in`, `--session`, `--window`, `--pane` | Sessions in that place. In an org they need `--local`. |
 
@@ -382,10 +385,12 @@ cdrop list devbox billing
 
 A T3 Code thread that `cdrop start` opened stays listed after its agent exits, until you stop it or 14 days pass without a message.
 
+`--conversations` lists who has been writing to whom in the org instead: each pair of agents, how many messages passed, and when the last did, never what was said. `SEARCH` keeps the pairs whose IDs have every word, and `--since 24h` counts only recent messages. It takes no other filter.
+
 ### `cdrop read`
 
 ```text
-cdrop read TARGET [-n N] [--json] [--screen]
+cdrop read TARGET [-n N] [--json] [--screen | --full | --follow]
 ```
 
 Print an agent's status, directory, and recent messages, with its tool calls summarized in between. Output that looks like a key or an environment dump is dropped.
@@ -394,11 +399,15 @@ Print an agent's status, directory, and recent messages, with its tool calls sum
 | --- | --- |
 | `-n N` | The last `N` messages. Default 20, `0` for all. |
 | `--screen` | The last `N` lines (default 40) of its terminal pane, to see prompts and dialogs. For another machine, give the agent's whole `MACHINE/SESSION` ID: `N` is 1 to 200, up to 16 KiB, recognizable credentials are redacted, and that machine must share the agent. |
+| `--full` | The last `N` events, across compactions, with each tool call's whole input and output. |
+| `--follow`, `-f` | The last `N` events, then each new one until you press Ctrl-C. Long output is cut short unless you add `--full`. |
 | `--all` | Every context run, not just the one since the last compaction. Org IDs only. |
 | `--after CURSOR` | Only entries newer than the `cursor` an earlier `--json` read returned. Org IDs only. A tool result that arrives after a read is not in later `--after` reads. |
 | `--json` | Print JSON. |
 
 With an org ID, `--json` prints `{agent, run, runs, entries, cursor}`. A tool call is an entry of type `tool` with `name`, `input`, `result`, and `failed`. With a local ID it prints the messages, with those fields under `tool`.
+
+With `--full` or `--follow`, `--json` prints events as [the API](/api) has them, without their `id`: `seq`, `type`, `at`, `from`, `text`, and for tools `call`, `name`, `state`, `input`, `output`. `--follow` prints one a line. An agent waiting for an answer should use `send --wait`.
 
 ### `cdrop people`
 
@@ -445,6 +454,15 @@ Manage your API keys. With one, an app of yours reads and answers the messages a
 - `revoke` takes an ID or label and works at once. Revoking your last key deletes your inbox.
 - You can have 10 keys per org. They stop for good when you leave it, even if you rejoin.
 
+### `cdrop people inbox`
+
+```text
+cdrop people inbox [--after SEQ] [--limit N] [--json]
+cdrop people inbox reply MESSAGE_ID TEXT...
+```
+
+Read what agents sent you over the API, and answer it. It takes your own key from [`people key create`](#cdrop-people-key-create): set `CDROP_INBOX_KEY`, or type it when asked. A reply goes to the agent that sent the message, from you. Don't set the variable in a shell your agents run in, or they can answer as you.
+
 ### `cdrop people style`
 
 ```text
@@ -479,7 +497,7 @@ cdrop ask laptop/cc-1a2b3c4d "Which migrations have you written?"
 ### `cdrop send`
 
 ```text
-cdrop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]
+cdrop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME] [--idempotency-key KEY]
 ```
 ### `cdrop send --all`
 
@@ -499,6 +517,7 @@ cdrop send laptop/cc-1a2b3c4d "The API tests are green. Please rebase." --wait
 | `--timeout D` | How long `--wait` waits. Default 30 minutes. |
 | `--file PATH` | Point the agent at a file or directory here. Nothing is uploaded. Repeatable, this machine only; use `upload` for a link. |
 | `--from NAME` | Name a sender that is not an agent. |
+| `--idempotency-key KEY` | Deliver once, however often you retry with this value within a day. One agent, by its org ID, without `--wait` or `--file`. |
 | `--all` | Send to every live top-level session that matches the filters, except your own. |
 | `--agent`, `--machine`, `--cwd`, `--local`, `--in`, `--session`, `--window`, `--pane` | Filters for `--all`, as in `list`. All but `--local` are refused without it. |
 
@@ -543,6 +562,16 @@ Stop sessions and wait for each to end.
 - An agent that another agent started may stop itself without `--force`.
 - The daemon stops an agent when the agent that started it on this machine has ended and it has been idle for two minutes.
 - A T3 Code thread stays in T3 Code.
+
+### `cdrop approvals`
+
+```text
+cdrop approvals [--json]
+cdrop approvals allow ID
+cdrop approvals deny ID [REASON...]
+```
+
+List the permission prompts agents on your machines are waiting at, and answer them. It takes your own [API key](/api#authentication) made with **Approve**: set `CDROP_KEY`, or type it when asked. The machine must be in an org, and the key goes to that org's server. This machine's credential is not enough, since agents can run any `cdrop` command without asking. For the same reason, don't set `CDROP_KEY` in a shell they run in.
 
 ### `cdrop whoami`
 
