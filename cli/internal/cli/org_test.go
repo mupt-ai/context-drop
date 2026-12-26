@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/api/orgserver"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -189,6 +190,14 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	const nobody = "u_000000000000000000000000"
 	if _, _, err := executeRoot(t, "send", nobody, "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
 		t.Fatalf("send to an ID: %v", err)
+	}
+	// Looking for agents here is no part of reaching a person, so it cannot stop an answer to one.
+	found := newEnv
+	newEnv = func() (*agents.Env, error) { return nil, errors.New("no process list") }
+	_, _, err = executeRoot(t, "send", nobody, "the plan is ready")
+	newEnv = found
+	if err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
+		t.Fatalf("send to an ID with no way to find agents: %v", err)
 	}
 	for _, args := range [][]string{{"send", "Avyay", "the plan is ready"}, {"reply", "Avyay", "the plan is ready"}} {
 		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "never by their name") {

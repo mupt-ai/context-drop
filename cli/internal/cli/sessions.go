@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -317,6 +318,9 @@ func newReplyCommand() *cobra.Command {
 	return cmd
 }
 
+// wholePersonID is a person's ID as the server makes it. A shorter one is looked for among agents first.
+var wholePersonID = regexp.MustCompile(`^u_[0-9a-f]{24}$`)
+
 func newSendCommand() *cobra.Command {
 	var from string
 	var files []string
@@ -360,9 +364,10 @@ func newSendCommand() *cobra.Command {
 				text = string(data)
 			}
 			text = strings.TrimSpace(text)
-			if !all && pool.IsPeopleTarget(args[0]) {
+			// A person's whole ID goes to the org as it is, so answering one never depends on finding agents here.
+			if !all && (pool.IsPeopleTarget(args[0]) || wholePersonID.MatchString(args[0])) {
 				if wait || ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person's target takes a message only, not --wait, --ask, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
+					return fmt.Errorf("a person takes a message only, not --wait, --ask, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
 				}
 				return sendToPeople(cmd, args[0], text, from)
 			}
