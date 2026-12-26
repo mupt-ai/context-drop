@@ -9,6 +9,28 @@ import (
 // WriteEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them
 // as its last few calls, one line each, with times in loc.
 func WriteEntries(w io.Writer, entries []Entry, loc *time.Location) {
+	WriteStyledEntries(w, entries, loc, EntryStyle{})
+}
+
+// EntryStyle colors parts of a transcript; a part with no function is plain.
+type EntryStyle struct {
+	// Head makes the line over an entry, from what it is and what follows that, such as its time.
+	Head        func(kind, rest string) string
+	Dim, Failed func(string) string
+}
+
+// WriteStyledEntries is WriteEntries with style.
+func WriteStyledEntries(w io.Writer, entries []Entry, loc *time.Location, style EntryStyle) {
+	plain := func(s string) string { return s }
+	if style.Head == nil {
+		style.Head = func(kind, rest string) string { return "── " + kind + rest }
+	}
+	if style.Dim == nil {
+		style.Dim = plain
+	}
+	if style.Failed == nil {
+		style.Failed = plain
+	}
 	if len(entries) == 0 {
 		fmt.Fprintln(w, "(no messages)")
 		return
@@ -24,22 +46,22 @@ func WriteEntries(w io.Writer, entries []Entry, loc *time.Location) {
 			for j < len(entries) && entries[j].Type == "tool" {
 				j++
 			}
-			writeTools(w, entries[i:j], loc)
+			writeTools(w, entries[i:j], loc, style)
 			i = j
 			continue
 		}
 		switch e.Type {
 		case "compacted":
-			fmt.Fprintf(w, "── compacted (%s)%s\nThe conversation was compacted; what came before was summarized.\n", e.Trigger, entryStamp(e, loc))
+			fmt.Fprintf(w, "%s\n%s\n", style.Head("compacted", " ("+e.Trigger+")"+entryStamp(e, loc)), style.Dim("The conversation was compacted; what came before was summarized."))
 		default:
-			fmt.Fprintf(w, "── %s%s\n%s\n", e.Type, entryStamp(e, loc), e.Text)
+			fmt.Fprintf(w, "%s\n%s\n", style.Head(e.Type, entryStamp(e, loc)), e.Text)
 		}
 		i++
 	}
 }
 
 // writeTools prints a collapsed run of tool calls: how many there were, then the last few.
-func writeTools(w io.Writer, tools []Entry, loc *time.Location) {
+func writeTools(w io.Writer, tools []Entry, loc *time.Location, style EntryStyle) {
 	calls := "1 tool call"
 	if n := len(tools) + tools[0].Earlier; n > 1 {
 		calls = fmt.Sprintf("%d tool calls", n)
@@ -48,25 +70,25 @@ func writeTools(w io.Writer, tools []Entry, loc *time.Location) {
 	if start.Since != "" {
 		start.Time = start.Since
 	}
-	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(start, loc))
+	fmt.Fprintln(w, style.Head(calls, entryStamp(start, loc)))
 	if tools[0].Earlier > 0 {
-		fmt.Fprintf(w, "  … %d earlier\n", tools[0].Earlier)
+		fmt.Fprintln(w, style.Dim(fmt.Sprintf("  … %d earlier", tools[0].Earlier)))
 	}
 	for _, e := range tools {
 		line := "  " + e.Name
 		if t, ok := entryTime(e, loc); ok {
-			line = "  " + t.Format("15:04") + " " + e.Name
+			line = "  " + style.Dim(t.Format("15:04")) + " " + e.Name
 		}
 		if e.Input != "" {
 			line += ": " + e.Input
 		}
 		switch {
 		case e.Failed && e.Result != "":
-			line += "  ✗ " + e.Result
+			line += "  " + style.Failed("✗ "+e.Result)
 		case e.Failed:
-			line += "  ✗ failed"
+			line += "  " + style.Failed("✗ failed")
 		case e.Result != "":
-			line += "  → " + e.Result
+			line += style.Dim("  → " + e.Result)
 		}
 		fmt.Fprintln(w, line)
 	}

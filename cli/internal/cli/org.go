@@ -111,7 +111,7 @@ func newLeaveCommand() *cobra.Command {
 				if !force {
 					return fmt.Errorf("%w (use --force to forget the org on this machine anyway)", err)
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: the server did not confirm: %v\n", err)
+				sayWarning(cmd.ErrOrStderr(), "the server did not confirm: %v", err)
 			}
 			return forgetOrg(cmd, "Left org "+m.Org+".")
 		},
@@ -132,7 +132,7 @@ func forgetOrg(cmd *cobra.Command, done string) error {
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), done)
 	if had, err := uninstallService(); err != nil && !errors.Is(err, errNoServiceManager) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove the daemon service: %v\n", err)
+		sayWarning(cmd.ErrOrStderr(), "could not remove the daemon service: %v", err)
 	} else if had {
 		fmt.Fprintln(cmd.OutOrStdout(), "Stopped and removed the daemon service.")
 	}
@@ -800,18 +800,25 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 }
 
 // printEntries prints a transcript in this machine's time zone.
-func printEntries(w io.Writer, entries []pool.Entry) { pool.WriteEntries(w, entries, time.Local) }
+func printEntries(w io.Writer, entries []pool.Entry) {
+	pool.WriteStyledEntries(w, entries, time.Local, entryStyle(w))
+}
 
 // printReadHeader names the agent being read and what it is doing.
 func printReadHeader(w io.Writer, id, kind, status, cwd string) {
-	parts := []string{id, kind}
+	p := paintFor(w)
+	parts := []string{p.bold(id), kind}
 	if status != "" && status != agents.StatusUnknown {
-		parts = append(parts, status)
+		parts = append(parts, p.status(status))
 	}
 	if cwd != "" {
-		parts = append(parts, shortPath(cwd))
+		parts = append(parts, p.dim(shortPath(cwd)))
 	}
-	fmt.Fprintf(w, "%s\n\n", strings.Join(parts, " · "))
+	head := strings.Join(parts, p.dim(" · "))
+	if p {
+		head = p.accent("◆") + " " + head
+	}
+	fmt.Fprintf(w, "%s\n\n", head)
 }
 
 // orgSend sends to the selected org agents and reports each result.
@@ -823,11 +830,11 @@ func orgSend(cmd *cobra.Command, m pool.Membership, target pool.Selector, text, 
 	failed := 0
 	for _, r := range out.Results {
 		if r.Error != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %s\n", r.ID, r.Error.Message)
+			sayFailed(cmd.ErrOrStderr(), "failed to send to %s: %s", r.ID, r.Error.Message)
 			failed++
 			continue
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", r.ID, r.Via)
+		sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d agents did not get the message", failed, len(out.Results))
@@ -931,13 +938,13 @@ func sendOnce(cmd *cobra.Command, target, text, from, key string) error {
 		return err
 	}
 	if !out.Idempotent {
-		fmt.Fprintln(cmd.ErrOrStderr(), "warning: the org's server is too old to know --idempotency-key: the message was sent, and sending it again would deliver it twice")
+		sayWarning(cmd.ErrOrStderr(), "the org's server is too old to know --idempotency-key: the message was sent, and sending it again would deliver it twice")
 	}
 	for _, r := range out.Results {
 		if out.Duplicate {
-			fmt.Fprintf(cmd.ErrOrStderr(), "already sent to %s\n", r.ID)
+			sayDone(cmd.ErrOrStderr(), "already sent to %s", r.ID)
 		} else {
-			fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", r.ID, r.Via)
+			sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), r.ID)
 	}

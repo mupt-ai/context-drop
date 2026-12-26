@@ -60,8 +60,9 @@ func newPeopleInboxCommand() *cobra.Command {
 			if len(res.Messages) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No messages.")
 			}
+			p := paintFor(cmd.OutOrStdout())
 			for _, msg := range res.Messages {
-				fmt.Fprintf(cmd.OutOrStdout(), "── %s · %s · %s\n%s\n\n", msg.ID, msg.From, msg.At.Local().Format("Jan 2 15:04"), msg.Text)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s%s%s%s\n%s\n\n", p.dim("── "), p.accent(msg.ID), p.dim(" · "), p.bold(msg.From)+p.dim(" · "+msg.At.Local().Format("Jan 2 15:04")), msg.Text)
 			}
 			if res.More {
 				fmt.Fprintf(cmd.ErrOrStderr(), "More after these: --after %d\n", res.Next)
@@ -83,7 +84,7 @@ func newPeopleInboxCommand() *cobra.Command {
 			if err := call(cmd, "POST", "/"+url.PathEscape(args[0])+"/reply", map[string]string{"text": strings.Join(args[1:], " ")}, &res); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s\n", res.Agent)
+			sayDone(cmd.ErrOrStderr(), "sent to %s", res.Agent)
 			return nil
 		},
 	})

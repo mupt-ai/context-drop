@@ -61,13 +61,14 @@ func newApprovalsCommand() *cobra.Command {
 				return err
 			}
 			for _, m := range res.Unavailable {
-				fmt.Fprintf(cmd.ErrOrStderr(), "could not look on %s: %s\n", m.Machine, m.Message)
+				sayFailed(cmd.ErrOrStderr(), "could not look on %s: %s", m.Machine, m.Message)
 			}
 			if len(res.Approvals) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No agent is waiting for an approval.")
 			}
+			p := paintFor(cmd.OutOrStdout())
 			for _, a := range res.Approvals {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s (%s on %s)\n    %s\n\n", a.ID, a.Name, a.Harness, a.Machine,
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s %s\n    %s\n\n", p.accent(a.ID), p.bold(a.Name), p.dim("("+a.Harness+" on "+a.Machine+")"),
 					strings.ReplaceAll(strings.TrimSpace(a.Prompt), "\n", "\n    "))
 			}
 			return nil
@@ -85,7 +86,7 @@ func newApprovalsCommand() *cobra.Command {
 		if err := call(cmd, "POST", "/v1/approvals/"+url.PathEscape(id)+"/answer", in, &res); err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", res.Status, id)
+		sayDone(cmd.OutOrStdout(), "%s %s", res.Status, id)
 		return nil
 	}
 	cmd.AddCommand(&cobra.Command{

@@ -36,7 +36,7 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 
 func printWarnings(w io.Writer, idx agents.Index) {
 	for _, warning := range idx.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warning)
+		sayWarning(w, "%s", warning)
 	}
 }
 
@@ -544,14 +544,14 @@ func newSendCommand() *cobra.Command {
 						report(outcomes)
 						return err
 					}
-					fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %v\n", target.ID, err)
+					sayFailed(cmd.ErrOrStderr(), "failed to send to %s: %v", target.ID, err)
 					failed++
 					continue
 				}
 				if got.ID != target.ID {
 					fmt.Fprintf(cmd.ErrOrStderr(), "relayed to %s through parent %s via %s\n", target.ID, got.ID, got.Delivery)
 				} else {
-					fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", got.ID, got.Delivery)
+					sayDone(cmd.ErrOrStderr(), "sent to %s via %s", got.ID, got.Delivery)
 				}
 				delivered = append(delivered, sent{got, since, prior})
 			}
@@ -582,7 +582,7 @@ func newSendCommand() *cobra.Command {
 						if !all {
 							return r.err
 						}
-						fmt.Fprintf(cmd.ErrOrStderr(), "no reply from %s: %v\n", delivered[i].got.ID, r.err)
+						sayFailed(cmd.ErrOrStderr(), "no reply from %s: %v", delivered[i].got.ID, r.err)
 						failed++
 						continue
 					}

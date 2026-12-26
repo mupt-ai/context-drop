@@ -717,18 +717,33 @@ func coerceFlagValue(typ, val string) (any, error) {
 }
 
 func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
-	fmt.Fprintf(w, "%s (v%s): %s\n\nUsage:\n  cdrop %s <command> [flags]\n\nCommands:\n",
-		ext.Name, ext.Version, firstNonEmptyString(ext.Description, ext.Title), ext.Name)
-	t := newTable(w)
-	for _, c := range ext.Commands {
+	p := paintFor(w)
+	about := firstNonEmptyString(ext.Description, ext.Title)
+	if p {
+		fmt.Fprintf(w, "%s %s  %s\n", p.accent("◆"), p.bold(ext.Name), p.dim(about))
+	} else {
+		fmt.Fprintf(w, "%s (v%s): %s\n", ext.Name, ext.Version, about)
+	}
+	fmt.Fprintf(w, "\n%s\n  cdrop %s%s\n\n%s\n", p.title("Usage"), ext.Name, p.dim(" <command> [flags]"), p.title("Commands"))
+	writeSpecCommands(w, ext.Commands)
+}
+
+// writeSpecCommands lists an extension's commands, but for its hidden ones.
+func writeSpecCommands(w io.Writer, specs []extensionapi.CommandSpec) {
+	p := paintFor(w)
+	var rows [][2]string
+	for _, c := range specs {
 		if !c.Hidden {
-			t.row("  "+c.Name, c.Short)
+			rows = append(rows, [2]string{c.Name, c.Short})
 		}
 	}
-	_ = t.flush()
+	for _, line := range p.pairs(rows, p.accent) {
+		fmt.Fprintln(w, line)
+	}
 }
 
 func printCommandSpecHelp(w io.Writer, extName string, path []string, spec extensionapi.CommandSpec) {
+	p := paintFor(w)
 	use := spec.Use
 	if use == "" {
 		use = strings.Join(path, " ")
@@ -740,35 +755,27 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec exten
 			}
 		}
 	}
-	fmt.Fprintf(w, "%s\n\nUsage:\n  cdrop %s %s\n", firstNonEmptyString(spec.Long, spec.Short), extName, use)
+	fmt.Fprintf(w, "%s\n\n%s\n  cdrop %s %s\n", p.prose(firstNonEmptyString(spec.Long, spec.Short)), p.title("Usage"), extName, use)
 	if len(spec.Subcommands) > 0 {
-		fmt.Fprintln(w, "\nSubcommands:")
-		t := newTable(w)
-		for _, sub := range spec.Subcommands {
-			if !sub.Hidden {
-				t.row("  "+sub.Name, sub.Short)
-			}
-		}
-		_ = t.flush()
+		fmt.Fprintf(w, "\n%s\n", p.title("Subcommands"))
+		writeSpecCommands(w, spec.Subcommands)
 	}
 	if len(spec.Flags) > 0 {
-		fmt.Fprintln(w, "\nFlags:")
-		t := newTable(w)
+		fmt.Fprintf(w, "\n%s\n", p.title("Flags"))
+		var rows [][2]string
 		for _, f := range spec.Flags {
 			label := "--" + f.Name
 			if f.Short != "" {
 				label = "-" + f.Short + ", " + label
 			}
-			typ := f.Type
-			if typ == "" {
-				typ = "string"
-			}
 			desc := f.Description
 			if f.Default != "" {
 				desc += fmt.Sprintf(" (default %s)", f.Default)
 			}
-			t.row("  "+label+" "+typ, desc)
+			rows = append(rows, [2]string{label + " " + firstNonEmptyString(f.Type, "string"), desc})
 		}
-		_ = t.flush()
+		for _, line := range p.pairs(rows, p.cyan) {
+			fmt.Fprintln(w, line)
+		}
 	}
 }

@@ -625,19 +625,19 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "✓ "+p.joinedLine())
+		sayStep(out, "✓ "+p.joinedLine())
 	}
 	changed := 0
 	p.apply(func(c setupChange) {
 		changed++
-		fmt.Fprintln(out, c.line())
+		sayStep(out, c.line())
 	})
 	emit(p.result)
 	if err := p.failed(); err != nil {
 		return err
 	}
 	if changed == 0 && !p.connected {
-		fmt.Fprintln(out, "✓ Nothing to change: this machine is set up.")
+		sayStep(out, "✓ Nothing to change: this machine is set up.")
 	}
 	if len(todo) > 0 && len(p.kinds) > 0 {
 		fmt.Fprintln(out, sessionHint)

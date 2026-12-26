@@ -226,7 +226,8 @@ func printPeople(w io.Writer, org string, people []pool.Person) error {
 }
 
 func printPerson(w io.Writer, p pool.Person) error {
-	head := p.Name
+	paint := paintFor(w)
+	head := paint.bold(p.Name)
 	if p.Role != "" {
 		head += ", " + p.Role
 	}
@@ -234,25 +235,25 @@ func printPerson(w io.Writer, p pool.Person) error {
 		head += ", you"
 	}
 	fmt.Fprintln(w, head)
-	fmt.Fprintln(w, "ID:       "+p.ID)
+	fmt.Fprintln(w, paint.dim("ID:")+"       "+p.ID)
 	if p.Email != "" {
-		fmt.Fprintln(w, "Email:    "+p.Email)
+		fmt.Fprintln(w, paint.dim("Email:")+"    "+p.Email)
 	}
-	fmt.Fprintln(w, "Machines: "+firstNonEmptyString(strings.Join(p.Machines, ", "), "none"))
+	fmt.Fprintln(w, paint.dim("Machines:")+" "+firstNonEmptyString(strings.Join(p.Machines, ", "), "none"))
 	if len(p.Reach) == 0 {
-		fmt.Fprintln(w, "Reach:    nothing connected to the org reaches them yet")
+		fmt.Fprintln(w, paint.dim("Reach:")+"    nothing connected to the org reaches them yet")
 	} else {
-		fmt.Fprintf(w, "Reach:    %s (`cdrop send %s` goes the first way)\n", reachText(p.Reach, 0), p.ID)
+		fmt.Fprintf(w, "%s    %s (`cdrop send %s` goes the first way)\n", paint.dim("Reach:"), reachText(p.Reach, 0), p.ID)
 	}
 	if p.Prefer != "" {
-		prefers := "Prefers:  " + p.Prefer
+		prefers := paint.dim("Prefers:") + "  " + p.Prefer
 		if len(p.Reach) == 0 || p.Reach[0].Via != p.Prefer {
 			prefers += ", which does not reach them now"
 		}
 		fmt.Fprintln(w, prefers)
 	}
 	if len(p.Agents) == 0 {
-		fmt.Fprintln(w, "Agents:   none running")
+		fmt.Fprintln(w, paint.dim("Agents:")+"   none running")
 		return nil
 	}
 	fmt.Fprintln(w)

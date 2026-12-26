@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 
@@ -21,7 +20,7 @@ func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		code, say := exitFor(err)
 		if say {
-			fmt.Fprintln(os.Stderr, err)
+			cli.PrintError(os.Stderr, err)
 		}
 		exit(code)
 	}
