@@ -35,7 +35,8 @@ async function check(browser, mobile) {
       const at = "2026-12-18T18:00:00Z";
       const chat = { id: "openai_codex", name: "ChatGPT", sub: true, models: [{ id: "sol", name: "Sol" }] };
       const key = { id: "key-studio", kind: "anthropic", label: "Studio Key", at, last_four: "demo", fingerprint: "eb92f0ad13a219e3", used_by: ["atlas"] };
-      const mine = { id: "plan-studio", kind: chat.id, label: "Studio Plan", name: chat.name, subscription: true, at, models: chat.models, account: "ada@example.invalid" };
+      const mine = { id: "plan-studio", kind: chat.id, label: "Studio Plan", name: chat.name, subscription: true, at,
+        models: chat.models, account: "ada@example.invalid", used_by: ["kobe", "tingus"] };
       const inventory = { mine: [mine], org: [key, { id: "e2b", kind: "e2b", at, label: "Team Computer", used_by: ["atlas"] }],
         can_org: true, can_validate: true, custom_endpoints: true, subscriptions: [{ id: chat.id, name: chat.name, usage: true }, { id: "xai_grok", name: "Grok" }] };
       window.credentialFixture = { inventory, writes: [], reads: [], failure: true, usageFailure: true };
@@ -84,7 +85,7 @@ async function check(browser, mobile) {
         if (scope === "subscriptions") {
           if (!action) return { attempt: "fixture-device", kind: chat.id, name: chat.name, url: "https://auth.example.invalid/device", code: "DEMO-ONLY", interval: 1 };
           assertFixture(body.attempt === "fixture-device", "wrong attempt");
-          inventory.mine.push({ ...mine, id: "plan-lab", label: "Lab Plan", account: "lab@example.invalid" });
+          inventory.mine.push({ ...mine, id: "plan-lab", label: "Lab Plan", account: "lab@example.invalid", used_by: ["atlas"] });
           return { status: "connected" };
         }
         return structuredClone(inventory);
@@ -117,9 +118,14 @@ async function check(browser, mobile) {
     assert.doesNotMatch(await page.locator("#hire-saved").innerText(), /null/);
     const studio = page.getByRole("listitem", { name: "Studio Plan", exact: true });
     await studio.getByRole("meter", { name: "5 Hour Usage" }).waitFor();
+    const subscriptions = page.getByRole("region", { name: "My Subscriptions" });
+    assert.doesNotMatch(await subscriptions.innerText(), /Used by/);
+    assert.equal(await studio.locator(".hire-account-meta + .hire-account-usage").count(), 1);
+    assert.ok(await studio.getByText("ada@example.invalid", { exact: true }).isVisible());
     assert.equal(await studio.getByRole("meter", { name: "Weekly Usage" }).getAttribute("aria-valuenow"), "62");
     const shared = page.getByRole("region", { name: "Model API Keys" });
     assert.match(await shared.innerText(), /Anthropic · API Key · Ends in demo · Fingerprint eb92f0ad13a219e3/);
+    assert.match(await shared.innerText(), /Used by atlas/);
     assert.ok(await shared.getByLabel("1 credential").isVisible());
     assert.ok(await page.getByText("Not connected", { exact: true }).isVisible());
     assert.deepEqual(await page.evaluate(async () => {
@@ -128,6 +134,10 @@ async function check(browser, mobile) {
       return credentialFixture.reads;
     }), ["plan-studio"]);
     await screen(mobile ? "credentials-mobile" : "credentials-desktop");
+    await button("Disconnect Codex · Studio Plan").click();
+    assert.match(await dialog.innerText(), /kobe and tingus use it and stop until given another\./);
+    await screen(mobile ? "disconnect-mobile" : "disconnect-desktop");
+    await button("Cancel", dialog).click();
     await button("Add API Key").click();
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Lab Key");
     const secret = dialog.getByLabel("API Key", { exact: true });
@@ -161,6 +171,7 @@ async function check(browser, mobile) {
     await lab.getByText("Could not read usage.", { exact: false }).waitFor();
     await button("Retry", lab).click();
     await lab.getByText("Limit Reached", { exact: true }).waitFor();
+    assert.doesNotMatch(await subscriptions.innerText(), /Used by/);
     assert.equal(await lab.getByRole("meter", { name: "Weekly Usage" }).getAttribute("aria-valuenow"), "100");
     assert.deepEqual(await page.evaluate(() => credentialFixture.reads), ["plan-studio", "plan-lab", "plan-lab"]);
     await screen(mobile ? "usage-mobile" : "usage-desktop");
