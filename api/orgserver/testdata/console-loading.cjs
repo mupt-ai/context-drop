@@ -211,6 +211,30 @@ async function check(browser, width) {
   assert.equal(await name.inputValue(), "night-shift");
   await newHire.getByRole("button", { name: "Cancel" }).click();
 
+  // Reopening never offers a recently cached credential inventory after changes.
+  const fresh = delay("agent-credentials");
+  await make.click();
+  await newHire.getByRole("status").getByText("Loading credentials…").waitFor();
+  credentials.org = [{ kind: "nova", label: "New Key" }];
+  fresh();
+  await newHire.getByRole("button", { name: "Make Agent" }).waitFor();
+  await newHire.getByRole("button", { name: "Cancel" }).click();
+
+  // The Activity header first renders without slow subscription discovery,
+  // then replaces a model ID with the viewer's named plan model.
+  data.agents.agents[0].provider = "plan";
+  data.agents.agents[0].model = "sol";
+  credentials.mine = [{ id: "plan-personal", kind: "plan", subscription: true, models: [{ id: "sol", name: "Sol" }] }];
+  const detailCreds = delay("agent-credentials");
+  await page.goto("about:blank");
+  await cold("hires/luka");
+  await page.locator("#hire-detail h1").getByText("luka").waitFor();
+  await page.locator("#hire-detail .hire-facts").getByText("sol", { exact: true }).waitFor();
+  detailCreds();
+  await page.locator("#hire-detail .hire-facts").getByText("Sol", { exact: true }).waitFor();
+  data.agents.agents[0].provider = "nova";
+  data.agents.agents[0].model = "Pro";
+
   // In-console navigation still works if the viewer has never loaded the
   // credentials page and those API reads are now stalled.
   await page.goto("about:blank");

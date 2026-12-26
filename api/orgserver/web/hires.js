@@ -29,7 +29,6 @@
   let credsError = null;
   let listError = null;
   let listRequest = null, credsRequest = null;
-  let credsAt = 0;
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
@@ -104,7 +103,6 @@
       if (credsRequest !== request) return;
       creds = value;
       credsError = null;
-      credsAt = Date.now();
     }, error => {
       if (credsRequest !== request) return;
       creds = null;
@@ -112,7 +110,7 @@
     }).finally(() => {
       if (credsRequest !== request) return;
       credsRequest = null;
-      if (state?.keeps_agents && needsCredentials()) draw();
+      if (state?.keeps_agents && (needsCredentials() || (onPage() && at()[0]))) draw();
     });
     credsRequest = request;
     return request;
@@ -142,7 +140,8 @@
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
   const modelName = (a) => a.sender_plan ? "Sender’s choice" : (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) ||
+    plans().filter(p => p.kind === a.provider || p.id === a.provider).flatMap(p => p.models).find(m => m.id === a.model) || { name: a.model }).name;
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -1834,7 +1833,6 @@
     const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
     const open = () => newAgentForm(name);
-    if (creds && !credsRequest && Date.now() - credsAt < 5000) return open();
     // Open immediately and let the person start naming the hire. Don't offer a
     // default model until we know which saved credentials they can use.
     const options = el("div");
@@ -1851,7 +1849,7 @@
       options.replaceChildren(el("p", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + (credsError?.message || "try again")),
         el("button", { type: "button", class: "btn outline sm", onclick: () => optionsFor(true) }, "Reload Credentials"));
     }
-    optionsFor();
+    optionsFor(true);
   }
 
   const NEW_HIRE_TIP = "New hires have no machine access. Request specific access from Permissions after creating the hire.";
@@ -2451,7 +2449,8 @@
     }
   };
   function readPage(usePreload = false) {
-    if (needsCredentials()) loadCredentials();
+    // Detail headers may need subscription model names; fetch them without blocking the page.
+    if (needsCredentials() || (onPage() && at()[0])) loadCredentials();
     if (!usePreload) loadList();
     draw();
   }
@@ -2465,7 +2464,6 @@
   };
   hireHooks.reset = () => {
     list = creds = listError = credsError = listRequest = credsRequest = null;
-    credsAt = 0;
     credentialLimits.clear();
     $("hire-saved").replaceChildren();
     delete $("hire-saved").dataset.key;
