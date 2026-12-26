@@ -200,7 +200,7 @@ func (s *Server) consoleOrigin(r *http.Request) string {
 }
 
 // handleHome serves the home page, with its links to this server's dashboard, its install command,
-// and its join command.
+// which goes on to setup, and the prompt for a coding agent.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	page, err := webFiles.ReadFile("web/home.html")
 	if err != nil {
@@ -212,8 +212,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
-		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
-		"{{setup}}", html.EscapeString("cdrop setup"+serverFlag(s.origin(r))),
+		"{{install}}", html.EscapeString(installCommand(s.origin(r))+" -s setup"+serverFlag(s.origin(r))),
 		"{{prompt}}", html.EscapeString(agentPrompt(s.origin(r)))).
 		WriteString(w, string(page))
 }
