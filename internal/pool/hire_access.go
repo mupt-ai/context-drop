@@ -51,18 +51,23 @@ func (s HireStartScope) permits(path string) bool {
 	if s.AllFolders {
 		return true
 	}
-	within := func(path string) bool {
-		return slices.ContainsFunc(s.Folders, func(folder string) bool {
-			rel, err := filepath.Rel(folder, path)
-			return err == nil && (rel == "." || filepath.IsLocal(rel))
-		})
-	}
-	if !within(path) {
+	// The lexical request must lie beneath an approved path, and its resolved
+	// location beneath that same path's resolved root. Do not permit symlink escapes.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
 		return false
 	}
-	// Fail closed, including for a missing directory. A symlink can lead out of an approved folder.
-	real, err := filepath.EvalSymlinks(path)
-	return err == nil && within(real)
+	within := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && (rel == "." || filepath.IsLocal(rel))
+	}
+	return slices.ContainsFunc(s.Folders, func(folder string) bool {
+		if !within(folder, path) {
+			return false
+		}
+		root, err := filepath.EvalSymlinks(folder)
+		return err == nil && within(root, real)
+	})
 }
 
 func validateHireStart(o *Origin, scope *AuthorizedHireStart) error {
