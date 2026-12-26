@@ -416,8 +416,10 @@ func (t *tui) wait(body func(frame string, width int) []string, work func(ctx co
 //	│  the answer
 //	│
 //	◆  The question now
+//	│
 //	│  ● an answer
 //	│  ○ another
+//	│
 //	│  the keys
 //	└
 //
@@ -533,6 +535,9 @@ func focused(line string, on bool) string {
 // and a corner where it ends. The mark is a diamond, the spinner on a page that waits, and a warning
 // on a page that says what is wrong with an answer, which is yellow down to its corner.
 func (t *tui) dress(page []string) []string {
+	for len(page) > 0 && strings.TrimSpace(stripANSI(page[len(page)-1])) == "" {
+		page = page[:len(page)-1]
+	}
 	if len(page) == 0 {
 		return nil
 	}
@@ -555,6 +560,12 @@ func (t *tui) dress(page []string) []string {
 // and between them is the part of it around the line under the cursor, with a line saying so where
 // more is above or below.
 func window(page []string, room int) []string {
+	if len(page) <= room {
+		return page
+	}
+	// Its blank lines go before anything there is to read does.
+	blank := func(l string) bool { return strings.TrimSpace(stripANSI(l)) == "│" }
+	page = slices.Concat(page[:1], slices.DeleteFunc(slices.Clone(page[1:]), blank))
 	if len(page) <= room {
 		return page
 	}
@@ -729,7 +740,7 @@ func pageHead(title string, details []string, width int) []string {
 			}
 		}
 	}
-	return lines
+	return append(lines, "")
 }
 
 // hintLine is a page's keys on one line, each key bright and what it does gray.
@@ -751,11 +762,12 @@ func withHint(lines []string, problem string, hints ...string) []string {
 		lines = lines[:len(lines)-1]
 	}
 	if problem != "" {
+		lines = append(lines, "")
 		for _, l := range wrapWords(problem, 74) {
 			lines = append(lines, ansiYellow+l+ansiReset+problemMark)
 		}
 	}
-	return append(lines, hintLine(hints...))
+	return append(lines, "", hintLine(hints...))
 }
 
 // infoPage says something and waits for enter: what a machine is set up with, and the last look before
@@ -787,7 +799,7 @@ func (p *infoPage) key(k keyPress) nav {
 // option is one line of a choice page.
 type option struct {
 	label string
-	// note and desc follow the label in gray, in brackets: "recommended", or what the option means.
+	// note and desc follow the label, in a column of their own: "recommended", or what the option means.
 	note, desc string
 }
 
@@ -808,13 +820,17 @@ type choicePage struct {
 func (p *choicePage) lines(width int) []string {
 	lines := pageHead(p.title, p.details, width)
 	var row []string
+	labels := 0
+	for _, o := range p.options {
+		labels = max(labels, visibleWidth(o.label))
+	}
 	for i, o := range p.options {
 		line := ansiGray + "○ " + o.label + ansiReset
 		if i == p.cursor {
 			line = ansiMint + "●" + ansiReset + " " + o.label
 		}
 		if hint := strings.TrimSpace(o.note + " " + o.desc); hint != "" && !p.across {
-			line += ansiGray + " (" + hint + ")" + ansiReset
+			line += strings.Repeat(" ", labels-visibleWidth(o.label)+3) + ansiGray + hint + ansiReset
 		}
 		row = append(row, focused(line, i == p.cursor))
 	}
@@ -950,7 +966,7 @@ func (p *checkPage) lines(width int) []string {
 	for i, it := range p.items {
 		switch {
 		case it.heading != "":
-			if i > 0 || len(p.details) > 0 {
+			if i > 0 {
 				lines = append(lines, "")
 			}
 			lines = append(lines, ansiBold+it.heading+ansiReset)

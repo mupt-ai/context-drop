@@ -1316,11 +1316,14 @@ function fillEmpty(id, key, ...nodes) {
   box.replaceChildren(...nodes);
 }
 
+// askAgentRow is what to paste into a coding agent on the new machine, which then does the rest.
+const askAgentRow = () => el("div", { class: "copies" }, copyRow(state.agent_prompt, "Ask your agent, or run the steps below"));
+
 // joinSteps are what a new machine runs. A person's machines ask for approval; a machine's session
 // hands out an invite instead.
 function joinSteps() {
   if (me.user) {
-    return [el("ol", { class: "steps-list copies" },
+    return [askAgentRow(), el("ol", { class: "steps-list copies" },
       el("li", {}, step(1, "Install cdrop", state.install_command)),
       el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command)))];
   }
@@ -3277,7 +3280,8 @@ $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) 
 // so there is nothing secret to hand over. Elsewhere it joins with an invite, which adds one machine.
 async function addMachine(button) {
   if (me.user) {
-    return openDialog("Add a Machine", "Run these on the new machine.",
+    return openDialog("Add a Machine", "On the new machine:",
+      askAgentRow(),
       el("ol", { class: "steps-list" },
         el("li", {}, step(1, "Install cdrop", state.install_command)),
         el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command))),

@@ -58,7 +58,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
 		"✓ Codex: allow its commands in ~/.codex/rules/context-drop.rules\n",
 		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
-		"`cdrop share`",
+		"\n  cdrop share  ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("setup did not say %q:\n%s", want, out)
@@ -241,7 +241,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.
-	if !strings.Contains(said, "To approve this machine, open "+approval.URL+" and check that the page shows the code "+approval.Code+".") || !strings.Contains(said, "✓ Joined lab as laptop") {
+	if !strings.Contains(said, "\n  Open  "+approval.URL+"\n  Code  "+approval.Code+"\n") || !strings.Contains(said, "✓ Joined lab as laptop") {
 		t.Errorf("stderr:\n%s", said)
 	}
 }

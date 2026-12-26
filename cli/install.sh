@@ -111,6 +111,9 @@ fi
 if ! command -v cdrop >/dev/null 2>&1; then
   echo "Add ${install_dir} to your PATH to run 'cdrop' from anywhere."
 fi
-"${install_dir}/cdrop" version
-echo "For this device only, run: cdrop setup --local"
-echo "To connect to an org, run: cdrop setup"
+"${install_dir}/cdrop" version >/dev/null
+echo
+echo "Next, run:"
+echo "  cdrop setup"
+echo
+echo "Coding agents: 'cdrop setup --help' has the commands that need no terminal."

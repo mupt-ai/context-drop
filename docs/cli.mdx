@@ -20,7 +20,7 @@ An org is a pool of agents across many machines. Each machine joins once.
 
 ### `cdrop setup`
 
-Set this machine up, or change how it is set up. At a terminal it asks one question at a time, and a flag answers its question. Bare `cdrop` runs it on a machine nobody has set up.
+Set this machine up, or change how it is set up. At a terminal it asks one question at a time, and a flag answers its question. Bare `cdrop` runs it on a machine nobody has set up. To have a coding agent do it, point it at [cdrop.dev/agents.md](https://cdrop.dev/agents.md).
 
 It joins an org, installs the [daemon](#cdrop-daemon-install) as a background service, and [sets up the agent harnesses](#cdrop-setup-agents). A connected machine shares no agents until you [share](#cdrop-share) them.
 
@@ -69,10 +69,10 @@ Whoever may start agents here also chooses the command line, so they can run any
 
 **From a script or an agent.** With no terminal, or with `--yes`, setup never asks:
 
-- It prints the approval link and code. Give them to your person, and keep the command running.
+- It prints the approval link after `Open` and the code after `Code`. Give both to your person, and keep the command running.
 - It needs `--join`, `--invite`, or `--new-org` on a machine in no org, unless the server is on its tailnet.
 - It needs `--yes` or `--agents` before it changes a harness.
-- If something is missing, it changes nothing and prints the command to run.
+- If something is missing, it changes nothing and prints the commands that would work.
 - It exits non-zero when anything failed.
 
 `--json` writes events to standard output, and text for people to standard error:

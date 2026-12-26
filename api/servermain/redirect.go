@@ -83,5 +83,5 @@ func publicLink(r *http.Request, origin string) bool {
 	if origin == "https://app.cdrop.dev" {
 		return path == "/" || path == "/new" || path == "/device" || path == "/approve"
 	}
-	return path == "/" || path == "/install.sh" || (strings.HasPrefix(path, "/d/") && drop.ValidID(path[3:]))
+	return path == "/" || path == "/install.sh" || path == "/agents.md" || (strings.HasPrefix(path, "/d/") && drop.ValidID(path[3:]))
 }

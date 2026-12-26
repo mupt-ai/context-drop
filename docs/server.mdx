@@ -34,6 +34,7 @@ The org API has [its own page](/api). The server also serves:
 | Endpoint | Behaviour |
 |---|---|
 | `GET /health`, `/healthz` | Returns `ok` |
+| `GET /agents.md` | Setup steps for a coding agent, with this server's address in them |
 | `GET /install.sh` | CLI installer: `curl -fsSL https://your-server/install.sh \| bash` |
 | `POST /v1/{org}/drops` | Upload with a machine credential. Optional `X-Visibility: private` or `public`, subject to [org policy](/cli#cdrop-upload). If the server also requires an upload token, send it in `X-Upload-Token` |
 | `POST /v1/drops` | Self-hosted only. Unscoped upload of a non-empty body (see below) |
