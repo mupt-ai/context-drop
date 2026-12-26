@@ -84,7 +84,7 @@ func TestCodexDiscoverLivenessAndSend(t *testing.T) {
 		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
 	}
 
-	if _, err := Send(context.Background(), env, Providers(), idx, private, "and docs", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, private, "and docs", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cmd := strings.Join(h.commands[len(h.commands)-1], " ")
@@ -94,7 +94,7 @@ func TestCodexDiscoverLivenessAndSend(t *testing.T) {
 	if fmt.Sprint(h.extraEnv[len(h.extraEnv)-1]) != "["+codexTokenEnv+"=s3cret]" {
 		t.Fatalf("env = %v", h.extraEnv[len(h.extraEnv)-1])
 	}
-	if _, err := Send(context.Background(), env, Providers(), idx, child, "hi", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), env, Providers(), idx, child, "hi", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if cmd := strings.Join(h.commands[len(h.commands)-1], " "); cmd != "codex queue --thread child --message hi" {
@@ -226,7 +226,7 @@ func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
 	// Send, Holder, and Stop on a managed-daemon thread attributed to a TUI client never parse
 	// the client's prompt/argv as a shared or private app-server.
 	h.procs[312] = Process{PID: 312, PPID: 901, TTY: "/dev/ttys012", Command: "codex explain app-server --listen ws://evil:9 --ws-token-file /etc/passwd", Start: now.Add(-time.Minute)}
-	if _, err := Send(context.Background(), h.env(), Providers(), idx, got["fresh-bare"], "ping", SendOptions{}); err != nil {
+	if _, _, err := Send(context.Background(), h.env(), Providers(), idx, got["fresh-bare"], "ping", SendOptions{}); err != nil {
 		t.Fatalf("Send on managed-daemon thread: %v", err)
 	}
 	if cmd := strings.Join(h.commands[len(h.commands)-1], " "); cmd != "codex queue --thread fresh-bare --message ping" {

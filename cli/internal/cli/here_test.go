@@ -1460,8 +1460,8 @@ func (p *countingProvider) Discover(context.Context, *agents.Env) ([]agents.Sess
 func (p *countingProvider) Transcript(context.Context, *agents.Env, agents.Session) ([]agents.Message, error) {
 	return nil, nil
 }
-func (p *countingProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) error {
-	return nil
+func (p *countingProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) (agents.Delivery, error) {
+	return agents.Delivery{}, nil
 }
 
 // A command that started a server-held agent looks for its sessions for as long as the agent runs.

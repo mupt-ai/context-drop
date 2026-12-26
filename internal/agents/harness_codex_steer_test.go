@@ -91,9 +91,19 @@ func TestCodexSendSteersABusyTurnAndElseQueues(t *testing.T) {
 			server := &steerServer{turns: tc.turns, steer: tc.steer, failWrite: tc.unsent}
 			env := h.env()
 			env.CodexServer = func(context.Context, string, string, string) (Dialog, error) { return server, nil }
-			err := codexProvider{}.Send(context.Background(), env, Session{Agent: Codex, NativeID: "th"}, "hi", SendOptions{})
+			sent, err := codexProvider{}.Send(context.Background(), env, Session{Agent: Codex, NativeID: "th"}, "hi", SendOptions{})
 			if (err != nil) != tc.err {
 				t.Fatalf("err = %v", err)
+			}
+			var want Delivery
+			if !tc.err {
+				want = Delivery{Method: DeliveryCodexSteer}
+				if tc.queued {
+					want = Delivery{Method: DeliveryCodexQueue, FallbackReason: FallbackCodexSteerUnavailable}
+				}
+			}
+			if sent != want {
+				t.Fatalf("reported %+v, want %+v", sent, want)
 			}
 			if got := strings.Join(server.steered, ","); got != tc.steered {
 				t.Fatalf("steered %q, want %q", got, tc.steered)

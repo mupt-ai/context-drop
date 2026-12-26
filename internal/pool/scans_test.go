@@ -40,8 +40,8 @@ func (p *scanProvider) Discover(context.Context, *agents.Env) ([]agents.Session,
 func (*scanProvider) Transcript(context.Context, *agents.Env, agents.Session) ([]agents.Message, error) {
 	return nil, nil
 }
-func (*scanProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) error {
-	return nil
+func (*scanProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) (agents.Delivery, error) {
+	return agents.Delivery{}, nil
 }
 
 func (p *scanProvider) start(id string) {

@@ -143,9 +143,9 @@ func antigravityStatus(ctx context.Context, home, id string, waiting bool) strin
 // queues a message submitted while it works until the whole turn ends; Alt+M
 // then sends the queued messages on at its next model call, and the turn goes
 // on. Alt+M does nothing when nothing is queued.
-func (antigravityProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (antigravityProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) (Delivery, error) {
 	if s.Location == nil {
-		return fmt.Errorf("antigravity session %s is not in a tmux, herdr, or rex pane; Antigravity CLI takes messages only from its own terminal", s.ID)
+		return Delivery{}, fmt.Errorf("antigravity session %s is not in a tmux, herdr, or rex pane; Antigravity CLI takes messages only from its own terminal", s.ID)
 	}
-	return typeMessage(ctx, env, s, text, "alt+m")
+	return delivery(DeliveryAntigravityTerminal, "", typeMessage(ctx, env, s, text, "alt+m"))
 }

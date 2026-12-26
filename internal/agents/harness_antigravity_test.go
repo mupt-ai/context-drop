@@ -206,7 +206,7 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
 	h := newFakeHost(t)
 	pane := &Location{Mux: MuxTmux, Pane: "%4"}
-	if err := (antigravityProvider{}).Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusWorking, Location: pane}, "hi", SendOptions{}); err != nil {
+	if _, err := (antigravityProvider{}).Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusWorking, Location: pane}, "hi", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var keys []string
@@ -218,14 +218,14 @@ func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
 	}
 
 	h.commands = nil
-	err := antigravityProvider{}.Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusBlocked, Location: pane}, "1", SendOptions{})
+	_, err := antigravityProvider{}.Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusBlocked, Location: pane}, "1", SendOptions{})
 	if err == nil || len(h.commands) != 0 {
 		t.Fatalf("typed %q into a permission prompt (err %v)", h.commands, err)
 	}
 }
 
 func TestAntigravitySendNeedsAPane(t *testing.T) {
-	err := antigravityProvider{}.Send(context.Background(), &Env{}, Session{ID: "ag-1"}, "hi", SendOptions{})
+	_, err := antigravityProvider{}.Send(context.Background(), &Env{}, Session{ID: "ag-1"}, "hi", SendOptions{})
 	if err == nil || !strings.Contains(err.Error(), "own terminal") {
 		t.Fatalf("err = %v", err)
 	}

@@ -218,6 +218,8 @@ type LocalSend struct {
 	Origin *Origin `json:"origin,omitempty"`
 	// AsPerson is set when the text is a person's own words for their own machine's agent.
 	AsPerson bool `json:"as_person,omitempty"`
+	// ReportDelivery asks for the actual transport chosen for this send, separate from Via.
+	ReportDelivery bool `json:"report_delivery,omitempty"`
 	// Attachments are files a person's message came with, which a hire's server fetches when the
 	// agent takes the message in. The server alone sets them, from the extension that took the message.
 	Attachments []Attachment `json:"attachments,omitempty"`

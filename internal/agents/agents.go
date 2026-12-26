@@ -169,33 +169,36 @@ func relayText(s Session, text, how string) string {
 		label, lastSegment(s.NativeID), how, text)
 }
 
-// Send delivers text to s and returns the session that received it. Claude
+// Send delivers text to s and returns the receiving session and how it was reached. Claude
 // Code subagents have no inbox of their own, so their message goes to
 // the parent session with instructions to forward it.
-func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Session, text string, opts SendOptions) (Session, error) {
+func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Session, text string, opts SendOptions) (Session, Delivery, error) {
 	if strings.TrimSpace(text) == "" {
-		return s, fmt.Errorf("message is empty")
+		return s, Delivery{}, fmt.Errorf("message is empty")
 	}
 	p, err := ProviderFor(providers, s.Agent)
 	if err != nil {
-		return s, err
+		return s, Delivery{}, err
 	}
 	text = opts.withSender(text)
 	if asleep(s) {
-		return s, sendT3(ctx, env, s, text)
+		sent, err := delivery(DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
+		return s, sent, err
 	}
 	if s.Subagent && s.Agent == Claude {
 		parent, ok := idx.Parent(s)
 		if !ok {
-			return s, fmt.Errorf("parent session of %s is not live", s.ID)
+			return s, Delivery{}, fmt.Errorf("parent session of %s is not live", s.ID)
 		}
 		how := "Forward it to that subagent."
 		if s.Agent == Claude {
 			how = fmt.Sprintf("Forward it to that subagent with the SendMessage tool (to: %q).", lastSegment(s.NativeID))
 		}
-		return parent, p.Send(ctx, env, parent, relayText(s, text, how), opts)
+		sent, err := p.Send(ctx, env, parent, relayText(s, text, how), opts)
+		return parent, sent, err
 	}
-	return s, p.Send(ctx, env, s, text, opts)
+	sent, err := p.Send(ctx, env, s, text, opts)
+	return s, sent, err
 }
 
 // WaitOptions control WaitForReply.

@@ -101,12 +101,12 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 
 	// A subagent message goes to the parent's socket with forwarding instructions.
 	got := serveOnce(t, socket, "")
-	recipient, err := Send(context.Background(), env, Providers(), idx, sub, "look at auth too", SendOptions{})
+	recipient, sent, err := Send(context.Background(), env, Providers(), idx, sub, "look at auth too", SendOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recipient.ID != main.ID {
-		t.Fatalf("recipient = %s", recipient.ID)
+	if recipient.ID != main.ID || sent.Method != DeliveryClaudePeerSocket || sent.FallbackReason != "" {
+		t.Fatalf("recipient = %s via %+v", recipient.ID, sent)
 	}
 	lines := <-got
 	if len(lines) != 2 {
