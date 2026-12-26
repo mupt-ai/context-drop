@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/extensionapi"
 )
 
@@ -303,5 +304,16 @@ func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
 	}
 	if len(pollArgs) != 1 || pollArgs[0] != "api-svc" || pollEnv != "prod" {
 		t.Fatalf("poll continuation lost args/flags: args=%v env=%v", pollArgs, pollEnv)
+	}
+}
+
+func TestExtensionHelpLeavesOutHiddenCommands(t *testing.T) {
+	old := extensionapi.CommandSpec{Name: "old-name", Short: "The earlier name", Hidden: true}
+	group := extensionapi.CommandSpec{Name: "access", Short: "Who may", Subcommands: []extensionapi.CommandSpec{{Name: "open", Short: "Anyone"}, old}}
+	var out bytes.Buffer
+	printExtensionCommandsHelp(&out, orgserver.ExtensionInfo{Name: "chat", Commands: []extensionapi.CommandSpec{group, old}})
+	printCommandSpecHelp(&out, "chat", []string{"access"}, group)
+	if got := out.String(); !strings.Contains(got, "access") || !strings.Contains(got, "open") || strings.Contains(got, "old-name") {
+		t.Fatalf("help = %q", got)
 	}
 }

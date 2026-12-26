@@ -31,7 +31,7 @@ cdrop setup --join --yes
 | Flag | What it does |
 | --- | --- |
 | `--join` | Join by approving this machine in a browser. Needs a server where people sign in. |
-| `--invite INVITE` | Join with an invite from `cdrop invite`. No browser needed. |
+| `--invite INVITE` | Join with an invite from `cdrop machines invite`. No browser needed. |
 | `--new-org ORG` | Start an org with this machine in it. |
 | `--admin-token T` | With `--new-org`, for a server without open sign-up. Default `$CONTEXT_DROP_ADMIN_TOKEN`. |
 | `--local` | Message agents on this device only, without joining an org. Cannot be combined with the org, share, or accept flags. |
@@ -86,14 +86,6 @@ Whoever may start agents here also chooses the command line, so they can run any
 
 The machine's credential is in `~/.context-drop/org.json`, readable only by you.
 
-### `cdrop join`
-
-```text
-cdrop join [INVITE] and cdrop init ORG [--admin-token T]
-```
-
-`join` is `setup --join`, `join INVITE` is `setup --invite INVITE`, and `init ORG` is `setup --new-org ORG`. They take setup's other flags and refuse a machine that is already in an org. With no terminal and no `--yes`, they leave the harnesses alone.
-
 ### `cdrop share`
 
 ```text
@@ -132,14 +124,6 @@ Take agents off the org's network. They stay off until you share them again.
 - A path takes off that folder. Agents added by hand stay.
 - `--all-agents` takes off every agent added by hand. `--all-folders` takes off every folder.
 - An agent in a shared folder stays shared until you take the folder off. On a machine that shares everything, use `cdrop setup`.
-
-### `cdrop invite`
-
-```text
-cdrop invite [--json]
-```
-
-Print the command another machine runs to join this org. An invite adds one machine, within 24 hours. Anyone who has it can join, so send it privately. An owner can revoke unused invites in the console, under Machines. On a tailnet server there are no invites, and it prints the command a new machine runs instead.
 
 ### `cdrop web`
 
@@ -216,6 +200,14 @@ mac                             offline  0       mine     no      Alex      Nov 
 
 `--json` prints `name`, `online`, `agents`, `accept`, `added_by`, `added_by_id`, `added_by_machine`, `joined_at`, `last_seen` (Unix milliseconds), `startable`, and `removable` (whether this machine may remove it without asking).
 
+### `cdrop machines invite`
+
+```text
+cdrop machines invite [--json]
+```
+
+Print the command another machine runs to join this org. An invite adds one machine, within 24 hours. Anyone who has it can join, so send it privately. An owner can revoke unused invites in the console, under Machines. On a tailnet server there are no invites, and it prints the command a new machine runs instead.
+
 ### `cdrop machines sessions`
 
 ```text
@@ -258,14 +250,6 @@ Owners make these changes in the console without asking. An org with no owner ne
 
 The org's own commands. See the [mods guide](/mods).
 
-#### `cdrop deploy`
-
-```text
-cdrop deploy FILE
-```
-
-Make a mod live for the whole org. It replaces a mod of the same name and keeps its stored data. [An owner approves each deploy](#changes-an-owner-approves).
-
 #### `cdrop mods`
 
 ```text
@@ -273,6 +257,14 @@ cdrop mods [--json]
 ```
 
 List the org's mods with their capabilities, author, and [stored data](/mods/writing#the-key-value-store).
+
+#### `cdrop mods deploy`
+
+```text
+cdrop mods deploy FILE
+```
+
+Make a mod live for the whole org. It replaces a mod of the same name and keeps its stored data. [An owner approves each deploy](#changes-an-owner-approves).
 
 #### `cdrop call`
 
@@ -345,17 +337,9 @@ See the [Slack guide](/slack).
 - `read TARGET` reads a channel, DM, or thread.
 - `manifest` prints the manifest of a Slack app shared by every org on a server.
 
-### `cdrop leave`
-
-```text
-cdrop leave [--force]
-```
-
-Remove this machine from the org and revoke its credential. `--force` forgets the org here even when the server cannot be reached.
-
 ### Across the org
 
-- An org ID works in `read`, `send`, `ask`, `stop`, `peek`, and `keys`.
+- An org ID works in `read`, `send`, `ask`, and `stop`.
 - Sessions here that the org cannot reach show as `here only` in `list`. Commands on this machine still reach them.
 - No machine can send as another.
 
@@ -409,28 +393,12 @@ Print an agent's status, directory, and recent messages, with its tool calls sum
 | Flag | What it does |
 | --- | --- |
 | `-n N` | The last `N` messages. Default 20, `0` for all. |
-| `--screen` | The last `N` lines (default 40) of its terminal pane, to see prompts and dialogs. This machine only. |
+| `--screen` | The last `N` lines (default 40) of its terminal pane, to see prompts and dialogs. For another machine, give the agent's whole `MACHINE/SESSION` ID: `N` is 1 to 200, up to 16 KiB, recognizable credentials are redacted, and that machine must share the agent. |
 | `--all` | Every context run, not just the one since the last compaction. Org IDs only. |
 | `--after CURSOR` | Only entries newer than the `cursor` an earlier `--json` read returned. Org IDs only. A tool result that arrives after a read is not in later `--after` reads. |
 | `--json` | Print JSON. |
 
 With an org ID, `--json` prints `{agent, run, runs, entries, cursor}`. A tool call is an entry of type `tool` with `name`, `input`, `result`, and `failed`. With a local ID it prints the messages, with those fields under `tool`.
-
-### `cdrop peek`
-
-```text
-cdrop peek <id> [--lines N] and cdrop keys <id> <key>
-```
-
-`peek` prints the last lines of an agent's live terminal: 50 by default, `--lines` from 1 to 200, up to 16 KiB. Recognizable credentials are redacted.
-
-`keys` presses one key once: `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, or `ctrl+]`.
-
-```sh
-cdrop keys laptop/cc-1a2b3c4d escape
-```
-
-Both need the exact ID of an agent in its own tmux, herdr, or Rex terminal. A bare ID uses your local permissions. A `MACHINE/SESSION` ID goes through the org, even for this machine: that machine must share the agent, and for `keys` its `--allow-start` must also let you start agents there.
 
 ### `cdrop people`
 
@@ -445,7 +413,7 @@ ID                           NAME          EMAIL              ROLE    REACH     
 u_3f9a1c0b7d2e4a6f8b1c9d0e   Alex (you)    alex@acme.dev      owner   Slack Alex   3
 ```
 
-To message a person, use their exact ID with `send` or `reply`, not a name or email. The message goes the first way that reaches them: a Slack DM, or their own app if they have a [key](#cdrop-people-key-create). Their answer comes back to the agent that sent it.
+To message a person, use their exact ID with `send`, not a name or email. The message goes the first way that reaches them: a Slack DM, or their own app if they have a [key](#cdrop-people-key-create). Their answer comes back to the agent that sent it.
 
 A person owns the agents on machines they added, the agents started for them elsewhere, and the hires they made.
 
@@ -477,24 +445,16 @@ Manage your API keys. With one, an app of yours reads and answers the messages a
 - `revoke` takes an ID or label and works at once. Revoking your last key deletes your inbox.
 - You can have 10 keys per org. They stop for good when you leave it, even if you rejoin.
 
-### `cdrop reply`
+### `cdrop people style`
 
 ```text
-cdrop reply TARGET MESSAGE...
-```
-
-`send` for people only. `TARGET` is a person's ID, `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`. Agents are refused. Use `-` to read the message from standard input.
-
-### `cdrop style`
-
-```text
-cdrop style [TEXT... | --reset]
+cdrop people style [TEXT... | --reset]
 ```
 
 Say how the org's agents write to people, in up to 2000 characters. With no text it prints the current style. Use `-` to read it from standard input. `--reset` goes back to the default.
 
 ```sh
-cdrop style 'Two or three sentences, no headers. Lead with what you need from me.'
+cdrop people style 'Two or three sentences, no headers. Lead with what you need from me.'
 ```
 
 Any machine in the org can set it, and so can an owner in the console under **Settings**. [Hires](/hires) follow their own instructions instead.
@@ -834,10 +794,26 @@ It never installs an older release. It leaves alone a binary built from source, 
 
 To turn it off, run `cdrop update --auto off`, or set `CONTEXT_DROP_AUTO_UPDATE=0`. The variable wins over the setting. Run `cdrop setup` with the variable set to pass it on to the service.
 
-## `cdrop version`
+## Hidden commands
 
-```text
-cdrop version, cdrop --version
+These still run, and `--help` leaves them out. Each has another way to do the same thing, or is rarely typed.
+
+| Command | Use instead |
+| --- | --- |
+| `cdrop reply TARGET MESSAGE` | `cdrop send`. `reply` reaches people only, and agents are refused. |
+| `cdrop peek ID [--lines N]` | `cdrop read ID --screen` |
+| `cdrop keys ID KEY` | Nothing. See below. |
+| `cdrop join [INVITE]` and `cdrop init ORG` | `cdrop setup --join`, `--invite INVITE`, or `--new-org ORG`. They take setup's other flags and refuse a machine that is already in an org. With no terminal and no `--yes`, they leave the harnesses alone. |
+| `cdrop leave [--force]` | `cdrop uninstall`, to remove Context Drop too. `leave` only takes this machine out of its org and revokes its credential. `--force` forgets the org here even when the server cannot be reached. |
+| `cdrop invite` | `cdrop machines invite` |
+| `cdrop deploy FILE` | `cdrop mods deploy FILE` |
+| `cdrop style` | `cdrop people style` |
+| `cdrop version` | `cdrop --version` |
+
+`keys` presses one key once in an agent's terminal: `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, or `ctrl+]`.
+
+```sh
+cdrop keys laptop/cc-1a2b3c4d escape
 ```
 
-Print the version, source commit, and build date.
+It needs the exact ID of an agent in its own tmux, herdr, or Rex terminal. A bare ID uses your local permissions. A `MACHINE/SESSION` ID goes through the org, even for this machine: that machine must share the agent, and its `--allow-start` must also let you start agents there.

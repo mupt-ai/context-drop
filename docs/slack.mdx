@@ -28,10 +28,8 @@ Then:
 ```sh
 cdrop send '#deploys' 'v2 is ready. Ship it to prod?'
 cdrop send @alex 'Which region should the new bucket go in?'
-cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
+cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
-
-`reply` is `send` for people only, so `cdrop setup` lets agents run it without asking.
 
 ## How messages flow
 
@@ -88,7 +86,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 
 ## Writing to people
 
-`cdrop style '...'` (or console **Settings**) tells every agent in the org how to write to people. [Hires](/hires) follow their own prompt instead. See [`style`](/cli#cdrop-style).
+`cdrop people style '...'` (or console **Settings**) tells every agent in the org how to write to people. [Hires](/hires) follow their own prompt instead. See [`people style`](/cli#cdrop-people-style).
 
 ## Targets
 
@@ -115,7 +113,7 @@ cdrop slack disconnect         # keeps the app; `slack setup` puts it back
 ```
 
 - A hire's bot is `cdrop hire app NAME` (see [hires](/hires)).
-- Old names still work, hidden from `--help`: `slack install` (now `setup`), `slack allow`, `disallow`, `restrict`, `unrestrict` (now `access`), `slack uninstall` (now `disconnect`), `slack manifest` ([shared app](#a-shared-app-being-retired)), and `slack bots` ([below](#agent-bots)).
+- Old names still work, hidden from `--help`: `slack install` (now `setup`), `slack allow`, `disallow`, `restrict`, `unrestrict` (now `access`), `slack uninstall` (now `disconnect`), and `slack manifest` ([shared app](#a-shared-app-being-retired)).
 - Once the org has an owner, `setup` and `disconnect` need [an owner's approval](/cli#changes-an-owner-approves). Only machines, not mods, can change who reaches agents.
 
 ## Mods

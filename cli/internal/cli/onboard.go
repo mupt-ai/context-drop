@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/cli/internal/update"
 	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/cli/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -597,7 +597,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	if !f.agentsOnly && !p.state.joined && p.how == "" {
 		return fmt.Errorf("this machine is not in an org yet, and setup has no terminal to ask how it gets into one. "+
 			"For this device only, run `cdrop setup --local --yes`. With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
-			"with an invite from `cdrop invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
+			"with an invite from `cdrop machines invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
 	}
 	// Changing a person's harness config takes their say-so: --yes, or naming the harnesses.
 	todo := p.harnessTodo()
@@ -714,7 +714,7 @@ const setupLong = "For this device only, run `cdrop setup --local`. No account, 
 	"Local setup disables uploads and refuses machines already in an org.\n\n" +
 	"Without --local, setup does three things:\n\n" +
 	"  1. Puts the machine in an org: a person approves it in their browser (--join), or it uses an invite\n" +
-	"     (--invite cdi_…, from `cdrop invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
+	"     (--invite cdi_…, from `cdrop machines invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
 	"  2. Runs the daemon in the background from login on, which keeps the machine connected. A connected\n" +
 	"     machine shares no agents: the org reaches only the ones you add with `cdrop share`.\n" +
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
@@ -753,7 +753,7 @@ func newInitCommand() *cobra.Command {
 		Hidden: true,
 		Short:  "Start an org with this machine in it",
 		Long: "Create org ORG on the server with this machine as its first member, and set the machine up as\n" +
-			"`cdrop setup --new-org ORG` does. Invite the rest with `cdrop invite`. On a server without\n" +
+			"`cdrop setup --new-org ORG` does. Invite the rest with `cdrop machines invite`. On a server without\n" +
 			"open sign-up, pass its --admin-token.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -773,7 +773,7 @@ func newJoinCommand() *cobra.Command {
 		Short: "Add this machine to an org, and set it up",
 		Long: "Add this machine to an org, and set it up as `cdrop setup` does. With no argument, your browser\n" +
 			"opens: sign in, pick the org (or make one), and approve the machine there. With an invite (from\n" +
-			"`cdrop invite`), it joins that org at once; a server that has no sign-in takes only invites. The\n" +
+			"`cdrop machines invite`), it joins that org at once; a server that has no sign-in takes only invites. The\n" +
 			"machine's credential is saved in ~/.context-drop/org.json; list, read, and send then reach the whole org.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -800,7 +800,7 @@ func newSetupCommand() *cobra.Command {
 	f.register(cmd)
 	cmd.Flags().BoolVar(&f.local, "local", false, "message agents on this device only, without joining an org")
 	cmd.Flags().BoolVar(&f.join, "join", false, "join an org by having a person approve this machine in their browser")
-	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which cdrop invite prints on a machine in the org")
+	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which cdrop machines invite prints on a machine in the org")
 	cmd.Flags().StringVar(&f.newOrg, "new-org", "", "start an org with this name, with this machine in it")
 	cmd.Flags().StringVar(&f.adminToken, "admin-token", "", "with --new-org, the server's admin token, if it has no open sign-up (default $CONTEXT_DROP_ADMIN_TOKEN)")
 	cmd.AddCommand(newSetupAgentsCommand(), newSetupLauncherCommand(), newSetupPiCommand())
@@ -885,7 +885,7 @@ func joinInBrowser(ctx context.Context, server, name string, approval func(req p
 type errNoSignIn struct{ server string }
 
 func (e errNoSignIn) Error() string {
-	return fmt.Sprintf("%s has no sign-in, so nobody can approve this machine in a browser. Run `cdrop invite` on a machine in the org and use the invite it prints here (`cdrop join cdi_…`), or start an org with `cdrop setup --new-org ORG`", e.server)
+	return fmt.Sprintf("%s has no sign-in, so nobody can approve this machine in a browser. Run `cdrop machines invite` on a machine in the org and use the invite it prints here (`cdrop join cdi_…`), or start an org with `cdrop setup --new-org ORG`", e.server)
 }
 
 func newInviteCommand() *cobra.Command {

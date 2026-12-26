@@ -301,6 +301,8 @@ type CommandSpec struct {
 	Args        []ArgSpec     `json:"args,omitempty"`
 	Flags       []FlagSpec    `json:"flags,omitempty"`
 	Subcommands []CommandSpec `json:"subcommands,omitempty"`
+	// Hidden leaves the command out of help. It still runs.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // ArgSpec describes one positional argument of a declarative CLI command.

@@ -354,7 +354,7 @@ func (s *setupPages) askTailnetOrg(bool) (nav, error) {
 func (s *setupPages) askInvite(bool) (nav, error) {
 	p := s.p
 	page := &inputPage{title: "Paste your invite", value: []rune(p.invite), placeholder: "cdi_…",
-		details: []string{"From `cdrop invite` on a machine in the org."},
+		details: []string{"From `cdrop machines invite` on a machine in the org."},
 		validate: func(v string) string {
 			if inviteIn(v) == "" {
 				return "No invite there. It starts with cdi_."
@@ -1207,7 +1207,7 @@ func (s *setupPages) finish() {
 		if !p.share.all && !p.flags.noDaemon {
 			next = append(next, [2]string{"cdrop share", "choose what's shared"})
 		}
-		next = append(next, [2]string{"cdrop invite", "add a machine"}, [2]string{"cdrop web", "open the console"})
+		next = append(next, [2]string{"cdrop machines invite", "add a machine"}, [2]string{"cdrop web", "open the console"})
 		next = append(next, s.toConnect()...)
 		if s.fresh {
 			next = append(next, [2]string{"cdrop setup", "change any of this"})

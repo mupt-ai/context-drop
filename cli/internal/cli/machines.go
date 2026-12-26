@@ -21,11 +21,11 @@ func newMachinesCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "machines",
-		Short: "List the org's machines, or remove one",
+		Short: "List the org's machines, add one, or remove one",
 		Long: "List the machines in this machine's org: whether each is connected, how many agents it shares, whose\n" +
 			"messages it accepts (its daemon's --accept; - when it has not said), whether `cdrop start --machine` from\n" +
 			"this machine would start an agent on it (its daemon's --allow-start; no when it has not said), who added\n" +
-			"it, when it joined, and when it last reported. `machines rm NAME` takes one out of the org, and\n" +
+			"it, when it joined, and when it last reported. `machines invite` adds one, `machines rm NAME` takes one out, and\n" +
 			"`machines sessions [NAME]` lists the multiplexer sessions `cdrop start --session` can name on one.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -66,7 +66,7 @@ func newMachinesCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the machines as JSON")
-	cmd.AddCommand(newMachinesRemoveCommand(), newMachinesSessionsCommand())
+	cmd.AddCommand(newInviteCommand(), newMachinesRemoveCommand(), newMachinesSessionsCommand())
 	return cmd
 }
 

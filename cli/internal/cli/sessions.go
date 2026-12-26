@@ -195,7 +195,8 @@ func newReadCommand() *cobra.Command {
 		Long: "Print the agent's status and the last messages of its transcript, with the tool calls between them one\n" +
 			"line each and the calls it is making now. --screen prints the last lines of the tmux, herdr,\n" +
 			"or rex pane the session runs in instead (-n lines, default 40), which shows prompts and dialogs that\n" +
-			"never reach the transcript.\n\n" +
+			"never reach the transcript. For an agent on another machine, name it by its whole ID and ask for at\n" +
+			"most 200 lines; recognizable credentials are redacted.\n\n" +
 			"An org agent ID (<machine>/<session>) reads that agent wherever it runs. It shows the current context\n" +
 			"run, from the last compaction on; --all shows every run, and --after shows only entries newer than the\n" +
 			"cursor a previous `read --json` returned.",
@@ -207,10 +208,23 @@ func newReadCommand() *cobra.Command {
 			}
 			switch {
 			case isOrg && screen:
-				if machine != m.Machine {
-					return fmt.Errorf("--screen works only for agents on this machine")
+				if machine == m.Machine {
+					args[0] = session
+					break
 				}
-				args[0] = session
+				if !cmd.Flags().Changed("messages") {
+					count = 40
+				}
+				if count < 1 || count > agents.MaxPeekLines {
+					return fmt.Errorf("--screen of an agent on another machine takes -n from 1 to %d", agents.MaxPeekLines)
+				}
+				client := pool.Client{Membership: m}
+				res, err := client.Peek(cmd.Context(), pool.PeekRequest{ID: args[0], Lines: pool.PeekLines(count)})
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), res.Screen)
+				return nil
 			case isOrg:
 				res, err := orgRead(cmd.Context(), m, machine, session, pool.ReadOptions{Last: count, All: allRuns, After: after})
 				if err != nil {
@@ -279,8 +293,8 @@ func newReplyCommand() *cobra.Command {
 		Short: "Answer a person through an org extension",
 		Long: "Post MESSAGE to a person, by their ID from `cdrop people` (like u_1a2b3c), or to people via an extension\n" +
 			"target (such as #channel, @person, or scheme:target).\n" +
-			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents, so a harness\n" +
-			"can let agents run it without asking: `cdrop setup agents` allows it.",
+			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents; `send` does\n" +
+			"all it does.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !pool.IsPeopleTarget(args[0]) && !pool.IsPersonID(args[0]) {

@@ -226,11 +226,11 @@ Runs Deno apart from the org server, with its own database. Serves `GET /health`
 
 ```sh
 cdrop setup --new-org acme --server https://ctx.example.com --admin-token "$CONTEXT_DROP_ADMIN_TOKEN"
-cdrop invite    # prints the join command for the next machine
+cdrop machines invite    # prints the join command for the next machine
 ```
 
 - With `CONTEXT_DROP_OPEN_SIGNUP=true`, no admin token is needed. Without either, nobody can start an org.
-- Members make single-use invites (`cdrop invite` or the dashboard): one machine (24 hours) or one person (7 days). Owners can see and revoke unused ones.
+- Members make single-use invites (`cdrop machines invite` or the dashboard): one machine (24 hours) or one person (7 days). Owners can see and revoke unused ones.
 - For scripts, `POST /v1/orgs` with the admin token makes an org with an org-wide join token; `POST /v1/orgs/acme/join-token` replaces it.
 - `cdrop web` opens the dashboard with a one-time link for a 12-hour session, which ends early if the machine leaves.
 
@@ -303,7 +303,7 @@ cdrop setup         # every other machine
 Differences from an internet server:
 
 - **The connection is the sign-in.** No sign-in page, cookie or sign-out.
-- **Machines join their person's org at once.** `cdrop invite` is refused. Older CLIs join by browser approval.
+- **Machines join their person's org at once.** `cdrop machines invite` is refused. Older CLIs join by browser approval.
 - **A credential works only from its device**, while that person is in the org. It is checked on every call, and every minute on open connections.
 - **Anyone who can reach the server can start their own org** (5 an hour), and sees no other, unless `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` is set.
 - **The local listener (`127.0.0.1:8080`) has no identity.** It is for health checks and mod callbacks; no credential or console sign-in works there. Tailnet port 80 redirects to HTTPS.

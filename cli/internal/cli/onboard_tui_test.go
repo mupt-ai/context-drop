@@ -194,7 +194,7 @@ func TestAFirstSetupAloneInAnOrgIsNotAskedWhatToShare(t *testing.T) {
 		t.Errorf("the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	left := leftOn(screen)
-	for _, want := range []string{"◇  Joined acme\n│  this machine is laptop\n", "acme is ready", "Nobody else is in it yet.", "cdrop invite", "cdrop setup"} {
+	for _, want := range []string{"◇  Joined acme\n│  this machine is laptop\n", "acme is ready", "Nobody else is in it yet.", "cdrop machines invite", "cdrop setup"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
