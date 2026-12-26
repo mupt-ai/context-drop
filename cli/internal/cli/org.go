@@ -615,7 +615,7 @@ func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]poo
 
 // orgList prints the agents `list` shows across the org. The server picks them, so a large org sends
 // only those; a server older than that sends every agent, and they are picked here the same way.
-func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, keep func(pool.Listed) bool, asJSON bool) error {
+func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
 	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(cmd.Context(), q)
@@ -631,8 +631,8 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, keep func(
 	if page.Matched > pool.ListCap {
 		return errListTooLong(page.Matched)
 	}
-	// An older server knows none of these filters, so they are applied here.
-	list, hidden := slices.DeleteFunc(page.Agents, func(a pool.Listed) bool { return !keep(a) }), page.Hidden
+	// An older server ignores Statuses and Owner, so they are applied here too.
+	list, hidden := slices.DeleteFunc(page.Agents, func(a pool.Listed) bool { return !q.Keeps(a) }), page.Hidden
 	if asJSON {
 		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return writeJSON(cmd.OutOrStdout(), list)

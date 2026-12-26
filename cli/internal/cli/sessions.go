@@ -105,11 +105,7 @@ func newListCommand() *cobra.Command {
 							return err
 						}
 					}
-					keep := func(a pool.Listed) bool {
-						return (len(statuses) == 0 || slices.Contains(statuses, a.Status)) &&
-							(ownedBy == "" || a.Owner != nil && a.Owner.ID == ownedBy)
-					}
-					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy}, keep, asJSON)
+					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: ownedBy}, asJSON)
 				}
 			}
 			if startedBy != "" {

@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -200,6 +201,15 @@ type ListQuery struct {
 	Here []Agent `json:"here,omitempty"`
 	// Limit is the most agents the page holds; past it, the page holds none and says how many match.
 	Limit int `json:"limit,omitempty"`
+	// Statuses and Owner, when set, keep only agents in one of those statuses, and of that person's ID.
+	Statuses []string `json:"statuses,omitempty"`
+	Owner    string   `json:"owner,omitempty"`
+}
+
+// Keeps reports whether an agent is one of those the query's Statuses and Owner ask for.
+func (q ListQuery) Keeps(a Listed) bool {
+	return (len(q.Statuses) == 0 || slices.Contains(q.Statuses, a.Status)) &&
+		(q.Owner == "" || a.Owner != nil && a.Owner.ID == q.Owner)
 }
 
 // ListPage is the answer to a ListQuery: the agents to list, in order.
@@ -214,6 +224,8 @@ type ListPage struct {
 
 // Page arranges and caps rows after the org and the asking machine's results have been filtered.
 func (q ListQuery) Page(list []Listed) ListPage {
+	// Before the cap, so that a few of a large org's agents can always be asked for.
+	list = slices.DeleteFunc(slices.Clone(list), func(a Listed) bool { return !q.Keeps(a) })
 	kept, hidden := Arrange(q.View, list, func(a Listed) Row { return AgentRow(a.Agent) })
 	page := ListPage{Agents: []Listed{}, Matched: len(kept), Hidden: hidden}
 	if q.Limit <= 0 || len(kept) <= q.Limit {

@@ -16,7 +16,8 @@ func newApprovalsCommand() *cobra.Command {
 	var asJSON bool
 	// call reaches the approvals API with the person's key.
 	call := func(cmd *cobra.Command, method, path string, in, out any) error {
-		server, err := userServer()
+		// The key goes to the server this machine's org is on, and never to one guessed at.
+		m, err := orgMembership()
 		if err != nil {
 			return err
 		}
@@ -24,14 +25,15 @@ func newApprovalsCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return userDo(cmd.Context(), method, server+path, key, in, out)
+		return userDo(cmd.Context(), method, strings.TrimRight(m.Server, "/")+path, key, in, out)
 	}
 	cmd := &cobra.Command{
 		Use:   "approvals",
 		Short: "List and answer the permission prompts your agents wait at",
 		Long: "List the permission prompts agents on your machines are waiting at, and answer them with `approvals allow`\n" +
 			"or `approvals deny`. Only you should answer these, so it takes your own API key, made with Can Approve in\n" +
-			"the console under API Keys: set " + apiKeyEnv + ", or type it when asked. Agents run cdrop without asking, so\n" +
+			"the console under API Keys: set " + apiKeyEnv + ", or type it when asked. It goes to the server of the org this\n" +
+			"machine is in. Agents run cdrop without asking, so\n" +
 			"don't set it in a shell they run in.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -240,6 +241,13 @@ func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
 	}
 	t.Setenv(apiKeyEnv, "cdk_person")
 	t.Setenv(inboxKeyEnv, "cdpk_person")
+	// A machine in no org has no server the key is known to be for, so it goes nowhere.
+	home := os.Getenv("CONTEXT_DROP_HOME")
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
+	if _, _, err := executeRoot(t, "approvals"); !errors.Is(err, pool.ErrNotJoined) {
+		t.Fatalf("approvals in no org: %v", err)
+	}
+	t.Setenv("CONTEXT_DROP_HOME", home)
 	for _, c := range []struct{ args, out, call string }{
 		{"approvals", "agent_1.a1  lead (claude on mini)\n    Run rm?\n    1. Yes", "GET /v1/approvals Bearer cdk_person "},
 		{"approvals deny agent_1.a1 not that one", "denied agent_1.a1", `POST /v1/approvals/agent_1.a1/answer Bearer cdk_person {"choice":"deny","reason":"not that one"}`},

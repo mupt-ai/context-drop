@@ -571,7 +571,7 @@ cdrop approvals allow ID
 cdrop approvals deny ID [REASON...]
 ```
 
-List the permission prompts agents on your machines are waiting at, and answer them. It takes your own [API key](/api#authentication) made with **Approve**: set `CDROP_KEY`, or type it when asked. This machine's credential is not enough, since agents can run any `cdrop` command without asking. For the same reason, don't set `CDROP_KEY` in a shell they run in.
+List the permission prompts agents on your machines are waiting at, and answer them. It takes your own [API key](/api#authentication) made with **Approve**: set `CDROP_KEY`, or type it when asked. The machine must be in an org, and the key goes to that org's server. This machine's credential is not enough, since agents can run any `cdrop` command without asking. For the same reason, don't set `CDROP_KEY` in a shell they run in.
 
 ### `cdrop whoami`
 

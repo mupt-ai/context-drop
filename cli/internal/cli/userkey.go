@@ -34,18 +34,6 @@ func userKey(cmd *cobra.Command, env, what string) (string, error) {
 	return "", fmt.Errorf("this takes %s: set %s, or run it in a terminal and type it. Don't set it where your agents run, or they can use it too", what, env)
 }
 
-// userServer is the server a person's key is for: the org's, when this machine is in one.
-func userServer() (string, error) {
-	m, isJoined, err := joined()
-	if err != nil {
-		return "", err
-	}
-	if isJoined {
-		return strings.TrimRight(m.Server, "/"), nil
-	}
-	return pool.DefaultServer, nil
-}
-
 // userDo calls the server with a person's key.
 func userDo(ctx context.Context, method, url, key string, in, out any) error {
 	var body io.Reader
