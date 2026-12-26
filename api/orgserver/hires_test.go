@@ -319,7 +319,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		var steering *steering
 		if in.SteerUntil > 0 && f.steers.Load() {
-			steering = f.steer(*log, in.ID)
+			steering = f.steer(r.Context(), *log, in.ID)
 		}
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		var steered []string
@@ -348,24 +348,25 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// steering is one turn's asking for the messages that may join it.
+// steering holds the offers the test worker read during a turn.
 type steering struct {
-	f      *fakeWorker
-	cancel context.CancelFunc
-	done   chan struct{}
-	mu     sync.Mutex
-	got    []steerMessage
+	f        *fakeWorker
+	cancel   context.CancelFunc
+	snapshot chan struct{}
+	done     chan struct{}
+	got      []steerMessage
 }
 
 type steerMessage struct{ ID, Text string }
 
 // steer subscribes once for offers while the fake worker is busy.
-func (f *fakeWorker) steer(log logAt, turn string) *steering {
-	s := &steering{f: f, done: make(chan struct{})}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
+func (f *fakeWorker) steer(ctx context.Context, log logAt, turn string) *steering {
+	ctx, cancel := context.WithCancel(ctx)
+	s := &steering{f: f, cancel: cancel, snapshot: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
+		ready := sync.OnceFunc(func() { close(s.snapshot) })
+		defer ready()
 		res, err := steerStream(ctx, log, turn, nil)
 		if err != nil {
 			return
@@ -378,6 +379,7 @@ func (f *fakeWorker) steer(log logAt, turn string) *steering {
 				return
 			}
 			s.got = append(s.got, msgs...)
+			ready()
 			for _, m := range msgs {
 				if f.tookSteer != nil {
 					select {
@@ -406,6 +408,9 @@ func steerStream(ctx context.Context, log logAt, turn string, have []string) (*h
 func (s *steering) halt() { s.cancel(); <-s.done }
 
 func (s *steering) finish(log *logAt) ([]string, int, error) {
+	// The fake models a turn that stays active through its initial catch-up.
+	// In the takeover test the fake's answer otherwise races that snapshot.
+	<-s.snapshot
 	s.halt()
 	if s.f.refuseSteers.Load() {
 		return nil, 0, nil
