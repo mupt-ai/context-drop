@@ -1686,9 +1686,13 @@
       fields.key.placeholder = savedKind(true, fields.chosen(), asOrg()) ? "Saved" : "Your key for this model";
       e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
       const body = fields.body();
-      const keys = !!body.key || (!e2bField.hidden && !!e2b.value.trim());
-      // Use Credentials to add a non-default endpoint; its host must be enabled by the deployment.
-      keepField.hidden = !keys || !asOrg() || !!body.base_url || (!sender.checked && provider(fields.chosen()).sub);
+      // A non-default endpoint is added under Credentials, but a separate E2B key can still be shared here.
+      const shareModel = !!body.key && !body.base_url;
+      const shareE2B = !e2bField.hidden && !!e2b.value.trim();
+      keepField.hidden = !(shareModel || shareE2B) || !asOrg() || (!sender.checked && provider(fields.chosen()).sub);
+      const shareLabel = !shareModel && shareE2B ? "Save E2B Key for the Organization" : "Save Keys for the Organization";
+      keepWords.textContent = shareLabel;
+      keep.setAttribute("aria-label", shareLabel);
     };
     const watch = () => fields.onchange(() => {
       consent.checked = false;
@@ -1728,7 +1732,7 @@
       let save = null;
       if (asOrg() && !keepField.hidden && keep.checked) {
         save = { org: true, ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
-        if (body.key) {
+        if (body.key && !body.base_url) {
           body.provider = body.provider || "custom";
           Object.assign(save, { key: body.key, provider: body.provider, base_url: body.base_url });
         }
@@ -1736,8 +1740,8 @@
       const make = async () => {
         if (save) {
           await api("PUT", credsPath(), save);
-          delete body.key;
-          delete body.e2b_key;
+          if (save.key) delete body.key;
+          if (save.e2b_key) delete body.e2b_key;
           save = null;
         }
         await api("POST", inOrg("agents"), body);
