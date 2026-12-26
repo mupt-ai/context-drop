@@ -361,18 +361,39 @@ tbody tr:last-child td { border-bottom: 0; }
 td .chip { margin-left: 8px; }
 td .btn.sm { height: 28px; margin: -4px 0; }
 .name-cell { font-weight: 550; }
-/* The name cell takes the width the other columns leave, and clips what does not fit. */
-.person-td { width: 100%; max-width: 0; }
+.people-panel { container-type: inline-size; }
+.people { table-layout: fixed; }
+.people th:first-child { width: 38%; }
+#people-reach { overflow: hidden; text-overflow: ellipsis; }
+.people th:nth-child(3) { width: 104px; }
+.people th:nth-child(4) { width: 132px; }
+.people th:last-child { width: 86px; }
+.people td { padding-block: 14px; }
 .person-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .person-text { min-width: 0; line-height: 18px; }
 .person-line { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .person-line .chip { margin: 0; font-weight: 450; }
-.person-email { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--faint)); }
-.person-email .person-id { flex: none; margin: -2px 0; font-family: var(--mono); font-size: 11px; }
-.person-facts { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
-.person-facts .link-btn { flex: none; font-size: 12px; }
-.person-facts:has(.person-way) { margin-top: 6px; }
-.person-facts .select.sm.person-way select, .person-facts .select.sm.person-way .select-button { width: auto; height: 24px; font-size: 12px; }
+.person-email { margin-top: 2px; font-size: 12px; color: hsl(var(--faint)); }
+.person-provider { display: none; }
+.people td.acts { text-align: left; }
+.person-reach { color: hsl(var(--muted-foreground)); }
+.person-reach .select.sm.person-way { width: 100%; }
+.person-way.select.sm :is(select, .select-button) { width: 100%; }
+
+@container (max-width: 760px) {
+  .people, .people tbody { display: block; }
+  .people thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .people tr { display: grid; grid-template-columns: 1fr auto 64px; align-items: center; gap: 10px 6px; padding: 14px 12px; }
+  .people tr + tr { border-top: 1px solid hsl(var(--border)); }
+  .people td { min-width: 0; height: auto; padding: 0; border: 0; }
+  .people td:first-child, .person-reach { grid-column: 1 / -1; }
+  .person-provider { display: inline; }
+  .person-reach { font-size: 12px; }
+  .person-reach:has(> .faint) { display: none; }
+  .people td .select.sm { margin: 0; }
+  .people td.acts { padding: 0; }
+  .person-agents { font-size: 13px; }
+}
 
 /* The messages row spans all five columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
@@ -792,7 +813,6 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
   .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
   /* A row under its machine's heading needs only what tells it from the others there. */
   .id-machine { display: none; }
-  .person-line { flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
 }
 /* On a phone or a tablet held upright, where nothing hovers, pressing an agent's ID opens it like the
    rest of its row; the ID is copied from the open agent's own button. */
