@@ -156,22 +156,28 @@ func writeEvent(w io.Writer, e pool.Event) {
 	case pool.EventMessage:
 		head = map[string]string{"self": "assistant", "agent": "agent " + e.Agent}[e.From]
 		if head == "" {
-			head = e.From
+			head = firstNonEmptyString(e.From, e.Type)
 		}
 	case pool.EventTool:
 		head, body = strings.Join(strings.Fields("tool "+e.Name+" "+e.State), " "), e.Input+e.Output
 	case pool.EventCompaction:
 		head = "compacted"
 	}
+	when := ""
 	if at, err := time.Parse(time.RFC3339Nano, e.At); err == nil {
-		head += " · " + at.Local().Format("Jan 2 15:04")
+		when = " · " + at.Local().Format("Jan 2 15:04")
 	}
-	fmt.Fprintf(w, "── %s\n", strings.TrimSpace(head))
+	p := paintFor(w)
+	line := p.entryHead(strings.TrimSpace(head), when)
+	if p && e.State == "failed" {
+		line = p.dim("── ") + p.red(head) + p.dim(when)
+	}
+	fmt.Fprintln(w, line)
 	if body != "" {
 		fmt.Fprintln(w, body)
 	}
 	if e.Cut {
-		fmt.Fprintln(w, "… (cut short; --full shows all of it)")
+		fmt.Fprintln(w, p.dim("… (cut short; --full shows all of it)"))
 	}
 	fmt.Fprintln(w)
 }

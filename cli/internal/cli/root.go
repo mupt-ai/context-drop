@@ -116,6 +116,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	}
 	cmd.AddCommand(newMCPCommand(), newBriefingCommand()) // hidden: harnesses run them, people don't
 	cmd.AddCommand(newHereCommands()...)
+	styleHelp(cmd)
 	return cmd
 }
 
@@ -255,7 +256,7 @@ func copyURLToClipboardIfRequested(cmd *cobra.Command, enabled bool, link string
 		return
 	}
 	if err := clipboard.CopyText(link); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: failed to copy URL to clipboard: %v\n", err)
+		sayWarning(cmd.ErrOrStderr(), "failed to copy URL to clipboard: %v", err)
 		return
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), "copied URL to clipboard")
