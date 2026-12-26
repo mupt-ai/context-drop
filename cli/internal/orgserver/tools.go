@@ -893,9 +893,14 @@ func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req po
 	}
 	var out pool.StartResult
 	_ = json.Unmarshal(res, &out)
+	stop := " Stop it with stop_agent when its work is done, which closes its window."
+	if p.Start != nil {
+		// Scoped launch consent does not include stopping terminals, even new ones.
+		stop = " Ask the machine owner to stop it when done; scoped launch access cannot close terminals."
+	}
 	if req.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
 		// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
-		return "", fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", req.Machine, req.Kind, req.Launcher, firstOf(out.ID, "it had not shown up yet"))
+		return "", fmt.Errorf("%s started %s without %s (%s).%s", req.Machine, req.Kind, req.Launcher, firstOf(out.ID, "it had not shown up yet"), stop)
 	}
 	if out.ID == "" {
 		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
@@ -907,6 +912,9 @@ func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req po
 				text += "\n\nLast screen lines:\n" + out.Screen
 			}
 		}
+		if p.Start != nil {
+			text += stop
+		}
 		return text, nil
 	}
 	text := "Started " + out.ID + inPlace(out) + launchedBy(req.Kind, req.Launcher, req.LauncherArgs) + out.Description() + "."
@@ -915,7 +923,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req po
 	} else {
 		text += " The prompt was not delivered: send it with message_agent."
 	}
-	return text + " Stop it with stop_agent when its work is done, which closes its window.", nil
+	return text + stop, nil
 }
 
 // refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:

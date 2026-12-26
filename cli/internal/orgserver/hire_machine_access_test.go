@@ -157,7 +157,7 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.bob, `call list_agents {"machine":"fixture-desk"}`, "list_agents", 1); !strings.Contains(got, "fixture-desk/cc-00000001") {
 		t.Fatal(got)
 	}
-	if got := f.chat(f.bob, start, "start_agent", 2); !strings.Contains(got, "Started fixture-desk/cc-0000000a") || f.machine.starts() != 1 {
+	if got := f.chat(f.bob, start, "start_agent", 2); !strings.Contains(got, "Started fixture-desk/cc-0000000a") || !strings.Contains(got, "Ask the machine owner to stop") || strings.Contains(got, "stop_agent") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
 	if got := f.chat(f.bob, strings.TrimSuffix(start, "}")+`,"cwd":"/"}`, "start_agent", 3); !strings.Contains(got, "outside the approved hire scope") || f.machine.starts() != 1 {
