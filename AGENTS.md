@@ -50,7 +50,8 @@ is in `testkit_test.go`. A new file keeps to these names.
 
 ## Core is extension-free
 
-The core (`cli/internal/...`, `cli/cmd/cdrop`, `api/cmd/context-drop-server`,
+The core (`internal/...`, `cli/internal/...`, `api/orgserver/...`, `api/servermain/...`,
+`cli/cmd/cdrop`, `api/cmd/context-drop-server`,
 `api/cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension
 code and must never import `contextdrop.dev/context-drop/extensions/...`
 (enforced by `TestCoreDoesNotDependOnExtensions` in `api/orgserver/purity_test.go`).
