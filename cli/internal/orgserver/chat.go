@@ -157,8 +157,10 @@ func (s *Server) chatAgents(org string) func(id string) ChatAgent {
 		out := ChatAgent{ID: id}
 		// Bounded, so reports that name each other as roots end.
 		for at, n := known[id], len(known); n > 0 && at.Role == pool.RoleSubagent && at.Root != ""; n-- {
-			out.main = at.Root
 			at = known[at.Root]
+			if at.Role == pool.RoleMain {
+				out.main = at.ID
+			}
 		}
 		if a, ok := known[id]; ok {
 			out.Kind = a.Kind
