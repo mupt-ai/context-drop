@@ -46,6 +46,8 @@ func runScenarioMods(t *testing.T, s *e2eStack) {
 	}
 	desktop, desktopLocal := s.joinMachine(t, invDesktop.Token, "desktop", "cc-22222222")
 
+	t.Run("review-queue", func(t *testing.T) { testReviewMod(t, owner, laptop, desktop) })
+
 	// 1. Deploy a custom mod through owner approval.
 	echoModPath := filepath.Join(t.TempDir(), "echo-who.ts")
 	echoModSrc := `import { mod, z } from "@contextdrop/mod"
