@@ -17,7 +17,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/clikit"
-	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 

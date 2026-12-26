@@ -42,7 +42,7 @@ session-start hooks, marked blocks) is in `harness_files.go`.
 
 ## Where an agent's code is
 
-`cli/internal/agents` is one package, and a file's name says which part it is. `harness_<kind>*.go` is
+`internal/agents` is one package, and a file's name says which part it is. `harness_<kind>*.go` is
 one agent program (claude, codex, pi, opencode, antigravity), `mux_*.go` the terminal multiplexers
 (tmux, herdr, rex), and `app_*.go` the desktop apps that run agents. `doc.go` there says what every other
 file is. A test sits beside the file it tests, under the same name, and what the tests share (`fakeHost`)
@@ -50,18 +50,18 @@ is in `testkit_test.go`. A new file keeps to these names.
 
 ## Core is extension-free
 
-The core (`cli/internal/...`, `cli/cmd/cdrop`, `cli/cmd/context-drop-server`,
-`cli/cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension
+The core (`cli/internal/...`, `cli/cmd/cdrop`, `api/cmd/context-drop-server`,
+`api/cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension
 code and must never import `contextdrop.dev/context-drop/extensions/...`
-(enforced by `TestCoreDoesNotDependOnExtensions` in `cli/internal/orgserver/purity_test.go`).
+(enforced by `TestCoreDoesNotDependOnExtensions` in `api/orgserver/purity_test.go`).
 
-- Public extension contract: `cli/extensionapi`. HTTP server and Host client for remote extensions: `cli/extensionapi/remote`.
-- Public server entrypoint: `cli/server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
-- First-party extensions: `cli/extensions/{slack,linear,github}` (plus `cli/extensions/example`).
+- Public extension contract: `extensionapi`. HTTP server and Host client for remote extensions: `extensionapi/remote`.
+- Public server entrypoint: `server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
+- First-party extensions: `extensions/{slack,linear,github}` (plus `extensions/example`).
   Each registers itself in `init()` via `extensionapi.Register` and owns its own manifest,
   tools, capabilities, declarative CLI commands, send wording, and console setup metadata.
-- Server builds call `server.Main()` (implemented in `cli/internal/servermain`):
-  - `cli/cmd/context-drop-server` is pure (no first-party extensions compiled in; `Dockerfile` `selfhost` target).
-  - `cli/cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`make build-managed`; `Dockerfile` `server` target installed at `/context-drop-server`).
+- Server builds call `server.Main()` (implemented in `api/servermain`):
+  - `api/cmd/context-drop-server` is pure (no first-party extensions compiled in; `Dockerfile` `selfhost` target).
+  - `api/cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`make build-managed`; `Dockerfile` `server` target installed at `/context-drop-server`).
 - `cdrop` discovers extension commands dynamically from the org server's manifests (`cdrop <ext> ...`
   and `cdrop extension run <ext> ...`); do not add compiled-in extension subcommands to `cdrop`.

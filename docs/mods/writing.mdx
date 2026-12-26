@@ -59,7 +59,7 @@ const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key
 
 ## A longer example
 
-[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/cli/internal/modsserver/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
+[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/internal/modsserver/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
 
 ```bash
 cdrop lock --path src/parser --note "rewriting the tokenizer"

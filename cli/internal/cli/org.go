@@ -19,7 +19,7 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/update"
+	"contextdrop.dev/context-drop/cli/internal/update"
 	"github.com/spf13/cobra"
 )
 

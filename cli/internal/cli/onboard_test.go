@@ -11,7 +11,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
-	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver"
 
 	"contextdrop.dev/context-drop/internal/pool"
 )

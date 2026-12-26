@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/orgserver/logintest"
+	"contextdrop.dev/context-drop/api/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )

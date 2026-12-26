@@ -3,9 +3,9 @@ SERVER_BINARY := context-drop-server
 MANAGED_BINARY := context-drop-managed
 MODS_BINARY := context-drop-mods
 CLI_CMD := ./cmd/cdrop
-SERVER_CMD := ./cmd/context-drop-server
-MANAGED_CMD := ./cmd/context-drop-managed
-MODS_CMD := ./cmd/context-drop-mods
+SERVER_CMD := ../api/cmd/context-drop-server
+MANAGED_CMD := ../api/cmd/context-drop-managed
+MODS_CMD := ../api/cmd/context-drop-mods
 PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
@@ -43,29 +43,29 @@ run-mods:
 	go run $(MODS_CMD)
 
 test:
-	go test ./...
+	go test ../...
 
 # Drives the real tmux, herdr, and rex, each on a server of its own that the test starts and kills; a
 # multiplexer that is not installed is skipped.
 e2e:
-	CONTEXT_DROP_E2E=1 go test ./internal/agents -run EndToEnd -count=1 -v
+	CONTEXT_DROP_E2E=1 go test ../internal/agents -run EndToEnd -count=1 -v
 
 # Runs the full multi-binary stack end-to-end (context-drop-server + mods + cdrop + Deno)
 # on loopback ports with temp SQLite DBs; skipped when deno is not installed.
 e2e-stack:
-	go test -count=1 -v ./internal/e2e
+	go test -count=1 -v ../internal/e2e
 
 race:
-	go test -race ./...
+	go test -race ../...
 
 validate: fmt test race
 
 coverage:
-	go test ./... -covermode=atomic -coverprofile=$(COVERAGE_PROFILE)
+	go test ../... -covermode=atomic -coverprofile=$(COVERAGE_PROFILE)
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w cmd extensionapi extensions internal server
+	gofmt -s -w cmd internal ../api ../extensionapi ../extensions ../internal ../server
 
 tidy:
 	go mod tidy

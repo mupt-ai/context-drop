@@ -4,7 +4,7 @@ Thanks for contributing to Context Drop!
 
 ## Repository Layout
 
-- `cli/` — Go CLI (`cdrop`) and org/drop server (`context-drop-server`), plus embedded web UI (`cli/internal/orgserver/web/`)
+- `cli/` — Go CLI (`cdrop`); `api/` — server commands and embedded dashboard (`api/orgserver/web/`); `internal/` — shared packages
 - `hires-worker/` — Node/TypeScript worker service for hires
 - `docs/` — Mintlify documentation site
 - `mods/` — Reference TypeScript org mods
@@ -19,7 +19,7 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 
 ```sh
 cd cli
-make test        # go test ./...
+make test        # go test ../...
 make race        # go test -race ./...
 make coverage    # coverage run used in CI
 ```
@@ -29,14 +29,14 @@ To also run the Postgres integration tests:
 ```sh
 cd cli
 CONTEXT_DROP_TEST_POSTGRES="postgres://postgres:pw@localhost:5432/postgres?sslmode=disable" \
-  go test -race -count=1 ./internal/orgserver ./internal/mods
+  go test -race -count=1 ../api/orgserver ../internal/mods
 ```
 
 To drive the real tmux, herdr, and Rex as well (the rest of the tests script them):
 
 ```sh
 cd cli
-make e2e         # CONTEXT_DROP_E2E=1 go test ./internal/agents -run EndToEnd
+make e2e         # CONTEXT_DROP_E2E=1 go test ../internal/agents -run EndToEnd
 ```
 
 Each multiplexer gets a server of its own, started by the test with none of your environment, reached by its own socket, and killed when the test ends, so no session you have open is touched, also when you run it from inside one. A multiplexer that is not installed is skipped. T3 Code and Conductor have no such test: starting a thread there runs a real agent on a real account, and Conductor is started by a person in its window.
