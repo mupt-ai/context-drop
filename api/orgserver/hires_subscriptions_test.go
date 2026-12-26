@@ -206,7 +206,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 
 	// The server takes the kinds a person signs in to with a code, and the Model tab offers them.
 	has := credentials(t, l.ada, "")
-	if got := has.Subscriptions; len(got) != 2 || got[0] != (hires.SubKind{ID: subChatGPT, Name: "ChatGPT"}) || got[1].ID != "xai_grok" {
+	if got := has.Subscriptions; len(got) != 2 || got[0] != (hires.SubKind{ID: subChatGPT, Name: "ChatGPT", Usage: true}) || got[1].ID != "xai_grok" {
 		t.Fatalf("the subscriptions a person can connect: %+v", got)
 	}
 	if code := l.ada.call("POST", "agent-credentials/subscriptions/anthropic_claude_code?org=lab", true, nil, nil); code != http.StatusBadRequest {

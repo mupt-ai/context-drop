@@ -804,13 +804,14 @@ func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 // current models, and the first offered is the one the server uses when none is named.
 func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 	want := map[string][]string{
-		"anthropic":  {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
-		"openai":     {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
-		"google":     {"gemini-flash-latest", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"},
-		"xai":        {"grok-4.7"},
-		"meta":       {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1"},
-		"openrouter": nil,
-		"dari":       {"dari/routing"},
+		"anthropic":         {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
+		"openai":            {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
+		"google":            {"gemini-flash-latest", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"},
+		"xai":               {"grok-4.7"},
+		"meta":              {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1"},
+		"openrouter":        nil,
+		"vercel-ai-gateway": nil,
+		"dari":              {"dari/routing"},
 	}
 	if len(providerChoices) != len(want) {
 		t.Fatalf("%d providers offered, want %d", len(providerChoices), len(want))
