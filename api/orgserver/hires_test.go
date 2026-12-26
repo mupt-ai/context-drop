@@ -319,7 +319,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		var steering *steering
 		if in.SteerUntil > 0 && f.steers.Load() {
-			steering = f.steer(log, in.ID)
+			steering = f.steer(*log, in.ID)
 		}
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		var steered []string
@@ -360,13 +360,13 @@ type steering struct {
 type steerMessage struct{ ID, Text string }
 
 // steer subscribes once for offers while the fake worker is busy.
-func (f *fakeWorker) steer(log *logAt, turn string) *steering {
+func (f *fakeWorker) steer(log logAt, turn string) *steering {
 	s := &steering{f: f, done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() {
 		defer close(s.done)
-		res, err := steerStream(ctx, *log, turn, nil)
+		res, err := steerStream(ctx, log, turn, nil)
 		if err != nil {
 			return
 		}

@@ -153,7 +153,7 @@ cdrop slack bots delete Ada                                # delete it and its a
 ```
 
 - Mentions, DMs and thread replies reach the bot's agent, whose messages go out as the bot.
-- For agents on shared machines, 📨 means handed over and 👀 means taken in. Hires do not add either automatically. To let a hire react on purpose, grant `react_slack` (`cdrop hire edit NAME --allow react_slack`). It takes a channel or DM ID, the **message** timestamp (not its thread root), and an emoji name. `as: "own"` uses the hire’s installed bot; `as: "org"` uses the org app. The reaction does not open a DM or join a channel. The selected installation needs Slack’s `reactions:write` scope (already requested by the standard installs); reapprove an install that lacks it.
+- For agents on shared machines, 📨 means handed over and 👀 means taken in. Hires do not add either automatically. To let a hire react on purpose, grant `react_slack` (`cdrop hire edit NAME --allow react_slack`). It takes a channel or DM ID, the **message** timestamp (not its thread root), and an emoji name. Use the incoming message’s `slack app` value when known: the assigned bot’s app ID or `org`. `as: "own"` uses the hire’s default installed bot. The reaction does not open a DM or join a channel. The selected installation needs Slack’s `reactions:write` scope (already requested by the standard installs); reapprove an install that lacks it.
 - Deleting a bot made from your own app only disconnects the app, unless `--delete-app`.
 
 ### App icons

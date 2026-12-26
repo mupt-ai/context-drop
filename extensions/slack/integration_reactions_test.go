@@ -36,6 +36,9 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 	if _, err := react("C0000NOPE", first, ""); err == nil {
 		t.Fatal("reaction to an unauthorized channel succeeded")
 	}
+	if _, err := react(dm, first, "A0000000"); err == nil {
+		t.Fatal("reaction as a bot not assigned to the hire succeeded")
+	}
 	if len(o.slack.called("reactions.add")) != 0 {
 		t.Fatal("denied or automatic reaction reached Slack")
 	}
@@ -43,10 +46,10 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 	o.slack.invited = []string{channel}
 	o.slack.mu.Unlock()
 	for _, target := range [][2]string{{dm, first}, {channel, reply}} {
-		if got, err := react(target[0], target[1], "own"); err != nil || got != "reaction added" {
+		if got, err := react(target[0], target[1], app); err != nil || got != "reaction added" {
 			t.Fatalf("react: %q %v", got, err)
 		}
-		if got, err := react(target[0], target[1], "own"); err != nil || got != "already reacted" {
+		if got, err := react(target[0], target[1], app); err != nil || got != "already reacted" {
 			t.Fatalf("duplicate reaction: %q %v", got, err)
 		}
 	}

@@ -117,9 +117,9 @@ func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev even
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
 	// Nobody asked the hires: the watch names no conversation, so there are no slow or ended notices.
-	app := ""
+	app, as := "", "org"
 	if bot != nil {
-		app = bot.AppID
+		app, as = bot.AppID, bot.AppID
 	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, app)}
 	var wg sync.WaitGroup
@@ -148,7 +148,7 @@ func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev even
 					return
 				}
 			}
-			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, team, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, team, ev), org, l.Agent, overheardText(member, as, ev), member.Name+" on Slack", watch); perr != nil {
 				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
@@ -269,11 +269,11 @@ func stale(ts string, d time.Duration) bool {
 
 // overheardText is a channel message as a hire that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
-func overheardText(m Member, ev event) string {
+func overheardText(m Member, as string, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
 		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
 		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
+		"channel: %s\nthread: %s\nts: %s\nslack app: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, as, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

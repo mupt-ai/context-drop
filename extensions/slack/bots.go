@@ -1293,7 +1293,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
 			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
 		}
-		msg = frontText(member, "", note, "own", shown)
+		msg = frontText(member, "", note, appID, shown)
 	} else {
 		text := content(shown)
 		if note != "" {

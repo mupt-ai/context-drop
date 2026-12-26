@@ -30,28 +30,14 @@ func (e *Ext) react(ctx context.Context, c extensionapi.Caller, args json.RawMes
 	if !channelID.MatchString(in.Channel) || !reactionTS.MatchString(in.TS) || !emojiName.MatchString(in.Emoji) {
 		return "", pool.Errorf("bad_request", "give a channel ID, exact Slack message timestamp, and emoji name")
 	}
-	if in.As != "" && in.As != "org" && in.As != "own" {
-		return "", pool.Errorf("bad_request", "as must be own or org")
-	}
-	var cl Client
-	_, token, installed := e.botOfMachine(c.Org, c.Machine)
-	hasBot := in.As != "org" && installed
-	if in.As == "own" && !installed {
-		return "", pool.Errorf("not_found", "this hire has no installed Slack bot")
-	}
-	if hasBot {
-		cl = Client{Token: token, Base: e.API}
-	} else {
-		var perr *pool.Error
-		cl, _, perr = e.client(c.Org)
-		if perr != nil {
-			return "", perr
-		}
+	cl, own, perr := e.reactionClient(ctx, c, in.As)
+	if perr != nil {
+		return "", perr
 	}
 	reach := extensionapi.Reach{Kind: Name, Tool: reactSlack, Channel: in.Channel}
 	if err := e.shost.MayReach(ctx, c.Org, c.Machine, reach); err != nil {
 		// The hire's own bot can use channels it was invited to. Never open a DM or join a channel.
-		if !hasBot || strings.HasPrefix(in.Channel, "D") || !memberOf(ctx, cl, in.Channel) {
+		if !own || !memberOf(ctx, cl, in.Channel) {
 			return "", pool.Errorf("forbidden", "%v", err)
 		}
 		reach.Member = true
@@ -68,4 +54,29 @@ func (e *Ext) react(ctx context.Context, c extensionapi.Caller, args json.RawMes
 		return "", asPoolError(err)
 	}
 	return "reaction added", nil
+}
+
+// reactionClient honors the exact app on the incoming message, without letting
+// the hire act as another agent's bot. With no explicit app it uses the usual bot.
+func (e *Ext) reactionClient(ctx context.Context, c extensionapi.Caller, as string) (Client, bool, *pool.Error) {
+	if as != "org" {
+		id := c.ReplyTo
+		if id == "" {
+			id, _ = e.shost.Address(ctx, c.Org, c.Machine)
+		}
+		if as == "" || as == "own" {
+			if _, token, ok := e.botFor(c.Org, id); ok {
+				return Client{Token: token, Base: e.API}, true, nil
+			}
+		} else if b, err := e.botNamed(c.Org, as); err == nil && b.AppID == as && b.Agent == id && id != "" && !b.Archived && b.TokenSealed != "" {
+			if token, err := e.unseal(b.TokenSealed); err == nil {
+				return Client{Token: token, Base: e.API}, true, nil
+			}
+		}
+		if as != "" {
+			return Client{}, false, pool.Errorf("forbidden", "that installed Slack bot is not available to this hire")
+		}
+	}
+	cl, _, perr := e.client(c.Org)
+	return cl, false, perr
 }
