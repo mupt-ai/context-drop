@@ -45,7 +45,9 @@ type waitingInstall struct {
 
 // then answers a command with a last step that comes back with c.
 func (e *Ext) then(c continuation, steps ...sdk.CommandStep) (sdk.CommandResponse, error) {
-	c.Exp = time.Now().Add(continuationTTL).Unix()
+	if c.Exp == 0 { // a poll goes on under the deadline the command started with
+		c.Exp = time.Now().Add(continuationTTL).Unix()
+	}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return sdk.CommandResponse{}, err
@@ -252,12 +254,12 @@ func (e *Ext) pollInstall(org string, cont continuation) (sdk.CommandResponse, e
 
 // cmdInstall installs the org's app again, as to grant it scopes it was made without.
 func (e *Ext) cmdInstall(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	if err := sdk.CheckApproval(ctx, e.host, req.Caller, Name+".connect", "install"); err != nil {
+		return sdk.CommandResponse{}, err
+	}
 	link, perr := e.installURL(req.Org, req.Caller.Machine)
 	if perr != nil {
 		return sdk.CommandResponse{}, perr
-	}
-	if err := sdk.CheckApproval(ctx, e.host, req.Caller, Name+".connect", "install"); err != nil {
-		return sdk.CommandResponse{}, err
 	}
 	return sdk.StepResponse(sdk.CommandStep{
 		Kind:  sdk.StepLink,

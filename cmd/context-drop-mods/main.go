@@ -19,8 +19,6 @@ import (
 	"contextdrop.dev/context-drop/server/db"
 )
 
-var exit = os.Exit
-
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h" || os.Args[1] == "help") {
 		fmt.Fprint(os.Stdout, helpText)
@@ -28,7 +26,7 @@ func main() {
 	}
 	if err := run(); err != nil {
 		slog.Error("mods service failed", "err", err)
-		exit(1)
+		os.Exit(1)
 	}
 }
 
@@ -46,6 +44,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_DENO              Deno executable for running mods (default: deno on PATH)
   CONTEXT_DROP_MODS_API_BASE     optional pinned org-server callback URL (default: per-call api_base from org server)
   CONTEXT_DROP_MODS_TIMEOUT      per-call execution timeout (default 15m)
+  CONTEXT_DROP_MODS_HEARTBEAT    how often to heartbeat to the org server during calls (default 10s)
   CONTEXT_DROP_DATABASE_CONNS    max open Postgres connections (default 8)
 `
 

@@ -55,23 +55,16 @@ const ModTypes = `export interface GitHubClient {
 }
 `
 
-func mustSchema(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
-}
-
 func schemaObj(required []string, props map[string]any) json.RawMessage {
 	m := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
 		m["required"] = required
 	}
-	return mustSchema(m)
+	raw, _ := json.Marshal(m)
+	return raw
 }
 
 func schemaStr(desc string) map[string]any {
-	if desc == "" {
-		return map[string]any{"type": "string"}
-	}
 	return map[string]any{"type": "string", "description": desc}
 }
 

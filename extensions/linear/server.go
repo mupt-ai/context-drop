@@ -318,19 +318,21 @@ func (e *Ext) installWithKey(ctx context.Context, c sdk.Caller, key string) (Wor
 		return Workspace{}, pool.Errorf("failed", "%v", err)
 	}
 	secret := hex.EncodeToString(buf)
+	keySealed, err := e.host.Seal(key)
+	if err != nil {
+		return Workspace{}, pool.Errorf("failed", "%v", err)
+	}
+	secretSealed, err := e.host.Seal(secret)
+	if err != nil {
+		return Workspace{}, pool.Errorf("failed", "%v", err)
+	}
 	hook, err := cl.CreateWebhook(ctx, e.publicURL()+"/v1/linear/events", secret)
 	if err != nil {
 		return Workspace{}, pool.Errorf("bad_request", "Linear did not create the webhook (the key must belong to a workspace admin): %v", err)
 	}
-	keySealed, err := e.host.Seal(key)
-	if err == nil {
-		var secretSealed string
-		if secretSealed, err = e.host.Seal(secret); err == nil {
-			// saveInstall checks again: another org may have connected this workspace meanwhile.
-			err = e.saveInstall(Install{Org: c.Org, LinearOrg: who.OrgID, Name: who.OrgName, UserID: who.UserID, UserName: who.UserName,
-				KeySealed: keySealed, WebhookID: hook, SecretSealed: secretSealed, InstalledBy: c.Machine, InstalledAt: time.Now().UTC()})
-		}
-	}
+	// saveInstall checks again: another org may have connected this workspace meanwhile.
+	err = e.saveInstall(Install{Org: c.Org, LinearOrg: who.OrgID, Name: who.OrgName, UserID: who.UserID, UserName: who.UserName,
+		KeySealed: keySealed, WebhookID: hook, SecretSealed: secretSealed, InstalledBy: c.Machine, InstalledAt: time.Now().UTC()})
 	if err != nil {
 		_ = cl.DeleteWebhook(ctx, hook)
 		if errors.Is(err, sdk.ErrTaken) {

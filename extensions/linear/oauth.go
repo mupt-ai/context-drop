@@ -130,8 +130,9 @@ func (e *Ext) maintain(ctx context.Context, org string, raw json.RawMessage) {
 		e.host.Log().Warn("linear state unreadable", "org", org, "err", err)
 		return
 	}
-	if e.oauth() && len(st.Installs) > 0 && st.Installs[0].RefreshSealed != "" {
-		if _, err := e.refreshTokenWithin(ctx, org, cmp.Or(e.RefreshWindow, 2*time.Hour)); err != nil {
+	window := cmp.Or(e.RefreshWindow, 2*time.Hour)
+	if e.oauth() && len(st.Installs) > 0 && st.Installs[0].RefreshSealed != "" && time.Until(st.Installs[0].Expires) <= window {
+		if _, err := e.refreshTokenWithin(ctx, org, window); err != nil {
 			e.host.Log().Warn("linear token refresh failed", "org", org, "err", err)
 		}
 	}
@@ -143,14 +144,4 @@ func (e *Ext) maintain(ctx context.Context, org string, raw json.RawMessage) {
 	if err != nil {
 		e.host.Log().Warn("linear routes not pruned", "org", org, "err", err)
 	}
-}
-
-// ExpireTokenForTest marks an org's OAuth token as expired, so the next call refreshes it.
-func (e *Ext) ExpireTokenForTest(org string) {
-	_ = e.update(context.Background(), org, func(st *state) error {
-		for i := range st.Installs {
-			st.Installs[i].Expires = time.Now().Add(-time.Minute)
-		}
-		return nil
-	})
 }

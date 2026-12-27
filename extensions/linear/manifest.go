@@ -246,7 +246,7 @@ func (e *Ext) commandInstall(ctx context.Context, req sdk.CommandRequest) (sdk.C
 // than the one its continuation names.
 func (e *Ext) pollInstall(req sdk.CommandRequest) sdk.CommandResponse {
 	if in, ok := e.install(req.Org); ok && installedAt(in) != req.Continuation {
-		return sdk.TextResponse(fmt.Sprintf("Org %s is connected to Linear workspace %s.", req.Org, in.Name))
+		return sdk.TextResponse(connected(req.Org, in.Name, in.UserName))
 	}
 	return sdk.CommandResponse{Steps: []sdk.CommandStep{{
 		Kind:         sdk.StepOpenAndWait,

@@ -328,3 +328,13 @@ func TestBackgroundDailyTokenRefreshAndRoutePruning(t *testing.T) {
 		t.Fatal("active route was lost")
 	}
 }
+
+// ExpireTokenForTest marks an org's OAuth token as expired, so the next call refreshes it.
+func (e *Ext) ExpireTokenForTest(org string) {
+	_ = e.update(context.Background(), org, func(st *state) error {
+		for i := range st.Installs {
+			st.Installs[i].Expires = time.Now().Add(-time.Minute)
+		}
+		return nil
+	})
+}

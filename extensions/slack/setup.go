@@ -41,7 +41,7 @@ func (b BroughtApp) app() App {
 	return App{ID: b.App, ClientID: b.ClientID, ClientSecret: b.ClientSecret, SigningSecret: b.SigningSecret}
 }
 
-// missing are the fields that ask for the credentials b lacks. No app brought lacks none.
+// missing are the form fields for the credentials b lacks, none when no app is brought.
 func (b BroughtApp) missing() []sdk.Field {
 	if b.App == "" {
 		return nil
