@@ -98,7 +98,7 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 			return err
 		}
 		j := *state.turnJob()
-		if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
+		if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, &state, j, token) {
 			continue
 		}
 		// pi owns the model retry budget. A dropped connection alone

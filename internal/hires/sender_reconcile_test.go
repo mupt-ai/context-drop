@@ -46,15 +46,24 @@ func TestSenderReconcileRequiresTerminalOwnJournal(t *testing.T) {
 			defer server.Close()
 			e := &Ext{host: h, API: "http://synthetic.invalid", Worker: server.URL, WorkerToken: "fake-worker"}
 			r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
-			reconciled := r.reconcileSender(t.Context(), h.agent, j, token)
-			h.mu.Lock()
-			defer h.mu.Unlock()
+			state := h.agent
+			reconciled := r.reconcileSender(t.Context(), &state, j, token)
 			if calls != 1 {
 				t.Fatalf("expected one status-only probe, got %d", calls)
 			}
 			if status == http.StatusOK {
 				if !reconciled || len(h.agent.Pending) != 1 || h.agent.Pending[0].ID != "beta" || h.agent.Unsettled != "" || h.agent.Turn != "" {
 					t.Fatalf("terminal receipt not reconciled: %+v", h.agent)
+				}
+				// If alpha was already off the queue, its terminal receipt must
+				// let beta proceed on the first claim, not count a phantom retry.
+				h.agent.Unsettled, h.agent.UnsettledScope = j.ID, j.Scope
+				beta, err := r.claim()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.reconcileSender(t.Context(), &beta, *beta.turnJob(), token) || beta.Unsettled != "" || beta.turnJob().Tries != 1 || h.agent.Unsettled != "" {
+					t.Fatal("clearing a terminal orphan must preserve the next input's first claim")
 				}
 			} else if reconciled || len(h.agent.Pending) != 2 || h.agent.Pending[0].ID != "alpha" || h.agent.Unsettled != "alpha" || h.agent.Turn != "alpha" {
 				t.Fatalf("denied probe released unresolved payer: %+v", h.agent)
