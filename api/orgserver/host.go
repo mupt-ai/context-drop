@@ -385,14 +385,18 @@ func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
 	return h.s.store.signals.watch(topic)
 }
 
-func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
-	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
-		return fn(checkMembership(tx, org))
-	})
-}
-
 func checkMembership(tx *db.Tx, org string) corehost.CheckMembership {
-	return func(userID, since string) (bool, error) {
+	return func(userID, since, keyID string) (bool, error) {
+		if keyID != "" {
+			var user string
+			err := tx.QueryRow(`SELECT user_id FROM api_keys WHERE org = ? AND id = ? AND can IN (?, ?)`+tx.ForUpdate(), org, keyID, canMessage, canStart).Scan(&user)
+			if db.NoRows(err) {
+				return false, nil
+			}
+			if err != nil || userID != user {
+				return false, err
+			}
+		}
 		var epoch string
 		err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
 		if db.NoRows(err) {
@@ -412,6 +416,10 @@ func checkHosting(tx *db.Tx, org, machine, lease string) error {
 }
 
 func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error {
+	return h.UpdateAsHostWithMembership(ctx, name, org, machine, credential, v, func(corehost.CheckMembership) error { return fn() })
+}
+
+func (h host) UpdateAsHostWithMembership(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.CheckMembership) error) error {
 	who, lease, ok := h.s.hostedCredential(credential)
 	if !ok || who.org != org || who.name != machine {
 		return corehost.ErrHeld
@@ -420,7 +428,7 @@ func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential s
 		if err := checkHosting(tx, org, machine, lease); err != nil {
 			return err
 		}
-		return fn()
+		return fn(checkMembership(tx, org))
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -130,6 +131,70 @@ func makeKey(t *testing.T, c pool.Client, agent, label string) hires.KeyInfo {
 	return k
 }
 
+// appTurn reads fixture entries directly from the test store, not via a
+// machine/console read API. An app's model history belongs in a private scope;
+// only its replies and receipts should be fetched through the app event API.
+func appTurn(t *testing.T, o *org, orgName, agent, message string) (scope string, entries []entry) {
+	t.Helper()
+	machine, session, ok := pool.SplitID(agent)
+	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
+	if !ok || !managed || session == "" {
+		t.Fatalf("not a hire session: %q", agent)
+	}
+	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
+	rows, err := o.server.store.db.Query(`SELECT name, data FROM extension_log WHERE org = ? AND name LIKE ? ORDER BY name, seq`, orgName, prefix+"%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	active := false
+	for rows.Next() {
+		var log, data string
+		if err := rows.Scan(&log, &data); err != nil {
+			t.Fatal(err)
+		}
+		var e entry
+		if err := json.Unmarshal([]byte(data), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Role == "user" {
+			active = e.Job == message
+			if active {
+				if scope != "" {
+					t.Fatalf("message %s was admitted more than once", message)
+				}
+				scope = strings.TrimPrefix(log, prefix)
+				if scope == "" || scope == log {
+					t.Fatalf("message %s was not recorded in a scoped journal", message)
+				}
+			}
+		}
+		if active && log == prefix+scope {
+			entries = append(entries, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("no private journal admission for %s", message)
+	}
+	return scope, entries
+}
+
+func noAppTranscript(t *testing.T, res pool.ReadResult, private ...string) {
+	t.Helper()
+	raw, err := json.Marshal(res.Entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range private {
+		if strings.Contains(string(raw), text) {
+			t.Fatalf("generic transcript disclosed %q: %s", text, raw)
+		}
+	}
+}
+
 // An app sends a hire a message and reads its answer by place. A message sent again under its
 // request ID is the same message, answered once, however many copies arrive at once.
 func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
@@ -194,19 +259,16 @@ func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 	if got := replies(evs, msg); len(got) != 1 {
 		t.Fatalf("copies answered %d times: %+v", len(got), evs)
 	}
-	res, err := o.c.Read(context.Background(), agent, pool.ReadOptions{})
+	firstScope, _ := appTurn(t, o.org, "acme", agent, first.Message)
+	copyScope, turn := appTurn(t, o.org, "acme", agent, msg)
+	if firstScope == copyScope || !strings.HasSuffix(turn[0].Text, "\n\nonly once") {
+		t.Fatalf("deduplicated app input did not reach its own conversation: %+v", turn[0])
+	}
+	res, err := o.c.Read(context.Background(), agent, pool.ReadOptions{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	given := 0
-	for _, e := range res.Entries {
-		if e.Type == "user" && strings.HasSuffix(e.Text, "\n\nonly once") {
-			given++
-		}
-	}
-	if given != 1 {
-		t.Fatalf("the agent was given the copies %d times", given)
-	}
+	noAppTranscript(t, res, "what is the deploy status?", "only once")
 
 	// Places carry on from where a read left off, a page at a time.
 	_, page := a.read("cust-42", 0, 1)
@@ -264,18 +326,36 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 		t.Fatalf("a's message reached b: %+v", ev)
 	}
 
+	alphaScope, _ := appTurn(t, o.org, "acme", agent, sa.Message)
+	betaScope, _ := appTurn(t, o.org, "acme", agent, sb.Message)
+	if alphaScope == betaScope {
+		t.Fatal("two apps with the same conversation name shared model history")
+	}
+
 	// The worker is given no other tool, and the server refuses one if it calls it.
-	_, s := a.send("tools", "r3", "list agents")
-	a.done("tools", s.Message)
-	_, s = a.send("tools", "r4", "force list agents")
-	a.done("tools", s.Message)
-	_, s = a.send("tools", "r5", "force tell laptop/cc-00000001: from the app")
-	a.done("tools", s.Message)
-	tr := agentSaid(t, o.c, agent)
-	if !strings.Contains(tr, "tool list_agents: no such tool") ||
-		!strings.Contains(tr, "refused: while you answer an app, message_app is your only tool, and list_agents is not it") ||
-		!strings.Contains(tr, "and message_agent is not it") || o.laptop.sentCount() != 0 {
-		t.Fatalf("an app's message used other tools:\n%s", tr)
+	_, hidden := a.send("tools", "r3", "list agents")
+	a.done("tools", hidden.Message)
+	toolsScope, entries := appTurn(t, o.org, "acme", agent, hidden.Message)
+	if toolsScope == alphaScope || !slices.ContainsFunc(entries, func(e entry) bool {
+		return e.Role == "assistant" && e.Text == "tool list_agents: no such tool"
+	}) || slices.ContainsFunc(entries, func(e entry) bool { return e.Role == "tool" }) {
+		t.Fatalf("unexpected tool exposure: %+v", entries)
+	}
+	for _, tc := range []struct{ request, text, tool string }{
+		{"r4", "force list agents", "list_agents"},
+		{"r5", "force tell laptop/cc-00000001: from the app", "message_agent"},
+	} {
+		_, s := a.send("tools", tc.request, tc.text)
+		a.done("tools", s.Message)
+		scope, entries := appTurn(t, o.org, "acme", agent, s.Message)
+		if scope != toolsScope || !slices.ContainsFunc(entries, func(e entry) bool {
+			return e.Role == "tool" && e.Name == tc.tool && e.Failed && e.Result == "refused: while you answer an app, message_app is your only tool, and "+tc.tool+" is not it"
+		}) {
+			t.Fatalf("the server did not refuse %s in the app's scope: %+v", tc.tool, entries)
+		}
+	}
+	if o.laptop.sentCount() != 0 {
+		t.Fatal("an older app key reached a laptop agent")
 	}
 
 	// Outside an app's message, message_app answers nobody.
@@ -285,6 +365,11 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	waitFor(t, "the agent's refusal", func() bool {
 		return strings.Contains(agentSaid(t, o.c, agent), "refused: message_app answers only the app whose message you are working on")
 	})
+	res, err := o.c.Read(context.Background(), agent, pool.ReadOptions{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noAppTranscript(t, res, "secret for a", "hello from b", "force list agents", "is your only tool", "tool list_agents: no such tool")
 	for _, c := range []app{a, b} {
 		for _, conv := range []string{"shared", "other", "tools"} {
 			_, ev := c.read(conv, 0, 100)
@@ -343,13 +428,29 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	good := l.app(t, "lab", "bob", k.Key)
-	code1, first := good.send("c", "r1", "hi")
+	const appPrivate = "Bob app-only message"
+	code1, first := good.send("c", "r1", appPrivate)
 	if code1 != http.StatusAccepted {
 		t.Fatalf("the key for its own agent: %d", code1)
 	}
 	// Finished before the key is revoked, so the revocation has a conversation to delete and no answer
 	// is still being written after it.
-	good.done("c", first.Message)
+	if got := replies(good.done("c", first.Message), first.Message); !slices.Equal(got, []string{"you said: " + appPrivate}) {
+		t.Fatalf("app-only answer: %q", got)
+	}
+	// The console can read Bob's own member-scope history, not his app's.
+	const consolePrompt = "Bob console-only message"
+	if status := l.bob.call("POST", "agents/bob/messages?org=lab", true, map[string]string{"text": consolePrompt}, nil); status != http.StatusAccepted {
+		t.Fatalf("Bob sending from the console: HTTP %d", status)
+	}
+	waitFor(t, "Bob's console answer", func() bool {
+		var read pool.ReadResult
+		if status := l.bob.call("POST", "read?org=lab", true, map[string]string{"id": hires.Machine("bob")}, &read); status != http.StatusOK {
+			t.Fatalf("Bob reading from the console: HTTP %d", status)
+		}
+		noAppTranscript(t, read, appPrivate, "message_app")
+		return slices.ContainsFunc(read.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "handled: "+consolePrompt) })
+	})
 	secret := strings.TrimPrefix(k.Key, "cdak_"+k.ID+"_")
 	for name, a := range map[string]app{
 		"another agent":    l.app(t, "lab", "ops", k.Key),

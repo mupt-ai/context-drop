@@ -122,7 +122,7 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 	var deadline <-chan time.Time
 	var timer *time.Timer
 	var announced string
-	var have []string
+	var sent []string
 	handoff := false
 	defer func() {
 		if timer != nil {
@@ -160,8 +160,8 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 				// not retire its inbox entry without reconciling that journal.
 				return errors.New("API key revoked while input is unresolved")
 			}
-			if running.request.SteerUntil > time.Now().UnixMilli() && st.opensSteering(j.ID) {
-				offers, err := r.e.steerOffers(ctx, r.org, r.name, "Bearer "+token, steerSubscription{Turn: j.ID, Have: have})
+			if st.opensSteering(j.ID) {
+				offers, err := r.e.steerOffers(ctx, r.org, r.name, "Bearer "+token, steerSubscription{Turn: j.ID, Have: sent})
 				if err != nil {
 					return err
 				}
@@ -169,12 +169,12 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 					if err := write(map[string]any{"type": "offer", "turn": j.ID, "scope": j.Scope, "input": offer}); err != nil {
 						return err
 					}
-					have = append(have, offer.ID)
+					sent = append(sent, offer.ID)
 				}
 			}
 			// A different authority cannot be installed in this harness. Tell
 			// the worker now; pi ends the current run at its next tool boundary.
-			if !handoff && slices.ContainsFunc(st.Pending[1:], func(p job) bool { return !slices.Contains(have, p.ID) }) {
+			if !handoff && handoffNeeded(st, j, sent) {
 				if err := write(map[string]string{"type": "handoff", "id": j.ID}); err != nil {
 					return err
 				}
@@ -240,14 +240,17 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 					}
 					continue
 				}
-				running, handoff, have = &attempt, false, slices.Clone(attempt.request.Replay)
+				// Replay IDs authorize an existing journal admission. They do
+				// not prove it happened. Re-push each marked offer after loss;
+				// pi accepts its durable input ID at most once.
+				running, handoff, sent = &attempt, false, nil
 				timer = time.NewTimer(r.e.turnTimeout())
 				deadline = timer.C
 				if err := write(map[string]any{"type": "run", "input": attempt.request}); err != nil {
 					return err
 				}
 			case "receipt":
-				if running == nil || f.ID != running.job.ID || !slices.Equal(f.Result.Steered, slices.DeleteFunc(slices.Clone(have), func(s string) bool { return !slices.Contains(f.Result.Steered, s) })) {
+				if running == nil || f.ID != running.job.ID || !validReceipt(running.request.Replay, sent, f.Result.Steered) {
 					return errors.New("invalid worker receipt")
 				}
 				if f.Status == http.StatusLocked {
@@ -273,4 +276,27 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 			}
 		}
 	}
+}
+
+// Only the first input not already offered can request a context switch. A
+// same-scope input that must run separately cannot stop the current run, nor
+// can a different-scope input jump that input in the queue.
+func handoffNeeded(st hire, active job, offered []string) bool {
+	for _, next := range st.Pending {
+		if next.ID == active.ID || slices.Contains(offered, next.ID) {
+			continue
+		}
+		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope)
+	}
+	return false
+}
+
+func validReceipt(replay, sent, joined []string) bool {
+	allowed := slices.Clone(replay)
+	for _, id := range sent {
+		if !slices.Contains(allowed, id) {
+			allowed = append(allowed, id)
+		}
+	}
+	return slices.Equal(joined, slices.DeleteFunc(allowed, func(id string) bool { return !slices.Contains(joined, id) }))
 }

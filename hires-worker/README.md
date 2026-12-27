@@ -1,9 +1,10 @@
 # Hires' worker
 
-Runs [hires](../docs/hires.mdx) on pi-durable. The Context Drop server calls it for each message a hire gets, and it calls the server back for the hire's conversation log and for its tools (the server checks and runs those). On a hire's own computer, a sandbox (E2B for now), it runs pi-durable's own `bash`, `read`, `write` and `edit`, the ones the server lets the agent use, with the E2B key the server sends for the message. It keeps nothing a hire needs: what it holds is a copy of the log the server keeps in its database (pi-durable's own writes, in memory), so any number of instances can run and any can take any hire's next message.
+Runs [hires](../docs/hires.mdx) on pi-durable. The org server owns the durable inbox and opens an authenticated WebSocket to the worker when work is available. The worker claims inputs, submits them to pi-durable, and receives pushes while pi is working. It calls back to the org server for journal commits and permitted tools. It can run file and shell tools on the hire's scoped E2B sandbox. It keeps only disposable copies of the durable journal in memory.
 
 ```
-POST /v1/turn    run one message and any compatible follow-ups to completion
+GET  /v1/agent   authenticated WebSocket: available, claim, run, offer/handoff, receipt
+POST /v1/turn    compatibility endpoint for pre-WebSocket servers
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed hire
@@ -18,9 +19,19 @@ GET  /health
 
 Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORKER_TOKEN`; the worker refuses to start without one.
 
-For a steerable turn the worker keeps one authenticated `POST /v1/{org}/agents/steer/stream` open with the org server. An initial NDJSON snapshot and later queue-commit notifications deliver eligible offers. No idle polling, heartbeat, or tool-boundary fetch is needed. The worker reconnects only on disconnect and sends IDs already submitted to its durable journal. Postgres deployments use the existing relay's `LISTEN`/`NOTIFY` to wake any replica serving the stream, and catch up on listener reconnection. SQLite signals in process after commit. The tool-round hook only waits for admission already in progress, then pi-durable admits all waiting steers together at its boundary.
+## Delivery and Isolation
 
-Roll out the server and worker together: they cannot steer when they speak different versions of the protocol, and messages wait for their own turns. Ensure the worker's callback path flushes response chunks without buffering and allows an idle stream for the steering window (half the turn timeout, 10 minutes by default). No new broker is needed. Confirm the streaming path after an approved deployment; local tests do not exercise the production path.
+A queue write notifies the runner after commit. Postgres `LISTEN`/`NOTIFY` wakes the owning replica; reconnect wakes it to catch up from durable state. SQLite signals in process after commit. There is no inbox poll, heartbeat, or fetch at a tool boundary. The worker waits for already-received admissions, and pi places compatible follow-ups after the current tool round before its next model request. Parallel tools form one round. A message cannot alter a request already sent to the provider.
+
+A different requester, conversation, policy or payer does not join a running context. The worker hands off at the next safe tool boundary and opens the new input's independently authorized history, computer and tools. App inputs also keep their own reply routing; sender-funded inputs keep their individual consent and journal. Slack read, messaging and deliberate `react_slack` are extension tools; receiving a Slack input sends no acknowledgment. Reactions require the extension's tool grant and the selected bot's `reactions:write` scope and existing access to the conversation.
+
+On a lost connection the inbox keeps the input and linked offers. Recovery first inspects the committed journal without running the model to find a receipt or an unresolved provider invocation. Generation and compaction write a lease-fenced invocation marker before entering the SDK. The marker clears only in the journal commit that advances pi after a known provider outcome. A crash or ambiguous result can park the scope rather than redispatch a paid request; unrelated scopes can continue. This does not fence retries internal to a provider SDK or promise exactly-once side effects from arbitrary tools.
+
+## Rollout and Existing Data
+
+Coordinate server and worker revisions. The new server requires the authenticated `/v1/agent` upgrade; an old worker cannot drain the new inbox. Drain active legacy turns first. Do not roll back a server owning scoped pending work to one that can run those inputs in the old shared journal. Check WebSocket upgrades and request limits on the actual Cloud Run path only after deployment is approved. No new broker is required.
+
+Legacy shared journals and sandbox files do not have verified per-input provenance, including for currently personal hires. They are not moved or deleted, and previous transcript permissions still apply to legacy entries. **All new execution scopes start with empty model history and no legacy computer files**: console, enrolled machines, Slack conversations, peers, app conversations, and sender-funded inputs. The console can add history from the reader's own current console scope, and an enrolled machine can add its own enrollment's current scope. Neither view adds another requester's history, or an app's or Slack conversation's private entries. The application reads its replies through its own event API.
 
 When the server bills the org for a computer on its own E2B account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
 

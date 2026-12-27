@@ -52,7 +52,6 @@ type modelSpec struct {
 func workerModel(m Model) modelSpec { return modelSpec{m.Provider, m.Model, m.BaseURL} }
 
 type turnRequest struct {
-	SteerUntil int64    `json:"steer_until,omitempty"`
 	Replay     []string `json:"steer_replay,omitempty"`
 	Scope      string   `json:"scope,omitempty"`
 	SenderPlan bool     `json:"sender_plan,omitempty"`
@@ -258,7 +257,7 @@ func (r *runner) prepareInput(ctx context.Context, j job, token string) (a input
 	if !st.hosts(token) || st.Turn != j.ID || st.turnJob() == nil || st.turnJob().Tries != try || j.Scope == "" || st.inputScope(j) != j.Scope {
 		return a, "the input’s authorization context changed", nil
 	}
-	if j.Requester != "" {
+	if j.Requester != "" || j.OrgKey != "" {
 		if ok, err := r.e.currentMember(r.org, j); err != nil {
 			return a, "", err
 		} else if !ok {
@@ -351,7 +350,6 @@ func (r *runner) prepareInput(ctx context.Context, j job, token string) (a input
 		}
 	}
 	if !sender && j.API == nil {
-		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
 		// Only previously offered messages may already be in the durable log.
 		for _, p := range st.runnable() {
 			if p.ID == j.ID {
@@ -397,7 +395,13 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 		return legacy, err
 	}
 	reader := job{Requester: origin.Owner}
-	if origin.Machine != "" {
+	if origin.APIKey != "" {
+		epoch, err := r.e.host.OrgMessageKey(r.org, origin.Owner, origin.APIKey)
+		if err != nil || epoch == "" {
+			return legacy, err
+		}
+		reader = job{OrgKey: origin.APIKey, KeyOwner: origin.Owner, MemberSince: epoch}
+	} else if origin.Machine != "" {
 		if !strings.HasPrefix(origin.Sender, "machine/"+origin.Machine+"/") {
 			return legacy, nil
 		}
@@ -416,7 +420,7 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 			return legacy, nil
 		}
 	}
-	if reader.Sender == "" && reader.Requester == "" {
+	if reader.Sender == "" && reader.Requester == "" && reader.OrgKey == "" {
 		return legacy, nil
 	}
 	st, err := r.get()
@@ -426,7 +430,7 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 	if !slices.Contains(st.Scopes, st.inputScope(reader)) {
 		return legacy, nil
 	}
-	own, err := r.readLog(ctx, st, token, reader)
+	own, err := r.transcriptOf(ctx, st, token, reader, st.inputScope(reader))
 	if err != nil {
 		return nil, err
 	}
@@ -438,48 +442,61 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 
 // heard is the hire's conversation as the worker last read it, and the place in its log it was read at.
 type heard struct {
+	name string
 	seq  int64
 	msgs []agents.Message
 }
 
-// transcript is the hire's conversation. A worker with no copy of the log, as after it scaled to
-// nothing, is sent the whole log and runs it, which takes seconds for a long conversation. So the runner keeps
-// the last transcript with the log's place it was read at, and asks the worker again only once the log has moved
-// on; reads that come at once wait for one and share it.
 func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
 	}
+	return r.transcriptOf(ctx, st, token, job{}, "")
+}
+
+// Reuse only a copy of the exact same authorized journal and head at most
+// once across scopes. transcriptFor establishes the reader before calling this.
+func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string) ([]agents.Message, error) {
 	select {
 	case r.reading <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	defer func() { <-r.reading }()
-	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
-	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
-	head, headErr := r.e.host.Head(st.logName(), r.org)
-	if h := r.heard; headErr == nil && h != nil && h.seq == head {
+	name := st.scopedLog(scope)
+	cache := &r.heard
+	if scope != "" {
+		cache = &r.privateHeard
+	}
+	// A cached read from another hosting lease does not survive a takeover.
+	key := name + "/" + hostOf(token)
+	head, headErr := r.e.host.Head(name, r.org)
+	if h := *cache; headErr == nil && h != nil && h.name == key && h.seq == head {
 		return h.msgs, nil
 	}
-	msgs, err := r.readLog(ctx, st, token, job{})
+	msgs, err := r.readLog(ctx, st, token, reader)
 	if err != nil {
 		return nil, err
 	}
 	if headErr == nil {
-		r.heard = &heard{seq: head, msgs: msgs}
+		*cache = &heard{name: key, seq: head, msgs: msgs}
 	}
 	return msgs, nil
 }
 
-// warm reads the conversation before anyone asks, so the next read is answered here: as this server takes the
-// hire, and after each message, while the worker still has the log open.
-func (r *runner) warm(ctx context.Context) {
+// Read ahead only for the completed input's own verified history.
+func (r *runner) warm(ctx context.Context, st hire, reader job) {
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
-	if _, err := r.transcript(ctx, token); err != nil && ctx.Err() == nil {
+	var err error
+	if reader.Scope == "" {
+		_, err = r.transcript(ctx, token)
+	} else {
+		_, err = r.transcriptOf(ctx, st, token, reader, reader.Scope)
+	}
+	if err != nil && ctx.Err() == nil {
 		r.log().Debug("hire: its conversation was not read ahead", "err", err)
 	}
 }
@@ -507,7 +524,9 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job)
 		} `json:"entries"`
 	}
 	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
-	if reader.Requester != "" || reader.Sender != "" {
+	if reader.OrgKey != "" {
+		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, "org-api/"+reader.OrgKey
+	} else if reader.Requester != "" || reader.Sender != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, reader.Sender
 	}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {

@@ -48,7 +48,7 @@ for (const scenario of ["compatible", "different payer"] as const) {
 			org.authorized.set(id, scope);
 			await c.offer({ type: "available", id });
 			assert.deepEqual(await c.next(), { type: "claim", id });
-			await c.offer({ type: "run", input: { org: "scope-test", agent, id, scope, key, text, api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, tools, steer_until: Date.now() + 6000 } });
+			await c.offer({ type: "run", input: { org: "scope-test", agent, id, scope, key, text, api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, tools } });
 		};
 		await run("a", "alpha", "alpha input", "fake-a");
 		await org.toolOpen;

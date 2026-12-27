@@ -22,6 +22,8 @@ func (c hire) inputScope(j job) string {
 			tools = k.Tools
 		}
 		authority = []any{"app", j.API.Key, j.API.Conversation, tools}
+	case j.OrgKey != "":
+		authority = []any{"org-api", j.KeyOwner, j.MemberSince, j.OrgKey}
 	case j.Requester != "" && j.MemberSince != "":
 		authority = []any{"member", j.Requester, j.MemberSince, j.Sender}
 	case j.Requester == "" && j.Sender != "":

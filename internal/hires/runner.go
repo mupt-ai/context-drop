@@ -37,8 +37,9 @@ type runner struct {
 
 	// reading is held by the one read of the conversation being made, and heard is what the last one found
 	// (see transcript): only the holder of reading uses heard.
-	reading chan struct{}
-	heard   *heard
+	reading      chan struct{}
+	heard        *heard
+	privateHeard *heard
 }
 
 func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
@@ -150,7 +151,7 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	r.hosting, r.token, r.since, r.active = true, h.Credential, time.Now(), time.Now()
 	r.mu.Unlock()
 	log.Info("hire up", "agent", r.id())
-	go r.warm(ctx)
+	go r.warm(ctx, hire{}, job{})
 	defer func() {
 		r.mu.Lock()
 		r.hosting, r.busy = false, false
@@ -163,6 +164,10 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 // currentMember checks the same membership on each dispatch and tool call.
 // Sender-funded jobs also verify this epoch with the subscription grant.
 func (e *Ext) currentMember(org string, j job) (bool, error) {
+	if j.OrgKey != "" {
+		epoch, err := e.host.OrgMessageKey(org, j.KeyOwner, j.OrgKey)
+		return epoch != "" && epoch == j.MemberSince, err
+	}
 	epoch := j.MemberSince
 	if j.Grant != nil {
 		epoch = j.Grant.Since
@@ -271,6 +276,11 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 		r.mu.Lock()
 		r.failed = failed
 		r.mu.Unlock()
+		if j.API == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
+			if st, err := r.get(); err == nil && st.inputScope(j) == j.Scope {
+				go r.warm(context.WithoutCancel(ctx), st, j)
+			}
+		}
 	}
 	if err != nil && !errors.Is(err, errNoAgent) {
 		r.log().Warn("hire: a finished message is still on its queue", "err", err)
@@ -378,6 +388,14 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		j.Requester = in.Origin.Requester
 		j.MemberSince = in.Origin.MemberSince
 		j.Sender = in.Origin.Sender
+		if in.Origin.APIKey != "" {
+			j.OrgKey, j.KeyOwner = in.Origin.APIKey, in.Origin.Owner
+			epoch, err := r.e.host.OrgMessageKey(r.org, j.KeyOwner, j.OrgKey)
+			if err != nil || epoch == "" || (j.Requester != "" && j.Requester != j.KeyOwner) {
+				return pool.SendResult{}, pool.Errorf("forbidden", "could not verify the API key’s authority")
+			}
+			j.MemberSince = epoch
+		}
 		if j.Requester != "" && j.MemberSince == "" {
 			_, epoch, member, err := r.e.host.Member(r.org, j.Requester)
 			if err != nil {

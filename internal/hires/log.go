@@ -28,23 +28,6 @@ type logEntry struct {
 	Data string `json:"data"`
 }
 
-// agentOf names the hire a call is made as, or answers the call with why it is not one.
-func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) (hire, bool) {
-	if !pool.IsAgentMachine(c.Machine) {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only a hire reads its own log")
-		return hire{}, false
-	}
-	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
-	if err == nil && !a.hosts(r.Header.Get("Authorization")) {
-		err = errNoAgent
-	}
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return hire{}, false
-	}
-	return a, true
-}
-
 // A page of the log holds at most this much entry data, and this many entries: a conversation's whole log can be
 // far larger than one response should be (a long-running agent's grew to about 100 MB, which a cold worker could not
 // read in one piece), so a worker that asks for pages reads it a page at a time.
@@ -79,17 +62,28 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 		e.bindPolicy(st, h)
 		if a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "" {
 			if write || a.Turn != "" || a.Retiring != "" || a.Scope != "" || (a.Reader == "") != (a.ReaderSince == "") ||
-				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/")) {
+				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/") && !strings.HasPrefix(a.ReaderSource, "org-api/")) {
+				return "", errLogAuthority
+			}
+			key, byKey := strings.CutPrefix(a.ReaderSource, "org-api/")
+			if !byKey {
+				key = ""
+			}
+			if byKey && (a.Reader == "" || key == "") {
 				return "", errLogAuthority
 			}
 			if a.Reader != "" {
-				if ok, err := check(a.Reader, a.ReaderSince); err != nil {
+				if ok, err := check(a.Reader, a.ReaderSince, key); err != nil {
 					return "", err
 				} else if !ok {
 					return "", errLogAuthority
 				}
 			}
-			return h.scopedLog(h.inputScope(job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource})), nil
+			reader := job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource}
+			if byKey {
+				reader = job{OrgKey: key, KeyOwner: a.Reader, MemberSince: a.ReaderSince}
+			}
+			return h.scopedLog(h.inputScope(reader)), nil
 		}
 		if write && h.ScopedWorker && a.Scope == "" && a.Retiring == "" {
 			return "", errLogAuthority
@@ -99,7 +93,10 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 			if j == nil || j.ID != a.Turn || (j.API != nil && h.key(j.API.Key) == nil) {
 				return "", errLogAuthority
 			}
-			epoch := j.MemberSince
+			epoch, owner := j.MemberSince, j.Requester
+			if j.OrgKey != "" {
+				owner = j.KeyOwner
+			}
 			if j.Grant != nil {
 				epoch = j.Grant.Since
 				if write && !st.hasSenderGrant(*h, *j) {
@@ -109,7 +106,7 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 			// Sender status needs to inspect an already committed receipt even
 			// after consent is revoked; it cannot resume work without a grant.
 			if epoch != "" && (j.Grant == nil || write) {
-				if ok, err := check(j.Requester, epoch); err != nil {
+				if ok, err := check(owner, epoch, j.OrgKey); err != nil {
 					return "", err
 				} else if !ok {
 					return "", errLogAuthority
@@ -236,38 +233,8 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
-// handleLogTrim cuts the log before the entry at seq, named id: the worker puts a snapshot of the whole conversation in
-// the log (a log from before pi-durable's writes were the log, moved to them), and the log before the snapshot's first
-// entry is no longer read. It is refused with 409 when the log has no such entry, so a worker cuts only before an entry
-// it wrote: entries are never changed, so the one there now is still there when the log is cut.
-func (e *Ext) handleLogTrim(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
-		return
-	}
-	var in struct {
-		Seq int64  `json:"seq"`
-		ID  string `json:"id"`
-	}
-	if !extensionapi.Decode(w, r, &in) {
-		return
-	}
-	if in.Seq < 1 || in.ID == "" {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a cut is before an entry: its place and its ID")
-		return
-	}
-	es, _, err := e.host.EntriesPage(a.logName(), c.Org, in.Seq, 0, 1)
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-		extensionapi.WriteError(w, http.StatusConflict, "written", "the log has no such entry there")
-		return
-	}
-	if err := e.host.Trim(a.logName(), c.Org, in.Seq); err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
+// The current worker never trims a legacy shared log. Keep the old endpoint
+// only to give incompatible workers a clear, non-mutating error.
+func (e *Ext) handleLogTrim(w http.ResponseWriter, _ *http.Request, _ extensionapi.Caller) {
+	extensionapi.WriteError(w, http.StatusGone, "unsupported", "legacy journal trimming is disabled")
 }

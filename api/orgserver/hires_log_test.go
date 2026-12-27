@@ -101,16 +101,15 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 		}
 		return out
 	}
-	head := open(map[string]any{"seq": 0}).Entries
-	last := head[len(head)-1].Seq
-
-	// A long conversation: many small commits, more than a page holds by number, and large ones, more than a page
-	// holds by size, one of them larger than a page by itself.
-	var big int64
+	// Seed an archived legacy journal as it would exist before an upgrade.
+	// Scoped worker credentials cannot append there.
+	_, session, _ := pool.SplitID(ops)
+	name := "agents-log/ops/" + session
+	var big, last int64
 	commit := func(data string) {
 		t.Helper()
 		last++
-		if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": last, "id": fmt.Sprintf("c%d", last), "data": data}, nil); err != nil {
+		if err := o.server.store.AppendLog(name, "acme", extensionapi.Entry{Seq: last, ID: fmt.Sprintf("c%d", last), Data: data}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,60 +200,31 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 	}
 }
 
-// A worker cuts its agent's log before an entry it wrote (a snapshot's first part): only before an entry the log has
-// there, under that ID, and the log then begins there and goes on as before.
-func TestAWorkerCutsItsLogBeforeAnEntryOfIts(t *testing.T) {
+func TestAScopedWorkerCannotChangeAnArchivedLegacyLog(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
 	worker := fakeWorkerOf(t, ext)
 	o := staffedOrg(t, ext)
 	ctx := context.Background()
 	ops := o.ops(t)
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
-		t.Fatal(err)
-	}
+	tell(t, o.c, ops, "hello")
 	said(t, o.c, ops, "hello")
-	waitFor(t, "the hire to finish the message", func() bool { return waiting(o.c) == 0 })
+	_, session, _ := pool.SplitID(ops)
+	name := "agents-log/ops/" + session
+	for i := range 2 {
+		if err := o.server.store.AppendLog(name, "acme", extensionapi.Entry{Seq: int64(i + 1), ID: fmt.Sprintf("old%d", i), Data: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	turns := worker.given()
 	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
-	open := func() []extensionapi.Entry {
-		t.Helper()
-		var out openedLog
-		if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0, "page": true}, &out); err != nil {
-			t.Fatal(err)
-		}
-		return out.Entries
+	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": 2, "id": "old1"}, nil); err == nil || !strings.Contains(err.Error(), "trimming is disabled") {
+		t.Fatalf("unexpected legacy trim result: %v", err)
 	}
-	before := open()
-	last := before[len(before)-1].Seq
-	snapshot := last + 1
-	for i := range 3 {
-		if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": snapshot + int64(i), "id": fmt.Sprintf("s%d", i), "data": `{"part":` + fmt.Sprint(i) + `}`}, nil); err != nil {
-			t.Fatal(err)
-		}
+	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": 3, "id": "new", "data": "{}"}, nil); err == nil {
+		t.Fatal("scoped worker appended to legacy log")
 	}
-	for _, wrong := range []map[string]any{{"seq": snapshot, "id": "another"}, {"seq": snapshot + 10, "id": "s0"}} {
-		if err := as.Post(ctx, "agents/log/trim", wrong, nil); err == nil || !strings.Contains(err.Error(), "no such entry") {
-			t.Fatalf("a cut before %v, an entry the log does not have there: %v", wrong, err)
-		}
-	}
-	if got := open(); len(got) != len(before)+3 {
-		t.Fatalf("a refused cut changed the log: %d entries, want %d", len(got), len(before)+3)
-	}
-	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": snapshot, "id": "s0"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	got := open()
-	if len(got) != 3 || got[0].Seq != snapshot || got[0].ID != "s0" {
-		t.Fatalf("the log after the cut: %+v", got)
-	}
-	// It goes on after the cut, and a cut made again before the same entry changes nothing.
-	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": snapshot + 3, "id": "next", "data": "{}"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": snapshot, "id": "s0"}, nil); err != nil {
-		t.Fatalf("cutting again before the same entry: %v", err)
-	}
-	if got := open(); len(got) != 4 {
-		t.Fatalf("the log after a second cut: %d entries", len(got))
+	var out openedLog
+	if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0, "page": true}, &out); err != nil || len(out.Entries) != 2 || out.Entries[0].ID != "old0" || out.Entries[1].ID != "old1" {
+		t.Fatalf("legacy journal changed: %+v (%v)", out, err)
 	}
 }

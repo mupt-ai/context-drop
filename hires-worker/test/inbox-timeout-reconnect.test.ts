@@ -31,7 +31,7 @@ test("lost receipt: reconnect reconciles a durably admitted offer before the nex
   org.authorized.set(id, "alpha");
   await c.send({ type: "available", id });
   assert.deepEqual(await c.next(), { type: "claim", id });
-  await c.send({ type: "run", input: { ...base, id, text, steer_until: Date.now() + 8000, ...extra } });
+  await c.send({ type: "run", input: { ...base, id, text, ...extra } });
  }
  const first = await connect();
  await run(first, "primary", "first primary");
@@ -69,7 +69,7 @@ test("lost receipt: reconnect reconciles a durably admitted offer before the nex
  await denied.send({ type: "available", id: "primary" });
  assert.deepEqual(await denied.next(), { type: "claim", id: "primary" });
  org.authorized.delete("primary");
- await denied.send({ type: "run", input: { ...base, id: "primary", text: "first primary", steer_until: Date.now() + 8000, steer_replay: ["offered"] } });
+ await denied.send({ type: "run", input: { ...base, id: "primary", text: "first primary", steer_replay: ["offered"] } });
  const rejected = await denied.next();
  assert.ok(rejected);
  assert.notEqual(rejected.status, 200, "revoked replay must fail closed");

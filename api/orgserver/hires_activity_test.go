@@ -104,10 +104,7 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	}
 	_, session, _ := pool.SplitID(res.Agent.ID)
 	logName := "agents-log/ops/" + session
-	seq := int64(countLog(t, l.org, "lab", logName))
-	if seq == 0 {
-		t.Fatalf("no log at %s", logName)
-	}
+	var seq int64 // seed a pre-isolation journal without mixing current scopes
 
 	// Three hundred messages, each with eight calls of a tool given four kilobytes, whose result the worker cuts
 	// as the real one does: a log of megabytes.

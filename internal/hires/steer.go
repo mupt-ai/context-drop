@@ -35,8 +35,9 @@ import (
 // requester and membership, and never started on its own.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
+		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
 		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Sender == turn.Sender && waiting.Tries == 0 &&
-		(turn.Requester != "" || (turn.Sender != "" && turn.Sender == waiting.Sender))
+		(turn.OrgKey != "" || turn.Requester != "" || (turn.Sender != "" && turn.Sender == waiting.Sender))
 }
 
 // steered reports whether j was handed to the turn the hire is on now.
@@ -176,7 +177,7 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 		var changed bool
 		if given, changed = ch.steer(in.Turn, in.Have); changed {
 			var st orgState
-			err = e.host.UpdateWithMembership(ctx, Name, org, &st, func(check corehost.CheckMembership) error {
+			err = e.host.UpdateAsHostWithMembership(ctx, Name, org, Machine(name), strings.TrimPrefix(auth, "Bearer "), &st, func(check corehost.CheckMembership) error {
 				p := st.Agents[name]
 				if p == nil || !p.hosts(auth) {
 					return errNoAgent
@@ -188,7 +189,8 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 				// All eligible jobs share the turn's requester and epoch. Lock that
 				// membership through commit, not just before waiting for the hire row.
 				if t := p.turnJob(); t != nil && t.MemberSince != "" {
-					if ok, err := check(t.Requester, t.MemberSince); err != nil {
+					who := firstOf(t.KeyOwner, t.Requester)
+					if ok, err := check(who, t.MemberSince, t.OrgKey); err != nil {
 						return err
 					} else if !ok {
 						return errNoAgent

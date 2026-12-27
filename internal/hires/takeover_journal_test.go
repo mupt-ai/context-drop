@@ -37,7 +37,7 @@ func (h *journalTakeoverHost) FencedLog(_ context.Context, _, _, _, credential s
 		return corehost.ErrHeld
 	}
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
-	if _, err := authorize(func(string, string) (bool, error) { return true, nil }); err != nil {
+	if _, err := authorize(func(string, string, string) (bool, error) { return true, nil }); err != nil {
 		return err
 	}
 	return op(journalTakeoverLog{h})

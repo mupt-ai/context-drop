@@ -3,7 +3,6 @@ package orgserver
 import (
 	"bytes"
 	"context"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -85,6 +85,7 @@ func (f *fakeWorker) hold() (release func()) {
 // workerTurn is one message as the server gave it to the worker.
 type workerTurn struct {
 	ID               string
+	Scope            string
 	SteerUntil       int64
 	Computer         *computer
 	Agent, Text, Key string
@@ -255,7 +256,8 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Tools           []struct{ Name string }
 		Computer        *computer
 		Images          []workerImage
-		SteerUntil      int64 `json:"steer_until"`
+		SteerUntil      int64    `json:"steer_until"`
+		Replay          []string `json:"steer_replay"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -324,11 +326,11 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{ID: in.ID, SteerUntil: in.SteerUntil, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		f.turns = append(f.turns, workerTurn{ID: in.ID, Scope: in.Scope, SteerUntil: in.SteerUntil, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
 		f.mu.Unlock()
 		var steering *steering
-		if in.SteerUntil > 0 && f.steers.Load() {
-			steering = f.steer(r.Context(), *log, in.ID)
+		if offers := workertransport.Offers(r.Context()); offers != nil && f.steers.Load() {
+			steering = f.steer(r.Context(), offers, len(in.Replay))
 		}
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		var steered []string
@@ -369,27 +371,22 @@ type steering struct {
 type steerMessage struct{ ID, Text string }
 
 // steer subscribes once for offers while the fake worker is busy.
-func (f *fakeWorker) steer(ctx context.Context, log logAt, turn string) *steering {
+func (f *fakeWorker) steer(ctx context.Context, offers <-chan workertransport.Offer, replay int) *steering {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &steering{f: f, cancel: cancel, snapshot: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		ready := sync.OnceFunc(func() { close(s.snapshot) })
 		defer ready()
-		res, err := steerStream(ctx, log, turn, nil)
-		if err != nil {
-			return
-		}
-		defer res.Body.Close()
-		d := json.NewDecoder(res.Body)
 		for {
-			var msgs []steerMessage
-			if d.Decode(&msgs) != nil {
-				return
+			if len(s.got) >= replay {
+				ready()
 			}
-			s.got = append(s.got, msgs...)
-			ready()
-			for _, m := range msgs {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-offers:
+				s.got = append(s.got, steerMessage{ID: m.ID, Text: m.Text})
 				if f.tookSteer != nil {
 					select {
 					case f.tookSteer <- m.Text[strings.LastIndex(m.Text, "\n")+1:]:
@@ -694,6 +691,9 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 	db := o.server.store.db
 	for _, p := range []struct{ id, name, machine string }{{"u_ada", "Ada", "laptop"}, {"u_bob", "Bob", "desk"}} {
 		if _, err := db.Exec(`INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)`, p.id, p.id+"@example.com", p.name, now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', ?, 'member', ?)`, p.id, now()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, p.machine, p.id); err != nil {

@@ -251,6 +251,17 @@ func (h host) Member(org, userID string) (name, since string, ok bool, err error
 	return name, since, err == nil, err
 }
 
+// OrgMessageKey returns only a current messaging key owner's membership epoch.
+func (h host) OrgMessageKey(org, userID, keyID string) (string, error) {
+	var epoch string
+	err := h.s.store.db.QueryRow(`SELECT m.added_at FROM api_keys k JOIN org_members m ON m.org = k.org AND m.user_id = k.user_id
+		WHERE k.org = ? AND k.id = ? AND k.user_id = ? AND k.can IN (?, ?)`, org, keyID, userID, canMessage, canStart).Scan(&epoch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return epoch, err
+}
+
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
 func toolCaller(org string, c extensionapi.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,

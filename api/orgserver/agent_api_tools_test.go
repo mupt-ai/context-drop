@@ -52,10 +52,16 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	if o.laptop.sentCount() != 1 {
 		t.Fatalf("the app's message reached %d laptop agents, want 1:\n%s", o.laptop.sentCount(), agentSaid(t, o.c, agent))
 	}
-	if tr := agentSaid(t, o.c, agent); !strings.Contains(tr, `From the app "terminal" over the API`) || !strings.Contains(tr, "has your tools") ||
+	termScope, worked := appTurn(t, o.org, "acme", agent, s.Message)
+	if tr := worked[0].Text; !strings.Contains(tr, `From the app "terminal" over the API`) || !strings.Contains(tr, "has your tools") ||
 		!strings.Contains(tr, "It is an app, not") {
-		t.Fatalf("the app's message was not opened as one with the tools:\n%s", tr)
+		t.Fatalf("the app's message was not opened as one with the tools: %s", tr)
 	}
+	tool := slices.IndexFunc(worked, func(e entry) bool { return e.Role == "tool" && e.Name == "message_agent" && !e.Failed })
+	if tool < 0 || worked[tool].Result == "" {
+		t.Fatalf("the private journal did not record the successful tool result: %+v", worked)
+	}
+
 	// It is answered with message_app, in its own conversation.
 	_, s = term.send("tty", "r2", "what shipped?")
 	if got := replies(term.done("tty", s.Message), s.Message); !slices.Equal(got, []string{"you said: what shipped?"}) {
@@ -68,9 +74,19 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	}
 	_, s = bill.send("tty", "r1", "force tell laptop/cc-00000001: from billing")
 	bill.done("tty", s.Message)
-	if o.laptop.sentCount() != 1 || !strings.Contains(agentSaid(t, o.c, agent), "refused: while you answer an app, message_app is your only tool, and message_agent is not it") {
-		t.Fatalf("an older key's message used the agent's tools:\n%s", agentSaid(t, o.c, agent))
+	billScope, refused := appTurn(t, o.org, "acme", agent, s.Message)
+	const rejection = "refused: while you answer an app, message_app is your only tool, and message_agent is not it"
+	if billScope == termScope || o.laptop.sentCount() != 1 || !slices.ContainsFunc(refused, func(e entry) bool {
+		return e.Role == "tool" && e.Name == "message_agent" && e.Failed && e.Result == rejection
+	}) {
+		t.Fatalf("an older key's message used the agent's tools: %+v", refused)
 	}
+	tr, err := o.c.Read(context.Background(), agent, pool.ReadOptions{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noAppTranscript(t, tr, "the deploy is done", worked[tool].Result, "what shipped?", "from billing", rejection)
+
 	if _, ev := term.read("tty", 0, 100); slices.ContainsFunc(ev.Events, func(e apiEvent) bool { return strings.Contains(e.Text, "billing") }) {
 		t.Fatalf("billing's message reached the terminal's conversation: %+v", ev)
 	}
@@ -113,14 +129,18 @@ func TestRevokingAKeyStopsItsMessageInProgress(t *testing.T) {
 	if err := o.c.Post(context.Background(), "agents/keys/revoke", map[string]any{"name": "ops", "id": k.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Stopped, it is off the agent's queue, and the agent answers the next message.
+	// The revoked scope cannot resume, but the independent machine scope can run.
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "are you free?"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the agent to answer the next message", func() bool {
 		return strings.Contains(agentSaid(t, o.c, agent), "handled: are you free?")
 	})
-	if strings.Contains(agentSaid(t, o.c, agent), "handled: stall once") {
-		t.Fatalf("the revoked key's message was worked on to the end (%s)", s.Message)
+	_, stopped := appTurn(t, o.org, "acme", agent, s.Message)
+	if len(stopped) != 1 || stopped[0].Role != "user" {
+		t.Fatalf("the revoked key's message ran after revocation: %+v", stopped)
+	}
+	if status, _ := term.read("tty", 0, 0); status != http.StatusUnauthorized {
+		t.Fatalf("the revoked app still reads its events: HTTP %d", status)
 	}
 }

@@ -43,11 +43,11 @@ func (h *timeoutInboxHost) UpdateAsHost(_ context.Context, _, _, _, credential s
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
 	return fn()
 }
-func (h *timeoutInboxHost) UpdateWithMembership(_ context.Context, _, _ string, v any, fn func(corehost.CheckMembership) error) error {
+func (h *timeoutInboxHost) UpdateAsHostWithMembership(_ context.Context, _, _, _, _ string, v any, fn func(corehost.CheckMembership) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
-	return fn(func(string, string) (bool, error) { return true, nil })
+	return fn(func(string, string, string) (bool, error) { return true, nil })
 }
 func (h *timeoutInboxHost) RepoConnected(string) (bool, bool) { return false, false }
 func (h *timeoutInboxHost) ExtensionTools(context.Context, string, extensionapi.ToolAudience) []extensionapi.RegisteredTool {
@@ -151,6 +151,11 @@ func TestInboxTimeoutKeepsAdmittedOfferForReconciliation(t *testing.T) {
 	}
 	if in["id"] != "primary" || in["scope"] != first.Scope || !reflect.DeepEqual(in["steer_replay"], []any{"offer"}) {
 		t.Fatalf("incorrect authorized recovery envelope: %v", in)
+	}
+	// The first frame could have been lost before admission. Ensure catch-up
+	// resends the offer rather than mistaking the replay allowlist for an ack.
+	if f := read2(); f["type"] != "offer" || f["input"].(map[string]any)["id"] != "offer" {
+		t.Fatalf("reconnect must resend the unresolved offer: %v", f)
 	}
 	if err := wsjson.Write(ctx, c2, map[string]any{"type": "receipt", "id": "primary", "status": 200, "result": map[string]any{"steered": []string{"offer"}}}); err != nil {
 		t.Fatal(err)

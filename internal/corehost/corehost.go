@@ -62,15 +62,15 @@ type Movable interface {
 }
 
 // CheckMembership checks and locks one membership epoch until the update ends.
-type CheckMembership func(userID, since string) (bool, error)
+type CheckMembership func(userID, since, messageKey string) (bool, error)
 
 // CoreHost extends extensionapi.Host with internal-only server hosting hooks used by built-in core
 // components such as hires.
 type CoreHost interface {
 	extensionapi.Host
 	MachineAccessHost
-	// UpdateWithMembership is Update with a membership check on the same transaction.
-	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
+	// UpdateAsHostWithMembership checks the hosting lease and membership within the state transaction.
+	UpdateAsHostWithMembership(ctx context.Context, name, org, machine, credential string, v any, fn func(CheckMembership) error) error
 	// UpdateAsHost checks the current hosting credential in the state transaction.
 	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error
 	// FencedLog authorizes and accesses a log under the same lease and state locks.
@@ -95,4 +95,5 @@ type CoreHost interface {
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.
 	Member(org, userID string) (name, since string, ok bool, err error)
+	OrgMessageKey(org, userID, keyID string) (epoch string, err error)
 }

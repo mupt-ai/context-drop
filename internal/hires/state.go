@@ -166,7 +166,9 @@ type job struct {
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
-	Sender      string `json:"sender,omitempty"` // steering identity when Requester is empty
+	Sender      string `json:"sender,omitempty"` // authenticated source identity
+	OrgKey      string `json:"org_key,omitempty"`
+	KeyOwner    string `json:"key_owner,omitempty"`
 }
 
 // maxPending is how many unfinished messages a hire holds; more are refused.

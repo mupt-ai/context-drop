@@ -450,7 +450,7 @@ async function authorize(req: TurnRequest, harness: durable.Harness, storage: Jo
 	}
 	const { requestId } = await admission(storage, req.id);
 	const until = req.steer_until ?? 0;
-	for (const id of until ? req.steer_replay ?? [] : []) {
+	for (const id of (req.scope || until) ? req.steer_replay ?? [] : []) {
 		const { record } = await admission(storage, id);
 		if (record) joined.set(record.id, id);
 	}
@@ -467,8 +467,9 @@ export async function receive(
 	started: Promise<unknown>, track: (batch: Promise<void>) => void, push?: PushInputs,
 ) {
 	const remaining = until - Date.now();
-	if (remaining <= 0 || stopped.aborted) return;
-	const signal = AbortSignal.any([stopped, AbortSignal.timeout(remaining)]);
+	if (stopped.aborted || (!push && remaining <= 0)) return;
+	const signal = push ? stopped : AbortSignal.any([stopped, AbortSignal.timeout(remaining)]);
+	const closed = () => signal.aborted || (!push && Date.now() >= until);
 	const have = new Set(joined.values());
 	let pending = Promise.resolve();
 	let failed = false;
@@ -477,11 +478,11 @@ export async function receive(
 		pending = pending.then(async () => {
 			await started;
 			for (const s of messages) {
-				if (failed || signal.aborted || Date.now() >= until) return;
+				if (failed || closed()) return;
 				if (have.has(s.id)) continue;
 				const content = await input(s);
 				const { requestId } = await admission(storage, s.id);
-				if (signal.aborted || Date.now() >= until) return;
+				if (closed()) return;
 				const submission = await root.submit({ type: "input", content, requestId, whenBusy: "steer", whenIdle: "reject" }, ctx);
 				joined.set(submission.id, s.id);
 				have.add(s.id);
