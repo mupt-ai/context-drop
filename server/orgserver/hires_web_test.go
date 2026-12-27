@@ -16,6 +16,7 @@ import (
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/web"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -24,7 +25,7 @@ import (
 
 // consoleAgent is a hire as the console's page gets it.
 type consoleAgent struct {
-	hires.Status
+	hireapi.Status
 	CanEdit    bool              `json:"can_edit"`
 	CanRemove  bool              `json:"can_remove"`
 	CanMessage bool              `json:"can_message"`
@@ -43,7 +44,7 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
 	// The org's waits for its owner, as any change a machine asks for does; Bob's own is his to make.
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hires.All}, People: hires.PeopleOrg}, nil)
+		return c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}, People: hireapi.PeopleOrg}, nil)
 	})
 	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("Ada approving ops: %d", code)
@@ -51,7 +52,7 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Exercise pre-upgrade access rules through real storage reads.
@@ -194,7 +195,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 		t.Fatalf("made in the console, Bob sees ada as %+v and triage as %+v", got["ada"], got["triage"])
 	}
 
-	var list hires.List
+	var list hireapi.List
 	if err := laptop.Post(ctx, "agents/list", struct{}{}, &list); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +207,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 				t.Fatalf("ops after the console's change: prompt %q, denied %v, channels %v", a.Prompt, a.Denied, a.Channels)
 			}
 		case "bob":
-			if a.Prompt != "" || a.People != hires.PeopleOrg {
+			if a.Prompt != "" || a.People != hireapi.PeopleOrg {
 				t.Fatalf("bob after the console's changes: prompt %q, people %q", a.Prompt, a.People)
 			}
 		case "triage":
@@ -241,11 +242,11 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 func TestTheConsoleShowsWhereAHireStartsAgents(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	var list hires.List
+	var list hireapi.List
 	if err := laptop.Post(ctx, "agents/list", struct{}{}, &list); err != nil {
 		t.Fatal(err)
 	}
-	opsID := list.Agents[slices.IndexFunc(list.Agents, func(a hires.Status) bool { return a.Name == "ops" })].Agent
+	opsID := list.Agents[slices.IndexFunc(list.Agents, func(a hireapi.Status) bool { return a.Name == "ops" })].Agent
 	t.Cleanup(cancel)
 	lets := func(b *browser, name string, shared []string, named map[string][]string, who ...string) {
 		t.Helper()
@@ -320,9 +321,9 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
-	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, hires.Machine("ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, hires.Machine("bob"), "summarize my day") })
-	res, err := desk.Read(context.Background(), hires.Machine("bob"), pool.ReadOptions{})
+	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, hireapi.Machine("ops"), "what is deploying?") })
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, hireapi.Machine("bob"), "summarize my day") })
+	res, err := desk.Read(context.Background(), hireapi.Machine("bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +361,7 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "bob", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
+	if code := l.bob.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "bob", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
 		t.Fatal(code)
 	}
 	check := func(on bool) {
@@ -371,11 +372,11 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 		}
 	}
 	check(false)
-	if err := desk.Post(t.Context(), "agents/edit", hires.Settings{Name: "bob", Allow: []string{"demo_read"}}, nil); err != nil {
+	if err := desk.Post(t.Context(), "agents/edit", hireapi.Settings{Name: "bob", Allow: []string{"demo_read"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check(true)
-	if code := l.bob.call("PUT", "agents/bob?org=lab", true, hires.Settings{Deny: []string{"demo_read"}}, nil); code != http.StatusOK {
+	if code := l.bob.call("PUT", "agents/bob?org=lab", true, hireapi.Settings{Deny: []string{"demo_read"}}, nil); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	check(false)
@@ -383,12 +384,12 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 
 func TestOrgHireConsoleAccessIsNotAMachineGrant(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
-	in := hires.Settings{People: hires.PeopleOwner, Machines: []string{"laptop"}}
+	in := hireapi.Settings{People: hireapi.PeopleOwner, Machines: []string{"laptop"}}
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, in, nil); code != 200 {
 		t.Fatal(code)
 	}
 	a := consoleAgents(t, l.bob)["ops"]
-	if !a.CanMessage || a.CanEdit || a.People != hires.PeopleOwner || !slices.Equal(a.Machines, in.Machines) {
+	if !a.CanMessage || a.CanEdit || a.People != hireapi.PeopleOwner || !slices.Equal(a.Machines, in.Machines) {
 		t.Fatalf("unexpected member view: %+v", a)
 	}
 	if _, err := desk.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: a.Agent}, Text: "from machine"}); code(err) != "forbidden" {
@@ -426,7 +427,7 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 		}
 	}()
 	l := newLab(t, ext)
-	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
+	if got := l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "team", People: hireapi.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
 		t.Fatal(got)
 	}
 	send := func(b *browser, text string) {
@@ -458,7 +459,7 @@ func TestNewHireRequiresExplicitMachineGrants(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
 	l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
 	var got consoleAgent
-	if code := l.bob.call("POST", "agents?org=lab", true, hires.Settings{Name: "test", Key: "sk-ant-right"}, &got); code != 201 {
+	if code := l.bob.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "test", Key: "sk-ant-right"}, &got); code != 201 {
 		t.Fatal(code)
 	}
 	if got.Machines == nil || len(got.Machines) != 0 || got.Front || got.DelegateCreator || !got.PrivateHistory || !got.CanEdit {
@@ -467,11 +468,11 @@ func TestNewHireRequiresExplicitMachineGrants(t *testing.T) {
 	for _, tc := range []struct {
 		machines []string
 		status   int
-	}{{[]string{"desk"}, 400}, {[]string{hires.All}, 400}, {[]string{}, 200}} {
-		if status := l.ada.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: tc.machines}, nil); status != 403 {
+	}{{[]string{"desk"}, 400}, {[]string{hireapi.All}, 400}, {[]string{}, 200}} {
+		if status := l.ada.call("PUT", "agents/test?org=lab", true, hireapi.Settings{Machines: tc.machines}, nil); status != 403 {
 			t.Fatal(status)
 		}
-		if status := l.bob.call("PUT", "agents/test?org=lab", true, hires.Settings{Machines: tc.machines}, nil); status != tc.status {
+		if status := l.bob.call("PUT", "agents/test?org=lab", true, hireapi.Settings{Machines: tc.machines}, nil); status != tc.status {
 			t.Fatal(status)
 		}
 		if a := consoleAgents(t, l.ada)["test"]; a.CanMessage || a.Machines == nil || len(a.Machines) != 0 {
@@ -484,7 +485,7 @@ func TestBlankHireKeyStillRequiresApproval(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
 	for _, key := range []string{"", " \t\n"} {
-		err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "scout", Key: key}, nil)
+		err := desk.Post(context.Background(), "agents/create", hireapi.Settings{Name: "scout", Key: key}, nil)
 		if code(err) != "approval_required" {
 			t.Fatalf("key %q: %v, want approval_required", key, err)
 		}
@@ -517,7 +518,7 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var creds hires.Credentials
+	var creds hireapi.Credentials
 	credentialStatus := make(chan int, 1)
 	go func() {
 		defer close(credentialStatus)

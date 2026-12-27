@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -50,7 +52,7 @@ func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner 
 }
 
 // id is the full agent ID of the hire the runner runs.
-func (r *runner) id() string { return Machine(r.name) + "/" + r.session }
+func (r *runner) id() string { return hireapi.Machine(r.name) + "/" + r.session }
 
 // get returns the hire the runner runs, or errNoAgent once it is gone, even when another has its name.
 func (r *runner) get() (hire, error) {
@@ -97,7 +99,7 @@ func (r *runner) run(ctx context.Context) {
 		hctx, stop := context.WithCancel(ctx)
 		// A hire that is gone is not hosted again, which would list it; sync stops this runner soon.
 		if _, err := r.get(); !errors.Is(err, errNoAgent) {
-			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
+			h, err := r.e.host.HostMachine(hctx, r.org, hireapi.Machine(r.name), r)
 			if err == nil {
 				r.serve(hctx, h)
 			} else if !errors.Is(err, corehost.ErrHeld) {
@@ -419,7 +421,7 @@ func (r *runner) agent() pool.Agent {
 	preferred := ""
 	if p := r.e.recent(r.org).Agents[r.name]; p != nil && p.session(r.org) == r.session && p.preferred() != name {
 		name = p.preferred()
-		preferred = Machine(name)
+		preferred = hireapi.Machine(name)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -427,7 +429,7 @@ func (r *runner) agent() pool.Agent {
 	if r.busy || len(r.queue) > 0 {
 		status = pool.StatusWorking
 	}
-	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: pool.Pi, Role: pool.RoleMain, Status: status,
+	return pool.Agent{ID: r.id(), Machine: hireapi.Machine(r.name), Kind: pool.Pi, Role: pool.RoleMain, Status: status,
 		Preferred: preferred, Name: "Hire " + name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
 }
 
@@ -455,7 +457,7 @@ func (r *runner) mine(id string) error {
 			return pool.Errorf("offline", "the hire is starting; try again in a moment")
 		}
 	}
-	return pool.Errorf("not_found", "no agent %s on %s", id, Machine(r.name))
+	return pool.Errorf("not_found", "no agent %s on %s", id, hireapi.Machine(r.name))
 }
 
 // Read implements pool.Local: the hire's conversation, read from the log, also in the middle of a message.
@@ -575,7 +577,7 @@ func (r *runner) reads(o *pool.Origin) error {
 	case o.Machine != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
 		return nil
 	}
-	return pool.Errorf("forbidden", "hire %s is %s's own: only they read its conversation", r.name, firstOf(c.OwnerName, "the person it works for"))
+	return pool.Errorf("forbidden", "hire %s is %s's own: only they read its conversation", r.name, cmp.Or(c.OwnerName, "the person it works for"))
 }
 
 // admits refuses a message from someone a hire that hears only from its person does not hear from: an
@@ -586,7 +588,7 @@ func (r *runner) admits(o *pool.Origin) error {
 	if c.ModelFrom == senderPlan {
 		return pool.Errorf("forbidden", needConsent)
 	}
-	if err != nil || c.People != PeopleOwner || o == nil {
+	if err != nil || c.People != hireapi.PeopleOwner || o == nil {
 		return nil
 	}
 	switch {
@@ -602,7 +604,7 @@ func (r *runner) admits(o *pool.Origin) error {
 	case o.Machine == "" && o.Person == "":
 		return nil
 	}
-	return pool.Errorf("forbidden", "hire %s takes messages only from %s and their machines", r.name, firstOf(c.OwnerName, "the person it works for"))
+	return pool.Errorf("forbidden", "hire %s takes messages only from %s and their machines", r.name, cmp.Or(c.OwnerName, "the person it works for"))
 }
 
 // Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a hire

@@ -43,9 +43,6 @@ const (
 	RoleWorkflow = "workflow"
 )
 
-// StatusOffline marks agents on a machine that is not connected.
-const StatusOffline = "offline"
-
 // Location is where an agent runs: a multiplexer pane, a desktop app, or a
 // plain terminal. Exactly one of Mux, App, or Terminal is set.
 type Location struct {

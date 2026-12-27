@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // approvalCodeRE finds the code start_agent asks a machine's owner to approve by.
@@ -45,7 +45,7 @@ func (o *staffed) personDM(t *testing.T, userID, text string) {
 	t.Helper()
 	var ops string
 	for _, a := range o.server.agents("acme") {
-		if machine, _, ok := pool.SplitID(a.ID); ok && machine == hires.Machine("ops") {
+		if machine, _, ok := pool.SplitID(a.ID); ok && machine == hireapi.Machine("ops") {
 			ops = a.ID
 		}
 	}
@@ -233,7 +233,7 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	ask := func(binding string) (change, string) {
 		t.Helper()
 		c := change{action: actAgentStart, subject: "bobbox", binding: binding}
-		code, err := store.openStart("lab", hires.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"}, pendingStartRun{})
+		code, err := store.openStart("lab", hireapi.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"}, pendingStartRun{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +254,7 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": false}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob turning it down: %d", status)
 	}
-	if d, _, by, err := store.startRequest("lab", hires.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
+	if d, _, by, err := store.startRequest("lab", hireapi.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
 		t.Fatalf("after Bob turned it down, the request is %v by %q (%v)", d, by, err)
 	}
 	if status := l.bob.call("GET", "approval?code="+code, true, nil, nil); status != http.StatusGone {
@@ -264,14 +264,14 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	if err := store.Approve(code, bobID); err != nil {
 		t.Fatal(err)
 	}
-	d, row, _, err := store.startRequest("lab", hires.Machine("ops"), second)
+	d, row, _, err := store.startRequest("lab", hireapi.Machine("ops"), second)
 	if err != nil || d != startApproved {
 		t.Fatalf("after Bob approved it, the request is %v (%v)", d, err)
 	}
-	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err != nil {
+	if err := store.takeStart("lab", hireapi.Machine("ops"), second, row); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err == nil {
+	if err := store.takeStart("lab", hireapi.Machine("ops"), second, row); err == nil {
 		t.Fatal("an approved start was used twice")
 	}
 
@@ -280,13 +280,13 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	third, older := ask("three")
 	time.Sleep(2 * time.Millisecond)
 	ask("three")
-	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startWaiting {
+	if d, _, _, err := store.startRequest("lab", hireapi.Machine("ops"), third); err != nil || d != startWaiting {
 		t.Fatalf("with both waiting, the start is %v (%v)", d, err)
 	}
 	if err := store.Approve(older, bobID); err != nil {
 		t.Fatal(err)
 	}
-	d, row, _, err = store.startRequest("lab", hires.Machine("ops"), third)
+	d, row, _, err = store.startRequest("lab", hireapi.Machine("ops"), third)
 	if err != nil || d != startApproved {
 		t.Fatalf("with the older request approved, the start is %v (%v)", d, err)
 	}
@@ -295,10 +295,10 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	if n, _ := newer.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("approving the newer request: %d, %v", n, err)
 	}
-	if err := store.takeStart("lab", hires.Machine("ops"), third, row); err != nil {
+	if err := store.takeStart("lab", hireapi.Machine("ops"), third, row); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startUnasked {
+	if d, _, _, err := store.startRequest("lab", hireapi.Machine("ops"), third); err != nil || d != startUnasked {
 		t.Fatalf("after one approval was spent, the start is %v (%v)", d, err)
 	}
 }
@@ -360,7 +360,7 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 func TestHireStartsWithBoundRequester(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
-	adaCos := o.create(t, o.c, hires.Settings{Name: "ada-cos", People: hires.PeopleOrg, Machines: []string{hires.All}})
+	adaCos := o.create(t, o.c, hireapi.Settings{Name: "ada-cos", People: hireapi.PeopleOrg, Machines: []string{hireapi.All}})
 
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
 	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
@@ -534,7 +534,7 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 }
 
 func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
-	for name, in := range map[string]hires.Settings{"machines": {Machines: []string{}}, "tool": {Deny: []string{"start_agent"}}} {
+	for name, in := range map[string]hireapi.Settings{"machines": {Machines: []string{}}, "tool": {Deny: []string{"start_agent"}}} {
 		t.Run(name, func(t *testing.T) {
 			o, ops, mini := ownedMini(t)
 			ada := browserAs(t, o, "u_ada")

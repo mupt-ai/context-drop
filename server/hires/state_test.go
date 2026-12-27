@@ -4,17 +4,19 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
 func TestUpgradeHirePermissions(t *testing.T) {
 	for _, tc := range []struct {
 		record   string
-		want     Permissions
+		want     hireapi.Permissions
 		machines []string
 	}{
-		{`{"personal":true,"owner":"ada","people":"owner"}`, Permissions{PrivateHistory: true, CreatorEdits: true, CreatorDM: true, DelegateCreator: true}, []string{"mine"}},
-		{`{"owner":"ada","people":"owner"}`, Permissions{OrgKeys: true, MemberConsole: true}, []string{All}},
-		{`{"personal":true,"owner":"ada","machines":["desk"],"people":"org"}`, Permissions{PrivateHistory: true, CreatorEdits: true, CreatorDM: true, DelegateCreator: true}, []string{"desk"}},
+		{`{"personal":true,"owner":"ada","people":"owner"}`, hireapi.Permissions{PrivateHistory: true, CreatorEdits: true, CreatorDM: true, DelegateCreator: true}, []string{"mine"}},
+		{`{"owner":"ada","people":"owner"}`, hireapi.Permissions{OrgKeys: true, MemberConsole: true}, []string{hireapi.All}},
+		{`{"personal":true,"owner":"ada","machines":["desk"],"people":"org"}`, hireapi.Permissions{PrivateHistory: true, CreatorEdits: true, CreatorDM: true, DelegateCreator: true}, []string{"desk"}},
 	} {
 		var c hire
 		if err := json.Unmarshal([]byte(tc.record), &c); err != nil {

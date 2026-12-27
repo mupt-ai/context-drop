@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // holdsText reports whether an agent's transcript holds text, after a moment for anything on its way to arrive.
@@ -29,7 +29,7 @@ func TestAHireGoesByItsName(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
 	ops := o.ops(t)
-	name := hires.Machine("ops")
+	name := hireapi.Machine("ops")
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: name}, Text: "list agents"}); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestAHireGoesByItsName(t *testing.T) {
 	if err != nil || res.Agent.ID != ops {
 		t.Fatalf("reading %s: %+v %v, want %s", name, res.Agent, err, ops)
 	}
-	for _, id := range []string{"ops", hires.Machine("ghost"), hires.Machine("ops") + "/pi-0a1b2c3d"} {
+	for _, id := range []string{"ops", hireapi.Machine("ghost"), hireapi.Machine("ops") + "/pi-0a1b2c3d"} {
 		if _, err := o.c.Read(ctx, id, pool.ReadOptions{}); err == nil {
 			t.Fatalf("reading %s found an agent", id)
 		}
@@ -94,7 +94,7 @@ func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 	}
 	said(t, o.c, ops, "hello")
 	turns := worker.given()
-	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
+	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turns[len(turns)-1].Token}}
 	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}}
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
 		t.Fatalf("the worker's call as the hire: %v", err)
@@ -113,7 +113,7 @@ func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 		}
 	}
 	// Changing it keeps the worker its own.
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
@@ -157,9 +157,9 @@ func TestAHireFromBeforeSessionsKeepsItsIDAndPassesItToNoOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := hires.Machine("ops") + "/" + pool.MakeID(pool.Pi, "agents/acme/ops")
+	legacy := hireapi.Machine("ops") + "/" + pool.MakeID(pool.Pi, "agents/acme/ops")
 	waitFor(t, "the hire under the ID its name made", func() bool {
-		res, err := o.c.Read(ctx, hires.Machine("ops"), pool.ReadOptions{})
+		res, err := o.c.Read(ctx, hireapi.Machine("ops"), pool.ReadOptions{})
 		return err == nil && res.Agent.ID == legacy
 	})
 	const child = "laptop/cc-00000001"
@@ -201,9 +201,9 @@ func TestAHiresNameReachesNoMoreThanItsID(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
 	_, desk := o.people(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada"})
+	ada := o.create(t, o.c, hireapi.Settings{Name: "ada"})
 	_, byID := desk.Read(ctx, ada, pool.ReadOptions{})
-	_, byName := desk.Read(ctx, hires.Machine("ada"), pool.ReadOptions{})
+	_, byName := desk.Read(ctx, hireapi.Machine("ada"), pool.ReadOptions{})
 	if code(byID) != code(byName) {
 		t.Fatalf("Bob's machine reading Ada's hire: by ID %v, by name %v", byID, byName)
 	}

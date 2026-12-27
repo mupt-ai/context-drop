@@ -10,14 +10,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
-
-// CredsOrg is whose the org's own saved credentials are. A person's are theirs by their ID.
-const CredsOrg = "org"
-
-// KindE2B is the saved E2B key, among the kinds of saved credential: the others are each model provider's ID,
-// and each kind of subscription.
-const KindE2B = "e2b"
 
 // creds are the credentials one person, or the org, saved.
 type creds struct {
@@ -31,19 +26,19 @@ type creds struct {
 	Keys     map[string]*savedKey `json:"keys,omitempty"`
 	SubStart *subStart            `json:"sub_start,omitempty"`
 	// E2B is an E2B key, sealed.
-	E2B     string      `json:"e2b,omitempty"`
-	E2BMeta keyMetadata `json:"e2b_meta,omitzero"`
-	E2BAt   time.Time   `json:"e2b_at,omitzero"`
+	E2B     string              `json:"e2b,omitempty"`
+	E2BMeta hireapi.KeyMetadata `json:"e2b_meta,omitzero"`
+	E2BAt   time.Time           `json:"e2b_at,omitzero"`
 }
 
 // savedKey seals a provider key with the endpoint it is for. Only a subscription's names a model: the one a hire
 // that names none starts on.
 type savedKey struct {
-	Model
-	Sealed string      `json:"sealed"`
-	At     time.Time   `json:"at,omitzero"`
-	Meta   keyMetadata `json:"meta,omitzero"`
-	Sub    *subInfo    `json:"sub,omitempty"`
+	hireapi.Model
+	Sealed string              `json:"sealed"`
+	At     time.Time           `json:"at,omitzero"`
+	Meta   hireapi.KeyMetadata `json:"meta,omitzero"`
+	Sub    *subInfo            `json:"sub,omitempty"`
 }
 
 func (c *creds) empty() bool {
@@ -62,7 +57,7 @@ func (e *Ext) saved(st orgState, org, whose string) *creds {
 // is then neither there nor gone, and a hire is not made or changed as if it were gone.
 func (e *Ext) read(st orgState, org, whose string) (*creds, error) {
 	cr := st.Creds[whose]
-	if cr == nil || whose == CredsOrg {
+	if cr == nil || whose == hireapi.CredsOrg {
 		return cr, nil
 	}
 	_, since, ok, err := e.host.Member(org, whose)
@@ -86,7 +81,7 @@ var errNotMember = refusal{http.StatusForbidden, "forbidden", "only someone in t
 // since had saved goes as it does.
 func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error {
 	since := ""
-	if whose != CredsOrg {
+	if whose != hireapi.CredsOrg {
 		var ok bool
 		var err error
 		if _, since, ok, err = e.host.Member(org, whose); err != nil {
@@ -99,7 +94,7 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	left := map[string]string{}
 	if now, err := e.all(org); err == nil {
 		for id, cr := range now.Creds {
-			if id == CredsOrg || id == whose {
+			if id == hireapi.CredsOrg || id == whose {
 				continue
 			}
 			// Someone the store could not be asked about has not left: their credentials stay.
@@ -114,7 +109,7 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 	err := e.change(org, func(st *orgState) error {
 		clear(ended)
 		for id, cr := range st.Creds {
-			if id == CredsOrg {
+			if id == hireapi.CredsOrg {
 				continue
 			}
 			was, gone := left[id]
@@ -188,14 +183,14 @@ func (e *Ext) dropComputers(org, whose, sealed string) {
 // A subscription must be named. Neither an omitted provider nor a generic
 // saved-key request can spend a user's plan.
 func (c hire) credentialSource(who, provider string) string {
-	if isSub(provider) {
-		if c.CreatorEdits && who == c.Owner && who != CredsOrg {
+	if hireapi.IsSub(provider) {
+		if c.CreatorEdits && who == c.Owner && who != hireapi.CredsOrg {
 			return who
 		}
 		return ""
 	}
 	if c.OrgKeys {
-		return CredsOrg
+		return hireapi.CredsOrg
 	}
 	return ""
 }
@@ -212,7 +207,7 @@ func (e *Ext) pick(st orgState, org, scope, provider string) (*savedKey, error) 
 	var last *savedKey
 	for _, id := range sortedKeys(cr.Keys) {
 		k := cr.Keys[id]
-		if (k.Sub != nil) != (scope != CredsOrg) {
+		if (k.Sub != nil) != (scope != hireapi.CredsOrg) {
 			continue
 		}
 		if provider != "" {
@@ -242,7 +237,7 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // whose names whose saved credentials an agent is on, as people read it: "the org's", or "Ada's".
 func whose(st orgState, id string) string {
-	if id == CredsOrg {
+	if id == hireapi.CredsOrg {
 		return "the org's"
 	}
 	if cr := st.Creds[id]; cr != nil && cr.Name != "" {
@@ -256,7 +251,7 @@ var errKeyGone = errors.New("this saved API key is no longer available to this h
 
 // savedKey is the org's saved key a hire thinks with.
 func (e *Ext) savedKey(org string, c hire) (string, error) {
-	if !c.OrgKeys || c.ModelFrom != CredsOrg {
+	if !c.OrgKeys || c.ModelFrom != hireapi.CredsOrg {
 		return "", errKeyGone
 	}
 	st, err := e.all(org)
@@ -264,8 +259,8 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 		return "", err
 	}
 	var k *savedKey
-	if cr := st.Creds[CredsOrg]; cr != nil {
-		k = cr.Keys[c.slot()]
+	if cr := st.Creds[hireapi.CredsOrg]; cr != nil {
+		k = cr.Keys[c.Slot()]
 	}
 	switch {
 	case k == nil && c.Credential != "":
@@ -280,14 +275,14 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 
 // savedE2B is the org's saved E2B key a hire's computer is on.
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
-	if !c.OrgKeys || c.E2BFrom != CredsOrg {
+	if !c.OrgKeys || c.E2BFrom != hireapi.CredsOrg {
 		return "", errKeyGone
 	}
 	st, err := e.all(org)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errUnread, err)
 	}
-	cr := st.Creds[CredsOrg]
+	cr := st.Creds[hireapi.CredsOrg]
 	if cr == nil || cr.E2B == "" {
 		return "", fmt.Errorf("its computer is on the org's saved E2B key, which is gone: save one again with `cdrop hire credentials set --org --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", c.preferred())
 	}
@@ -296,8 +291,8 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 
 // authorizedSource checks stored billing, not what an editor may select.
 func (c hire) authorizedSource() bool {
-	if !c.CreatorEdits && isSub(c.Provider) {
-		return c.ModelFrom != "" && c.ModelFrom != CredsOrg && !c.SharedPlanAt.IsZero()
+	if !c.CreatorEdits && hireapi.IsSub(c.Provider) {
+		return c.ModelFrom != "" && c.ModelFrom != hireapi.CredsOrg && !c.SharedPlanAt.IsZero()
 	}
 	return c.ModelFrom != "" && c.credentialSource(c.Owner, c.Provider) == c.ModelFrom
 }
@@ -314,27 +309,18 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 	if cr == nil {
 		return false
 	}
-	k := cr.Keys[c.slot()]
-	return k != nil && c.matchesPlan(k) && k.Provider == c.Provider && k.BaseURL == c.BaseURL && (k.Sub != nil) == isSub(c.Provider)
+	k := cr.Keys[c.Slot()]
+	return k != nil && c.matchesPlan(k) && k.Provider == c.Provider && k.BaseURL == c.BaseURL && (k.Sub != nil) == hireapi.IsSub(c.Provider)
 }
 
 // The console's calls do what `cdrop hire credentials` does: a person changes their own, an owner the org's.
 
-// keyMetadata is what a saved key is listed with, taken when it is sealed, so it is never opened to list it.
-type keyMetadata struct {
-	ModelIDs    []string `json:"model_ids,omitempty"`
-	Label       string   `json:"label,omitempty"`
-	LastFour    string   `json:"last_four,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	Unchecked   bool     `json:"unchecked,omitempty"`
-}
-
-func describeKey(key string) keyMetadata {
+func describeKey(key string) hireapi.KeyMetadata {
 	// Don't disclose part of a short key. Provider keys are printable ASCII.
 	if len(key) < 16 {
-		return keyMetadata{}
+		return hireapi.KeyMetadata{}
 	}
-	meta := keyMetadata{Fingerprint: digest(key)}
+	meta := hireapi.KeyMetadata{Fingerprint: digest(key)}
 	if end := key[len(key)-4:]; strings.IndexFunc(end, func(r rune) bool { return r < 33 || r > 126 }) == -1 {
 		meta.LastFour = end
 	}
@@ -343,7 +329,7 @@ func describeKey(key string) keyMetadata {
 
 func credentialAt(cr *creds, slot string) (time.Time, bool) {
 	if cr != nil {
-		if slot == KindE2B {
+		if slot == hireapi.KindE2B {
 			return cr.E2BAt, cr.E2B != ""
 		}
 		if k := cr.Keys[slot]; k != nil {

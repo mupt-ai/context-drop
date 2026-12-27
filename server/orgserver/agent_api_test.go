@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // An app is a server-to-server caller of the agent API: it holds one hire's key, and nothing else.
@@ -118,9 +118,9 @@ func replies(evs []apiEvent, message string) []string {
 	return out
 }
 
-func makeKey(t *testing.T, c pool.Client, agent, label string) hires.KeyInfo {
+func makeKey(t *testing.T, c pool.Client, agent, label string) hireapi.KeyInfo {
 	t.Helper()
-	var k hires.KeyInfo
+	var k hireapi.KeyInfo
 	if err := c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label}, &k); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 	}
 	// Changing the agent keeps its keys, and what it is working on.
 	prompt := "Be brief."
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, s := a.send("cust-42", "req-0", "after the edit"); code != http.StatusAccepted || replies(a.done("cust-42", s.Message), s.Message) == nil {
@@ -311,7 +311,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada listing Bob's agent's keys: %v", err)
 	}
-	var list struct{ Keys []hires.KeyInfo }
+	var list struct{ Keys []hireapi.KeyInfo }
 	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
 		t.Fatalf("Bob's keys: %+v %v", list, err)
 	}
@@ -368,7 +368,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := l.app(t, "lab", "bob", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {
@@ -395,7 +395,7 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 	staff(t, c)
 	key := makeKey(t, c, "ops", "app").Key
 	hosts := func(o *org) bool {
-		server, found, err := o.server.store.Where("acme", hires.Machine("ops"))
+		server, found, err := o.server.store.Where("acme", hireapi.Machine("ops"))
 		return err == nil && found && server == o.server.ID
 	}
 	waitFor(t, "one server to run the hire", func() bool { return hosts(a) != hosts(b) })
@@ -442,8 +442,8 @@ func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
 		t.Fatalf("Ada making a key for ops: %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 	var keys struct {
-		Keys     []hires.KeyInfo `json:"keys"`
-		Endpoint string          `json:"endpoint"`
+		Keys     []hireapi.KeyInfo `json:"keys"`
+		Endpoint string            `json:"endpoint"`
 	}
 	if code := l.ada.call("GET", "agents/ops/keys?org=lab", true, nil, &keys); code != http.StatusOK || len(keys.Keys) != 1 || keys.Keys[0].Key != "" ||
 		!strings.HasSuffix(keys.Endpoint, "/v1/lab/agents/ops/api") {

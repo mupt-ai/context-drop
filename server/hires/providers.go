@@ -6,44 +6,46 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
 // modelOf is the model a hire runs with: the org's own, or else the server's.
-func (e *Ext) modelOf(c hire) (Model, error) {
+func (e *Ext) modelOf(c hire) (hireapi.Model, error) {
 	switch {
 	case c.ModelFrom == senderPlan:
 		// A read-only harness needs a model name, never a credential.
-		return Model{Provider: subWorker, Model: senderPlan}, nil
-	case c.ModelFrom != "" && isSub(c.Provider):
+		return hireapi.Model{Provider: subWorker, Model: senderPlan}, nil
+	case c.ModelFrom != "" && hireapi.IsSub(c.Provider):
 		// As the worker serves a subscription's model, whatever kind it is.
-		return Model{Provider: subWorker, Model: c.Model.Model}, nil
+		return hireapi.Model{Provider: subWorker, Model: c.Model.Model}, nil
 	case untaken(c.Provider):
 		// Its conversation is still read, as a model the worker opens and never calls: config refuses its messages.
-		return Model{Provider: subWorker, Model: c.Model.Model}, nil
+		return hireapi.Model{Provider: subWorker, Model: c.Model.Model}, nil
 	case c.KeySealed != "" || c.ModelFrom != "":
 		return c.Model, nil
 	case e.Key == "":
-		return Model{}, errors.New("this server has no model of its own for hires; give a key with `cdrop hire edit NAME --key`")
+		return hireapi.Model{}, errors.New("this server has no model of its own for hires; give a key with `cdrop hire edit NAME --key`")
 	}
 	return e.Default, nil
 }
 
 // config is the model and key one message of a hire's runs with. On a person's subscription, the key is what
 // its provider gave them, renewed where it was running out.
-func (e *Ext) config(ctx context.Context, org string, c hire) (Model, string, error) {
+func (e *Ext) config(ctx context.Context, org string, c hire) (hireapi.Model, string, error) {
 	if c.ModelFrom == senderPlan {
-		return Model{}, "", errors.New(needConsent)
+		return hireapi.Model{}, "", errors.New(needConsent)
 	}
-	if c.ModelFrom != "" && isSub(c.Provider) {
+	if c.ModelFrom != "" && hireapi.IsSub(c.Provider) {
 		return e.subAccess(ctx, org, c)
 	}
 	if untaken(c.Provider) {
 		// What it kept for that provider is sent nowhere, and it is not moved to the server's model unasked.
-		return Model{}, "", fmt.Errorf("it thinks with %s, which this server does not take: give it another model with `cdrop hire edit %s --key KEY`, or on its Model tab in the console", c.Provider, c.preferred())
+		return hireapi.Model{}, "", fmt.Errorf("it thinks with %s, which this server does not take: give it another model with `cdrop hire edit %s --key KEY`, or on its Model tab in the console", c.Provider, c.preferred())
 	}
 	m, err := e.modelOf(c)
 	if err != nil {
-		return Model{}, "", err
+		return hireapi.Model{}, "", err
 	}
 	switch {
 	case c.KeySealed != "":
@@ -75,49 +77,11 @@ func (e *Ext) e2bKey(org string, c hire) (string, error) {
 	return e.E2BKey, nil
 }
 
-// Model is the model a hire thinks with, and where it is served.
-type Model struct {
-	// Provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, dari for a Dari router (BaseURL is one of the
-	// account's routers, empty for its default), a kind of subscription (see subscriptions.go), or custom for an
-	// OpenAI-compatible endpoint at BaseURL.
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	BaseURL  string `json:"base_url,omitempty"`
-	// Credential is an explicit saved slot; empty uses the historic provider slot.
-	Credential string `json:"credential,omitempty"`
-}
-
-func (m Model) slot() string { return firstOf(m.Credential, m.Provider) }
-
-// defaultModels are the model providers an org can bring a key for, with the model used when it names
-// none.
-var defaultModels = map[string]string{
-	"anthropic":         "claude-sonnet-5-5",
-	"openai":            "gpt-6.2-sol",
-	"google":            "gemini-flash-latest",
-	"xai":               "grok-4.7",
-	"meta":              "muse-spark-1.3",
-	"openrouter":        "",
-	"vercel-ai-gateway": "",
-	dari:                dariRouter,
-	custom:              "",
-}
-
-// dari is the provider of a Dari router: the account's default one, or one at its own endpoint. A router
-// picks the model for each request, so the model it is asked for is always dariRouter.
-const (
-	dari       = "dari"
-	dariRouter = "dari/routing"
-)
-
-// custom is the provider of an OpenAI-compatible endpoint the org or the server names by URL.
-const custom = "custom"
-
 // providerOf guesses a key's provider from how it starts.
 func providerOf(key string) string {
 	switch {
 	case strings.HasPrefix(key, "dari_"):
-		return dari
+		return hireapi.Dari
 	case strings.HasPrefix(key, "sk-ant-"):
 		return "anthropic"
 	case strings.HasPrefix(key, "sk-or-"):
@@ -134,13 +98,13 @@ func providerOf(key string) string {
 
 // complete fills in what a model leaves out, and says what is still missing. key is the key it will
 // be used with.
-func (m Model) complete(key string) (Model, error) {
-	m, err := m.providerEndpoint(key)
+func complete(m hireapi.Model, key string) (hireapi.Model, error) {
+	m, err := providerEndpoint(m, key)
 	if err != nil {
 		return m, err
 	}
 	if m.Model == "" {
-		m.Model = defaultModels[m.Provider]
+		m.Model = hireapi.DefaultModels[m.Provider]
 	}
 	if m.Model == "" {
 		return m, errors.New("name the model with --model")
@@ -149,32 +113,32 @@ func (m Model) complete(key string) (Model, error) {
 }
 
 // providerEndpoint validates the destination independently of any hire's model.
-func (m Model) providerEndpoint(key string) (Model, error) {
+func providerEndpoint(m hireapi.Model, key string) (hireapi.Model, error) {
 	m.Provider, m.Model, m.BaseURL = strings.TrimSpace(m.Provider), strings.TrimSpace(m.Model), strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
-	if m.Provider == "" && providerOf(key) == dari {
+	if m.Provider == "" && providerOf(key) == hireapi.Dari {
 		// A Dari key, with a router's endpoint or for the default one.
-		m.Provider = dari
+		m.Provider = hireapi.Dari
 	}
 	if m.BaseURL != "" && m.Provider == "" {
-		m.Provider = custom
+		m.Provider = hireapi.Custom
 	}
 	if m.Provider == "" {
 		m.Provider = providerOf(key)
 	}
-	_, ok := defaultModels[m.Provider]
+	_, ok := hireapi.DefaultModels[m.Provider]
 	switch {
-	case isSub(m.Provider):
+	case hireapi.IsSub(m.Provider):
 		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
 	case m.Provider == "":
 		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:
 		return m, errors.New("provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
-	case m.Provider == custom && m.BaseURL == "":
+	case m.Provider == hireapi.Custom && m.BaseURL == "":
 		return m, errors.New("a custom provider needs --base-url")
-	case m.Provider != custom && m.Provider != dari && m.BaseURL != "":
+	case m.Provider != hireapi.Custom && m.Provider != hireapi.Dari && m.BaseURL != "":
 		return m, errors.New("--base-url is for an endpoint of your own, or a Dari router's; leave out --provider with it")
-	case m.Provider == dari && m.Model != "" && m.Model != dariRouter:
-		return m, fmt.Errorf("a Dari router picks the model itself: leave out --model (it is asked for %s)", dariRouter)
+	case m.Provider == hireapi.Dari && m.Model != "" && m.Model != hireapi.DariRouter:
+		return m, fmt.Errorf("a Dari router picks the model itself: leave out --model (it is asked for %s)", hireapi.DariRouter)
 	}
 	if m.BaseURL != "" {
 		if u, err := url.Parse(m.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

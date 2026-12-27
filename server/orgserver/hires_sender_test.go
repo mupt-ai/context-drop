@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 func TestSenderPlans(t *testing.T) {
@@ -17,7 +17,7 @@ func TestSenderPlans(t *testing.T) {
 	s := newFakeSubs()
 	w.subs = s
 	l := newLab(t, ext)
-	in := hires.Settings{Name: "team", People: hires.PeopleOwner, SenderPlan: true}
+	in := hireapi.Settings{Name: "team", People: hireapi.PeopleOwner, SenderPlan: true}
 	var made consoleAgent
 	if code := l.bob.call("POST", "agents?org=lab", true, in, nil); code != 403 {
 		t.Fatal(code)
@@ -28,7 +28,7 @@ func TestSenderPlans(t *testing.T) {
 	if !made.SenderPlan || made.Front || made.Provider != "" || made.KeyFrom != "" {
 		t.Fatal("fixed payer or app set")
 	}
-	if code := l.ada.call("PUT", "agents/team?org=lab", true, hires.Settings{Name: "team", Key: "sk-ant-right"}, nil); code != 400 {
+	if code := l.ada.call("PUT", "agents/team?org=lab", true, hireapi.Settings{Name: "team", Key: "sk-ant-right"}, nil); code != 400 {
 		t.Fatalf("switched modes: %d", code)
 	}
 	const grok = "xai/grok-demo"
@@ -131,7 +131,7 @@ func TestSenderPlans(t *testing.T) {
 func TestSenderPlanRequiresOptIn(t *testing.T) {
 	ext := newAgents(t, "")
 	l := newLab(t, ext)
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, nil); code != 400 {
+	if code := l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "team", SenderPlan: true}, nil); code != 400 {
 		t.Fatal(code)
 	}
 }
@@ -151,7 +151,7 @@ func TestSenderLosesMembershipWhileQueued(t *testing.T) {
 	}()
 	l := newLab(t, ext)
 	var team consoleAgent
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, &team); code != 201 {
+	if code := l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "team", SenderPlan: true}, &team); code != 201 {
 		t.Fatal(code)
 	}
 	for _, b := range []*browser{l.ada, l.bob} {

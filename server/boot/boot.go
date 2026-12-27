@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	modsserver "contextdrop.dev/context-drop/mods/service"
@@ -408,7 +409,7 @@ func connectMods(cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Serv
 func newAgents(cfg config.ServerConfig) *hires.Ext {
 	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: cmp.Or(cfg.AgentsAPI, cfg.BaseURL),
 		Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
-		Default: hires.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
+		Default: hireapi.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
 }
 
 // bill has the server bill orgs for hires' computers on its E2B account, when it has a billing

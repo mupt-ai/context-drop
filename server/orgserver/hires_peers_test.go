@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // One hire messages another with message_agent. These run on the stand-in worker, which answers
@@ -65,7 +65,7 @@ func TestAPersonalHireMessagesTheOrgsHire(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
+	ada := o.create(t, o.c, hireapi.Settings{Name: "ada", People: hireapi.PeopleOwner})
 	tell(t, o.c, ada, "tell "+ops+": is the deploy done?")
 	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q, want it from Ada's agent", got)
@@ -76,7 +76,7 @@ func TestAPersonalHireMessagesTheOrgsHire(t *testing.T) {
 	if holds(t, o.c, ada, "you said:") {
 		t.Fatal("Ada's agent took ops's answer")
 	}
-	tell(t, o.c, ada, "tell "+hires.Machine("ops")+": and the migration?")
+	tell(t, o.c, ada, "tell "+hireapi.Machine("ops")+": and the migration?")
 	if got := said(t, o.c, ops, "and the migration?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q by name, want it from Ada's agent", got)
 	}
@@ -87,7 +87,7 @@ func TestAPersonalHireMessagesTheOrgsHire(t *testing.T) {
 func TestHiresTalkForAsLongAsTheyChoose(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
-	qa := o.create(t, o.c, hires.Settings{Name: "qa"})
+	qa := o.create(t, o.c, hireapi.Settings{Name: "qa"})
 	tell(t, o.c, qa, "tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": is the build green?")
 	// qa→ops, ops→qa, qa→ops, ops→qa, qa→ops, ops→qa, and qa's answer to ops: seven messages.
 	if got := said(t, o.c, ops, "you said: is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
@@ -123,18 +123,18 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
-	bob := o.create(t, desk, hires.Settings{Name: "bob", People: hires.PeopleOwner})
+	ada := o.create(t, o.c, hireapi.Settings{Name: "ada", People: hireapi.PeopleOwner})
+	bob := o.create(t, desk, hireapi.Settings{Name: "bob", People: hireapi.PeopleOwner})
 
 	tell(t, o.c, ops, "tell "+ada+": are you free?")
 	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
 		t.Fatalf("ops messaging Ada's agent: %q, want it refused", got)
 	}
 
-	ghost := hires.Machine("ghost") + "/pi-00000000"
+	ghost := hireapi.Machine("ghost") + "/pi-00000000"
 	// Another org's ops, or one removed: an ID of the name that is not the agent's now.
-	elsewhere := hires.Machine("ops") + "/pi-0badc0de"
-	for _, id := range []string{bob, ghost, elsewhere, hires.Machine("bob"), hires.Machine("ghost"), ada, hires.Machine("ada")} {
+	elsewhere := hireapi.Machine("ops") + "/pi-0badc0de"
+	for _, id := range []string{bob, ghost, elsewhere, hireapi.Machine("bob"), hireapi.Machine("ghost"), ada, hireapi.Machine("ada")} {
 		tell(t, o.c, ada, "tell "+id+": hi")
 	}
 	tell(t, o.c, ada, "tell "+ops+": "+strings.Repeat("x", 17<<10))
@@ -152,7 +152,7 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	}
 	strip := func(s, id string) string { return strings.ReplaceAll(s, id, "ID") }
 	refused := strip(got[0], bob)
-	for i, id := range []string{ghost, elsewhere, hires.Machine("bob"), hires.Machine("ghost")} {
+	for i, id := range []string{ghost, elsewhere, hireapi.Machine("bob"), hireapi.Machine("ghost")} {
 		if !strings.Contains(refused, "did not take the message") || strip(got[i+1], id) != refused {
 			t.Fatalf("Ada's agent messaging Bob's, one that is not there, another org's, and those by name:\n%s", strings.Join(got[:5], "\n"))
 		}
@@ -175,9 +175,9 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
 	ops := o.ops(t)
-	bob := o.create(t, desk, hires.Settings{Name: "bob", People: hires.PeopleOwner})
-	qa := o.create(t, o.c, hires.Settings{Name: "qa", Machines: []string{"laptop"}})
-	cos := o.create(t, o.c, hires.Settings{Name: "ada-cos", Machines: []string{"laptop"}})
+	bob := o.create(t, desk, hireapi.Settings{Name: "bob", People: hireapi.PeopleOwner})
+	qa := o.create(t, o.c, hireapi.Settings{Name: "qa", Machines: []string{"laptop"}})
+	cos := o.create(t, o.c, hireapi.Settings{Name: "ada-cos", Machines: []string{"laptop"}})
 
 	tell(t, o.c, qa, "tell "+ops+": is the build green?")
 	if got := said(t, o.c, ops, "is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
@@ -186,7 +186,7 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	if got := said(t, o.c, qa, "you said: is the build green?"); !strings.Contains(got, "From agent "+ops+".") {
 		t.Fatalf("qa was told %q, want ops's answer", got)
 	}
-	tell(t, o.c, cos, "tell "+hires.Machine("ops")+": is the deploy done?")
+	tell(t, o.c, cos, "tell "+hireapi.Machine("ops")+": is the deploy done?")
 	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+cos+".") {
 		t.Fatalf("ops was told %q by name, want it from Ada's agent, which was given only the laptop", got)
 	}
@@ -214,7 +214,7 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	}
 
 	// The same agent's caller, in an org where ops is not, reaches nothing.
-	other := Caller{"globex", sdk.ToolCaller{Name: "qa", Machine: hires.Machine("qa"), ReplyTo: hires.Machine("qa") + "/pi-0badc0de",
+	other := Caller{"globex", sdk.ToolCaller{Name: "qa", Machine: hireapi.Machine("qa"), ReplyTo: hireapi.Machine("qa") + "/pi-0badc0de",
 		Access: accessSend, Machines: []string{"laptop"}}}
 	if _, err := o.server.CallTool(context.Background(), other, "send_to_agent", json.RawMessage(`{"id":"`+ops+`","text":"from another org"}`)); err == nil {
 		t.Fatal("an agent in another org messaged ops")

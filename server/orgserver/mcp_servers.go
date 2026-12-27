@@ -789,54 +789,34 @@ func mcpTitle(name string) string {
 }
 
 // putMCP adds a server tryMCP made ready, and returns what the CLI and the console are told of it.
-func (s *Server) putMCP(r *http.Request, n newMCP) (AddedServer, error) {
+func (s *Server) putMCP(r *http.Request, n newMCP) (pool.AddedServer, error) {
 	var names []string
 	for _, t := range mcpTools(n.row.Name, n.tools, s.toolsTaken(n.row.Org)) {
 		names = append(names, t.as)
 	}
 	// No hire has them yet, whatever it was given by the same names before.
 	if err := s.dropGrants(r.Context(), n.row.Org, names); err != nil {
-		return AddedServer{}, err
+		return pool.AddedServer{}, err
 	}
 	ok, err := s.store.AddMCP(n.row, n.auth, n.tools)
 	if err != nil {
-		return AddedServer{}, err
+		return pool.AddedServer{}, err
 	}
 	if !ok {
-		return AddedServer{}, pool.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
+		return pool.AddedServer{}, pool.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
 	}
 	s.syncOrgExtensions(n.row.Org)
 	at, ok := s.registry().Server(n.row.Org, n.row.Name)
 	if !ok {
-		return AddedServer{}, errors.New("the server was added but could not be loaded")
+		return pool.AddedServer{}, errors.New("the server was added but could not be loaded")
 	}
 	return s.added(r, at.(*mcpBinding)), nil
 }
 
-// AddedServer is an MCP server as adding, refreshing or editing it answers.
-type AddedServer struct {
-	Kind      string      `json:"kind"` // "mcp"
-	ID        string      `json:"id"`
-	Name      string      `json:"name"`
-	Title     string      `json:"title"`
-	URL       string      `json:"url"`
-	Connected bool        `json:"connected"`
-	Machines  bool        `json:"machines"`
-	Tools     []AddedTool `json:"tools"`
-	// ConnectURL is where an owner signs in, when that is left to do.
-	ConnectURL string `json:"connect_url,omitempty"`
-}
-
-// AddedTool is one of its tools, by the name hires are given it by.
-type AddedTool struct {
-	Name     string `json:"name"`
-	ReadOnly bool   `json:"read_only"`
-}
-
-func (s *Server) added(r *http.Request, b *mcpBinding) AddedServer {
-	out := AddedServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []AddedTool{}}
+func (s *Server) added(r *http.Request, b *mcpBinding) pool.AddedServer {
+	out := pool.AddedServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []pool.AddedTool{}}
 	for _, t := range b.tools {
-		out.Tools = append(out.Tools, AddedTool{Name: t.as, ReadOnly: t.ReadOnly})
+		out.Tools = append(out.Tools, pool.AddedTool{Name: t.as, ReadOnly: t.ReadOnly})
 	}
 	if b.row.AuthKind == mcpOAuth && !b.row.Connected {
 		out.ConnectURL = s.consoleOrigin(r) + "/?org=" + url.QueryEscape(b.row.Org) + "#connections/" + url.PathEscape(b.id())

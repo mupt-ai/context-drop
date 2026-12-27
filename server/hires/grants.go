@@ -6,14 +6,10 @@ import (
 	"strings"
 	"sync"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
-
-// Tools are the core tools a hire can do, by the names its model calls them.
-// Extension tools are added dynamically from the org server's extension registry.
-var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", requestMachineAccess, "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a hire without one does not have. They are
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
@@ -31,7 +27,7 @@ func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
 }
 
 func (tools toolCatalog) names() []string {
-	names := slices.Clone(Tools)
+	names := slices.Clone(hireapi.Tools)
 	for _, rt := range tools {
 		if !slices.Contains(names, rt.Tool.Name) {
 			names = append(names, rt.Tool.Name)
@@ -104,7 +100,7 @@ func (c hire) permitsExtension(t sdk.ToolSpec) bool {
 // tools are the core tools a hire has: the ones not taken away, and those of a computer only with one.
 func (c hire) tools() []string {
 	out := []string{}
-	for _, t := range Tools {
+	for _, t := range hireapi.Tools {
 		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
 			continue
 		}
@@ -188,7 +184,7 @@ func (e *Ext) DropTools(_ context.Context, org string, tools []string) error {
 }
 
 // applyTools gives c the tools the settings allow and takes away the ones they deny.
-func (c *hire) applyTools(tools toolCatalog, in Settings, fresh bool) error {
+func (c *hire) applyTools(tools toolCatalog, in hireapi.Settings, fresh bool) error {
 	if fresh {
 		c.setAppDefaults(tools)
 	}

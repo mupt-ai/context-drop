@@ -2,6 +2,7 @@ package hires
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -48,7 +50,7 @@ type modelSpec struct {
 	BaseURL  string `json:"base_url,omitempty"`
 }
 
-func workerModel(m Model) modelSpec { return modelSpec{m.Provider, m.Model, m.BaseURL} }
+func workerModel(m hireapi.Model) modelSpec { return modelSpec{m.Provider, m.Model, m.BaseURL} }
 
 type turnRequest struct {
 	SteerUntil int64    `json:"steer_until,omitempty"`
@@ -148,7 +150,7 @@ func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 			Written bool   `json:"written"`
 		}
 		_ = json.Unmarshal(raw, &fail)
-		return &workerError{Status: res.StatusCode, Message: oneLine(firstOf(fail.Error, string(raw)), 300), Code: fail.Code, Written: fail.Written}
+		return &workerError{Status: res.StatusCode, Message: oneLine(cmp.Or(fail.Error, string(raw)), 300), Code: fail.Code, Written: fail.Written}
 	}
 	if out == nil {
 		return nil
@@ -197,7 +199,7 @@ func (e *Ext) identity(ctx context.Context, audience string) (string, error) {
 
 // check asks the model one short question, to find a wrong key, model, or endpoint when a hire is made
 // rather than when someone first messages it.
-func (e *Ext) check(ctx context.Context, m Model, key string) error {
+func (e *Ext) check(ctx context.Context, m hireapi.Model, key string) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var res struct {
@@ -278,7 +280,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (turnRe
 	if refused != "" {
 		return failed(refused)
 	}
-	var model Model
+	var model hireapi.Model
 	var key string
 	sender := st.ModelFrom == senderPlan || j.Grant != nil
 	if sender {
@@ -522,7 +524,7 @@ func (r *runner) readLog(ctx context.Context, st hire, token string) ([]transcri
 }
 
 // api is the address the worker reaches this server at.
-func (e *Ext) api() string { return strings.TrimRight(firstOf(e.API, e.host.Loopback()), "/") }
+func (e *Ext) api() string { return strings.TrimRight(cmp.Or(e.API, e.host.Loopback()), "/") }
 
 // oneLine squeezes s onto one line of at most n characters.
 func oneLine(s string, n int) string {

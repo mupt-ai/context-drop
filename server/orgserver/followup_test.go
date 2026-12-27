@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/server/hires"
@@ -75,7 +76,7 @@ func TestFollowUp(t *testing.T) {
 			o, h := start()
 			c := o.join(&fakeMachine{name: "laptop"})
 			id := staff(t, c)
-			if err := c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"demo_watch", "demo_read"}}, nil); err != nil {
+			if err := c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Allow: []string{"demo_watch", "demo_read"}}, nil); err != nil {
 				t.Fatal(err)
 			}
 			grants := func(repos, denied []string) {

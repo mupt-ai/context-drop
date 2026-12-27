@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // A page of a log holds as many entries as fit in its bytes, counted in bytes and not characters, and no more
@@ -92,7 +92,7 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 	said(t, o.c, ops, "hello")
 	waitFor(t, "the hire to finish the message", func() bool { return waiting(o.c) == 0 })
 	turns := worker.given()
-	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
+	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turns[len(turns)-1].Token}}
 	open := func(in map[string]any) openedLog {
 		t.Helper()
 		var out openedLog

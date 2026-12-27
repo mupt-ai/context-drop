@@ -1,33 +1,35 @@
-package hires
+package cli
 
 import (
 	"slices"
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
 // `hire app` says what each place did with the hire's app, and opens only the links that still need a person.
 func TestAppSaysWhatEachPlaceDidAndOpensWhatNeedsApproving(t *testing.T) {
 	var opened []string
-	oldOpen := openLink
-	openLink = func(link string) error {
+	oldOpen := openBrowser
+	openBrowser = func(link string) error {
 		opened = append(opened, link)
 		return nil
 	}
-	t.Cleanup(func() { openLink = oldOpen })
+	t.Cleanup(func() { openBrowser = oldOpen })
 
-	srv := newAgentsServer(t, List{})
-	srv.hireApps = []HireApp{
+	srv := newAgentsServer(t, hireapi.List{})
+	srv.hireApps = []hireapi.HireApp{
 		{Kind: "chat", Title: "TeamChat", Name: "ops", Made: true, InstallURL: "https://chat.example/approve/ops"},
 		{Kind: "desk", Title: "HelpDesk", Name: "ops"},
 		{Kind: "pager", Title: "Pager", Setup: "cdrop pager setup"},
 		{Kind: "mail", Title: "Mail", Failed: "Mail made no app: its token expired"},
 	}
-	out, err := srv.run(t, &script{}, "app", "ops", "--on", "chat")
+	out, err := srv.run(t, &scripted{}, "app", "ops", "--on", "chat")
 	if err != nil {
 		t.Fatalf("app ops: %v\n%s", err, out)
 	}
-	if !slices.Equal(srv.appAsked, []appRequest{{Name: "ops", On: "chat"}}) {
+	if !slices.Equal(srv.appAsked, []hireapi.AppRequest{{Name: "ops", On: "chat"}}) {
 		t.Fatalf("asked %+v", srv.appAsked)
 	}
 	for _, want := range []string{
@@ -45,17 +47,17 @@ func TestAppSaysWhatEachPlaceDidAndOpensWhatNeedsApproving(t *testing.T) {
 	}
 
 	opened = nil
-	srv.hireApps = []HireApp{{Kind: "chat", Title: "TeamChat", Name: "ops", InstallURL: "https://chat.example/approve/ops"}}
-	if out, err = srv.run(t, &script{}, "app", "ops", "--no-open"); err != nil || !strings.Contains(out, "Approve ops on TeamChat:") || len(opened) != 0 {
+	srv.hireApps = []hireapi.HireApp{{Kind: "chat", Title: "TeamChat", Name: "ops", InstallURL: "https://chat.example/approve/ops"}}
+	if out, err = srv.run(t, &scripted{}, "app", "ops", "--no-open"); err != nil || !strings.Contains(out, "Approve ops on TeamChat:") || len(opened) != 0 {
 		t.Fatalf("--no-open: %v, opened %v\n%s", err, opened, out)
 	}
 
-	srv.hireApps = []HireApp{{Kind: "chat", Title: "TeamChat", Name: "ops", Removed: true}}
-	if out, err = srv.run(t, &script{}, "app", "ops", "--remove"); err != nil || !strings.Contains(out, "Removed ops from TeamChat.") || !srv.appAsked[len(srv.appAsked)-1].Remove {
+	srv.hireApps = []hireapi.HireApp{{Kind: "chat", Title: "TeamChat", Name: "ops", Removed: true}}
+	if out, err = srv.run(t, &scripted{}, "app", "ops", "--remove"); err != nil || !strings.Contains(out, "Removed ops from TeamChat.") || !srv.appAsked[len(srv.appAsked)-1].Remove {
 		t.Fatalf("--remove: %v\n%s", err, out)
 	}
 	srv.hireApps = nil
-	if out, err = srv.run(t, &script{}, "app", "ops", "--remove"); err != nil || !strings.Contains(out, "ops has no app to remove.") {
+	if out, err = srv.run(t, &scripted{}, "app", "ops", "--remove"); err != nil || !strings.Contains(out, "ops has no app to remove.") {
 		t.Fatalf("--remove with none: %v\n%s", err, out)
 	}
 }

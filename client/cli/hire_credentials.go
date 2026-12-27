@@ -1,7 +1,8 @@
-package hires
+package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/client/clikit"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -19,8 +20,8 @@ import (
 // one.
 const savedWord = "saved"
 
-// credentialsCommand is `cdrop hire credentials`.
-func credentialsCommand(env clikit.CLI) *cobra.Command {
+// hireCredentialsCommand is `cdrop hire credentials`.
+func hireCredentialsCommand(env hireEnv) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "credentials",
@@ -38,16 +39,16 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			"  cdrop hire credentials remove e2b --org",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client(cmd)
+			c, m, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
-			var out Credentials
+			var out hireapi.Credentials
 			if err := c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &out); err != nil {
 				return err
 			}
 			if asJSON {
-				return env.JSON(cmd.OutOrStdout(), out)
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 			showCredentials(cmd.OutOrStdout(), m.Org, out)
 			return nil
@@ -55,7 +56,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 
-	var f flags
+	var f hireFlags
 	var org bool
 	set := &cobra.Command{
 		Use:   "set",
@@ -69,32 +70,32 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			"  cdrop hire credentials set --org --key dari_... --base-url https://routing.dari.dev/rtr_.../v1",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client(cmd)
+			c, m, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
 			if !org {
 				return errors.New("API keys are organization-wide; pass --org to save with owner approval")
 			}
-			in := SaveCredentials{Org: true, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
-				Model: Model{Provider: f.provider, BaseURL: f.baseURL}}
+			in := hireapi.SaveCredentials{Org: true, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
+				Model: hireapi.Model{Provider: f.provider, BaseURL: f.baseURL}}
 			if in.Key == "" && in.E2BKey == "" {
-				if !clikit.StdinIsTerminal(cmd) {
+				if !stdinIsTerminal(cmd) {
 					return errors.New("give a key to save: --key for a model, --e2b-key for agents' computers")
 				}
 				stdin := bufio.NewReader(cmd.InOrStdin())
 				fmt.Fprintln(cmd.ErrOrStderr(), "Paste each key to save, or press enter to leave it as it is.")
-				if in.Key, err = clikit.ReadSecret(cmd, stdin, "Model API key (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari): "); err != nil {
+				if in.Key, err = readSecret(cmd, stdin, "Model API key (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari): "); err != nil {
 					return err
 				}
-				if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key (from e2b.dev): "); err != nil {
+				if in.E2BKey, err = readSecret(cmd, stdin, "E2B API key (from e2b.dev): "); err != nil {
 					return err
 				}
 				if in.Key == "" && in.E2BKey == "" {
 					return errors.New("no key given")
 				}
 			}
-			var out Credentials
+			var out hireapi.Credentials
 			if err := c.Post(cmd.Context(), "agents/credentials/set", in, &out); err != nil {
 				return err
 			}
@@ -122,13 +123,13 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			"on them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, m, err := env.Client(cmd)
+			c, m, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
 			kind := strings.ToLower(strings.TrimSpace(args[0]))
-			var out Credentials
-			if err := c.Post(cmd.Context(), "agents/credentials/remove", RemoveCredentials{Org: removeOrg, Kind: kind}, &out); err != nil {
+			var out hireapi.Credentials
+			if err := c.Post(cmd.Context(), "agents/credentials/remove", hireapi.RemoveCredentials{Org: removeOrg, Kind: kind}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed.\n\n")
@@ -152,11 +153,11 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 			"  cdrop hire credentials connect openai_codex",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
+			c, _, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
-			var has Credentials
+			var has hireapi.Credentials
 			if err := c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &has); err != nil {
 				return err
 			}
@@ -178,7 +179,7 @@ func credentialsCommand(env clikit.CLI) *cobra.Command {
 
 // subKindAsked is the kind of subscription to sign in to: the one named, the only one there is, or at a
 // terminal the one chosen.
-func subKindAsked(cmd *cobra.Command, kinds []SubKind, args []string) (string, error) {
+func subKindAsked(cmd *cobra.Command, kinds []hireapi.SubKind, args []string) (string, error) {
 	ids := make([]string, len(kinds))
 	for i, k := range kinds {
 		ids[i] = k.ID
@@ -189,7 +190,7 @@ func subKindAsked(cmd *cobra.Command, kinds []SubKind, args []string) (string, e
 		want = strings.ToLower(strings.TrimSpace(args[0]))
 	case len(kinds) == 1:
 		return kinds[0].ID, nil
-	case !clikit.StdinIsTerminal(cmd):
+	case !stdinIsTerminal(cmd):
 		return "", fmt.Errorf("say which subscription to connect: %s", strings.Join(ids, ", "))
 	default:
 		for _, k := range kinds {
@@ -215,24 +216,24 @@ func subKindAsked(cmd *cobra.Command, kinds []SubKind, args []string) (string, e
 var subTick = time.Second
 
 // startSignIn starts a sign-in to a kind of subscription: where the person goes, and the code they type there.
-func startSignIn(ctx context.Context, c pool.Client, kind string) (SubConnect, error) {
-	var start SubConnect
-	err := c.Post(ctx, "agents/credentials/connect", subAsk{Kind: kind}, &start)
+func startSignIn(ctx context.Context, c pool.Client, kind string) (hireapi.SubConnect, error) {
+	var start hireapi.SubConnect
+	err := c.Post(ctx, "agents/credentials/connect", hireapi.SubAsk{Kind: kind}, &start)
 	return start, err
 }
 
 // awaitSignIn waits until the person has approved a sign-in, or it runs out. still is told, once, that the
 // provider could not be asked, which says nothing of the sign-in.
-func awaitSignIn(ctx context.Context, c pool.Client, kind string, start SubConnect, still func(why string)) (SubFinished, error) {
+func awaitSignIn(ctx context.Context, c pool.Client, kind string, start hireapi.SubConnect, still func(why string)) (hireapi.SubFinished, error) {
 	wait, told := start.Interval, false
 	for {
 		select {
 		case <-ctx.Done():
-			return SubFinished{}, ctx.Err()
+			return hireapi.SubFinished{}, ctx.Err()
 		case <-time.After(time.Duration(max(wait, 1)) * subTick):
 		}
-		var out SubFinished
-		err := c.Post(ctx, "agents/credentials/connect/finish", subAsk{Kind: kind, Attempt: start.Attempt}, &out)
+		var out hireapi.SubFinished
+		err := c.Post(ctx, "agents/credentials/connect/finish", hireapi.SubAsk{Kind: kind, Attempt: start.Attempt}, &out)
 		var perr *pool.Error
 		switch {
 		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
@@ -242,7 +243,7 @@ func awaitSignIn(ctx context.Context, c pool.Client, kind string, start SubConne
 				told = true
 			}
 		case err != nil:
-			return SubFinished{}, err
+			return hireapi.SubFinished{}, err
 		case out.Status == "connected":
 			return out, nil
 		default:
@@ -260,7 +261,7 @@ func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) erro
 	}
 	errs := cmd.ErrOrStderr()
 	fmt.Fprintf(errs, "Sign in to %s:\n\n  1. Open %s\n  2. Enter the code %s\n\n", start.Name, start.URL, start.Code)
-	if !printOnly && openLink(start.URL) == nil {
+	if !printOnly && openBrowser(start.URL) == nil {
 		fmt.Fprintln(errs, "Opened it in your browser.")
 	}
 	fmt.Fprintln(errs, "Waiting for you to approve…")
@@ -272,7 +273,7 @@ func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) erro
 	if out.Account != "" {
 		who = " as " + out.Account
 	}
-	fmt.Fprintf(errs, "Connected %s%s. `cdrop hire create NAME` takes it from here.\n", firstOf(out.Name, start.Name), who)
+	fmt.Fprintf(errs, "Connected %s%s. `cdrop hire create NAME` takes it from here.\n", cmp.Or(out.Name, start.Name), who)
 	return nil
 }
 
@@ -285,8 +286,8 @@ func sentenceCase(s string) string {
 }
 
 // showCredentials prints what is saved, the asker's own and then the org's: what each is, and the agents on it.
-func showCredentials(w io.Writer, org string, c Credentials) {
-	section := func(title string, items []SavedItem, none string, personal bool) {
+func showCredentials(w io.Writer, org string, c hireapi.Credentials) {
+	section := func(title string, items []hireapi.SavedItem, none string, personal bool) {
 		fmt.Fprintln(w, title)
 		if len(items) == 0 {
 			fmt.Fprintf(w, "  %s\n", none)
@@ -305,18 +306,18 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 		if len(c.Subscriptions) > 0 {
 			none += "; sign in to a plan you pay for with `cdrop hire credentials connect`"
 		}
-		section(firstOf(c.Name, "You"), *c.Mine, none, true)
+		section(cmp.Or(c.Name, "You"), *c.Mine, none, true)
 		fmt.Fprintln(w)
 	}
 	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`", false)
 }
 
 // savedLine is one saved credential in a line: what it is and the agents on it.
-func savedLine(i SavedItem) string {
+func savedLine(i hireapi.SavedItem) string {
 	var what string
 	switch {
 	case i.Subscription:
-		what = fmt.Sprintf("%-9s your %s subscription", i.Kind, firstOf(i.Name, i.Kind))
+		what = fmt.Sprintf("%-9s your %s subscription", i.Kind, cmp.Or(i.Name, i.Kind))
 		if i.Account != "" {
 			what += ", " + i.Account
 		}
@@ -325,7 +326,7 @@ func savedLine(i SavedItem) string {
 		} else if i.Model != "" {
 			what += ": " + i.Model
 		}
-	case i.Kind == KindE2B:
+	case i.Kind == hireapi.KindE2B:
 		what = "e2b       an E2B key, for agents' computers"
 	case i.BaseURL != "":
 		what = fmt.Sprintf("%-9s API key at %s", i.Kind, i.BaseURL)
@@ -345,15 +346,15 @@ func savedLine(i SavedItem) string {
 }
 
 // Only approved organization keys can supply defaults. Plans must always be chosen.
-func savedFor(c Credentials) (model, computer string) {
+func savedFor(c hireapi.Credentials) (model, computer string) {
 	items := c.Org
-	var last *SavedItem
+	var last *hireapi.SavedItem
 	for n := range items {
 		i := &items[n]
 		if i.Subscription || (i.ID != "" && i.ID != i.Kind) {
 			continue
 		}
-		if i.Kind == KindE2B {
+		if i.Kind == hireapi.KindE2B {
 			computer = "an E2B sandbox, on the org's saved E2B key"
 			continue
 		}
@@ -367,9 +368,9 @@ func savedFor(c Credentials) (model, computer string) {
 	return model, computer
 }
 
-// saved asks the server what is saved, for the wizard: nothing where it could not say.
-func saved(cmd *cobra.Command, c pool.Client) Credentials {
-	var out Credentials
+// savedCredentials asks the server what is saved, for the wizard: nothing where it could not say.
+func savedCredentials(cmd *cobra.Command, c pool.Client) hireapi.Credentials {
+	var out hireapi.Credentials
 	_ = c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &out)
 	return out
 }

@@ -1,17 +1,20 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
 // candidate is a model with what it is reached with: a key as it is, or one of from's saved credentials.
 type candidate struct {
-	model Model
+	model hireapi.Model
 	key   string
 	// from is whose saved credential it is on, and sub that credential where it is a subscription.
 	from string
@@ -21,16 +24,16 @@ type candidate struct {
 // chooseModel works out what a hire thinks with from what it asks for: a key of its own, the key it had before,
 // saved credentials, or the server's. who is the person asking, whose subscriptions it may be put on, and fresh is
 // set for a hire being made. It tries the model, so a wrong key fails here and not on the first message.
-func (e *Ext) chooseModel(ctx context.Context, org string, in Settings, was hire, who string, fresh bool) (thinking, error) {
+func (e *Ext) chooseModel(ctx context.Context, org string, in hireapi.Settings, was hire, who string, fresh bool) (thinking, error) {
 	mind, err := e.findModel(ctx, org, in, was, who, fresh)
 	mind.bindPlan(in, was)
 	return mind, err
 }
 
 // findModel is chooseModel, before the choice is tied to the sign-in that pays for it.
-func (e *Ext) findModel(ctx context.Context, org string, in Settings, was hire, who string, fresh bool) (thinking, error) {
+func (e *Ext) findModel(ctx context.Context, org string, in hireapi.Settings, was hire, who string, fresh bool) (thinking, error) {
 	key, model := strings.TrimSpace(in.Key), in.Model
-	named := model != Model{}
+	named := model != hireapi.Model{}
 	switch {
 	case in.SenderPlan && (!fresh || !e.SenderPlans || in.KeySaved || key != "" || named):
 		return thinking{}, refuse("sender subscriptions require a new hire, an enabled server and no fixed model or key")
@@ -42,24 +45,24 @@ func (e *Ext) findModel(ctx context.Context, org string, in Settings, was hire, 
 		return thinking{}, refuse("give it a key of its own or put it on saved credentials, not both")
 	case model.Credential != "" && model.Provider == "":
 		return thinking{}, refuse("name the provider for a saved credential")
-	case isSub(was.Provider) && named && model.Provider == "" && key == "":
+	case hireapi.IsSub(was.Provider) && named && model.Provider == "" && key == "":
 		// Neither the current payer's subscription nor the org's latest key is spent by inference.
 		return thinking{}, refuse("name the provider when changing a subscription model")
 	case key == "" && !in.KeySaved && !named && (was.KeySealed != "" || was.ModelFrom != "" || untaken(was.Provider)):
 		return was.thinking(), nil
 	}
 
-	sameProvider := firstOf(model.Provider, was.Provider) == was.Provider
+	sameProvider := cmp.Or(model.Provider, was.Provider) == was.Provider
 	if named && key == "" && !in.KeySaved && model.Credential == "" && was.ModelFrom != "" && was.Credential != "" && sameProvider {
 		model.Provider, model.Credential = was.Provider, was.Credential
 	}
-	_, keyed := defaultModels[was.Provider]
-	scope := in.payerScope(was, who, model)
+	_, keyed := hireapi.DefaultModels[was.Provider]
+	scope := payerScope(in, was, who, model)
 	var got candidate
 	var found bool
 	var err error
 	// saved looks for a saved credential for provider, where none was found yet. missing is what to say with none.
-	saved := func(provider string, model Model) {
+	saved := func(provider string, model hireapi.Model) {
 		if !found && err == nil {
 			got, found, err = e.savedChoice(org, scope, provider, model)
 		}
@@ -72,7 +75,7 @@ func (e *Ext) findModel(ctx context.Context, org string, in Settings, was hire, 
 		}
 		return e.tried(ctx, candidate{model: model, key: key}, "")
 	case in.KeySaved || model.Credential != "":
-		if !named && (keyed || isSub(was.Provider)) {
+		if !named && (keyed || hireapi.IsSub(was.Provider)) {
 			saved(was.Provider, was.Model)
 		}
 		saved(model.Provider, model)
@@ -101,7 +104,7 @@ func (e *Ext) findModel(ctx context.Context, org string, in Settings, was hire, 
 		}
 		saved(model.Provider, model)
 		missing = refuse("choosing a model takes a key for it: add --key, or save one with `cdrop hire credentials set --org --key KEY`")
-		if isSub(model.Provider) {
+		if hireapi.IsSub(model.Provider) {
 			missing = refuse("you have no %s subscription connected: connect one under Credentials in the console, or with `cdrop hire credentials connect`", e.subName(ctx, model.Provider))
 		}
 	}
@@ -119,12 +122,12 @@ func (e *Ext) findModel(ctx context.Context, org string, in Settings, was hire, 
 func endpoint(url string) string { return strings.TrimRight(strings.TrimSpace(url), "/") }
 
 // payerScope is whose saved credentials the settings may put a hire on for model.
-func (in Settings) payerScope(was hire, who string, model Model) string {
-	if isSub(model.Provider) && in.sharedPayer != "" && in.sharedPayer != CredsOrg {
-		return in.sharedPayer
+func payerScope(in hireapi.Settings, was hire, who string, model hireapi.Model) string {
+	if hireapi.IsSub(model.Provider) && in.SharedPayer != "" && in.SharedPayer != hireapi.CredsOrg {
+		return in.SharedPayer
 	}
-	if isSub(model.Provider) && in.PlanAt.IsZero() && was.Credential != "" && was.Provider == model.Provider &&
-		firstOf(model.Credential, was.Credential) == was.Credential && !was.SharedPlanAt.IsZero() && was.ModelFrom == who && who != CredsOrg {
+	if hireapi.IsSub(model.Provider) && in.PlanAt.IsZero() && was.Credential != "" && was.Provider == model.Provider &&
+		cmp.Or(model.Credential, was.Credential) == was.Credential && !was.SharedPlanAt.IsZero() && was.ModelFrom == who && who != hireapi.CredsOrg {
 		// An owner-approved edit keeps the same payer and sign-in, and never picks a new one.
 		return who
 	}
@@ -133,19 +136,19 @@ func (in Settings) payerScope(was hire, who string, model Model) string {
 
 // savedChoice is model on the credential scope saved for provider, or the most recent there is when provider is
 // empty. found is false when none will do.
-func (e *Ext) savedChoice(org, scope, provider string, model Model) (got candidate, found bool, err error) {
+func (e *Ext) savedChoice(org, scope, provider string, model hireapi.Model) (got candidate, found bool, err error) {
 	st, err := e.all(org)
 	if err != nil {
 		return got, false, err
 	}
-	k, err := e.pick(st, org, scope, firstOf(model.Credential, provider))
+	k, err := e.pick(st, org, scope, cmp.Or(model.Credential, provider))
 	if err != nil || k == nil || (provider != "" && k.Provider != provider) {
 		return got, false, err
 	}
-	model.Provider = firstOf(model.Provider, k.Provider)
+	model.Provider = cmp.Or(model.Provider, k.Provider)
 	if k.Sub != nil {
 		// Its sign-in is not opened here: it goes with each message.
-		model.Provider, model.Model = k.Provider, firstOf(model.Model, k.Model.Model)
+		model.Provider, model.Model = k.Provider, cmp.Or(model.Model, k.Model.Model)
 		return candidate{model: model, from: scope, sub: k}, true, nil
 	}
 	if model.BaseURL == "" && model.Provider == k.Provider {
@@ -163,7 +166,7 @@ func (e *Ext) savedChoice(org, scope, provider string, model Model) (got candida
 
 // onSubscription puts a hire on a subscription for one of the models it lists. The model is not tried: nothing is
 // spent on a plan to make a hire.
-func onSubscription(in Settings, was hire, got candidate) (thinking, error) {
+func onSubscription(in hireapi.Settings, was hire, got candidate) (thinking, error) {
 	model, sub := got.model, got.sub
 	confirmed := sub.At.Equal(in.PlanAt)
 	if in.PlanAt.IsZero() {
@@ -179,7 +182,7 @@ func onSubscription(in Settings, was hire, got candidate) (thinking, error) {
 	case model.BaseURL != "":
 		return thinking{}, refuse("a subscription has no endpoint: leave out --base-url")
 	case !slices.Contains(sub.Sub.Models, model.Model):
-		return thinking{}, refuse("that %s subscription does not serve %s; it serves %s", sub.Sub.Name, firstOf(model.Model, "a model"), firstOf(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
+		return thinking{}, refuse("that %s subscription does not serve %s; it serves %s", sub.Sub.Name, cmp.Or(model.Model, "a model"), cmp.Or(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
 	}
 	return thinking{model: model, fromWho: got.from}, nil
 }
@@ -190,7 +193,7 @@ func (e *Ext) tried(ctx context.Context, got candidate, sealed string) (thinking
 	if got.from == "" {
 		got.model.Credential = "" // a key of its own is in no saved slot
 	}
-	model, err := got.model.complete(got.key)
+	model, err := complete(got.model, got.key)
 	if err != nil {
 		return thinking{}, refuse("%v", err)
 	}
@@ -210,14 +213,14 @@ func (e *Ext) tried(ctx context.Context, got candidate, sealed string) (thinking
 
 // bindPlan ties what a hire thinks with to the sign-in whoever pays for it confirmed, and frees it from one it
 // has left. An edit that confirms nothing keeps the one it had, on the same subscription.
-func (t *thinking) bindPlan(in Settings, was hire) {
+func (t *thinking) bindPlan(in hireapi.Settings, was hire) {
 	t.sharedPlanAt, t.personalPlanAt = time.Time{}, time.Time{}
 	switch {
-	case !isSub(t.model.Provider):
-	case in.PlanAt.IsZero() && (t.fromWho != was.ModelFrom || t.model.slot() != was.slot()):
+	case !hireapi.IsSub(t.model.Provider):
+	case in.PlanAt.IsZero() && (t.fromWho != was.ModelFrom || t.model.Slot() != was.Slot()):
 	case in.PlanAt.IsZero():
 		t.sharedPlanAt, t.personalPlanAt = was.SharedPlanAt, was.PersonalPlanAt
-	case in.sharedPayer != "":
+	case in.SharedPayer != "":
 		t.sharedPlanAt = in.PlanAt.UTC()
 	case t.model.Credential != "":
 		t.personalPlanAt = in.PlanAt.UTC()

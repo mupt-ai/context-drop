@@ -1,12 +1,14 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -91,7 +93,7 @@ func (e *Ext) AgentOwners(org string) map[string]string {
 	}
 	for _, c := range st.Agents {
 		if c.Owner != "" {
-			out[Machine(c.Name)] = c.Owner
+			out[hireapi.Machine(c.Name)] = c.Owner
 		}
 	}
 	return out
@@ -139,8 +141,8 @@ func (e *Ext) Listeners(org string, from sdk.Sender) []sdk.Listener {
 		switch {
 		case from.Invited != "" && from.Invited != c.id(org):
 		case strings.TrimSpace(c.Prompt) == "", from.ReadTool != "" && !e.agentHas(context.Background(), org, *c, from.ReadTool):
-		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
-		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
+		case from.Invited == "" && !slices.Contains(c.Channels, hireapi.All) && !slices.Contains(c.Channels, from.Channel):
+		case c.People == hireapi.PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:
 			out = append(out, sdk.Listener{Agent: c.id(org), Name: n, Prompt: c.Prompt})
 		}
@@ -171,18 +173,18 @@ func (e *Ext) MayReach(org, machine string, r sdk.Reach) error {
 	switch {
 	case !e.agentHas(context.Background(), org, c, tool):
 		return fmt.Errorf("%s was not given %s", name, tool)
-	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
+	case slices.Contains(c.Channels, hireapi.All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
 		return nil
 	case r.Member:
 		return nil
 	case r.Overheard && !r.Read:
 		return nil
-	case r.User != "" && c.People == PeopleOrg:
+	case r.User != "" && c.People == hireapi.PeopleOrg:
 		return nil
 	case r.User != "" && r.UserMachine != "" && c.Owner != "" && e.host.Owns(org, c.Owner, r.UserMachine):
 		return nil
 	case r.User != "":
-		return fmt.Errorf("%s messages only %s directly, and user %s is not them", name, firstOf(c.OwnerName, "the person it works for"), r.User)
+		return fmt.Errorf("%s messages only %s directly, and user %s is not them", name, cmp.Or(c.OwnerName, "the person it works for"), r.User)
 	}
 	return fmt.Errorf("%s was not given channel %s: it posts and reads only in the channels it was given or its bot was invited to, and where people messaged it", name, r.Channel)
 }

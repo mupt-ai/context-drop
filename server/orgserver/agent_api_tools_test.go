@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/hires"
 )
 
 // stripTools makes k a key stored without tools, as keys once were.
-func stripTools(t *testing.T, o *staffed, agent string, k hires.KeyInfo) {
+func stripTools(t *testing.T, o *staffed, agent string, k hireapi.KeyInfo) {
 	t.Helper()
 	var st map[string]map[string]map[string]any
 	err := o.server.store.UpdateExtension(context.Background(), hires.Name, "acme", &st, func() error {
@@ -66,7 +67,7 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	if code, _ := bill.send("tty", "r1", "force tell laptop/cc-00000001: from billing"); code != http.StatusUnauthorized {
 		t.Fatalf("a key stored without tools sending: %d", code)
 	}
-	var list struct{ Keys []hires.KeyInfo }
+	var list struct{ Keys []hireapi.KeyInfo }
 	if err := o.c.Post(context.Background(), "agents/keys/list", map[string]any{"name": "ops"}, &list); err != nil ||
 		len(list.Keys) != 1 || list.Keys[0].ID != tk.ID || list.Keys[0].Key != "" {
 		t.Fatalf("the keys listed: %+v %v", list.Keys, err)

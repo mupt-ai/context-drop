@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 type accessFixture struct {
 	lab
-	hire    hires.Status
+	hire    hireapi.Status
 	machine *startingMachine
 	creator pool.Client
 	folder  string
@@ -43,8 +43,8 @@ func newAccessFixture(t *testing.T) accessFixture {
 	l.cancel = append(l.cancel, cancel)
 	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
-	var st hires.Status
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right", People: hires.PeopleOrg}, &st); code != 201 {
+	var st hireapi.Status
+	if code := l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right", People: hireapi.PeopleOrg}, &st); code != 201 {
 		t.Fatal(code)
 	}
 	waitFor(t, "fixture hire and machine", func() bool {

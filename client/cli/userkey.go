@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/clikit"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
@@ -25,8 +24,8 @@ func userKey(cmd *cobra.Command, env, what string) (string, error) {
 	if key := strings.TrimSpace(os.Getenv(env)); key != "" {
 		return key, nil
 	}
-	if clikit.StdinIsTerminal(cmd) {
-		key, err := clikit.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), what+": ")
+	if stdinIsTerminal(cmd) {
+		key, err := readSecret(cmd, bufio.NewReader(cmd.InOrStdin()), what+": ")
 		if err != nil || key != "" {
 			return key, err
 		}

@@ -43,11 +43,32 @@ func MakeID(agent, nativeID string) string {
 	return prefix + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// Status values. Unknown means the agent's state could not be determined; StatusOffline (types.go) is an
-// agent whose machine is not connected.
+// Status values. Unknown means the agent's state could not be determined, and offline that its machine
+// is not connected: the server says that, never a machine.
 const (
 	StatusIdle    = "idle"
 	StatusWorking = "working"
 	StatusBlocked = "blocked"
 	StatusUnknown = "unknown"
+	StatusOffline = "offline"
+)
+
+// How a message reached an agent (SendResult.Method), and why a first choice was passed over
+// (SendResult.FallbackReason).
+const (
+	DeliveryClaudeTerminal      = "claude_terminal"
+	DeliveryClaudePeerSocket    = "claude_peer_socket"
+	DeliveryCodexSteer          = "codex_steer"
+	DeliveryCodexQueue          = "codex_queue"
+	DeliveryPiSocket            = "pi_extension_socket"
+	DeliveryPiTerminal          = "pi_terminal"
+	DeliveryOpenCodeAPI         = "opencode_api"
+	DeliveryAntigravityTerminal = "antigravity_terminal"
+	DeliveryT3Prompt            = "t3_prompt"
+
+	FallbackClaudeNotIdle          = "claude_not_idle"
+	FallbackClaudeTextNotTypable   = "claude_text_not_typable"
+	FallbackClaudeInputUnavailable = "claude_input_unavailable"
+	FallbackCodexSteerUnavailable  = "codex_steer_unavailable"
+	FallbackPiExtensionUnavailable = "pi_extension_unavailable"
 )

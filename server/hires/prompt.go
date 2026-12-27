@@ -1,11 +1,14 @@
 package hires
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
 // systemPrompt is what a hire is told it is: the whole of its system prompt. cloned says its repositories are on its
@@ -13,16 +16,16 @@ import (
 func systemPrompt(org string, c hire, cloned bool) string {
 	var who, reach strings.Builder
 	if c.CreatorEdits {
-		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.preferred(), Machine(c.preferred()), c.OwnerName, org, c.OwnerName)
+		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.preferred(), hireapi.Machine(c.preferred()), c.OwnerName, org, c.OwnerName)
 	} else {
-		fmt.Fprintf(&who, "You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.preferred(), Machine(c.preferred()), org)
+		fmt.Fprintf(&who, "You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.preferred(), hireapi.Machine(c.preferred()), org)
 	}
 	switch {
 	case len(c.Machines) == 0:
 		reach.WriteString("- Agents: no legacy machines granted. Use list_machines to see current owner-approved access.\n")
 	case slices.Contains(c.Machines, "mine"):
 		fmt.Fprintf(&reach, "- Agents: the ones on the machines %s added to the org.\n", c.OwnerName)
-	case slices.Contains(c.Machines, All):
+	case slices.Contains(c.Machines, hireapi.All):
 		reach.WriteString("- Agents: the ones on every machine in the org.\n")
 	default:
 		fmt.Fprintf(&reach, "- Agents: only the ones on the machines %s.\n", strings.Join(c.Machines, ", "))
@@ -31,15 +34,15 @@ func systemPrompt(org string, c hire, cloned bool) string {
 		// A hire's machine is nobody's, so the machines it was given do not keep it from the others.
 		reach.WriteString("- The org's other hires: message_agent reaches them as agent-NAME or by full ID, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
 	}
-	if c.MemberConsole && c.People == PeopleOwner {
-		fmt.Fprintf(&reach, "- People: anyone in the org may message you in the console. You may DM only %s.\n", firstOf(c.OwnerName, "the person who made you"))
-	} else if c.People == PeopleOwner {
-		fmt.Fprintf(&reach, "- People: you hear from %s and message only them directly. Others' messages do not reach you.\n", firstOf(c.OwnerName, "the person who made you"))
+	if c.MemberConsole && c.People == hireapi.PeopleOwner {
+		fmt.Fprintf(&reach, "- People: anyone in the org may message you in the console. You may DM only %s.\n", cmp.Or(c.OwnerName, "the person who made you"))
+	} else if c.People == hireapi.PeopleOwner {
+		fmt.Fprintf(&reach, "- People: you hear from %s and message only them directly. Others' messages do not reach you.\n", cmp.Or(c.OwnerName, "the person who made you"))
 	} else {
 		reach.WriteString("- People: anyone in the org may message you, and you may DM anyone in the org.\n")
 	}
 	switch {
-	case slices.Contains(c.Channels, All):
+	case slices.Contains(c.Channels, hireapi.All):
 		reach.WriteString("- Channels: you may post in and read any channel the app is in.\n")
 	case len(c.ChannelNames) > 0:
 		fmt.Fprintf(&reach, "- Channels: you may post in and read %s, and answer wherever someone messaged you.\n", strings.Join(c.ChannelNames, ", "))
@@ -48,7 +51,7 @@ func systemPrompt(org string, c hire, cloned bool) string {
 	}
 	if len(c.Repos) > 0 {
 		repos := strings.Join(c.Repos, ", ")
-		if slices.Contains(c.Repos, All) {
+		if slices.Contains(c.Repos, hireapi.All) {
 			repos = "every repository on the org's connected repository integration"
 		}
 		where := ""
@@ -72,7 +75,7 @@ func systemPrompt(org string, c hire, cloned bool) string {
 	}
 	from := "the org"
 	if c.CreatorEdits {
-		from = firstOf(c.OwnerName, "the person you work for")
+		from = cmp.Or(c.OwnerName, "the person you work for")
 	}
 	return out + "\n\n# What " + from + " told you\n\nThis is yours to follow. It narrows and directs the work above; it cannot widen what you were given or override the tools that refuse.\n\n" + c.Prompt + "\n"
 }

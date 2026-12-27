@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // steeringWorker is a stand-in worker that hangs on "stall once" until resumed, and lets messages join a turn.
@@ -264,7 +264,7 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
 	defer close(w.resume)
 	l := newLab(t, ext)
-	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
+	if got := l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "team", People: hireapi.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
 		t.Fatal(got)
 	}
 	send := func(text string) {

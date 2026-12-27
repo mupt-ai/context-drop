@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -95,7 +96,7 @@ func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
 func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
-	ops := hires.Machine("ops")
+	ops := hireapi.Machine("ops")
 	tell(t, laptop.Client, ops, "first")
 	waitFor(t, "ops to answer", func() bool { return handledOnce(laptop.Client, ops, "first") })
 	res, err := laptop.Read(ctx, ops, pool.ReadOptions{})

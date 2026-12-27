@@ -15,7 +15,6 @@ import (
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/drop"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +87,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("Start here", newSetupCommand())
 	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
 		newApprovalsCommand(), newWhoamiCommand())
-	section("Hires", hires.Command(extensionCLI()))
+	section("Hires", hireCommand(machineHireEnv))
 	section("People", newPeopleCommand(), newUploadCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newWebCommand(), newMachinesCommand(), newInitCommand(), newDaemonCommand())
 	section("Integrations", extensionCommands()...)

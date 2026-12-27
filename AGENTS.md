@@ -41,12 +41,21 @@ one agent program (claude, codex, pi, opencode, antigravity), `mux_*.go` the ter
 file is. A test sits beside the file it tests, under the same name, and what the tests share (`fakeHost`)
 is in `testkit_test.go`. A new file keeps to these names.
 
+## Who uses whom
+
+`core/` is what goes over the wire: `core/pool` for agents, `core/hireapi` for hires. `client/` runs on a
+person's machine and `server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never
+each other; an extension uses only `core/` and `extensions/sdk`. That is for code: a test may drive a real
+client against a real server. `cdrop` is built with nothing of the server's, and with SQLite only for
+`client/agents` to read Antigravity CLI's files. `folders_test.go` at the root holds all of it, and
+`mayUse` there is the list to change when a folder is added.
+
 ## Core is extension-free
 
 The core (`client/...`, `core/...`, `mods/...`, `server/...`, `cmd/cdrop`, `cmd/context-drop-server`,
 `cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension code, and of
 `contextdrop.dev/context-drop/extensions/...` may import only `extensions/sdk`
-(enforced by `TestCoreDoesNotDependOnExtensions` in `server/orgserver/purity_test.go`).
+(enforced by `TestCoreIsBuiltWithoutExtensions` in `folders_test.go`).
 
 - Public extension contract: `extensions/sdk`. HTTP server and Host client for remote extensions: `extensions/sdk/remote`.
 - Public server entrypoint: `server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.

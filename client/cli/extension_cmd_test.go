@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
@@ -311,7 +311,7 @@ func TestExtensionHelpLeavesOutHiddenCommands(t *testing.T) {
 	old := sdk.CommandSpec{Name: "old-name", Short: "The earlier name", Hidden: true}
 	group := sdk.CommandSpec{Name: "access", Short: "Who may", Subcommands: []sdk.CommandSpec{{Name: "open", Short: "Anyone"}, old}}
 	var out bytes.Buffer
-	printExtensionCommandsHelp(&out, orgserver.ExtensionInfo{Name: "chat", Commands: []sdk.CommandSpec{group, old}})
+	printExtensionCommandsHelp(&out, pool.ExtensionInfo{Name: "chat", Commands: []sdk.CommandSpec{group, old}})
 	printCommandSpecHelp(&out, "chat", []string{"access"}, group)
 	if got := out.String(); !strings.Contains(got, "access") || !strings.Contains(got, "open") || strings.Contains(got, "old-name") {
 		t.Fatalf("help = %q", got)

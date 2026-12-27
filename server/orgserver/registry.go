@@ -157,33 +157,6 @@ func scanOrgExtensions(rows rowScanner) ([]StoredOrgExtension, error) {
 	return out, rows.Err()
 }
 
-// ExtensionInfo is one row returned by `POST /v1/{org}/extensions` (`cdrop extension list`).
-type ExtensionInfo struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
-	Remote      bool   `json:"remote"`
-	// Kind is "mcp" for an MCP server, which may share its name with another extension.
-	Kind      string            `json:"kind,omitempty"`
-	URL       string            `json:"url,omitempty"`
-	Connected bool              `json:"connected"`
-	Detail    string            `json:"detail,omitempty"`
-	Features  []sdk.Feature     `json:"features,omitempty"`
-	Needs     []sdk.Need        `json:"needs,omitempty"`
-	Targets   []sdk.TargetSpec  `json:"targets,omitempty"`
-	Commands  []sdk.CommandSpec `json:"commands,omitempty"`
-	Tools     []sdk.ToolSpec    `json:"tools,omitempty"`
-}
-
-// ExtensionCatalog is returned by `POST /v1/{org}/extensions/catalog` for MCP servers and agents.
-type ExtensionCatalog struct {
-	// Tools are the active tools for the requested audience whose owning extension is connected.
-	Tools []sdk.RegisteredTool `json:"tools"`
-	// SendTargets describes every connected send-capable extension for building the MCP `send` tool.
-	SendTargets []sdk.SendTargetInfo `json:"send_targets"`
-}
-
 // registry returns the server's extension Registry, lazily initializing an empty MemoryRegistry if needed.
 func (s *Server) registry() *sdk.MemoryRegistry {
 	s.mu.Lock()
@@ -416,7 +389,7 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 	}
 	s.syncOrgExtensions(c.org)
 	list := s.registry().All(c.org)
-	out := make([]ExtensionInfo, 0, len(list))
+	out := make([]pool.ExtensionInfo, 0, len(list))
 	for _, b := range list {
 		m := b.Manifest()
 		sum, _ := b.Summary(r.Context(), c.org)
@@ -433,7 +406,7 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 				}
 			}
 		}
-		out = append(out, ExtensionInfo{
+		out = append(out, pool.ExtensionInfo{
 			Name:        m.Name,
 			Kind:        kind,
 			Version:     m.Version,
@@ -654,8 +627,8 @@ func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, cat)
 }
 
-func (s *Server) extensionCatalog(ctx context.Context, org string, audience sdk.ToolAudience) ExtensionCatalog {
-	cat := ExtensionCatalog{
+func (s *Server) extensionCatalog(ctx context.Context, org string, audience sdk.ToolAudience) pool.ExtensionCatalog {
+	cat := pool.ExtensionCatalog{
 		Tools:       []sdk.RegisteredTool{},
 		SendTargets: []sdk.SendTargetInfo{},
 	}

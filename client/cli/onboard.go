@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/clikit"
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
@@ -914,16 +913,13 @@ func osName() string {
 	return name + " " + runtime.GOARCH
 }
 
-// openBrowser is a seam for tests.
-var openBrowser = clikit.OpenBrowser
-
 func newWebCommand() *cobra.Command {
 	var printOnly bool
 	cmd := &cobra.Command{
 		Use:   "web",
 		Short: "Open your org's dashboard in the browser",
 		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
-			"and its connected clikit. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
+			"and its connected extensions. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
 			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
 			"Either way the link works once, and only for a few minutes. On a server in your tailnet, which knows who\n" +
 			"opens it, the link is the console's own address.",

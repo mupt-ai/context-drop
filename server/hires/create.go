@@ -1,26 +1,28 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	var in Settings
+	var in hireapi.Settings
 	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
-	if (isSub(in.Provider) || canonicalPeople(in.People) == PeopleOwner) && user == "" {
+	if (hireapi.IsSub(in.Provider) || canonicalPeople(in.People) == hireapi.PeopleOwner) && user == "" {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in to bind a creator")
 		return
 	}
-	by := maker{admin: true, user: user, name: firstOf(person, c.Machine), by: c.Machine}
+	by := maker{admin: true, user: user, name: cmp.Or(person, c.Machine), by: c.Machine}
 	made, err := e.create(w, r, c.Org, in, by, func(draft hire) bool { return e.allowChange(w, r, c, draft, "create", binding("create", in)) })
 	if !succeeded(w, err) {
 		return
@@ -41,22 +43,22 @@ type maker struct {
 }
 
 // create makes a hire with in for m, once allowed says whoever asks may, or has answered them.
-func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Settings, m maker, allowed func(draft hire) bool) (hire, error) {
+func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hireapi.Settings, m maker, allowed func(draft hire) bool) (hire, error) {
 	// A server with no worker runs none: say so before asking for keys it would have no use for.
 	if e.off() {
 		return hire{}, errNoWorker
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if !validName(in.Name) {
+	if !hireapi.ValidName(in.Name) {
 		return hire{}, refuse("a hire's name is lowercase letters, digits, and dashes, like ops or sam")
 	}
 	if cur, err := e.lookup(org, in.Name); err == nil {
-		return hire{}, refusal{http.StatusConflict, "exists", "the org has a hire named " + in.Name + " already (" + Machine(cur.Name) + "); change it with `cdrop hire edit " + in.Name + "`"}
+		return hire{}, refusal{http.StatusConflict, "exists", "the org has a hire named " + in.Name + " already (" + hireapi.Machine(cur.Name) + "); change it with `cdrop hire edit " + in.Name + "`"}
 	} else if !errors.Is(err, errNoAgent) {
 		return hire{}, err
 	}
-	draft := in.draft(m)
-	if isSub(in.Provider) && !draft.CreatorEdits {
+	draft := draft(in, m)
+	if hireapi.IsSub(in.Provider) && !draft.CreatorEdits {
 		return hire{}, refuse("a subscription requires payer control")
 	}
 	if err := e.useSavedComputerKey(org, &draft, in, true); err != nil {
@@ -81,7 +83,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		if st.named(in.Name) != nil {
 			return errTaken
 		}
-		if !in.PlanAt.IsZero() && isSub(draft.Provider) && !planUnchanged(st, draft.ModelFrom, draft.Model, in.PlanAt) {
+		if !in.PlanAt.IsZero() && hireapi.IsSub(draft.Provider) && !planUnchanged(st, draft.ModelFrom, draft.Model, in.PlanAt) {
 			return errCredentialChanged
 		}
 		if draft.Front {
@@ -104,9 +106,9 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 
 // draft is a new hire of m's, before the settings are applied. Whoever pays for it alone controls it: only one
 // that uses what is the org's is an administrator's to change.
-func (in Settings) draft(m maker) hire {
+func draft(in hireapi.Settings, m maker) hire {
 	usesOrgs := in.SenderPlan || (in.Front != nil && *in.Front) || in.E2BSaved ||
-		(!isSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
+		(!hireapi.IsSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
 	c := hire{Name: in.Name, Session: newSession(), Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC(), Machines: []string{}}
 	c.CreatorEdits = m.user != "" && (!m.admin || !usesOrgs)
 	c.MemberConsole = in.SenderPlan
@@ -123,12 +125,12 @@ func allowModelCheck(w http.ResponseWriter) {
 // addApps gives a new agent an app of its own at each source where the org can make one: people give it a
 // channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
 // offers to make it.
-func (e *Ext) addApps(ctx context.Context, org, by string, c hire) []StatusApp {
+func (e *Ext) addApps(ctx context.Context, org, by string, c hire) []hireapi.StatusApp {
 	if c.ModelFrom == senderPlan {
 		return nil
 	}
 	agent, name := c.id(org), c.Name
-	var pending []StatusApp
+	var pending []hireapi.StatusApp
 	for _, s := range e.host.Sources(ctx, org, agent) {
 		if !s.Ready || len(s.Apps) > 0 {
 			continue
@@ -139,10 +141,10 @@ func (e *Ext) addApps(ctx context.Context, org, by string, c hire) []StatusApp {
 			continue
 		}
 		if !app.Installed && app.InstallURL != "" {
-			pending = append(pending, StatusApp{
+			pending = append(pending, hireapi.StatusApp{
 				Kind:       s.Kind,
-				Title:      firstOf(s.Title, s.Kind),
-				Name:       firstOf(app.Name, name),
+				Title:      cmp.Or(s.Title, s.Kind),
+				Name:       cmp.Or(app.Name, name),
 				InstallURL: app.InstallURL,
 			})
 		}

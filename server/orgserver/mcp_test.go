@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/mcpremote"
 	"contextdrop.dev/context-drop/server/mcpremote/mcptest"
-	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/orgserver/orgtest"
 )
 
@@ -40,13 +40,13 @@ func newMCPLab(t *testing.T) mcpLab {
 }
 
 // add adds the server in the console, named tracker unless in says.
-func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, orgserver.AddedServer) {
+func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, pool.AddedServer) {
 	l.T.Helper()
 	body := map[string]any{"url": l.at.Endpoint(), "name": "tracker"}
 	for k, v := range in {
 		body[k] = v
 	}
-	var out orgserver.AddedServer
+	var out pool.AddedServer
 	return b.Call("POST", "connections?org=lab", true, body, &out), out
 }
 
@@ -68,7 +68,7 @@ func (l mcpLab) hire(name string, allow ...string) string {
 	l.T.Helper()
 	in, _ := json.Marshal(map[string]any{"name": name, "key": "sk-ant-right", "people": "org", "allow": allow})
 	code, body := l.Ada.Send("POST", "agents?org=lab", in)
-	var st hires.Status
+	var st hireapi.Status
 	if err := json.Unmarshal([]byte(body), &st); code >= 300 || err != nil {
 		l.T.Fatalf("make %s: %d %s", name, code, body)
 	}

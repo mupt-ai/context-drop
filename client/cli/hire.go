@@ -1,7 +1,8 @@
-package hires
+package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,12 +13,38 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"contextdrop.dev/context-drop/client/clikit"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
-// Command is `cdrop hire`.
-func Command(env clikit.CLI) *cobra.Command {
+// hireEnv is what the hire commands ask of the machine they run on, which a test answers for.
+type hireEnv struct {
+	// org is this machine's org membership, or an error saying how to join one.
+	org func() (pool.Membership, error)
+	// wizard opens the pages a command asks a person several things with, under subtitle. It returns nil
+	// where there is no terminal to draw them on: the command then takes flags.
+	wizard func(cmd *cobra.Command, subtitle string) wizardPages
+	// The rest read and change who may start agents on this machine, and where: see starters.go.
+	letStart        func(who string, on bool) (changed bool, err error)
+	starters        func() (who []string, installed bool)
+	startFolders    func(who string) (named, shared []string)
+	setStartFolders func(who string, dirs []string) error
+	startArgs       func(who string) bool
+	setStartArgs    func(who string, on bool) error
+}
+
+// machineHireEnv is the hireEnv of the machine cdrop runs on.
+var machineHireEnv = hireEnv{org: orgMembership, wizard: openWizard, letStart: letStart, starters: starters,
+	startFolders: startFolders, setStartFolders: setStartFolders, startArgs: startArgs, setStartArgs: setStartArgs}
+
+// client is the org client for a command: a change that needs an owner's approval asks for it.
+func (e hireEnv) client(cmd *cobra.Command) (pool.Client, pool.Membership, error) {
+	m, err := e.org()
+	return orgClient(cmd, m), m, err
+}
+
+// hireCommand is `cdrop hire`.
+func hireCommand(env hireEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hire",
 		Short: "Create a hire: always on, remembers its conversation",
@@ -30,20 +57,20 @@ func Command(env clikit.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(renameCommand(env), appCommand(env))
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), credentialsCommand(env), keyCommand(env), removeCommand(env))
+	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env))
+	cmd.AddCommand(hireCreateCommand(env), hireEditCommand(env), hireListCommand(env), startHereCommand(env), hireCredentialsCommand(env), hireKeyCommand(env), hireRemoveCommand(env))
 	return cmd
 }
 
-// flags are the settings `create` and `edit` take.
-type flags struct {
+// hireFlags are the settings `create` and `edit` take.
+type hireFlags struct {
 	key, provider, model, baseURL, e2bKey  string
 	machines, repos, channels, allow, deny []string
 	people, prompt, promptFile             string
 	front                                  bool
 }
 
-func (f *flags) add(cmd *cobra.Command, edit bool) {
+func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key of its own for the model, or `saved` for saved credentials (default: saved credentials, then the server's model, or asks)")
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key); or a subscription you connected, as `cdrop hire credentials` lists it, which takes no key")
@@ -53,7 +80,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
 	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from: owner (only you) or org (anyone) (default: owner when known)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
-	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
+	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(hireapi.Tools, ", "))
 	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
 	promptHelp := "what it is told to do and be, added to its system prompt"
@@ -66,10 +93,10 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 }
 
 // settings turns the flags that were given into Settings, resolving Slack channel names to IDs.
-func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settings, error) {
+func (f *hireFlags) settings(cmd *cobra.Command, c pool.Client, name string) (hireapi.Settings, error) {
 	fs := cmd.Flags()
-	in := Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
-		Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
+	in := hireapi.Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
+		Model: hireapi.Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
 	// `saved` in place of a key puts it on saved credentials (see credentials.go).
 	if strings.EqualFold(in.Key, savedWord) {
 		in.Key, in.KeySaved = "", true
@@ -83,7 +110,7 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	if fs.Changed("machines") {
 		in.Machines = f.machines
 		if len(in.Machines) == 1 && in.Machines[0] == "all" {
-			in.Machines = []string{All}
+			in.Machines = []string{hireapi.All}
 		}
 	}
 	if fs.Changed("front") {
@@ -113,10 +140,10 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 		for _, ch := range f.channels {
 			ch = strings.TrimSpace(ch)
 			switch {
-			case ch == "all" || ch == All:
-				in.Channels = []string{All}
-			case ch == None:
-				in.Channels = []string{None}
+			case ch == "all" || ch == hireapi.All:
+				in.Channels = []string{hireapi.All}
+			case ch == hireapi.None:
+				in.Channels = []string{hireapi.None}
 			case ch != "":
 				in.Channels = append(in.Channels, ch)
 			}
@@ -125,20 +152,22 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	return in, nil
 }
 
-// post sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
+// postHire sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
 // key for its computer, a person at a terminal is asked for: on the wizard's pages where there is a
 // terminal to draw them on, and at a prompt otherwise.
-func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Settings) (Status, error) {
-	var st Status
+func postHire(cmd *cobra.Command, env hireEnv, c pool.Client, path string, in hireapi.Settings) (hireapi.Status, error) {
+	var st hireapi.Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	if !modelFailed(err) && !needsComputer(err) {
 		return st, err
 	}
 	if w := wizardFor(env, cmd); w != nil {
 		defer w.Close()
-		return sendAsking(w, in, &modelPages{w: w}, func(in Settings) (Status, error) { return send(w, c, "Setting Up "+in.Name, path, in) })
+		return sendAsking(w, in, &modelPages{w: w}, func(in hireapi.Settings) (hireapi.Status, error) {
+			return sendHire(w, c, "Setting Up "+in.Name, path, in)
+		})
 	}
-	if !clikit.StdinIsTerminal(cmd) {
+	if !stdinIsTerminal(cmd) {
 		return st, err
 	}
 	stdin := bufio.NewReader(cmd.InOrStdin())
@@ -148,7 +177,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 		switch {
 		case needsComputer(err):
 			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --org --e2b-key KEY` saves one for shared agents.")
-			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
+			if in.E2BKey, err = readSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
 			if in.E2BKey == "" {
@@ -156,7 +185,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 			}
 		case perr != nil && perr.Code == "key_required":
 			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari. `cdrop hire credentials set --org --key KEY` saves one for shared agents.")
-			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
+			if in.Key, err = readSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
 			if in.Key == "" {
@@ -172,8 +201,8 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 	return st, err
 }
 
-func createCommand(env clikit.CLI) *cobra.Command {
-	var f flags
+func hireCreateCommand(env hireEnv) *cobra.Command {
+	var f hireFlags
 	var startHere, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
@@ -193,7 +222,7 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			"  cdrop hire create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, m, err := env.Client(cmd)
+			c, m, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
@@ -206,9 +235,9 @@ func createCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 
-			var st Status
+			var st hireapi.Status
 			if name != "" {
-				st, err = post(cmd, env, c, "agents/create", in)
+				st, err = postHire(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
 				_, err = createWizard(cmd, env, w, c, in, startHere, noOpen)
 				w.Close()
@@ -220,16 +249,16 @@ func createCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Made hire %s in org %s.\n\n", st.Name, m.Org)
-			h := hereOf(cmd.Context(), env, c)
+			h := startHereOf(cmd.Context(), env, c)
 			if startHere {
 				// Its row below then says this machine lets it.
-				if !h.reaches(st.Machines, person(st)) {
+				if !h.reaches(st.Machines, speaksFor(st)) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was not given %s, so --start-here changed nothing: it starts agents only on its machines.\n\n", m.Machine)
 				} else if err := startHereNow(h, st); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
 				}
 			}
-			describe(cmd.ErrOrStderr(), st, h.row(st))
+			describeHire(cmd.ErrOrStderr(), st, h.row(st))
 			showPendingApps(cmd, st.Apps, !noOpen)
 			return nil
 		},
@@ -240,23 +269,23 @@ func createCommand(env clikit.CLI) *cobra.Command {
 	return cmd
 }
 
-func showPendingApps(cmd *cobra.Command, apps []StatusApp, open bool) {
+func showPendingApps(cmd *cobra.Command, apps []hireapi.StatusApp, open bool) {
 	for _, a := range apps {
 		if a.InstallURL == "" {
 			continue
 		}
-		where := firstOf(a.Title, a.Kind)
+		where := cmp.Or(a.Title, a.Kind)
 		fmt.Fprintf(cmd.OutOrStdout(), "\nApprove %s on %s:\n%s\n", a.Name, where, a.InstallURL)
 		if open {
-			if err := openLink(a.InstallURL); err != nil {
+			if err := openBrowser(a.InstallURL); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
 			}
 		}
 	}
 }
 
-func editCommand(env clikit.CLI) *cobra.Command {
-	var f flags
+func hireEditCommand(env hireEnv) *cobra.Command {
+	var f hireFlags
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
 		Short: "Change what a hire is given",
@@ -269,7 +298,7 @@ func editCommand(env clikit.CLI) *cobra.Command {
 			"  cdrop hire edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
+			c, _, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
@@ -277,18 +306,18 @@ func editCommand(env clikit.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var st Status
+			var st hireapi.Status
 			if w := wizardFor(env, cmd); w != nil && cmd.Flags().NFlag() == 0 {
 				st, err = editWizard(cmd, w, c, args[0])
 				w.Close()
 			} else {
-				st, err = post(cmd, env, c, "agents/edit", in)
+				st, err = postHire(cmd, env, c, "agents/edit", in)
 			}
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Changed hire %s.\n\n", st.Name)
-			describe(cmd.ErrOrStderr(), st, hereOf(cmd.Context(), env, c).row(st))
+			describeHire(cmd.ErrOrStderr(), st, startHereOf(cmd.Context(), env, c).row(st))
 			return nil
 		},
 	}
@@ -296,23 +325,23 @@ func editCommand(env clikit.CLI) *cobra.Command {
 	return cmd
 }
 
-func listCommand(env clikit.CLI) *cobra.Command {
+func hireListCommand(env hireEnv) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "Show the org's hires and what each was given",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client(cmd)
+			c, m, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
-			var l List
+			var l hireapi.List
 			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
 				return err
 			}
 			if asJSON {
-				return env.JSON(cmd.OutOrStdout(), l)
+				return writeJSON(cmd.OutOrStdout(), l)
 			}
 			out := cmd.OutOrStdout()
 			switch {
@@ -320,13 +349,13 @@ func listCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintf(out, "Org %s has no hire. Make one with `cdrop hire create NAME`.\n", m.Org)
 				return nil
 			}
-			h := hereOf(cmd.Context(), env, c)
+			h := startHereOf(cmd.Context(), env, c)
 			for i, st := range l.Agents {
 				if i > 0 {
 					fmt.Fprintln(out)
 				}
 				fmt.Fprintf(out, "%s\n\n", st.Name)
-				describe(out, st, h.row(st))
+				describeHire(out, st, h.row(st))
 			}
 			return nil
 		},
@@ -335,7 +364,7 @@ func listCommand(env clikit.CLI) *cobra.Command {
 	return cmd
 }
 
-func removeCommand(env clikit.CLI) *cobra.Command {
+func hireRemoveCommand(env hireEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},
@@ -343,7 +372,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 		Long:    "Removes a hire, deletes its extension apps, and throws its computer and conversation away. One made again under the same name is a new agent: nothing meant for this one reaches it.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
+			c, _, err := env.client(cmd)
 			if err != nil {
 				return err
 			}
@@ -356,7 +385,7 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Its messaging app is still there (%s).\n", out.Apps)
 			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
-			if said := hereOf(cmd.Context(), env, c).forget(firstOf(out.Removed, args[0])); said != "" {
+			if said := startHereOf(cmd.Context(), env, c).forget(cmp.Or(out.Removed, args[0])); said != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
 			return nil
@@ -365,41 +394,41 @@ func removeCommand(env clikit.CLI) *cobra.Command {
 	return cmd
 }
 
-// describe prints what a hire is and was given, one thing a line: a label, then what it is,
+// describeHire prints what a hire is and was given, one thing a line: a label, then what it is,
 // wrapped under itself so a long list of tools stays in its column. starts, where not empty, says
 // whether the machine this is printed on lets it start agents.
-func describe(w io.Writer, st Status, starts string) {
+func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	machines := strings.Join(st.Machines, ", ")
 	switch machines {
 	case "":
 		machines = "none"
-	case All:
+	case hireapi.All:
 		machines = "every machine"
 	case "mine":
 		machines = st.Owner + "'s machines"
 	}
 	people := "anyone in the org may message it"
-	if st.MemberConsole && st.People == PeopleOwner {
+	if st.MemberConsole && st.People == hireapi.PeopleOwner {
 		people = "anyone in the org may message it in the console; it may DM only " + st.Owner
-	} else if st.People == PeopleOwner {
+	} else if st.People == hireapi.PeopleOwner {
 		people = "only " + st.Owner + " may message it"
 	}
 	model := st.Model.Model
 	switch {
 	case st.Model.Provider == "":
-	case st.Model.Provider == dari:
+	case st.Model.Provider == hireapi.Dari:
 		model = "the account's default Dari router"
 		if u, err := url.Parse(st.Model.BaseURL); err == nil && u.Host != "" {
 			model = "the Dari router at " + strings.TrimRight(u.Host+u.Path, "/")
 		}
-	case st.Model.Provider == custom:
+	case st.Model.Provider == hireapi.Custom:
 		// An endpoint of the org's own: where it is says more than "custom".
 		at := st.Model.BaseURL
 		if u, err := url.Parse(at); err == nil && u.Host != "" {
 			at = u.Host
 		}
 		model += " (at " + at + ")"
-	case st.KeyFrom != "" && isSub(st.Model.Provider):
+	case st.KeyFrom != "" && hireapi.IsSub(st.Model.Provider):
 		model += " (" + savedOf(st.KeyFrom) + " " + st.Model.Provider + " subscription)"
 	case st.KeyFrom != "":
 		model += " (" + st.Model.Provider + ", " + savedOf(st.KeyFrom) + " saved key)"
@@ -430,7 +459,7 @@ func describe(w io.Writer, st Status, starts string) {
 	}
 	if len(st.Repos) > 0 {
 		names := strings.Join(st.Repos, ", ")
-		if names == All {
+		if names == hireapi.All {
 			names = "all"
 		}
 		rows = append(rows, [2]string{"repositories", names})
@@ -455,12 +484,12 @@ func describe(w io.Writer, st Status, starts string) {
 	if st.Failed != "" {
 		rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
 	}
-	table(w, rows)
+	printRows(w, rows)
 }
 
 // savedOf is whose saved credentials an agent is on, as a possessive: from is "org" or a person's name.
 func savedOf(from string) string {
-	if from == CredsOrg {
+	if from == hireapi.CredsOrg {
 		return "the org's"
 	}
 	return from + "'s"
@@ -475,16 +504,20 @@ func promptSummary(p string) string {
 	return line
 }
 
-// table prints rows of a label and a value, the values in one column and wrapped under themselves at
+// printRows prints rows of a label and a value, the values in one column and wrapped under themselves at
 // the terminal's width.
-func table(w io.Writer, rows [][2]string) {
+func printRows(w io.Writer, rows [][2]string) {
 	label := 0
 	for _, r := range rows {
 		label = max(label, len(r[0]))
 	}
 	room := max(lineWidth(w)-label-4, 30)
 	for _, r := range rows {
-		for i, line := range wrap(r[1], room) {
+		lines := wrapWords(r[1], room)
+		if len(lines) == 0 {
+			lines = []string{""} // a label with nothing beside it still has its line
+		}
+		for i, line := range lines {
 			name := ""
 			if i == 0 {
 				name = r[0]
@@ -504,20 +537,25 @@ func lineWidth(w io.Writer) int {
 	return 100
 }
 
-// wrap breaks text at its spaces into lines of at most width runes; a word longer than that has a line
-// to itself.
-func wrap(text string, width int) []string {
-	var lines []string
-	line := ""
-	for _, word := range strings.Fields(text) {
-		switch {
-		case line == "":
-			line = word
-		case len([]rune(line))+1+len([]rune(word)) <= width:
-			line += " " + word
-		default:
-			lines, line = append(lines, line), word
-		}
+func hireRenameCommand(env hireEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rename NAME NEW-NAME",
+		Short: "Rename a hire, keeping its old address working",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, _, err := env.client(cmd)
+			if err != nil {
+				return err
+			}
+			var out struct{ Name, Apps string }
+			if err := c.Post(cmd.Context(), "agents/rename", hireapi.RenameRequest{Name: args[0], NewName: args[1]}, &out); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s. Message it at %s.\n", args[0], out.Name, hireapi.Machine(out.Name))
+			if out.Apps != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s.\n", out.Apps)
+			}
+			return nil
+		},
 	}
-	return append(lines, line)
 }

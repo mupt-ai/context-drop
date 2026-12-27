@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/extensions/sdk"
@@ -224,8 +225,8 @@ func TestNewHireGitHubGrants(t *testing.T) {
 	p := orgtest.NewAgents(t, "", "")
 	o := orgtest.NewOrg(t, p, &github.Ext{})
 	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
-	var st hires.Status
-	if err := c.Post(t.Context(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st); err != nil {
+	var st hireapi.Status
+	if err := c.Post(t.Context(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	var state struct {
@@ -250,7 +251,7 @@ func TestNewHireGitHubGrants(t *testing.T) {
 			check(tool.Name, false)
 		}
 	}
-	if err := c.Post(t.Context(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil); err != nil {
+	if err := c.Post(t.Context(), "agents/edit", hireapi.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("github_read_file", true)

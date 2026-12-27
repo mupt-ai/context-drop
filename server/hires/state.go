@@ -12,12 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
 type thinking struct {
-	model                        Model
+	model                        hireapi.Model
 	sealed, fromWho              string
 	sharedPlanAt, personalPlanAt time.Time
 }
@@ -46,17 +47,6 @@ func (st *orgState) clearFront() {
 	}
 }
 
-// Who a hire may message among people, and who may message it.
-const (
-	// PeopleOwner is the person it works for, and nobody else.
-	PeopleOwner = "owner"
-	// PeopleOrg is anyone in the org.
-	PeopleOrg = "org"
-)
-
-// All, in a list of machines or channels, is every one.
-const All = "*"
-
 // hire is one hire and everything it was given.
 type hire struct {
 	Name  string   `json:"name"`
@@ -68,11 +58,11 @@ type hire struct {
 	// Host is a hash of the credential the server running it now gave its worker: the worker's calls act as this
 	// hire only with that credential, so a worker still finishing a turn for one removed since never
 	// acts as one made again under the name.
-	Host        string `json:"host,omitempty"`
-	Permissions `json:"permissions"`
-	Owner       string `json:"owner,omitempty"`
-	OwnerName   string `json:"owner_name,omitempty"`
-	Model
+	Host                string `json:"host,omitempty"`
+	hireapi.Permissions `json:"permissions"`
+	Owner               string `json:"owner,omitempty"`
+	OwnerName           string `json:"owner_name,omitempty"`
+	hireapi.Model
 	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
 	// (ModelFrom), or else the server's model and key.
 	KeySealed string `json:"key_sealed,omitempty"`
@@ -223,7 +213,7 @@ func (c hire) session(org string) string {
 
 // id is the hire's full agent ID, which stays its own: an answer or a route to it reaches nothing
 // once it is gone, even when another is made under its name.
-func (c hire) id(org string) string { return Machine(c.Name) + "/" + c.session(org) }
+func (c hire) id(org string) string { return hireapi.Machine(c.Name) + "/" + c.session(org) }
 
 // workerKey is what the worker keeps the hire's files and finds its computer by: its own, so one made
 // again under the name never finds this one's. One made before sessions were keeps its name.
@@ -264,17 +254,6 @@ func (e *Ext) forgetSession(org string, c hire) error {
 	return e.host.Trim(c.logName(), org, math.MaxInt64)
 }
 
-// Permissions are independent of the model and of the machine allowlist.
-// Only a hire made for one person before permissions were kept speaks as its creator or receives their DMs.
-type Permissions struct {
-	CreatorEdits    bool `json:"creator_edits"`
-	PrivateHistory  bool `json:"private_history"`
-	MemberConsole   bool `json:"member_console"`
-	DelegateCreator bool `json:"delegate_creator"`
-	CreatorDM       bool `json:"creator_dm"`
-	OrgKeys         bool `json:"org_keys"`
-}
-
 // UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it
 // had then. An empty list of machines stored since is no machines, never all of them. An API key
 // stored without tools stopped working, and is dropped here so that it is never taken for one that has them.
@@ -297,14 +276,14 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(in.Policy, &c.Permissions)
 	}
 	if in.Personal {
-		c.Permissions = Permissions{CreatorEdits: true, PrivateHistory: true, DelegateCreator: true, CreatorDM: true}
+		c.Permissions = hireapi.Permissions{CreatorEdits: true, PrivateHistory: true, DelegateCreator: true, CreatorDM: true}
 		if c.Machines == nil {
 			c.Machines = []string{"mine"}
 		}
 	} else {
-		c.Permissions = Permissions{MemberConsole: true, OrgKeys: true}
+		c.Permissions = hireapi.Permissions{MemberConsole: true, OrgKeys: true}
 		if c.Machines == nil {
-			c.Machines = []string{All}
+			c.Machines = []string{hireapi.All}
 		}
 	}
 	return nil

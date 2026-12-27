@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // Agents in a thread hear each other there, as they hear the people in it, until three of their messages
@@ -126,7 +126,7 @@ func TestAHireOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	event := func(id, channel, text, ts string) {
 		t.Helper()
 		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": channel, "channel_type": "channel", "ts": ts})
@@ -189,8 +189,8 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{hires.All}, Prompt: &prompt})
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "watch", Channels: []string{hireapi.All}, Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	var st slack.Status
 	if err := o.c.Post(context.Background(), "slack/status", struct{}{}, &st); err != nil || st.Installed || st.Mode == slack.ModeAuto {
@@ -277,7 +277,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		t.Fatalf("it posted %v and read %d times, want nothing in C0000OTH", o.posts(), len(o.slack.called("conversations.history")))
 	}
 	// Nor does the thread get round a tool taken away.
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	ask("E12", "still failing?", 12)
@@ -300,7 +300,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	o := newStaffed(t, true)
 	o.ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return true, "", nil }
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	event := func(id, user, text, ts string) {
 		t.Helper()
@@ -418,7 +418,7 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 		return true, "", nil
 	}
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	hear := func(id string, ev, env map[string]any) {
 		t.Helper()
@@ -470,12 +470,12 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 	expect("heard")
 	waitFor(t, "the answer to what it heard", func() bool { return len(o.posts()) == 1 })
 
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	hear("E10", msg("U0000ALX", "the deploy is failing still", slackTS(10)), nil)
 	expect("no_listener")
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil); err != nil {
+	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	restrict(t, o.c)
@@ -506,7 +506,7 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	o := newStaffed(t, true)
 	o.ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return false, "", nil }
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	for i := 1; i <= 5; i++ {
 		o.botEvent(t, app, "own-signing", fmt.Sprintf("E%d", i), map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(i)})
@@ -540,8 +540,8 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 		return l, ok
 	}
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
@@ -570,7 +570,7 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 // one it was given as well as one it was not, and a private one only the bot can find by name.
 func TestAnAgentReadsWhereItsBotWasInvitedThroughTheBot(t *testing.T) {
 	o := newStaffed(t, true)
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{hires.All}})
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{hireapi.All}})
 	o.ownBot(t, "ops")
 	o.slack.mu.Lock()
 	o.slack.invited = []string{"C0000DEP", "G0000WAR"}

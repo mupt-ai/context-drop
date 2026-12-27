@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 	"github.com/spf13/cobra"
 )
 
@@ -803,7 +803,7 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 // a line in its own group, by name where the org has one, so saving the page leaves it as it was. The
 // owner's own ID is no line of its own: it lets in every machine they added, which is My Machines, so it
 // checks that line.
-func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []hires.Status) ([]*checkItem, []string) {
+func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []hireapi.Status) ([]*checkItem, []string) {
 	type line struct {
 		item *checkItem
 		id   string
@@ -836,7 +836,7 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 	for _, a := range agents {
 		it := &checkItem{label: a.Name, note: "hire, in the folders you share or name with `cdrop hire start-here`"}
 		id := a.Agent
-		if named := pool.StartMachine(hires.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
+		if named := pool.StartMachine(hireapi.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
 			id = named
 		}
 		s.people[id] = a.Name
@@ -879,7 +879,7 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 			// An agent its name let in, from before agents had sessions of their own; one listed under the name
 			// now is another agent, which its own line lets in.
 			it := &checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix)}
-			if slices.ContainsFunc(agents, func(a hires.Status) bool { return hires.Machine(a.Name) == name }) {
+			if slices.ContainsFunc(agents, func(a hireapi.Status) bool { return hireapi.Machine(a.Name) == name }) {
 				it.note = "an earlier agent of this name"
 			}
 			*agentLines = append(*agentLines, line{it, id})
@@ -917,14 +917,14 @@ func (s *setupPages) orgPerson(id string) (pool.Person, bool) {
 
 // orgAgents are the org's hires, which a machine may let start agents on it; none where the
 // server has none or cannot be asked.
-func (s *setupPages) orgAgents() []hires.Status {
+func (s *setupPages) orgAgents() []hireapi.Status {
 	m := s.p.state.member
 	if m.Org == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 	defer cancel()
-	var l hires.List
+	var l hireapi.List
 	if err := (pool.Client{Membership: m}).Post(ctx, "agents/list", struct{}{}, &l); err != nil {
 		return nil
 	}

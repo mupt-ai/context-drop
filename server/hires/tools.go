@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -128,7 +129,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		// These run on the hire's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
 	}
-	caller := sdk.NewCaller(org, Machine(ch.Name), "", nil)
+	caller := sdk.NewCaller(org, hireapi.Machine(ch.Name), "", nil)
 	caller.OriginHost = hostOf(auth)
 	caller.ReplyTo = ch.id(org)
 	caller.Requester = e.toolCaller(org, ch).Requester
@@ -139,7 +140,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 // own rules (runner.admits). The sender learns nothing of a recipient that does not take its messages,
 // not even that it is there. A recipient that hears only its person takes none, answers included.
 func (e *Ext) messagePeer(ctx context.Context, org string, ch hire, id, text string) (string, error) {
-	if id == ch.id(org) || id == Machine(ch.Name) {
+	if id == ch.id(org) || id == hireapi.Machine(ch.Name) {
 		return "", errors.New("that is you")
 	}
 	if len(text) > maxPeerText {
@@ -173,9 +174,9 @@ func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
 		tc.UserID, tc.For = ch.Owner, ch.OwnerName
 		tc.Mine = slices.Contains(ch.Machines, "mine")
 	} else {
-		tc.Machine = Machine(ch.Name)
+		tc.Machine = hireapi.Machine(ch.Name)
 	}
-	if !tc.Mine && !slices.Contains(ch.Machines, All) {
+	if !tc.Mine && !slices.Contains(ch.Machines, hireapi.All) {
 		tc.Machines = append([]string{}, ch.Machines...)
 	}
 	// It works for whoever sent the message it is on, as the server bound them to the turn.

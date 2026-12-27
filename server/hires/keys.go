@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	"contextdrop.dev/context-drop/client/clikit"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -20,26 +19,14 @@ import (
 // the hire: its person, or for the org's, a machine with an owner's approval. Its secret is shown
 // once, when it is made; the server keeps only a hash of it.
 
-// KeyInfo is an API key as it is listed: never its secret.
-type KeyInfo struct {
-	ID    string    `json:"id"`
-	Label string    `json:"label"`
-	By    string    `json:"by,omitempty"`
-	At    time.Time `json:"at"`
-	// Tools is always true. The console labels a key without it reply only (web/hires.js); drop the two together.
-	Tools bool `json:"tools"`
-	// Key is the key itself, only in the answer to making it.
-	Key string `json:"key,omitempty"`
-}
-
 var keyLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
 
-func keyInfo(k apiKey) KeyInfo {
-	return KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At, Tools: k.Tools}
+func keyInfo(k apiKey) hireapi.KeyInfo {
+	return hireapi.KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At, Tools: k.Tools}
 }
 
-func keyInfos(c hire) []KeyInfo {
-	out := []KeyInfo{}
+func keyInfos(c hire) []hireapi.KeyInfo {
+	out := []hireapi.KeyInfo{}
 	for _, k := range c.APIKeys {
 		out = append(out, keyInfo(k))
 	}
@@ -64,7 +51,7 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c sdk.Call
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
-	e.makeKey(w, r, c.Org, cur, in.Label, firstOf(person, c.Machine))
+	e.makeKey(w, r, c.Org, cur, in.Label, cmp.Or(person, c.Machine))
 }
 
 // mayAddKey refuses an API key labelled label that the hire may not have.
@@ -141,7 +128,7 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c sdk.Call
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
-	e.revokeKey(w, r, c.Org, cur, *k, firstOf(person, c.Machine))
+	e.revokeKey(w, r, c.Org, cur, *k, cmp.Or(person, c.Machine))
 }
 
 // keyNamed is cur's API key with this ID, or else this label, or nil.
@@ -208,88 +195,4 @@ func (e *Ext) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c sdk.W
 		return
 	}
 	e.revokeKey(w, r, c.Org, cur, *k, c.Name)
-}
-
-// keyCommand is `cdrop hire key`.
-func keyCommand(env clikit.CLI) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "key",
-		Short: "Make, list, and revoke the API keys apps message a hire with",
-		Long: "An API key lets one app message one hire over the API and read its answers (see the docs' Agent API page).\n" +
-			"The agent works on an app's message with the tools it was given, as on a Slack message, and answers it with message_app:\n" +
-			"whoever holds the key can have the agent do anything you gave it.\n" +
-			"Its conversation is one memory, shared by everyone who messages it: give a key only to an app you would trust with what\n" +
-			"the agent knows. A key is shown once; keep it on a server, never in a browser or an app people download.",
-	}
-	var label string
-	create := &cobra.Command{
-		Use:   "create NAME --label LABEL",
-		Short: "Make an API key for a hire, and print it once",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, m, err := env.Client(cmd)
-			if err != nil {
-				return err
-			}
-			var k KeyInfo
-			if err := c.Post(cmd.Context(), "agents/keys/create", map[string]any{"name": args[0], "label": label}, &k); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Made API key %s (%s) for hire %s. It is shown this once; keep it on a server.\n", k.Label, k.ID, args[0])
-			fmt.Fprintf(cmd.ErrOrStderr(), "Its app's messages have %s's tools: whoever holds it can have %s do anything you gave it.\n", args[0], args[0])
-			fmt.Fprintf(cmd.ErrOrStderr(), "Apps send to %s/v1/%s/agents/%s/api/messages\n", strings.TrimRight(m.Server, "/"), m.Org, args[0])
-			fmt.Fprintln(cmd.OutOrStdout(), k.Key)
-			return nil
-		},
-	}
-	create.Flags().StringVar(&label, "label", "", "what the app is called, like billing-app (required)")
-	_ = create.MarkFlagRequired("label")
-	var asJSON bool
-	list := &cobra.Command{
-		Use:   "list NAME",
-		Short: "List a hire's API keys",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
-			if err != nil {
-				return err
-			}
-			var res struct {
-				Keys []KeyInfo `json:"keys"`
-			}
-			if err := c.Post(cmd.Context(), "agents/keys/list", map[string]any{"name": args[0]}, &res); err != nil {
-				return err
-			}
-			if asJSON {
-				return env.JSON(cmd.OutOrStdout(), res.Keys)
-			}
-			if len(res.Keys) == 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s has no API keys (`cdrop hire key create %s --label APP`).\n", args[0], args[0])
-				return nil
-			}
-			for _, k := range res.Keys {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"))
-			}
-			return nil
-		},
-	}
-	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	revoke := &cobra.Command{
-		Use:   "revoke NAME KEY",
-		Short: "Revoke an API key, by its ID or label: it stops working at once, and its conversations are deleted",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
-			if err != nil {
-				return err
-			}
-			if err := c.Post(cmd.Context(), "agents/keys/revoke", map[string]any{"name": args[0], "id": args[1]}, nil); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Revoked API key %s of hire %s.\n", args[1], args[0])
-			return nil
-		},
-	}
-	cmd.AddCommand(create, list, revoke)
-	return cmd
 }

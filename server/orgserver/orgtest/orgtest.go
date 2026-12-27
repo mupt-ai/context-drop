@@ -28,12 +28,12 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	modsserver "contextdrop.dev/context-drop/mods/service"
 	"contextdrop.dev/context-drop/server/db"
-	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 	"contextdrop.dev/context-drop/server/tailnet"
@@ -626,7 +626,7 @@ func ProviderReturns(t *testing.T, b *Browser, callback string, query url.Values
 
 // ConsoleAgent is a hire as the console's page gets it.
 type ConsoleAgent struct {
-	hires.Status
+	hireapi.Status
 	CanEdit    bool              `json:"can_edit"`
 	CanRemove  bool              `json:"can_remove"`
 	CanMessage bool              `json:"can_message"`

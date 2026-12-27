@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
 
@@ -72,8 +72,8 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		return true, "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	o.busy(t, w, ops)
 	event := func(id, text, ts string) {
@@ -160,8 +160,8 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	o := newStaffed(t, true)
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	// The agent the message names is removed while the model weighs it, so it can't be handed over.
 	o.ext.Relevant = func(ctx context.Context, l sdk.Listener, text string) (bool, string, error) {
@@ -187,7 +187,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	none := slackTS(2)
 	event("E2", "remove watch, the deploy is failing", none)
 	waitFor(t, "watch to be removed", func() bool {
-		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == hires.Machine("watch") })
+		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == hireapi.Machine("watch") })
 	})
 	time.Sleep(3 * orgserver.ReadSlow())
 	if got := append(o.slack.reactions("add", none), o.slack.reactions("remove", none)...); len(got) != 0 {
@@ -210,7 +210,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	hear := func(id, text, ts string) {
 		t.Helper()

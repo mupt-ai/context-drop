@@ -6,32 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/client/clikit"
 	"contextdrop.dev/context-drop/core/pool"
 )
-
-// extensionCLI is what commands get from the CLI.
-func extensionCLI() clikit.CLI {
-	return clikit.CLI{
-		Org: orgMembership,
-		Server: func() string {
-			if m, ok, _ := joined(); ok {
-				return m.Server
-			}
-			return pool.DefaultServer
-		},
-		Agent:           callerAgent,
-		JSON:            writeJSON,
-		AskOwner:        askOwner,
-		Wizard:          openWizard,
-		LetStart:        letStart,
-		Starters:        starters,
-		StartFolders:    startFolders,
-		SetStartFolders: setStartFolders,
-		StartArgs:       startArgs,
-		SetStartArgs:    setStartArgs,
-	}
-}
 
 // orgClient is the org client for a command: a change that needs an owner's approval asks for it.
 func orgClient(cmd *cobra.Command, m pool.Membership) pool.Client {
@@ -58,12 +34,11 @@ func extensionCommands() []*cobra.Command {
 
 // sendToPeople sends to a person-facing target through the extension that owns it on the org server.
 func sendToPeople(cmd *cobra.Command, target, text, from string) error {
-	env := extensionCLI()
-	c, _, err := env.Client(cmd)
+	m, err := orgMembership()
 	if err != nil {
 		return err
 	}
-	out, err := c.Send(cmd.Context(), pool.SendRequest{To: target, Text: text, From: from, Agent: env.Agent(cmd.Context())})
+	out, err := orgClient(cmd, m).Send(cmd.Context(), pool.SendRequest{To: target, Text: text, From: from, Agent: callerAgent(cmd.Context())})
 	if err != nil {
 		return err
 	}

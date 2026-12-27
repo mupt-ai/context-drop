@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -31,10 +32,6 @@ import (
 
 // Name is the extension's name and the start of its routes.
 const Name = "agents"
-
-// Machine is the machine a hire runs on, which the server hosts, and the name people and agents
-// address it by: agent-<name>. Its full ID, the machine and its session, is that one agent's alone.
-func Machine(name string) string { return pool.AgentPrefix + name }
 
 // Computers counts the time hires' computers on the server's E2B account run. Each message
 // that may use one holds its time under an ID of its own first; Hold's error, which the agent's model is
@@ -52,7 +49,7 @@ type Ext struct {
 	SenderPlans bool
 	// Default is the model for hires whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
-	Default Model
+	Default hireapi.Model
 	Key     string
 	// E2BKey is the E2B account hires' computers are made in, for orgs that bring no E2B key; empty
 	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
@@ -90,7 +87,7 @@ type Ext struct {
 
 	// subs are the kinds of subscription the worker signs people in to, as it last said, until subUntil.
 	subMu    sync.Mutex
-	subs     []SubKind
+	subs     []hireapi.SubKind
 	subUntil time.Time
 
 	mu      sync.Mutex
@@ -129,7 +126,7 @@ func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	e.cache = map[string]cached{}
 	if e.Key != "" {
 		var err error
-		if e.Default, err = e.Default.complete(e.Key); err != nil {
+		if e.Default, err = complete(e.Default, e.Key); err != nil {
 			return fmt.Errorf("the server's model for hires: %w", err)
 		}
 	}
@@ -271,13 +268,4 @@ func (e *Ext) runner(org, name string) *runner {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.runners[runnerKey(org, name)]
-}
-
-func firstOf(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

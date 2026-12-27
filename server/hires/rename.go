@@ -10,10 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	"contextdrop.dev/context-drop/client/clikit"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -58,23 +55,13 @@ func (e *Ext) hireNamed(org, name string) (hire, error) {
 	return c, err
 }
 
-func validName(name string) bool {
-	return hireName.MatchString(name) && pool.ValidMachineName(Machine(name))
-}
-
 var (
 	errTaken = refusal{http.StatusConflict, "exists", "that name already belongs to another hire"}
 	errMoved = refusal{http.StatusConflict, "changed", "the agent changed; refresh and try again"}
 )
 
-type renameRequest struct {
-	Name    string `json:"name"`
-	NewName string `json:"new_name"`
-	Agent   string `json:"agent,omitempty"`
-}
-
 func (e *Ext) handleRename(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	var in renameRequest
+	var in hireapi.RenameRequest
 	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
@@ -89,7 +76,7 @@ func (e *Ext) handleRename(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 
 func (e *Ext) handleWebRename(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
-	var in renameRequest
+	var in hireapi.RenameRequest
 	if !ok || !webMine(w, c, cur) || !sdk.Decode(w, r, &in) {
 		return
 	}
@@ -97,9 +84,9 @@ func (e *Ext) handleWebRename(w http.ResponseWriter, r *http.Request, c sdk.WebC
 	e.rename(w, r, c.Org, c.Name, cur, in, func(string) bool { return true })
 }
 
-func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur hire, in renameRequest, allowed func(string) bool) {
+func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur hire, in hireapi.RenameRequest, allowed func(string) bool) {
 	next := strings.TrimSpace(in.NewName)
-	if !validName(next) {
+	if !hireapi.ValidName(next) {
 		bad(w, "use up to 41 lowercase letters, digits and dashes, starting with a letter or digit")
 		return
 	}
@@ -169,26 +156,3 @@ func (e *Ext) renameApps(ctx context.Context, org string, cur hire) error {
 }
 
 var renamingApps sync.Mutex
-
-func renameCommand(env clikit.CLI) *cobra.Command {
-	return &cobra.Command{
-		Use:   "rename NAME NEW-NAME",
-		Short: "Rename a hire, keeping its old address working",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
-			if err != nil {
-				return err
-			}
-			var out struct{ Name, Apps string }
-			if err := c.Post(cmd.Context(), "agents/rename", renameRequest{Name: args[0], NewName: args[1]}, &out); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s. Message it at %s.\n", args[0], out.Name, Machine(out.Name))
-			if out.Apps != "" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s.\n", out.Apps)
-			}
-			return nil
-		},
-	}
-}

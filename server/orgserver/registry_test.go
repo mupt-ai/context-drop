@@ -146,7 +146,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 2. List extensions shows pagerduty.
-	var list []ExtensionInfo
+	var list []pool.ExtensionInfo
 	if err := c.Post(context.Background(), "extensions", struct{}{}, &list); err != nil {
 		t.Fatalf("extensions list: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 3. Catalog includes pd_incidents and send target while connected.
-	var cat ExtensionCatalog
+	var cat pool.ExtensionCatalog
 	if err := c.Post(context.Background(), "extensions/catalog", map[string]string{"audience": "agents"}, &cat); err != nil {
 		t.Fatalf("extensions/catalog: %v", err)
 	}

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // A personal hire's conversation is its person's to read: from the machines they added and in the
@@ -15,7 +15,7 @@ import (
 func TestAPersonalHireIsReadOnlyByItsPerson(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
 	ctx := context.Background()
-	bob, ops := hires.Machine("bob"), hires.Machine("ops")
+	bob, ops := hireapi.Machine("bob"), hireapi.Machine("ops")
 	if _, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: bob}, Text: "placeholder note"}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAPersonalHireIsNotReadByAnotherHire(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: "org"})
+	ada := o.create(t, o.c, hireapi.Settings{Name: "ada", People: "org"})
 	tell(t, o.c, ops, `call read_agent {"id":"`+ada+`"}`)
 	if got := said(t, o.c, ops, "tool read_agent:"); !strings.Contains(got, "only they read its conversation") {
 		t.Fatalf("the org's agent reading Ada's own: %q, want it refused", got)

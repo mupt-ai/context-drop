@@ -4,101 +4,40 @@ import (
 	"context"
 	"net/http"
 	"sort"
-	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// StatusApp is an app created for a hire at a connected source that still needs
-// approval or installation at the provider.
-type StatusApp struct {
-	Kind       string `json:"kind"`
-	Title      string `json:"title,omitempty"`
-	Name       string `json:"name"`
-	InstallURL string `json:"install_url,omitempty"`
-}
-
-// Status is a hire as `hire list` shows it.
-type Status struct {
-	SenderPlan bool     `json:"sender_plan,omitempty"`
-	Name       string   `json:"name"`
-	Names      []string `json:"names,omitempty"`
-	// Agent is its full ID in the org, and Running whether a server has it up now. ByName is set for one made
-	// before each had a session of its own: a machine that lets its machine (agent-NAME) start agents lets it in.
-	Agent   string `json:"agent"`
-	ByName  bool   `json:"by_name,omitempty"`
-	Running bool   `json:"running"`
-	Permissions
-	Owner string `json:"owner,omitempty"`
-	Model
-	// OwnKey is set when it has what it thinks with from the org and not the server: a key of its own, or saved
-	// credentials. KeyFrom is whose saved credentials those are: "org",
-	// or a person's name; empty for a key of its own.
-	OwnKey  bool   `json:"own_key"`
-	KeyFrom string `json:"key_from,omitempty"`
-	// Machines are the machines it reads and messages agents on: "*" for every one, "mine" for its
-	// person's.
-	Machines []string `json:"machines"`
-	People   string   `json:"people"`
-	// Channels are the channels it was given, as they were given.
-	Channels []string `json:"channels"`
-	Repos    []string `json:"repos,omitempty"`
-	Tools    []string `json:"tools"`
-	Denied   []string `json:"denied"`
-	Prompt   string   `json:"prompt,omitempty"`
-	Front    bool     `json:"front"`
-	// Sandbox is set when it has a computer of its own.
-	// OwnE2B is set when it is on an E2B key the org brought, and E2BFrom whose saved key that is, as KeyFrom.
-	Sandbox bool   `json:"sandbox"`
-	OwnE2B  bool   `json:"own_e2b"`
-	E2BFrom string `json:"e2b_from,omitempty"`
-	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
-	// the last one, if it could not.
-	Waiting int         `json:"waiting"`
-	Failed  string      `json:"failed,omitempty"`
-	By      string      `json:"by,omitempty"`
-	At      time.Time   `json:"at,omitzero"`
-	Apps    []StatusApp `json:"apps,omitempty"`
-}
-
-// List is what `hire list` returns.
-type List struct {
-	RetiredID string `json:"retired_id,omitempty"` // Only for start-here --off by a former alias.
-	// ServerModel is whether it has a model for orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
-	ServerModel   bool     `json:"server_model"`
-	ServerSandbox bool     `json:"server_sandbox"`
-	Agents        []Status `json:"agents"`
-}
-
 // status is a hire as it is shown.
-func (e *Ext) status(ctx context.Context, org string, c hire) (Status, error) {
+func (e *Ext) status(ctx context.Context, org string, c hire) (hireapi.Status, error) {
 	st, err := e.all(org)
 	if err != nil {
-		return Status{}, err
+		return hireapi.Status{}, err
 	}
 	return e.statusIn(ctx, st, org, c, e.catalog(ctx, org)), nil
 }
 
 // from names whose saved credentials an agent is on, for Status: "org", or the person's name.
 func from(st orgState, id string) string {
-	if cr := st.Creds[id]; id != "" && id != CredsOrg && cr != nil && cr.Name != "" {
+	if cr := st.Creds[id]; id != "" && id != hireapi.CredsOrg && cr != nil && cr.Name != "" {
 		return cr.Name
 	}
 	return id
 }
 
 // statusIn is status with the org's saved credentials as st has them and its tools as tools has them.
-func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
+func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) hireapi.Status {
 	return e.statusWith(st, org, c, tools, e.agentToolsFrom(ctx, org, c, tools))
 }
 
-func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, allowed []string) Status {
-	out := Status{
+func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, allowed []string) hireapi.Status {
+	out := hireapi.Status{
 		SenderPlan: c.ModelFrom == senderPlan,
 		Name:       c.preferred(), Names: c.Names,
 		Agent: c.id(org), ByName: c.Session == "",
 		// Some server runs it, perhaps another one, such as the one set aside for hires.
-		Running:     e.host.Hosted(org, Machine(c.Name)),
+		Running:     e.host.Hosted(org, hireapi.Machine(c.Name)),
 		Permissions: c.Permissions, Owner: c.OwnerName,
 		Model: c.Model, OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom),
 		Machines: orEmpty(c.Machines), People: c.People, Channels: orEmpty(c.ChannelNames), Repos: c.Repos,
@@ -123,12 +62,12 @@ func orEmpty(s []string) []string {
 	return s
 }
 
-func (e *Ext) list(ctx context.Context, org, revoke string) (List, error) {
+func (e *Ext) list(ctx context.Context, org, revoke string) (hireapi.List, error) {
 	st, err := e.all(org)
 	if err != nil {
-		return List{}, err
+		return hireapi.List{}, err
 	}
-	out := List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	out := hireapi.List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []hireapi.Status{}}
 	tools := e.catalog(ctx, org)
 	for _, c := range st.Agents {
 		out.Agents = append(out.Agents, e.statusIn(ctx, st, org, *c, tools))

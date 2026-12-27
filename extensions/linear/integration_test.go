@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 	"contextdrop.dev/context-drop/server/orgserver/orgtest"
@@ -151,8 +151,8 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
 	ctx := context.Background()
-	var st hires.Status
-	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
+	var st hireapi.Status
+	if err := c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {

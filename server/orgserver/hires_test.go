@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -606,22 +607,22 @@ func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 
 // create makes a hire from c, with a key of the org's own unless the settings name one, and
 // waits until it is listed.
-func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string {
+func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) string {
 	t.Helper()
 	if in.Machines == nil {
-		in.Machines = []string{hires.All}
+		in.Machines = []string{hireapi.All}
 	}
 	if in.People == "" {
-		in.People = hires.PeopleOrg
+		in.People = hireapi.PeopleOrg
 	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
-	var st hires.Status
+	var st hireapi.Status
 	if err := c.Post(context.Background(), "agents/create", in, &st); err != nil {
 		t.Fatal(err)
 	}
-	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hires.Machine(in.Name) {
+	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
 	waitFor(t, "the hire among the org's agents", func() bool {
@@ -631,7 +632,7 @@ func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string 
 }
 
 // ops makes the org's hire, ops, from the laptop.
-func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hires.Settings{Name: "ops"}) }
+func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hireapi.Settings{Name: "ops"}) }
 
 // said returns the hire's transcript entry that starts with prefix, once there is one.
 func said(t *testing.T, c pool.Client, agent, prefix string) string {
@@ -688,17 +689,17 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 func TestOnlyCreatorCanChangeCreatorControlledHire(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
-	o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
+	o.create(t, o.c, hireapi.Settings{Name: "ada", People: hireapi.PeopleOwner})
 	ctx := context.Background()
-	if err := desk.Post(ctx, "agents/edit", hires.Settings{Name: "ada", People: "org"}, nil); code(err) != "forbidden" {
+	if err := desk.Post(ctx, "agents/edit", hireapi.Settings{Name: "ada", People: "org"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Bob changing Ada's hire: %v, want it refused", err)
 	}
 	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "ada"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Bob removing Ada's hire: %v, want it refused", err)
 	}
 	nobody := o.join(&fakeMachine{name: "kiosk"})
-	for _, people := range []string{hires.PeopleOwner, "me", "mine"} {
-		if err := nobody.Post(ctx, "agents/create", hires.Settings{Name: "kiosk", People: people, Key: "sk-ant-right"}, nil); code(err) != "forbidden" {
+	for _, people := range []string{hireapi.PeopleOwner, "me", "mine"} {
+		if err := nobody.Post(ctx, "agents/create", hireapi.Settings{Name: "kiosk", People: people, Key: "sk-ant-right"}, nil); code(err) != "forbidden" {
 			t.Fatalf("unowned machine with people=%q: %v, want forbidden", people, err)
 		}
 	}
@@ -711,17 +712,17 @@ func TestAHireIsNotMadeWithoutAComputer(t *testing.T) {
 	ext.E2BKey = ""
 	o := staffedOrg(t, ext)
 	ctx := context.Background()
-	err := o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
 	if code(err) != "e2b_required" {
 		t.Fatalf("made without a computer: %v, want e2b_required", err)
 	}
 	// A key E2B will not take is refused here, not when the agent first runs a command.
-	err = o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-wrong"}, nil)
+	err = o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-wrong"}, nil)
 	if code(err) != "e2b_required" || !strings.Contains(err.Error(), "Invalid API key") {
 		t.Fatalf("made with a key E2B refuses: %v, want it refused with E2B's reason", err)
 	}
-	var st hires.Status
-	if err := o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-org-key"}, &st); err != nil || !st.Sandbox || !st.OwnE2B {
+	var st hireapi.Status
+	if err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-org-key"}, &st); err != nil || !st.Sandbox || !st.OwnE2B {
 		t.Fatalf("with the org's own E2B key: %+v, %v", st, err)
 	}
 }
@@ -753,7 +754,7 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 	// Made with none of the org's own, it is in the server's account.
 	ran("run: echo one", "tool bash: ran echo one in e2b-server-key")
 	// Moved to the org's own account, the one in the server's is thrown away.
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := killed(); !slices.Equal(got, []string{its + " in e2b-server-key"}) {
@@ -778,16 +779,16 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 func TestMakingAHireTriesTheModelAndKeepsTheKeySealed(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
-	err := o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-wrong"}, nil)
+	err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-wrong"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "invalid x-api-key") {
 		t.Fatalf("a key its provider refuses made a hire, or did not say why: %v", err)
 	}
-	var l hires.List
+	var l hireapi.List
 	if err := o.c.Post(ctx, "agents/list", struct{}{}, &l); err != nil || len(l.Agents) != 0 {
 		t.Fatalf("after a refused key the org has hires: %+v %v", l, err)
 	}
 	// With no key, and none of the server's, the org is asked for one.
-	if err := o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops"}, nil); code(err) != "key_required" {
+	if err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops"}, nil); code(err) != "key_required" {
 		t.Fatalf("making one with no key anywhere: %v, want key_required", err)
 	}
 	o.ops(t)
@@ -805,21 +806,21 @@ func TestMakingAHireTriesTheModelAndKeepsTheKeySealed(t *testing.T) {
 func TestAHireThinksWithADariRouter(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
-	var st hires.Status
-	if err := o.c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "dari_right"}, &st); err != nil {
+	var st hireapi.Status
+	if err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "dari_right"}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Model != (hires.Model{Provider: "dari", Model: "dari/routing"}) {
+	if st.Model != (hireapi.Model{Provider: "dari", Model: "dari/routing"}) {
 		t.Fatalf("made with a Dari key, ops thinks with %+v, want the default router", st.Model)
 	}
 	router := "https://routing.dari.dev/rtr_abc/v1"
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Model: hires.Model{BaseURL: router}, Key: "dari_right"}, &st); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Model: hireapi.Model{BaseURL: router}, Key: "dari_right"}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Model != (hires.Model{Provider: "dari", Model: "dari/routing", BaseURL: strings.TrimSuffix(router, "/")}) {
+	if st.Model != (hireapi.Model{Provider: "dari", Model: "dari/routing", BaseURL: strings.TrimSuffix(router, "/")}) {
 		t.Fatalf("given a router's endpoint, ops thinks with %+v", st.Model)
 	}
-	err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Model: hires.Model{Provider: "dari", Model: "gpt-6.2-sol"}, Key: "dari_right"}, nil)
+	err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Model: hireapi.Model{Provider: "dari", Model: "gpt-6.2-sol"}, Key: "dari_right"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "picks the model itself") {
 		t.Fatalf("a Dari router asked for one model: %v, want it refused", err)
 	}
@@ -828,8 +829,8 @@ func TestAHireThinksWithADariRouter(t *testing.T) {
 // staff makes a hire on a plain org, from c, and returns its agent ID.
 func staff(t *testing.T, c pool.Client) string {
 	t.Helper()
-	var st hires.Status
-	if err := c.Post(context.Background(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	var st hireapi.Status
+	if err := c.Post(context.Background(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
 		t.Fatal(err)
 	}
 	return st.Agent
@@ -855,7 +856,7 @@ func TestTheHireKeepsItsConversationOnAnotherServer(t *testing.T) {
 
 // waiting is how many messages the org's hire has not finished with.
 func waiting(c pool.Client) int {
-	var l hires.List
+	var l hireapi.List
 	if c.Post(context.Background(), "agents/list", struct{}{}, &l) != nil || len(l.Agents) == 0 {
 		return -1
 	}
@@ -921,7 +922,7 @@ func TestANewBuildsServerTakesAHireOverBetweenItsMessages(t *testing.T) {
 	ctx := context.Background()
 	agent := staff(t, c)
 	hosts := func(o *org) bool {
-		server, found, err := o.server.store.Where("acme", hires.Machine("ops"))
+		server, found, err := o.server.store.Where("acme", hireapi.Machine("ops"))
 		return err == nil && found && server == o.server.ID
 	}
 	waitFor(t, "the first server to run the hire", func() bool { return hosts(old) })
@@ -970,7 +971,7 @@ func TestANewBuildsServerTakesAHireOverBetweenItsMessages(t *testing.T) {
 func TestAHostedMachinesCredentialEndsWithItsHosting(t *testing.T) {
 	o := newOrg(t)
 	ctx, stop := context.WithCancel(context.Background())
-	name := hires.Machine("ops")
+	name := hireapi.Machine("ops")
 	h, err := o.server.hostMachine(ctx, "acme", name, &fakeMachine{name: name})
 	if err != nil {
 		t.Fatal(err)
@@ -988,9 +989,9 @@ func TestAHostedMachinesCredentialEndsWithItsHosting(t *testing.T) {
 
 func TestNoComputerJoinsUnderAHiresName(t *testing.T) {
 	o := newOrg(t)
-	_, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, hires.Machine("ops"))
+	_, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, hireapi.Machine("ops"))
 	if err == nil || !strings.Contains(err.Error(), "kept for the org's hires") {
-		t.Fatalf("joining as %s: %v, want it refused as a hire's name", hires.Machine("ops"), err)
+		t.Fatalf("joining as %s: %v, want it refused as a hire's name", hireapi.Machine("ops"), err)
 	}
 }
 
@@ -1005,7 +1006,7 @@ func TestOnATailnetTheHostedMachineReachesItsServerWithNoDevice(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	name := hires.Machine("ops")
+	name := hireapi.Machine("ops")
 	h, err := f.server.hostMachine(ctx, "acme", name, &fakeMachine{name: name})
 	if err != nil {
 		t.Fatal(err)
@@ -1035,7 +1036,7 @@ func TestTwoServersRunOneHireAndTheOtherTakesItOver(t *testing.T) {
 	ctx := context.Background()
 	agent := staff(t, c)
 	hosts := func(o *org) bool {
-		server, found, err := o.server.store.Where("acme", hires.Machine("ops"))
+		server, found, err := o.server.store.Where("acme", hireapi.Machine("ops"))
 		return err == nil && found && server == o.server.ID
 	}
 	finished := func(c pool.Client, text string) func() bool {
@@ -1091,7 +1092,7 @@ func TestAHireAnswersTheNextMessageAfterItsModelFailedInTheMiddleOfOne(t *testin
 func TestAServerWithNoWorkerRunsNoHiresAndSaysWhy(t *testing.T) {
 	o := newOrg(t, &hires.Ext{Every: 20 * time.Millisecond})
 	c := o.join(&fakeMachine{name: "laptop"})
-	err := c.Post(context.Background(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	err := c.Post(context.Background(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
 	if code(err) != "no_worker" || !strings.Contains(err.Error(), "CONTEXT_DROP_AGENTS_WORKER") {
 		t.Fatalf("making a hire with no worker: %v, want no_worker, naming the setting", err)
 	}
@@ -1103,7 +1104,7 @@ func TestAHostedMachinesCredentialIsKnownToEveryServerAndEndsWithItsHosting(t *t
 	store := testStore(t)
 	a, b := newOrgOn(t, store), newOrgOn(t, store)
 	ctx, stop := context.WithCancel(context.Background())
-	name := hires.Machine("ops")
+	name := hireapi.Machine("ops")
 	h, err := a.server.hostMachine(ctx, "acme", name, &fakeMachine{name: name})
 	if err != nil {
 		t.Fatal(err)
@@ -1257,7 +1258,7 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 		}
 		return true
 	})
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Machines: []string{"mini", "legacy", "gone", "no-start", "unknown", "empty", "refused"},
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Machines: []string{"mini", "legacy", "gone", "no-start", "unknown", "empty", "refused"},
 		Deny: []string{"list_agents"}})
 	send := func(text string) {
 		t.Helper()
@@ -1286,14 +1287,14 @@ unknown: online, lets you start agents, 0 active agents
 	if hidden.asks.Load() != 0 || denied.asks.Load() != 0 || gone.asks.Load() != 0 || mini.asks.Load() != 1 || mini.details.Load() != 1 {
 		t.Fatal("unexpected starts_in calls")
 	}
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Machines: []string{"mini"}, Deny: []string{"start_agent"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Machines: []string{"mini"}, Deny: []string{"start_agent"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	send("call list_machines {}")
 	if got := said(t, o.c, ops, "tool list_machines: mini: online, does not let you start agents"); got != "tool list_machines: mini: online, does not let you start agents, 1 active agent" || mini.asks.Load() != 1 {
 		t.Fatalf("without start_agent, list_machines = %q and mini was asked %d times", got, mini.asks.Load())
 	}
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"list_machines"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"list_machines"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	send("force call list_machines {}")
@@ -1331,7 +1332,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		o.joinAs(name, local.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
 		return m
 	}
-	desk, devbox, attic := lets("desk", ops), lets("devbox", pool.StartMine), lets("attic", pool.StartMachine(hires.Machine("ops")))
+	desk, devbox, attic := lets("desk", ops), lets("devbox", pool.StartMine), lets("attic", pool.StartMachine(hireapi.Machine("ops")))
 	waitFor(t, "the machines to connect", func() bool {
 		list, err := o.c.Machines(ctx)
 		return err == nil && len(list) >= 4 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
@@ -1389,7 +1390,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		t.Fatalf("ops was told %q, want where the agent opened", reply)
 	}
 	// Kept to the laptop, it does not ask desk at all.
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	send("start codex on desk as One More: one more")
@@ -1520,8 +1521,8 @@ func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 
-	var st hires.Status
-	if err := c.Post(context.Background(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	var st hireapi.Status
+	if err := c.Post(context.Background(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
 		t.Fatalf("agents/create: %v", err)
 	}
 	if len(pendingSrc.addedApps) != 1 || pendingSrc.addedApps[0] != "ops" {
@@ -1533,7 +1534,7 @@ func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
 	if len(unreadySrc.addedApps) != 0 {
 		t.Fatalf("unreadySrc.addedApps = %v, want none", unreadySrc.addedApps)
 	}
-	want := []hires.StatusApp{{
+	want := []hireapi.StatusApp{{
 		Kind:       "chat",
 		Title:      "TeamChat",
 		Name:       "ops",

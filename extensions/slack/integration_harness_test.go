@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -163,21 +164,21 @@ func newStaffed(t *testing.T, installed bool, exts ...*hires.Ext) *staffed {
 	return &staffed{org: o, slack: fs, ext: ext, laptop: laptop, c: c}
 }
 
-func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string {
+func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) string {
 	t.Helper()
 	if in.Name == "ops" {
 		in.Front = new(true)
-		in.People = hires.PeopleOrg
-		in.Machines = []string{hires.All}
+		in.People = hireapi.PeopleOrg
+		in.Machines = []string{hireapi.All}
 	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
-	var st hires.Status
+	var st hireapi.Status
 	if err := c.Post(context.Background(), "agents/create", in, &st); err != nil {
 		t.Fatal(err)
 	}
-	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hires.Machine(in.Name) {
+	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
 	waitFor(t, "the hire among the org's agents", func() bool {
@@ -186,7 +187,7 @@ func (o *staffed) create(t *testing.T, c pool.Client, in hires.Settings) string 
 	return st.Agent
 }
 
-func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hires.Settings{Name: "ops"}) }
+func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hireapi.Settings{Name: "ops"}) }
 func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMessage") }
 func (o *staffed) dm(t *testing.T, id, text, ts string) {
 	t.Helper()
@@ -204,7 +205,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
 	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, pool.AcceptOrg)
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Front: new(true), People: hires.PeopleOrg, Key: "sk-ant-right"}, nil)
+		return c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), People: hireapi.PeopleOrg, Key: "sk-ant-right"}, nil)
 	})
 	if code := decide(l.Ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("Ada approving ops: %d", code)
@@ -212,7 +213,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return l, ext, fs, laptop, desk

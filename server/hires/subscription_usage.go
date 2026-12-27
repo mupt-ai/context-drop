@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -40,7 +41,7 @@ func (e *Ext) handleWebSubUsage(w http.ResponseWriter, r *http.Request, c sdk.We
 		return
 	}
 	k := cr.Keys[slot]
-	if !slices.ContainsFunc(e.subKinds(r.Context()), func(p SubKind) bool { return p.ID == k.Provider && p.Usage }) {
+	if !slices.ContainsFunc(e.subKinds(r.Context()), func(p hireapi.SubKind) bool { return p.ID == k.Provider && p.Usage }) {
 		bad(w, "this provider does not report usage here")
 		return
 	}

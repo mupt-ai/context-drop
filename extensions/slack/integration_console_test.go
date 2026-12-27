@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 func madeAt(t *testing.T, b *browser, name string) string {
@@ -304,8 +304,8 @@ func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
 		t.Fatalf("setting Slack up: %d", code)
 	}
-	app := func(c pool.Client, name string) ([]hires.HireApp, error) {
-		var out struct{ Apps []hires.HireApp }
+	app := func(c pool.Client, name string) ([]hireapi.HireApp, error) {
+		var out struct{ Apps []hireapi.HireApp }
 		return out.Apps, c.Post(ctx, "agents/app", map[string]string{"name": name}, &out)
 	}
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error { _, err := app(c, "ops"); return err })
@@ -473,7 +473,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 		}
 		return a.Sources[0].Apps
 	}
-	if code := l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("making triage: %d", code)
 	}
 	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
@@ -483,7 +483,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	fs.mu.Lock()
 	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
 	fs.mu.Unlock()
-	if code := l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+	if code := l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("making scout with Slack refusing apps: %d, want it made", code)
 	}
 	if got := apps("scout"); len(got) != 0 {

@@ -1,12 +1,14 @@
 package hires
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -17,7 +19,7 @@ var (
 )
 
 func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	var in Settings
+	var in hireapi.Settings
 	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
@@ -34,7 +36,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 
 // edit changes cur, one of the org's hires, by in, once allowed says whoever asks may, or has answered them. who is
 // the person asking, whose subscriptions it may be put on.
-func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire, in Settings, who string, allowed func() bool) error {
+func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire, in hireapi.Settings, who string, allowed func() bool) error {
 	draft := cur
 	if err := e.useSavedComputerKey(org, &draft, in, false); err != nil {
 		return err
@@ -70,10 +72,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
 			return errChanged
 		}
-		if !in.planStands(st, mind) {
+		if !planStands(in, st, mind) {
 			return errChanged
 		}
-		if (isSub(ch.Provider) || isSub(mind.model.Provider)) && ch.thinking() != mind &&
+		if (hireapi.IsSub(ch.Provider) || hireapi.IsSub(mind.model.Provider)) && ch.thinking() != mind &&
 			(len(ch.Pending) != 0 || ch.Turn != "" || ch.Unsettled != "") {
 			return errBusy
 		}
@@ -106,7 +108,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 }
 
 // take copies from draft the settings that in names, and leaves the others, which may have changed since draft was made.
-func (c *hire) take(in Settings, draft hire) {
+func (c *hire) take(in hireapi.Settings, draft hire) {
 	c.E2BSealed, c.E2BFrom, c.Sandbox = draft.E2BSealed, draft.E2BFrom, draft.Sandbox
 	if in.Machines != nil {
 		c.Machines = draft.Machines
@@ -129,15 +131,15 @@ func (c *hire) take(in Settings, draft hire) {
 }
 
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.
-func (in Settings) planStands(st *orgState, mind thinking) bool {
+func planStands(in hireapi.Settings, st *orgState, mind thinking) bool {
 	at := in.PlanAt
-	if at.IsZero() && mind.model.Credential != "" && (in.Model != (Model{}) || in.KeySaved) {
+	if at.IsZero() && mind.model.Credential != "" && (in.Model != (hireapi.Model{}) || in.KeySaved) {
 		at = mind.personalPlanAt
 		if at.IsZero() {
 			at = mind.sharedPlanAt
 		}
 	}
-	return at.IsZero() || !isSub(mind.model.Provider) || planUnchanged(st, mind.fromWho, mind.model, at)
+	return at.IsZero() || !hireapi.IsSub(mind.model.Provider) || planUnchanged(st, mind.fromWho, mind.model, at)
 }
 
 // computerMoves reports whether draft is on another E2B account than cur. The computer cur has does not move with it,
@@ -167,6 +169,6 @@ func (e *Ext) owns(w http.ResponseWriter, c sdk.Caller, ch hire) bool {
 	if !ch.CreatorEdits || user != "" && user == ch.Owner {
 		return true
 	}
-	sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
+	sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they change it, from a machine they added", ch.Name, cmp.Or(ch.OwnerName, "someone else")))
 	return false
 }

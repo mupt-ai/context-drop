@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 // botEvent sends an event as a bot's app: to its own events path, signed with its secret.
@@ -181,9 +181,9 @@ func TestAHireIsGivenItsBotAndLosesItFromATerminal(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	ctx := context.Background()
-	app := func(remove bool) []hires.HireApp {
+	app := func(remove bool) []hireapi.HireApp {
 		t.Helper()
-		var out struct{ Apps []hires.HireApp }
+		var out struct{ Apps []hireapi.HireApp }
 		if err := o.c.Post(ctx, "agents/app", map[string]any{"name": "ops", "remove": remove}, &out); err != nil {
 			t.Fatal(err)
 		}

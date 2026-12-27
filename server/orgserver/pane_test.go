@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 type paneMachine struct {
@@ -108,7 +108,7 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 
 func TestKeysOnlyGrantCannotListSessions(t *testing.T) {
 	o := staffedOrg(t)
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
 	const id = "box/cc-00000001"
 	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Role: pool.RoleMain, Status: "idle"}}}}
 	o.joinAs("box", local.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})

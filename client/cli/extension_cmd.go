@@ -16,10 +16,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/client/clikit"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 func newExtensionCommand() *cobra.Command {
@@ -60,7 +58,7 @@ func newExtensionAddCommand() *cobra.Command {
 			}
 			c := orgClient(cmd, m)
 			var res struct {
-				orgserver.AddedServer
+				pool.AddedServer
 				Version       string     `json:"version,omitempty"`
 				Needs         []sdk.Need `json:"needs,omitempty"`
 				HostToken     string     `json:"host_token,omitempty"`
@@ -119,10 +117,10 @@ const signInWait = 5 * time.Minute
 
 // addedServer finishes adding an MCP server: where people sign in to it, it opens the console for an
 // owner to, and waits.
-func addedServer(cmd *cobra.Command, c pool.Client, at orgserver.AddedServer, asJSON bool) error {
+func addedServer(cmd *cobra.Command, c pool.Client, at pool.AddedServer, asJSON bool) error {
 	if at.ConnectURL != "" && !at.Connected {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Added %s. An owner of the org connects it here:\n", at.Name)
-		clikit.ShowLink(cmd, at.ConnectURL, true)
+		showLink(cmd, at.ConnectURL, true)
 		deadline := time.Now().Add(signInWait)
 		for !at.Connected {
 			if time.Now().After(deadline) {
@@ -137,7 +135,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at orgserver.AddedServer, as
 			if err != nil {
 				return err
 			}
-			i := slices.IndexFunc(list, func(e orgserver.ExtensionInfo) bool { return e.Kind == "mcp" && e.Name == at.Name })
+			i := slices.IndexFunc(list, func(e pool.ExtensionInfo) bool { return e.Kind == "mcp" && e.Name == at.Name })
 			if i < 0 {
 				return fmt.Errorf("%s was removed before anyone connected it", at.Name)
 			}
@@ -145,7 +143,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at orgserver.AddedServer, as
 			if e := list[i]; e.Connected && len(e.Tools) > 0 {
 				at.Connected, at.ConnectURL = true, ""
 				for _, t := range e.Tools {
-					at.Tools = append(at.Tools, orgserver.AddedTool{Name: t.Name, ReadOnly: t.Safe})
+					at.Tools = append(at.Tools, pool.AddedTool{Name: t.Name, ReadOnly: t.Safe})
 				}
 			}
 		}
@@ -153,7 +151,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at orgserver.AddedServer, as
 	return printServer(cmd, "Added", at, asJSON)
 }
 
-func printServer(cmd *cobra.Command, did string, at orgserver.AddedServer, asJSON bool) error {
+func printServer(cmd *cobra.Command, did string, at pool.AddedServer, asJSON bool) error {
 	w := cmd.OutOrStdout()
 	if asJSON {
 		return writeJSON(w, at)
@@ -184,7 +182,7 @@ func newExtensionRefreshCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res orgserver.AddedServer
+			var res pool.AddedServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/refresh", map[string]string{"name": args[0]}, &res); err != nil {
 				return err
 			}
@@ -209,7 +207,7 @@ func newExtensionEditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res orgserver.AddedServer
+			var res pool.AddedServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/edit", map[string]any{"name": args[0], "machines": machines}, &res); err != nil {
 				return err
 			}
@@ -357,29 +355,29 @@ func newExtensionRunCommand() *cobra.Command {
 	}
 }
 
-func listExtensions(ctx context.Context, c pool.Client) ([]orgserver.ExtensionInfo, error) {
-	var list []orgserver.ExtensionInfo
+func listExtensions(ctx context.Context, c pool.Client) ([]pool.ExtensionInfo, error) {
+	var list []pool.ExtensionInfo
 	err := c.Post(ctx, "extensions", struct{}{}, &list)
 	return list, err
 }
 
-func findExtension(ctx context.Context, c pool.Client, name string) (orgserver.ExtensionInfo, bool, error) {
+func findExtension(ctx context.Context, c pool.Client, name string) (pool.ExtensionInfo, bool, error) {
 	list, err := listExtensions(ctx, c)
 	if err != nil {
-		return orgserver.ExtensionInfo{}, false, err
+		return pool.ExtensionInfo{}, false, err
 	}
 	for _, e := range list {
 		if e.Name == name {
 			return e, true, nil
 		}
 	}
-	return orgserver.ExtensionInfo{}, false, nil
+	return pool.ExtensionInfo{}, false, nil
 }
 
 // runDeclarativeExtensionCommand parses CLI args/flags against an extension manifest's Commands,
 // runs the command on the server, and executes the returned steps (text, table, json, link,
 // open_and_wait, and interactive form steps).
-func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext orgserver.ExtensionInfo, rawArgs []string) error {
+func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext pool.ExtensionInfo, rawArgs []string) error {
 	if len(ext.Commands) == 0 {
 		return fmt.Errorf("extension %q declares no CLI commands", ext.Name)
 	}
@@ -477,7 +475,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				if step.Label != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), step.Label)
 				}
-				clikit.ShowLink(cmd, step.URL, step.Open)
+				showLink(cmd, step.URL, step.Open)
 			case sdk.StepOpenAndWait:
 				nextWait = &resp.Steps[i]
 			case sdk.StepForm:
@@ -507,7 +505,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				var val string
 				var err error
 				if f.Secret {
-					val, err = clikit.ReadSecret(cmd, in, prompt)
+					val, err = readSecret(cmd, in, prompt)
 				} else {
 					fmt.Fprint(cmd.ErrOrStderr(), prompt)
 					val, err = in.ReadString('\n')
@@ -539,7 +537,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				fmt.Fprintln(cmd.ErrOrStderr(), nextWait.Label)
 			}
 			if nextWait.URL != "" {
-				clikit.ShowLink(cmd, nextWait.URL, nextWait.Open)
+				showLink(cmd, nextWait.URL, nextWait.Open)
 			}
 			pollEvery := time.Duration(nextWait.PollSeconds) * time.Second
 			if pollEvery <= 0 {
@@ -590,7 +588,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 							if st.Label != "" {
 								fmt.Fprintln(cmd.ErrOrStderr(), st.Label)
 							}
-							clikit.ShowLink(cmd, st.URL, st.Open)
+							showLink(cmd, st.URL, st.Open)
 							lastURL = st.URL
 						}
 						if st.Continuation != "" {
@@ -717,7 +715,7 @@ func coerceFlagValue(typ, val string) (any, error) {
 	}
 }
 
-func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
+func printExtensionCommandsHelp(w io.Writer, ext pool.ExtensionInfo) {
 	p := paintFor(w)
 	about := cmp.Or(ext.Description, ext.Title)
 	if p {

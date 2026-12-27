@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -29,20 +30,20 @@ const needPlan = "Connect a personal subscription serving this model under Crede
 // senderGrant belongs to exactly one queued message. At changes on a new sign-in,
 // not an automatic refresh. A reconnect or rejoin cannot revive an old grant.
 type senderGrant struct {
-	Choice Model     `json:"choice"`
-	Since  string    `json:"since"`
-	At     time.Time `json:"at"`
+	Choice hireapi.Model `json:"choice"`
+	Since  string        `json:"since"`
+	At     time.Time     `json:"at"`
 }
 
-func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice Model) (senderGrant, error) {
-	if !e.SenderPlans || a.ModelFrom != senderPlan || a.CreatorEdits || a.KeySealed != "" || a.Model != (Model{}) || user == "" || user == CredsOrg {
+func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice hireapi.Model) (senderGrant, error) {
+	if !e.SenderPlans || a.ModelFrom != senderPlan || a.CreatorEdits || a.KeySealed != "" || a.Model != (hireapi.Model{}) || user == "" || user == hireapi.CredsOrg {
 		return senderGrant{}, errors.New(needConsent)
 	}
 	kinds := e.subKinds(ctx)
 	if kinds == nil {
 		return senderGrant{}, errSenderUnavailable
 	}
-	if choice.BaseURL != "" || choice.Model == "" || !slices.ContainsFunc(kinds, func(k SubKind) bool { return k.ID == choice.Provider }) {
+	if choice.BaseURL != "" || choice.Model == "" || !slices.ContainsFunc(kinds, func(k hireapi.SubKind) bool { return k.ID == choice.Provider }) {
 		return senderGrant{}, errors.New(needPlan)
 	}
 	st, err := e.all(org)
@@ -56,7 +57,7 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 	if cr == nil || cr.Since == "" {
 		return senderGrant{}, errors.New(needPlan)
 	}
-	k := cr.Keys[choice.slot()]
+	k := cr.Keys[choice.Slot()]
 	if k == nil || k.Provider != choice.Provider || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
 		return senderGrant{}, errors.New(needPlan)
 	}
@@ -65,7 +66,7 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 
 // Only an authenticated person can authorize this one message. In particular,
 // Requester on a forwarded tool call or a notification is not consent.
-func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.WebCaller, a hire, text string, choice Model, at time.Time) {
+func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.WebCaller, a hire, text string, choice hireapi.Model, at time.Time) {
 	grant, err := e.senderGrant(ctx, c.Org, a, c.UserID, choice)
 	if errors.Is(err, errSenderUnavailable) {
 		err = refusal{http.StatusServiceUnavailable, "unavailable", err.Error()}
@@ -119,30 +120,30 @@ func (r *runner) checkGrant(ctx context.Context, a hire, j job) error {
 
 // Each attempt resolves the authenticated sender independently. Never mutate
 // the hire, expose the account in shared errors or consult an alternate key.
-func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string, error) {
+func (r *runner) senderConfig(ctx context.Context, a hire, j job) (hireapi.Model, string, error) {
 	if j.Grant == nil || j.API != nil {
-		return Model{}, "", errors.New(needConsent)
+		return hireapi.Model{}, "", errors.New(needConsent)
 	}
 	if a.Unsettled != "" && a.Unsettled != j.ID {
-		return Model{}, "", errors.New("An earlier turn is unresolved. No new subscription can be used on this hire.")
+		return hireapi.Model{}, "", errors.New("An earlier turn is unresolved. No new subscription can be used on this hire.")
 	}
 	choice := j.Grant.Choice
 	if err := r.checkGrant(ctx, a, j); err != nil {
-		return Model{}, "", err
+		return hireapi.Model{}, "", err
 	}
 	// Resolve with the same renewal lock as a fixed subscription. The copy points at
 	// this sender only for this call, never in persistent state.
-	defer r.e.subLock(r.org, j.Requester, choice.slot())()
+	defer r.e.subLock(r.org, j.Requester, choice.Slot())()
 	ref := a
 	ref.ModelFrom, ref.Model = j.Requester, choice
 	key, err := r.e.subRenewed(ctx, r.org, ref, true)
 	if checkErr := r.checkGrant(ctx, a, j); checkErr != nil {
-		return Model{}, "", checkErr
+		return hireapi.Model{}, "", checkErr
 	}
 	if err != nil {
-		return Model{}, "", errSenderUnavailable
+		return hireapi.Model{}, "", errSenderUnavailable
 	}
-	return Model{Provider: subWorker, Model: choice.Model}, key, nil
+	return hireapi.Model{Provider: subWorker, Model: choice.Model}, key, nil
 }
 
 // The durable worker resumes unfinished work before accepting a new input.

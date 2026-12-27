@@ -25,13 +25,6 @@ func AsError(err error) *Error {
 	return &Error{Code: "failed", Message: err.Error()}
 }
 
-// HireStarter is a Local that takes the starts a hire makes within the scope its owner approved.
-type HireStarter interface {
-	StartHire(context.Context, LocalStart) (StartResult, error)
-	HireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
-	HireSessions(context.Context, LocalSessions) (SessionsResult, error)
-}
-
 // Dispatch answers one call the server relays to a machine.
 func Dispatch(ctx context.Context, local Local, name string, input json.RawMessage) (any, error) {
 	switch name {

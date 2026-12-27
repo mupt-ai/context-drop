@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -20,7 +22,7 @@ import (
 
 // webAgent is a hire as the console shows it.
 type webAgent struct {
-	Status
+	hireapi.Status
 	// CanEdit is whether whoever is looking may change it, and CanRemove whether they may remove it: an
 	// owner removes anyone's.
 	CanEdit   bool `json:"can_edit"`
@@ -90,15 +92,15 @@ type webModel struct {
 
 // webProviders are the providers `hire create` offers, from the same catalog.
 func webProviders() []webProvider {
-	out := make([]webProvider, 0, len(providerChoices)+1)
-	for _, p := range providerChoices {
-		models := make([]webModel, 0, len(p.models))
-		for _, m := range p.models {
-			models = append(models, webModel{ID: m.id, Name: m.short(), In: m.in, Out: m.out})
+	out := make([]webProvider, 0, len(hireapi.ProviderChoices)+1)
+	for _, p := range hireapi.ProviderChoices {
+		models := make([]webModel, 0, len(p.Models))
+		for _, m := range p.Models {
+			models = append(models, webModel{ID: m.ID, Name: m.Short(), In: m.In, Out: m.Out})
 		}
-		out = append(out, webProvider{ID: p.id, Name: p.name, Router: p.id == dari, Models: models})
+		out = append(out, webProvider{ID: p.ID, Name: p.Name, Router: p.ID == hireapi.Dari, Models: models})
 	}
-	return append(out, webProvider{ID: custom, Name: "An OpenAI-Compatible Endpoint", Custom: true, Models: []webModel{}})
+	return append(out, webProvider{ID: hireapi.Custom, Name: "An OpenAI-Compatible Endpoint", Custom: true, Models: []webModel{}})
 }
 
 func (e *Ext) registerWeb(mux *http.ServeMux, h sdk.Host) {
@@ -144,14 +146,14 @@ func mayRemove(c sdk.WebCaller, a hire) bool {
 
 // mayMessage reports whether a person in the console, who is in the org, may message a hire there.
 func mayMessage(c sdk.WebCaller, a hire) bool {
-	return c.UserID != "" && (a.MemberConsole || a.People != PeopleOwner || a.Owner == c.UserID)
+	return c.UserID != "" && (a.MemberConsole || a.People != hireapi.PeopleOwner || a.Owner == c.UserID)
 }
 
 func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
 	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
 	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
 	return webAgent{Status: status, CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
-		Subscription: subPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
+		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -188,7 +190,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 		}
 	}
 	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
-		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: hireapi.MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, st, *a, tools))
 	}
@@ -209,7 +211,7 @@ func webMine(w http.ResponseWriter, c sdk.WebCaller, a hire) bool {
 	}
 	whose := "an owner of " + c.Org + " changes"
 	if a.CreatorEdits {
-		whose = firstOf(a.OwnerName, "its person") + " changes"
+		whose = cmp.Or(a.OwnerName, "its person") + " changes"
 	}
 	sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("only %s the hire %s", whose, a.Name))
 	return false
@@ -217,8 +219,8 @@ func webMine(w http.ResponseWriter, c sdk.WebCaller, a hire) bool {
 
 // webSettings reads the settings a console call sends. Channel names ("#deploys", all, none) are
 // resolved through the server's messaging source extension; when they will not do, it has answered.
-func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) (Settings, bool) {
-	var in Settings
+func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) (hireapi.Settings, bool) {
+	var in hireapi.Settings
 	if !sdk.Decode(w, r, &in) {
 		return in, false
 	}
@@ -232,10 +234,10 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c sdk.WebCalle
 		}
 	}
 	switch {
-	case len(names) == 0, len(names) == 1 && names[0] == None:
-		in.Channels, in.ChannelNames = []string{None}, nil
-	case slices.Contains(names, "all"), slices.Contains(names, All):
-		in.Channels, in.ChannelNames = []string{All}, nil
+	case len(names) == 0, len(names) == 1 && names[0] == hireapi.None:
+		in.Channels, in.ChannelNames = []string{hireapi.None}, nil
+	case slices.Contains(names, "all"), slices.Contains(names, hireapi.All):
+		in.Channels, in.ChannelNames = []string{hireapi.All}, nil
 	default:
 		ids, err := e.host.Places(r.Context(), "", c.Org, names)
 		if err != nil {
@@ -291,13 +293,13 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 		return
 	}
 	in.Name = cur.Name
-	if isSub(in.Provider) {
+	if hireapi.IsSub(in.Provider) {
 		if in.UsePlan != cur.id(c.Org) || in.PlanAt.IsZero() || in.Key != "" {
 			bad(w, "Confirm use of your subscription for this hire first.")
 			return
 		}
 		if !cur.CreatorEdits && c.Owner {
-			in.sharedPayer = c.UserID
+			in.SharedPayer = c.UserID
 		}
 	} else if in.UsePlan != "" || !in.PlanAt.IsZero() {
 		bad(w, "Choose a subscription provider first.")
@@ -395,15 +397,15 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 	}
 	if !mayMessage(c, cur) {
 		who := "people in " + c.Org
-		if !cur.MemberConsole && cur.People == PeopleOwner {
-			who = firstOf(cur.OwnerName, "its person")
+		if !cur.MemberConsole && cur.People == hireapi.PeopleOwner {
+			who = cmp.Or(cur.OwnerName, "its person")
 		}
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the hire %s takes messages only from %s", cur.Name, who))
 		return
 	}
 	var in struct {
 		Text string `json:"text"`
-		Model
+		hireapi.Model
 		UsePlan string    `json:"use_plan,omitempty"`
 		PlanAt  time.Time `json:"plan_at,omitzero"`
 	}
@@ -414,7 +416,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 		bad(w, "the message is empty")
 		return
 	}
-	if cur.ModelFrom == senderPlan || in.UsePlan != "" || in.Model != (Model{}) {
+	if cur.ModelFrom == senderPlan || in.UsePlan != "" || in.Model != (hireapi.Model{}) {
 		if cur.ModelFrom != senderPlan || in.UsePlan != cur.id(c.Org) {
 			bad(w, needConsent)
 			return

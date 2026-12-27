@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/hires"
 )
 
 func newFakeSlackServer(t *testing.T, fs *fakeSlack) string {
@@ -118,7 +118,7 @@ func TestWithNoHireAMentionNobodyWaitsOnIsToldSo(t *testing.T) {
 
 func TestATakenAwayToolIsNotTheHiresToUse(t *testing.T) {
 	o := staffedOrg(t)
-	front := o.create(t, o.c, hires.Settings{Name: "ops", Deny: []string{"message_agent"}})
+	front := o.create(t, o.c, hireapi.Settings{Name: "ops", Deny: []string{"message_agent"}})
 	ctx := context.Background()
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestAHirePostsOnlyInTheChannelsItWasGiven(t *testing.T) {
 	if len(o.posts()) != 0 {
 		t.Fatalf("it posted %v in a channel it was not given", o.posts())
 	}
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
+	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	send("post in C0000DEP: now it is out")
@@ -177,7 +177,7 @@ func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	orgAgent := o.ops(t)
-	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
+	mine := o.create(t, o.c, hireapi.Settings{Name: "ada", Machines: []string{"laptop"}})
 	// An upgrade preserves an existing creator DM route without implicitly assigning one to new hires.
 	var saved map[string]any
 	if err := o.Server.Store().UpdateExtension(t.Context(), "agents", "acme", &saved, func() error {
@@ -208,7 +208,7 @@ func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
 func TestHireReachesOnlyGrantedPeopleAndMachines(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
-	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
+	mine := o.create(t, o.c, hireapi.Settings{Name: "ada", Machines: []string{"laptop"}})
 	ctx := context.Background()
 	send := func(c pool.Client, text string) error {
 		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: text})

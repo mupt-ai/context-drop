@@ -61,18 +61,12 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"here; mods lists them. Use an existing mod if it would make coordination easier. If none fits and a new mod would help, " +
 	"suggest it to your user and write it with them. Ask before you run `cdrop mods deploy`: a deploy reaches the whole org."
 
-// extensionCatalog is the org server's registry-driven list of connected extensions' tools and send targets.
-type extensionCatalog struct {
-	Tools       []sdk.RegisteredTool `json:"tools"`
-	SendTargets []sdk.SendTargetInfo `json:"send_targets"`
-}
-
 type mcpServer struct {
 	client pool.Client
 	mu     sync.Mutex
 	out    io.Writer
 	// extCatalog is the server's last answer on the org's connected extensions' tools and send targets; nil before the first.
-	extCatalog atomic.Pointer[extensionCatalog]
+	extCatalog atomic.Pointer[pool.ExtensionCatalog]
 	// What the agent has yet to hear about the org's mods (see modsNote).
 	modsMu   sync.Mutex
 	modsNow  []mods.Summary          // the org's mods when last looked
@@ -280,14 +274,14 @@ func withStyle(tools []map[string]any, style string) []map[string]any {
 
 // fetchCatalog asks the org server's extension registry for active agent tools and connected send targets.
 // When the server cannot be reached, the last known catalog stands so transient hiccups drop no tools.
-func (s *mcpServer) fetchCatalog(ctx context.Context) (extensionCatalog, bool) {
-	var cat extensionCatalog
+func (s *mcpServer) fetchCatalog(ctx context.Context) (pool.ExtensionCatalog, bool) {
+	var cat pool.ExtensionCatalog
 	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(sdk.AudienceAgents)}, &cat)
 	if err != nil {
 		if was := s.extCatalog.Load(); was != nil {
 			return *was, false
 		}
-		return extensionCatalog{}, false
+		return pool.ExtensionCatalog{}, false
 	}
 	s.extCatalog.Store(&cat)
 	return cat, true

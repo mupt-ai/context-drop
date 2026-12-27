@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -193,7 +194,7 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 		}
 		p := c.MachineAccess[t.Name]
 		g := p.active(t)
-		given := slices.Contains(c.Machines, All) || slices.Contains(c.Machines, t.Name) ||
+		given := slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, t.Name) ||
 			c.DelegateCreator && c.Owner != "" && c.Owner == t.Owner && slices.Contains(c.Machines, "mine")
 		row := machineAccessRow{ID: t.ID, Name: t.Name, OwnerName: t.OwnerName, CanRequest: edits && t.Owner != "", CanManage: owns,
 			CanRevoke: owns || edits, LegacyGiven: given && p.Generation == "", Revoked: p.Generation != "" && g == nil, Grant: g, Pending: []machineAccessView{}}
@@ -479,7 +480,7 @@ func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool
 // onlyReduces reports whether next, a hire's machines as the console sends them, adds none to old: a machine is added
 // only by its owner confirming a request.
 func onlyReduces(old, next []string) bool {
-	if len(next) == 0 || len(next) == 1 && next[0] == None || slices.Contains(old, All) {
+	if len(next) == 0 || len(next) == 1 && next[0] == hireapi.None || slices.Contains(old, hireapi.All) {
 		return true
 	}
 	for _, name := range next {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -76,7 +77,7 @@ func (e *Ext) unhost(org, name string) {
 	}
 	switch {
 	case errors.Is(err, errNoAgent):
-		e.host.Unhost(org, Machine(name))
+		e.host.Unhost(org, hireapi.Machine(name))
 	case err != nil:
 		e.host.Log().Warn("hire: a removed hire may still be listed", "org", org, "agent", name, "err", err)
 	}
@@ -132,7 +133,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 		return
 	}
 	cur, err := e.hireNamed(c.Org, in.Name)
-	if !succeeded(w, err) || !e.allowChange(w, r, c, cur, "remove", binding("remove", Settings{Name: in.Name})) {
+	if !succeeded(w, err) || !e.allowChange(w, r, c, cur, "remove", binding("remove", hireapi.Settings{Name: in.Name})) {
 		return
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)

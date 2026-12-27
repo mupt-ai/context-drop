@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -10,24 +11,12 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"contextdrop.dev/context-drop/core/hireapi"
 )
 
-// SaveCredentials is a key to save: a model's, an E2B key, or both. Org saves it as the org's.
-type SaveCredentials struct {
-	Org bool   `json:"org,omitempty"`
-	Key string `json:"key,omitempty"`
-	Model
-	E2BKey string `json:"e2b_key,omitempty"`
-}
-
-// RemoveCredentials names one saved credential to take away, by its kind.
-type RemoveCredentials struct {
-	Org  bool   `json:"org,omitempty"`
-	Kind string `json:"kind"`
-}
-
 // saveKeys tries the keys given and saves them as the org's. console limits the endpoints a key may be sent to.
-func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op credentialWrite, console bool) error {
+func (e *Ext) saveKeys(ctx context.Context, org string, in hireapi.SaveCredentials, op credentialWrite, console bool) error {
 	key, e2b := strings.TrimSpace(in.Key), strings.TrimSpace(in.E2BKey)
 	switch {
 	case !in.Org:
@@ -36,7 +25,7 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 		return refuse("give a key to save: one for a model, or an E2B key for agents' computers")
 	case op.active() && key != "" && e2b != "":
 		return refuse("add or replace one credential at a time")
-	case op.ModelIDs != nil && (e2b != "" || in.Provider != custom):
+	case op.ModelIDs != nil && (e2b != "" || in.Provider != hireapi.Custom):
 		return errCredentialModels
 	case e.off():
 		return errNoWorker
@@ -48,16 +37,16 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 	var k *savedKey
 	slot := ""
 	if key != "" {
-		dest, err := (Model{Provider: in.Provider, BaseURL: in.BaseURL}).providerEndpoint(key)
+		dest, err := providerEndpoint(hireapi.Model{Provider: in.Provider, BaseURL: in.BaseURL}, key)
 		if err != nil {
 			return refuse("%v", err)
 		}
-		slot = firstOf(op.ID, dest.Provider)
+		slot = cmp.Or(op.ID, dest.Provider)
 		if op.Add {
 			slot = newID()
 		}
 		// Whether it may be saved, and where it goes, is settled before the key is sent anywhere.
-		if err := op.checkKey(st.Creds[CredsOrg], slot, dest); err != nil {
+		if err := op.checkKey(st.Creds[hireapi.CredsOrg], slot, dest); err != nil {
 			return err
 		}
 		if console && !allowedCredentialEndpoint(dest) {
@@ -69,10 +58,10 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 	}
 	sealedE2B := ""
 	if e2b != "" {
-		if err := op.checkE2B(st.Creds[CredsOrg]); err != nil {
+		if err := op.checkE2B(st.Creds[hireapi.CredsOrg]); err != nil {
 			return err
 		}
-		if err := e.tryComputerKey(ctx, Settings{E2BKey: e2b}); err != nil {
+		if err := e.tryComputerKey(ctx, hireapi.Settings{E2BKey: e2b}); err != nil {
 			return err
 		}
 		if sealedE2B, err = e.host.Seal(e2b); err != nil {
@@ -81,7 +70,7 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 	}
 	// had is the E2B key this one takes the place of.
 	had := ""
-	err = e.changeCreds(org, CredsOrg, "", func(cr *creds) error {
+	err = e.changeCreds(org, hireapi.CredsOrg, "", func(cr *creds) error {
 		had = ""
 		if k != nil {
 			if err := op.checkKey(cr, slot, k.Model); err != nil {
@@ -102,7 +91,7 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 				return err
 			}
 			meta := describeKey(e2b)
-			meta.Label = firstOf(op.Label, cr.E2BMeta.Label)
+			meta.Label = cmp.Or(op.Label, cr.E2BMeta.Label)
 			had, cr.E2B, cr.E2BAt, cr.E2BMeta = cr.E2B, sealedE2B, time.Now().UTC(), meta
 		}
 		return nil
@@ -112,14 +101,14 @@ func (e *Ext) saveKeys(ctx context.Context, org string, in SaveCredentials, op c
 	}
 	// A key to another E2B account moves the agents on it there: the computers they had are thrown away, as
 	// when an agent's own key is changed.
-	e.dropComputers(org, CredsOrg, had)
+	e.dropComputers(org, hireapi.CredsOrg, had)
 	e.wake()
 	return nil
 }
 
 // triedKey is a model key to save, sealed, once its provider did not refuse it. One the provider could not say
 // anything of is marked unchecked.
-func (e *Ext) triedKey(ctx context.Context, dest Model, key string) (*savedKey, error) {
+func (e *Ext) triedKey(ctx context.Context, dest hireapi.Model, key string) (*savedKey, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var res struct {
@@ -162,8 +151,8 @@ func (e *Ext) unsave(org, id, kind string, expected *time.Time) error {
 			}
 		}
 		switch {
-		case kind == KindE2B && cr.E2B != "":
-			e2b, cr.E2B, cr.E2BAt, cr.E2BMeta = cr.E2B, "", time.Time{}, keyMetadata{}
+		case kind == hireapi.KindE2B && cr.E2B != "":
+			e2b, cr.E2B, cr.E2BAt, cr.E2BMeta = cr.E2B, "", time.Time{}, hireapi.KeyMetadata{}
 		case cr.Keys[kind] != nil:
 			delete(cr.Keys, kind)
 			// A sign-in to it that they started and have not finished does not bring it back.
@@ -234,8 +223,8 @@ func credentialModelIDs(ids []string) ([]string, error) {
 
 const maxSavedKeys = 64
 
-func (op credentialWrite) checkKey(cr *creds, slot string, dest Model) error {
-	if slot == KindE2B {
+func (op credentialWrite) checkKey(cr *creds, slot string, dest hireapi.Model) error {
+	if slot == hireapi.KindE2B {
 		return errCredentialChanged
 	}
 	if cr == nil {
@@ -255,8 +244,8 @@ func (op credentialWrite) checkKey(cr *creds, slot string, dest Model) error {
 }
 
 func (op credentialWrite) checkE2B(cr *creds) error {
-	at, exists := credentialAt(cr, KindE2B)
-	if op.Add && exists || op.ID != "" && (op.ID != KindE2B || !exists || !at.Equal(*op.At)) {
+	at, exists := credentialAt(cr, hireapi.KindE2B)
+	if op.Add && exists || op.ID != "" && (op.ID != hireapi.KindE2B || !exists || !at.Equal(*op.At)) {
 		return errCredentialChanged
 	}
 	return nil
@@ -269,7 +258,7 @@ func credentialHosts() []string {
 	return nil
 }
 
-func allowedCredentialEndpoint(dest Model) bool {
+func allowedCredentialEndpoint(dest hireapi.Model) bool {
 	if dest.BaseURL == "" {
 		return true
 	}
@@ -281,7 +270,7 @@ func allowedCredentialEndpoint(dest Model) bool {
 	if port := u.Port(); port != "" && port != "443" {
 		host = strings.ToLower(u.Host)
 	}
-	if dest.Provider == dari && host == "routing.dari.dev" {
+	if dest.Provider == hireapi.Dari && host == "routing.dari.dev" {
 		return true
 	}
 	return slices.ContainsFunc(credentialHosts(), func(entry string) bool { return strings.TrimSpace(entry) == host })

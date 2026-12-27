@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -71,7 +72,7 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	h := &fakeRepoHost{connected: false, tools: fakeRepoTools()}
 	e := Ext{host: h}
 	c := hire{}
-	if err := e.apply("org", &c, Settings{Repos: []string{"Team/Docs", "team/docs"}}, false); err != nil {
+	if err := e.apply("org", &c, hireapi.Settings{Repos: []string{"Team/Docs", "team/docs"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(c.Repos, []string{"team/docs"}) {
@@ -93,16 +94,16 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 			t.Fatalf("git_list spec = %+v", s)
 		}
 	}
-	if err := e.apply("org", &c, Settings{}, false); err != nil || len(c.Repos) != 1 {
+	if err := e.apply("org", &c, hireapi.Settings{}, false); err != nil || len(c.Repos) != 1 {
 		t.Fatal(c.Repos)
 	}
 	if p := systemPrompt("org", c, true); strings.Count(p, "Repositories:") != 1 || !strings.Contains(p, "~/repos/") {
 		t.Fatal(p)
 	}
-	if err := e.apply("org", &c, Settings{Repos: []string{"all", "team/docs"}}, false); err == nil {
+	if err := e.apply("org", &c, hireapi.Settings{Repos: []string{"all", "team/docs"}}, false); err == nil {
 		t.Fatal("accepted mixed wildcard")
 	}
-	if err := e.apply("org", &c, Settings{Repos: []string{"none"}}, false); err != nil || len(c.Repos) != 0 || e.agentHas(context.Background(), "org", c, "git_list") || strings.Contains(systemPrompt("org", c, false), "Repositories:") {
+	if err := e.apply("org", &c, hireapi.Settings{Repos: []string{"none"}}, false); err != nil || len(c.Repos) != 0 || e.agentHas(context.Background(), "org", c, "git_list") || strings.Contains(systemPrompt("org", c, false), "Repositories:") {
 		t.Fatal(c.Repos, err)
 	}
 }
@@ -113,23 +114,23 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 	e := Ext{E2BKey: "test", host: h}
 	for _, fresh := range []bool{true, false} {
 		c := hire{Repos: []string{"*"}, Denied: []string{"bash"}}
-		if err := e.apply("org", &c, Settings{}, fresh); err != nil {
+		if err := e.apply("org", &c, hireapi.Settings{}, fresh); err != nil {
 			t.Fatal(err)
 		}
 		tool := "git_comment"
 		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal(fresh, tool)
 		}
-		if err := e.apply("org", &c, Settings{Allow: []string{tool}}, fresh); err != nil {
+		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{tool}}, fresh); err != nil {
 			t.Fatal(err)
 		}
 		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal("not enabled", tool)
 		}
-		if err := e.apply("org", &c, Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
+		if err := e.apply("org", &c, hireapi.Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("unrelated edit lost grant")
 		}
-		if err := e.apply("org", &c, Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
+		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("deny must win")
 		}
 		if !slices.Contains(e.catalog(ctx, "org").denied(c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
@@ -145,7 +146,7 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		h.tools[1].Tool.HireDefault = false
 		e := Ext{E2BKey: "test", host: h}
 		c := hire{Repos: []string{"team/docs"}}
-		if err := e.apply("org", &c, Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh); err != nil {
+		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh); err != nil {
 			t.Fatal(err)
 		}
 		b, err := json.Marshal(c)
@@ -179,7 +180,7 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		next := h.tools[0]
 		next.Tool.Name = "git_new"
 		h.tools = append(h.tools, next)
-		if err := e.apply("org", &saved, Settings{People: PeopleOwner}, false); err != nil {
+		if err := e.apply("org", &saved, hireapi.Settings{People: hireapi.PeopleOwner}, false); err != nil {
 			t.Fatal(err)
 		}
 		for tool, want := range map[string]bool{"git_list": !fresh, "git_new": !fresh, "git_comment": true, "git_read_pr": false, "call_mod": true, "bash": true} {
