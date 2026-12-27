@@ -260,7 +260,6 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.endCall(liveCallID)
-	svc.wg.Done()
 	if rec := postKV("acme", goodTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("kv after call ended = %d, want 401", rec.Code)
 	}

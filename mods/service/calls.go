@@ -54,8 +54,9 @@ func (s *Service) IsCallLive(callID string) bool {
 	return ok
 }
 
-// endCall forgets a running call and revokes its token, unless Shutdown did already.
+// endCall forgets a call that registerCall recorded, and revokes its token unless Shutdown did already.
 func (s *Service) endCall(callID string) {
+	defer s.wg.Done()
 	s.liveMu.Lock()
 	lc, ok := s.liveCalls[callID]
 	delete(s.liveCalls, callID)

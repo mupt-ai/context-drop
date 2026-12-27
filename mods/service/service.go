@@ -236,11 +236,7 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 	if !s.registerCall(callID, liveCall{cancel: cancel, apiBase: base, expires: expires}) {
 		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
 	}
-	defer func() {
-		cancel()
-		s.endCall(callID)
-		s.wg.Done()
-	}()
+	defer s.endCall(callID)
 	go s.keepBeating(callCtx, base)
 	s.wg.Go(s.sweepKV)
 	out, err := s.rt.exec(callCtx, src, invocation{

@@ -90,31 +90,16 @@ func (e *Ext) Manifest() sdk.Manifest {
 	}
 }
 
-func mustSchema(v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
-
 func linearToolSpecs() []sdk.ToolSpec {
 	return []sdk.ToolSpec{
 		{
 			Name:        "message_linear",
 			Label:       "Comment",
 			Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
-			InputSchema: mustSchema(map[string]any{
-				"type":     "object",
-				"required": []string{"issue", "text"},
-				"properties": map[string]any{
-					"issue": map[string]any{"type": "string", "description": "The issue, like ENG-123"},
-					"text":  map[string]any{"type": "string", "description": "The comment"},
-				},
-			}),
-			Audience: []sdk.ToolAudience{sdk.AudienceHires},
-			Method:   "message_linear",
-			Sends:    true,
+			InputSchema: json.RawMessage(`{"type":"object","required":["issue","text"],"properties":{"issue":{"type":"string","description":"The issue, like ENG-123"},"text":{"type":"string","description":"The comment"}}}`),
+			Audience:    []sdk.ToolAudience{sdk.AudienceHires},
+			Method:      "message_linear",
+			Sends:       true,
 		},
 	}
 }

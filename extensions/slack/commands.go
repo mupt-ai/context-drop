@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -174,14 +175,17 @@ func (e *Ext) cmdSetup(ctx context.Context, req sdk.CommandRequest) (sdk.Command
 	if len(fields) == 0 {
 		return e.runSetup(ctx, req.Caller, before, in, noOpen)
 	}
-	note := "Generate an app configuration token at " + configTokensPage + " (under Your App Configuration Tokens) and copy its Refresh Token (xoxe-…)."
+	var notes []string
 	if in.App != "" {
-		note = "App credentials come from " + SettingsURL(in.App) + " (Basic Information). " + note
+		notes = append(notes, "App credentials come from "+SettingsURL(in.App)+" (Basic Information).")
+	}
+	if in.Refresh == "" {
+		notes = append(notes, "Generate an app configuration token at "+configTokensPage+" (under Your App Configuration Tokens) and copy its Refresh Token (xoxe-…).")
 	}
 	return e.then(continuation{Org: req.Org, Setup: &in, NoOpen: noOpen}, sdk.CommandStep{
 		Kind:   sdk.StepForm,
 		Title:  "Slack setup for " + req.Org,
-		Note:   note,
+		Note:   strings.Join(notes, " "),
 		URL:    configTokensPage,
 		Open:   !noOpen && in.Refresh == "",
 		Fields: fields,
@@ -242,6 +246,9 @@ func (e *Ext) waitForInstall(org string, noOpen bool, link string, in waitingIns
 func (e *Ext) pollInstall(org string, cont continuation) (sdk.CommandResponse, error) {
 	want := cont.Install
 	in, _, err := e.workspace(org)
+	if err != nil && !errors.Is(err, ErrNotInstalled) {
+		return sdk.CommandResponse{}, err
+	}
 	if err != nil || in.AppID != want.AppID || !in.InstalledAt.After(want.Since) {
 		return e.then(cont, sdk.CommandStep{Kind: sdk.StepOpenAndWait, Label: "Waiting for Slack install approval…"})
 	}
