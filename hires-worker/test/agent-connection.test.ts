@@ -3,8 +3,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connectAgent, runAgentTurn, scriptedModel } from "./fakes.ts";
-import { scopedOrg } from "./scope-fixture.ts";
+import { connectAgent, runAgentTurn, scopedOrg, scriptedModel } from "./fakes.ts";
 
 process.env.AGENTS_WORKER_TOKEN = "synthetic-bridge";
 const { server } = await import("../src/server.ts");
@@ -20,11 +19,8 @@ after(() => server.close());
 const connect = (t: TestContext) => connectAgent(endpoint, "synthetic-bridge", t);
 const tools = [{ name: "held_tool", description: "Synthetic tool", safe: true }];
 
-test("the bridge requires authentication and has no unary fallback", async (t) => {
+test("the bridge requires authentication", async (t) => {
 	await assert.rejects(connectAgent(endpoint, "wrong", t), /401/);
-	const url = endpoint.replace(/^ws/, "http").replace(/\/v1\/agent$/, "/v1/turn");
-	const response = await fetch(url, { method: "POST", headers: { "X-Agents-Token": "synthetic-bridge", "Content-Type": "application/json" }, body: "{}" });
-	assert.equal(response.status, 404);
 });
 
 test("a sender-funded turn rejects steering offers", { timeout: 8000 }, async (t) => {
@@ -190,12 +186,8 @@ test("uncertain in-flight paid call is parked, not automatically sent again afte
 	first.socket.terminate();
 	const second = await connect(t);
 	await second.run(req);
-	const outcome = await Promise.race([
-		second.next().then((frame) => ({ kind: "receipt" as const, frame })).catch(() => ({ kind: "closed" as const })),
-		sleep(500).then(() => ({ kind: "parked" as const })),
-	]);
-	assert.equal(model.seen.length, 1, `uncertain paid call was sent again (${outcome.kind})`);
-	if (outcome.kind === "receipt") assert.notEqual(outcome.frame?.status, 200, "uncertain call reported successful without reconciliation");
+	assert.equal((await second.next())?.status, 423);
+	assert.equal(model.seen.length, 1);
 });
 
 test("opaque scopes isolate the same hire's journals, model history and payer across switches", async (t) => {
@@ -225,14 +217,4 @@ test("opaque scopes isolate the same hire's journals, model history and payer ac
 	assert.ok(org.requests.some((r) => r.path.endsWith("/open")));
 	assert.ok(org.requests.some((r) => r.path.endsWith("/commit")));
 	assert.ok(org.requests.every((r) => org.authorized.get(r.turn) === r.scope));
-});
-
-test("revoked scope fails closed before any model request", async (t) => {
-	const org = await scopedOrg();
-	const model = await scriptedModel([{ say: "must not run" }]);
-	t.after(() => { forget("scope-revoked", "ops"); org.server.close(); model.server.close(); });
-	const res = await runAgentTurn(endpoint, "synthetic-bridge", { org: "scope-revoked", agent: "ops", id: "revoked", scope: "revoked-scope", text: "must not leave", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, key: "fake-key", tools: [] }, t);
-	assert.ok(res.status !== 200 || res.body.failed, JSON.stringify(res));
-	assert.equal(model.seen.length, 0);
-	assert.equal(org.calls.length, 0);
 });

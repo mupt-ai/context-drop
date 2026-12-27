@@ -1,30 +1,19 @@
 package workertransport
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-type offerKey struct{}
-
 type Offer struct{ ID, Text string }
 
-// Offers reads pushes for the fake model. It never calls back to the server
-// for them, so a test fails if the WebSocket did not actually carry the input.
-func Offers(ctx context.Context) <-chan Offer {
-	ch, _ := ctx.Value(offerKey{}).(chan Offer)
-	return ch
-}
-
-// WorkerSession runs a fake model behind the worker's input transport.
-func WorkerSession(w http.ResponseWriter, r *http.Request, secret string, model http.Handler) {
+// WorkerSession delivers real socket frames directly to the test model.
+func WorkerSession[T any](w http.ResponseWriter, r *http.Request, secret string, model func(context.Context, T, <-chan Offer) (int, any)) {
 	if r.Header.Get("X-Agents-Token") != secret {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -61,17 +50,19 @@ func WorkerSession(w http.ResponseWriter, r *http.Request, secret string, model 
 			}
 			active = in.ID
 			offers = make(chan Offer, 128)
-			input := context.WithValue(ctx, offerKey{}, offers)
+			var input T
+			if json.Unmarshal(frame.Input, &input) != nil {
+				mu.Unlock()
+				return
+			}
+			queue := offers
 			mu.Unlock()
 			go func() {
-				req := httptest.NewRequestWithContext(input, "POST", "/v1/turn", bytes.NewReader(frame.Input))
-				req.Header.Set("X-Agents-Token", secret)
-				res := httptest.NewRecorder()
-				model.ServeHTTP(res, req)
+				code, result := model(ctx, input, queue)
 				mu.Lock()
 				active, offers = "", nil
 				mu.Unlock()
-				if wsjson.Write(ctx, conn, map[string]any{"type": "receipt", "id": in.ID, "status": res.Code, "result": json.RawMessage(res.Body.Bytes())}) != nil {
+				if wsjson.Write(ctx, conn, map[string]any{"type": "receipt", "id": in.ID, "status": code, "result": result}) != nil {
 					cancel()
 				}
 			}()

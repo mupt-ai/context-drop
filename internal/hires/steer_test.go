@@ -18,13 +18,14 @@ func ids(js []job) []string {
 func TestOnlyMessagesTheTurnWouldGiveTheSameJoinIt(t *testing.T) {
 	app := &apiRef{Key: "k1", Conversation: "c1"}
 	c := hire{Turn: "a", Pending: []job{
-		{ID: "a", Requester: "u_ada", Tries: 1},
-		{ID: "b", Requester: "u_ada"},
-		{ID: "c", Requester: "u_ada"},
+		{ID: "a", Requester: "u_ada", MemberSince: "epoch", Tries: 1},
+		{ID: "b", Requester: "u_ada", MemberSince: "epoch"},
+		{ID: "c", Requester: "u_ada", MemberSince: "epoch"},
 		{ID: "d", Requester: "u_bob"},
-		{ID: "e", Requester: "u_ada"},
+		{ID: "e", Requester: "u_ada", MemberSince: "epoch"},
 	}}
-	got, changed := c.steer("a", nil)
+	c.Pending[0].Scope = c.inputScope(c.Pending[0])
+	got, changed := c.steer("a", nil, maxPending)
 	if !changed || !slices.Equal(ids(got), []string{"b", "c"}) {
 		t.Fatalf("handed %v (changed %v), want b and c, and not e, which came after bob's d", ids(got), changed)
 	}
@@ -32,11 +33,11 @@ func TestOnlyMessagesTheTurnWouldGiveTheSameJoinIt(t *testing.T) {
 		t.Fatalf("marks: %+v", c.Pending)
 	}
 	// Asked again, the worker is handed only what it lacks, and nothing changes.
-	if got, changed := c.steer("a", []string{"b"}); changed || !slices.Equal(ids(got), []string{"c"}) {
+	if got, changed := c.steer("a", []string{"b"}, maxPending); changed || !slices.Equal(ids(got), []string{"c"}) {
 		t.Fatalf("asked again: %v (changed %v), want c alone", ids(got), changed)
 	}
 	// A worker asking for a turn that is over is handed nothing.
-	if got, changed := c.steer("old", nil); changed || len(got) != 0 {
+	if got, changed := c.steer("old", nil, maxPending); changed || len(got) != 0 {
 		t.Fatalf("a turn that is over was handed %v", ids(got))
 	}
 
@@ -51,15 +52,16 @@ func TestOnlyMessagesTheTurnWouldGiveTheSameJoinIt(t *testing.T) {
 		{"waiting grant", job{ID: "a"}, job{ID: "b", Grant: &senderGrant{}, Steer: "a"}},
 		{"different membership", job{ID: "a", MemberSince: "now"}, job{ID: "b", MemberSince: "then", Steer: "a"}},
 		{"missing membership", job{ID: "a", MemberSince: "now"}, job{ID: "b"}},
-		{"another requester's", job{ID: "a", Requester: "u_ada"}, job{ID: "b", Requester: "u_bob"}},
-		{"a named requester's into nobody's turn", job{ID: "a"}, job{ID: "b", Requester: "u_ada"}},
+		{"another requester's", job{ID: "a", Requester: "u_ada", MemberSince: "epoch"}, job{ID: "b", Requester: "u_bob"}},
+		{"a named requester's into nobody's turn", job{ID: "a"}, job{ID: "b", Requester: "u_ada", MemberSince: "epoch"}},
 		{"unattributed messages", job{ID: "a"}, job{ID: "b"}},
 		{"distinct unlinked senders", job{ID: "a", Sender: "extension/x/a"}, job{ID: "b", Sender: "extension/x/b"}},
 		{"distinct machines", job{ID: "a", Sender: "machine/a"}, job{ID: "b", Sender: "machine/b"}},
 		{"one started on its own before", job{ID: "a", Sender: "machine/a"}, job{ID: "b", Sender: "machine/a", Tries: 1}},
 	} {
 		c := hire{Turn: "a", Pending: []job{tc.turn, tc.waiting}}
-		if got, changed := c.steer("a", nil); changed || len(got) != 0 || c.Pending[1].Steer != tc.waiting.Steer {
+		c.Pending[0].Scope = c.inputScope(tc.turn)
+		if got, changed := c.steer("a", nil, maxPending); changed || len(got) != 0 || c.Pending[1].Steer != tc.waiting.Steer {
 			t.Errorf("%s joined the turn", tc.name)
 		}
 	}
@@ -71,11 +73,11 @@ func TestATurnsEndSettlesWhatWasHandedToIt(t *testing.T) {
 	c := hire{Turn: "a", Pending: []job{
 		{ID: "a", Tries: 1},
 		{ID: "b", Steer: "a"},
-		{ID: "c", Steer: "a"},
+		{ID: "c", Steer: "a", Scope: "old"},
 		{ID: "d"},
 	}}
 	c.settle("a", []string{"b", "d"})
-	if !slices.Equal(ids(c.Pending), []string{"a", "c", "d"}) || c.Pending[1].Steer != "" {
+	if !slices.Equal(ids(c.Pending), []string{"a", "c", "d"}) || c.Pending[1].Steer != "" || c.Pending[1].Scope != "" {
 		t.Fatalf("after the turn: %+v", c.Pending)
 	}
 }
@@ -101,7 +103,7 @@ func TestAMessageHandedToTheRunningTurnIsTakenIn(t *testing.T) {
 
 func TestSenderPlanNeverReplaysSteers(t *testing.T) {
 	c := hire{ModelFrom: senderPlan, Turn: "a", Pending: []job{{ID: "a"}, {ID: "b", Steer: "a"}}}
-	if got, changed := c.steer("a", nil); changed || len(got) != 0 {
+	if got, changed := c.steer("a", nil, maxPending); changed || len(got) != 0 {
 		t.Fatal("sender plan replayed a steer")
 	}
 }

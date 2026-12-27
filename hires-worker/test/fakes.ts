@@ -72,8 +72,10 @@ export function listen(handler: Handler): Promise<Listening> {
 
 // orgServer keeps one log and answers tool calls with `tools[name](args)`. A worker that asks for the log a page at
 // a time is given pageSize entries a page, so a short conversation takes several pages; opens are the asks.
-export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}, pageSize = 2) {
-	const log: { seq: number; id: string; data: string }[] = [];
+export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}, pageSize = 2, scoped?: { authorized: Map<string, string>; onCommit?: (data: string) => Promise<void> }) {
+	const shared: { seq: number; id: string; data: string }[] = [];
+	const logs = new Map<string, typeof shared>();
+	const requests: { path: string; turn: string; scope: string }[] = [];
 	const calls: Body[] = [];
 	const opens: Body[] = [];
 	let failCommits = 0;
@@ -85,6 +87,13 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		};
 		if (req.headers.authorization !== "Bearer cdh_test") return send(401, { error: { message: "no" } });
 		const body = await json(req);
+		let log = shared;
+		if (scoped) {
+			if (!body.turn || !body.scope || scoped.authorized.get(body.turn) !== body.scope) return send(403, { error: "scope denied" });
+			if (!req.url?.endsWith("/agents/tool")) requests.push({ path: req.url ?? "", turn: body.turn, scope: body.scope });
+			log = logs.get(body.scope) ?? [];
+			logs.set(body.scope, log);
+		}
 		if ((req.url ?? "").endsWith("/agents/log/open")) {
 			// A log another instance wrote to after this one read it: it is shown as empty.
 			opens.push(body);
@@ -102,6 +111,7 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			}
 			if (body.seq !== (log.at(-1)?.seq ?? 0) + 1) return send(409, { error: { message: "written" } });
 			log.push({ seq: body.seq, id: body.id, data: body.data });
+			await scoped?.onCommit?.(body.data);
 			return send(200, {});
 		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
@@ -115,12 +125,30 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	return {
 		server,
 		url,
-		log,
+		log: shared, logs, requests,
 		calls,
 		opens,
 		failNextCommits: (n: number) => (failCommits = n),
 		hideFromOpen: () => (hidden = true),
 	};
+}
+
+export function gate<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => { resolve = done; });
+	return { promise, resolve };
+}
+
+export async function scopedOrg(onCommit?: (data: string) => Promise<void>) {
+	const authorized = new Map<string, string>();
+	const opened = gate<void>();
+	const release = gate<void>();
+	const org = await orgServer({ held_tool: async () => {
+		opened.resolve();
+		await release.promise;
+		return "synthetic tool result";
+	} }, 1000, { authorized, onCommit });
+	return { ...org, authorized, toolOpen: opened.promise, releaseTool: release.resolve };
 }
 
 // scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or

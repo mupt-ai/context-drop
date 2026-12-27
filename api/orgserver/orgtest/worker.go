@@ -212,7 +212,7 @@ func (l *logAt) add(en workerEntry) (int, error) {
 
 func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/agent" {
-		workertransport.WorkerSession(w, r, WorkerSecret, http.HandlerFunc(f.serve))
+		workertransport.WorkerSession(w, r, WorkerSecret, f.runInput)
 		return
 	}
 	send := func(code int, v any) {
@@ -224,16 +224,7 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	var in struct {
-		Org, Agent, ID, Text, API, Token, Key, System, Scope string
-		Reader                                               string `json:"reader"`
-		ReaderSince                                          string `json:"reader_since"`
-		ReaderSource                                         string `json:"reader_source"`
-		Model                                                WorkerModel
-		Tools                                                []struct{ Name string }
-		Computer                                             *computer
-		Images                                               []WorkerImage
-	}
+	var in workerInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
@@ -279,33 +270,48 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		send(http.StatusOK, map[string]any{"entries": out})
-	case "/v1/turn":
-		if f.Down.Add(-1) >= 0 {
-			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
-			return
-		}
-		f.Mu.Lock()
-		f.Turns = append(f.Turns, WorkerTurn{Agent: in.Agent, ID: in.ID, Scope: in.Scope, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
-		gate := f.turnGate
-		f.Mu.Unlock()
-		if gate != nil {
-			select {
-			case <-gate:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
-		switch {
-		case code == http.StatusConflict:
-			send(http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true})
-		case err != nil:
-			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		default:
-			send(http.StatusOK, map[string]string{"failed": failed})
-		}
+
 	default:
 		send(http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+type workerInput struct {
+	Org, Agent, ID, Text, API, Token, Key, System, Scope string
+	Reader                                               string `json:"reader"`
+	ReaderSince                                          string `json:"reader_since"`
+	ReaderSource                                         string `json:"reader_source"`
+	Model                                                WorkerModel
+	Tools                                                []struct{ Name string }
+	Computer                                             *computer
+	Images                                               []WorkerImage
+}
+
+func (f *FakeWorker) runInput(ctx context.Context, in workerInput, _ <-chan workertransport.Offer) (int, any) {
+	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
+
+	if f.Down.Add(-1) >= 0 {
+		return http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"}
+	}
+	f.Mu.Lock()
+	f.Turns = append(f.Turns, WorkerTurn{Agent: in.Agent, ID: in.ID, Scope: in.Scope, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+	gate := f.turnGate
+	f.Mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return 500, nil
+		}
+	}
+	failed, code, err := f.turn(ctx, log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
+	switch {
+	case code == http.StatusConflict:
+		return http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true}
+	case err != nil:
+		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+	default:
+		return http.StatusOK, map[string]string{"failed": failed}
 	}
 }
 

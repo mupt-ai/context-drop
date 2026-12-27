@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { test, type TestContext } from "node:test";
-import { connectAgent, listen, scriptedModel } from "./fakes.ts";
-import { scopedOrg } from "./scope-fixture.ts";
+import { connectAgent, gate, listen, scopedOrg, scriptedModel } from "./fakes.ts";
 
 const workerToken = "synthetic-intent-worker";
 const scope = "intent-scope";
@@ -40,47 +39,26 @@ async function startWorker(t: TestContext, opaqueUpstream?: string) {
 
 const connect = (t: TestContext, endpoint: string) => connectAgent(endpoint, workerToken, t);
 
-// Forward only to a loopback fake. Once the fake CAS has appended a marker,
-// hold the commit acknowledgement: the worker is still at the pre-SDK barrier.
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => { resolve = done; });
-	return { promise, resolve };
-}
-
+// Hold the acknowledgment after the fake CAS commits the intent.
 async function intentGate(t: TestContext, markerNumber: number) {
-	const org = await scopedOrg();
-	const held = deferred<Marker>();
-	const release = deferred<void>();
+	const held = gate<Marker>();
+	const release = gate<void>();
 	const markers: Marker[] = [];
-	const proxy = await listen(async (req, res) => {
-		try {
-			const chunks: Buffer[] = [];
-			for await (const chunk of req) chunks.push(chunk);
-			const body = Buffer.concat(chunks).toString();
-			const response = await fetch(org.url + req.url, { method: "POST", headers: { authorization: req.headers.authorization ?? "" }, body });
-			const text = await response.text();
-			const marker: Marker | undefined = req.url?.endsWith("/log/commit") && response.ok ? JSON.parse(JSON.parse(body).data).invocation : undefined;
-			if (marker) {
-				markers.push(marker);
-				if (markers.length === markerNumber) {
-					held.resolve(marker);
-					await release.promise;
-				}
-			}
-			res.writeHead(response.status, { "content-type": "application/json" }).end(text);
-		} catch (error) {
-			res.writeHead(500).end(String(error));
+	const org = await scopedOrg(async (data) => {
+		const marker = JSON.parse(data).invocation;
+		if (!marker) return;
+		markers.push(marker);
+		if (markers.length === markerNumber) {
+			held.resolve(marker);
+			await release.promise;
 		}
 	});
 	t.after(() => {
 		release.resolve();
-		proxy.server.closeAllConnections();
-		proxy.server.close();
 		org.server.closeAllConnections();
 		org.server.close();
 	});
-	return { ...org, url: proxy.url, held: held.promise, release: release.resolve, markers };
+	return { ...org, held: held.promise, release: release.resolve, markers };
 }
 
 async function crashTest(t: TestContext, kind: "generation" | "compaction") {

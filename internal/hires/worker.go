@@ -252,17 +252,11 @@ func (e *Ext) forgetWorker(org string, c hire) {
 }
 
 // prepareInput binds one claimed input to verified authority and the payer.
-// It does not drive or wait for model execution. The lease transport only
-// publishes this envelope after the worker requests the next context.
-func (r *runner) prepareInput(ctx context.Context, j job, token string) (a inputAttempt, refused string, err error) {
+func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string) (a inputAttempt, refused string, err error) {
 	a.job = j
 	try := j.Tries
-	st, err := r.get()
-	if err != nil {
-		return a, "", err
-	}
 	a.with = st.thinking()
-	if !st.hosts(token) || st.Turn != j.ID || st.turnJob() == nil || st.turnJob().Tries != try || j.Scope == "" || st.inputScope(j) != j.Scope {
+	if j.Scope == "" || st.inputScope(j) != j.Scope {
 		return a, "the input’s authorization context changed", nil
 	}
 	if j.Requester != "" || j.OrgKey != "" {

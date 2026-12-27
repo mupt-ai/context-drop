@@ -231,7 +231,7 @@ func (l *logAt) add(en entry) (int, error) {
 
 func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/agent" {
-		workertransport.WorkerSession(w, r, workerSecret, http.HandlerFunc(f.serve))
+		workertransport.WorkerSession(w, r, workerSecret, f.runInput)
 		return
 	}
 	send := func(code int, v any) {
@@ -243,22 +243,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	var in struct {
-		Org, Agent, ID, Text, API, Token, Key, System, Scope string
-		Reader                                               string `json:"reader"`
-		ReaderSince                                          string `json:"reader_since"`
-		ReaderSource                                         string `json:"reader_source"`
-		// Unless is the key an agent's computer is on now, when one on another key is to be thrown away.
-		Unless string
-		// A sign-in to a subscription: which, the state it is asked with, and what the provider gave.
-		Provider, State string
-		Credentials     json.RawMessage
-		Model           workerModel
-		Tools           []struct{ Name string }
-		Computer        *computer
-		Images          []workerImage
-		Replay          []string `json:"steer_replay"`
-	}
+	var in workerInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
@@ -294,10 +279,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 		}
 		send(http.StatusOK, struct{}{})
-	case "/v1/turn/retire":
+	case "/v1/turn/status":
 		status := "unknown"
 		if in.ID == "already-done" {
-			status = "retired"
+			status = "done"
 		}
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
@@ -320,42 +305,63 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		send(http.StatusOK, map[string]any{"entries": out})
-	case "/v1/turn":
-		if f.down.Add(-1) >= 0 {
-			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
-			return
-		}
-		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{ID: in.ID, Scope: in.Scope, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
-		f.mu.Unlock()
-		var steering *steering
-		if offers := workertransport.Offers(r.Context()); offers != nil && f.steers.Load() {
-			steering = f.steer(r.Context(), offers, len(in.Replay))
-		}
-		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
-		var steered []string
-		if steering != nil && err == nil {
-			steered, code, err = steering.finish(log)
-		} else if steering != nil {
-			steering.halt()
-		}
-		switch {
-		case code == http.StatusConflict:
-			send(http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true})
-		case err != nil:
-			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		case in.Computer != nil && in.Computer.Metered:
-			// A metered computer is paused at the end of the message, and the worker says how long it ran.
-			var ran int64
-			if strings.Contains(in.Text, "run: ") {
-				ran = meteredSeconds
-			}
-			send(http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "steered": steered})
-		default:
-			send(http.StatusOK, map[string]any{"failed": failed, "steered": steered})
-		}
+
 	default:
 		send(http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+type workerInput struct {
+	Org, Agent, ID, Text, API, Token, Key, System, Scope string
+	Reader                                               string `json:"reader"`
+	ReaderSince                                          string `json:"reader_since"`
+	ReaderSource                                         string `json:"reader_source"`
+	// Unless is the key an agent's computer is on now, when one on another key is to be thrown away.
+	Unless string
+	// A sign-in to a subscription: which, the state it is asked with, and what the provider gave.
+	Provider, State string
+	Credentials     json.RawMessage
+	Model           workerModel
+	Tools           []struct{ Name string }
+	Computer        *computer
+	Images          []workerImage
+	Replay          []string `json:"steer_replay"`
+}
+
+func (f *fakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan workertransport.Offer) (int, any) {
+	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
+
+	if f.down.Add(-1) >= 0 {
+		return http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"}
+	}
+	f.mu.Lock()
+	f.turns = append(f.turns, workerTurn{ID: in.ID, Scope: in.Scope, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+	f.mu.Unlock()
+	var steering *steering
+	if f.steers.Load() {
+		steering = f.steer(ctx, offers, len(in.Replay))
+	}
+	failed, code, err := f.turn(ctx, log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
+	var steered []string
+	if steering != nil && err == nil {
+		steered, code, err = steering.finish(log)
+	} else if steering != nil {
+		steering.halt()
+	}
+	switch {
+	case code == http.StatusConflict:
+		return http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true}
+	case err != nil:
+		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+	case in.Computer != nil && in.Computer.Metered:
+		// A metered computer is paused at the end of the message, and the worker says how long it ran.
+		var ran int64
+		if strings.Contains(in.Text, "run: ") {
+			ran = meteredSeconds
+		}
+		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "steered": steered}
+	default:
+		return http.StatusOK, map[string]any{"failed": failed, "steered": steered}
 	}
 }
 

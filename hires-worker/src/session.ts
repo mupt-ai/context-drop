@@ -5,14 +5,13 @@ import * as durable from "@earendil-works/pi-durable";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
-import { randomUUID } from "node:crypto";
-import { createAssistantMessageEventStream, createModels } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { FORMAT, drop, JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
+import { drop, JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
 import { logClient, serverUrl } from "./store.ts";
 
 type Settled = durable.SettledSubmissionRecord;
@@ -246,36 +245,6 @@ export function read(req: ReadRequest): Promise<Line[]> {
 		keep(key, copy);
 		return lines;
 	});
-}
-
-// Once the server has abandoned a previous request, fence its last possible
-// in-flight write at the next log sequence. A competing write wins with 409;
-// the server must retry from a fresh copy. Never open a payer or install tools.
-export async function retireTurn(req: ReadRequest & { id: string; next: string }) {
-	if (req.next === req.id) throw new Error("cannot retire the current request");
-	const log = logClient(req, req.next, req.id);
-	const copy = await openCopy(log);
-	const fence = { seq: copy.at.seq + 1, id: randomUUID() };
-	await log.commit({ ...fence, data: JSON.stringify({ format: FORMAT, batches: [] }) });
-	copy.at = fence;
-	const storage = new JournalStorage(copy, log);
-	const harness = await durable.Harness.open(storage, { models: createModels(), registry: durable.createRegistry() }, ctx);
-	try {
-		const live = await harness.inspect(ctx);
-		if (live.submissions.some((s) => s.requestId !== req.id)) throw new Error("unexpected pending input");
-		for (const item of live.submissions) {
-			if (item.status === "queued") await harness.abortSubmission(item.id, ctx);
-		}
-		if (live.tasks.length || live.submissions.some((s) => s.status === "placed")) {
-			await (await harness.root(ctx)).abort(ctx, { background: true });
-		}
-		const after = await harness.inspect(ctx);
-		if (after.tasks.length || after.submissions.length) throw new Error("previous request still active");
-	} finally {
-		await harness.close(ctx);
-	}
-	if (storage.broken) throw new Error("unconfirmed retirement");
-	return { status: "retired" };
 }
 
 // Recover a lost acknowledgement without resuming work or opening a payer's account.

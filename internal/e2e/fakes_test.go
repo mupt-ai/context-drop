@@ -3,7 +3,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -477,7 +477,7 @@ func newFakeAgentsWorker(secret string) *fakeAgentsWorker {
 
 func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/agent" {
-		workertransport.WorkerSession(w, r, f.secret, f)
+		workertransport.WorkerSession(w, r, f.secret, f.runInput)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -486,11 +486,6 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 		return
 	}
-	var in struct {
-		Org, Agent, ID, Text, API, Token, Scope string
-		Tools                                   []struct{ Name string }
-	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
 
 	switch r.URL.Path {
 	case "/v1/check", "/v1/computer/check":
@@ -499,29 +494,38 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	case "/v1/read":
 		_ = json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
-	case "/v1/turn":
-		turn := workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text}
-		for _, t := range in.Tools {
-			turn.Tools = append(turn.Tools, t.Name)
-		}
-		turn.Said = "ack: " + in.Text
-		// Commit user + assistant entries into the hire's server-side log.
-		if in.API != "" && in.Token != "" {
-			// "call TOOL {…}" is the model deciding to call a tool, even one it was not offered.
-			if call, ok := strings.CutPrefix(in.Text[strings.LastIndex(in.Text, "\n")+1:], "call "); ok {
-				name, args, _ := strings.Cut(call, " ")
-				turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, in.Scope, name, json.RawMessage(args))
-			}
-			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Scope, in.Text, turn.Said)
-		}
-		f.mu.Lock()
-		f.turns = append(f.turns, turn)
-		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]string{"failed": ""})
+
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
 	}
+}
+
+type workerInput struct {
+	Org, Agent, ID, Text, API, Token, Scope string
+	Tools                                   []struct{ Name string }
+}
+
+func (f *fakeAgentsWorker) runInput(_ context.Context, in workerInput, _ <-chan workertransport.Offer) (int, any) {
+
+	turn := workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text}
+	for _, t := range in.Tools {
+		turn.Tools = append(turn.Tools, t.Name)
+	}
+	turn.Said = "ack: " + in.Text
+	// Commit user + assistant entries into the hire's server-side log.
+	if in.API != "" && in.Token != "" {
+		// "call TOOL {…}" is the model deciding to call a tool, even one it was not offered.
+		if call, ok := strings.CutPrefix(in.Text[strings.LastIndex(in.Text, "\n")+1:], "call "); ok {
+			name, args, _ := strings.Cut(call, " ")
+			turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, in.Scope, name, json.RawMessage(args))
+		}
+		f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Scope, in.Text, turn.Said)
+	}
+	f.mu.Lock()
+	f.turns = append(f.turns, turn)
+	f.mu.Unlock()
+	return http.StatusOK, map[string]string{"failed": ""}
 }
 
 // callTool calls one of the hire's tools on the server, as the worker does for the model.

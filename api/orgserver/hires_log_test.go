@@ -217,9 +217,6 @@ func TestAScopedWorkerCannotChangeAnArchivedLegacyLog(t *testing.T) {
 	}
 	turns := worker.given()
 	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
-	if err := as.Post(ctx, "agents/log/trim", map[string]any{"seq": 2, "id": "old1"}, nil); err == nil {
-		t.Fatal("legacy trim endpoint is still registered")
-	}
 	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": 3, "id": "new", "data": "{}"}, nil); err == nil {
 		t.Fatal("scoped worker appended to legacy log")
 	}

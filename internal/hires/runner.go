@@ -179,39 +179,29 @@ func (e *Ext) currentMember(org string, j job) (bool, error) {
 	return ok && since == epoch, err
 }
 
-// started counts one more start of a message, and returns how many it has had: none when the message
-// is no longer the hire's to answer. The message is the hire's turn from then on.
-func (r *runner) started(j job) (int, hire, error) {
+// Select and bind the next input in one lease-fenced transaction. A reconnect
+// must use the exact journal that the previous delivery might have reached.
+func (r *runner) claim() (hire, error) {
 	var state hire
-	tries := 0
 	err := r.update(func(c *hire) error {
 		ready := c.runnable()
-		if len(ready) == 0 || ready[0].ID != j.ID {
+		if len(ready) == 0 {
 			return errNoChange
 		}
-		for i := range c.Pending {
-			if c.Pending[i].ID == j.ID {
-				j := &c.Pending[i]
-				if j.Tries == 0 && j.Steer == "" && j.Scope == "" {
-					j.Scope = c.inputScope(*j)
-					if !slices.Contains(c.Scopes, j.Scope) {
-						c.Scopes = append(c.Scopes, j.Scope)
-					}
-				}
-				j.Steer = ""
-				j.Tries++
-				tries = c.Pending[i].Tries
-				c.Turn = j.ID
-				state = *c
-				return nil
+		c.Turn = ready[0].ID
+		j := c.turnJob()
+		if j.Tries == 0 && j.Steer == "" {
+			j.Scope = c.inputScope(*j)
+			if !slices.Contains(c.Scopes, j.Scope) {
+				c.Scopes = append(c.Scopes, j.Scope)
 			}
 		}
-		return errNoChange
+		j.Steer = ""
+		j.Tries++
+		state = *c
+		return nil
 	})
-	if errors.Is(err, errNoAgent) {
-		return 0, hire{}, nil
-	}
-	return tries, state, err
+	return state, err
 }
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
@@ -414,8 +404,10 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 				j.MemberSince = epoch
 			}
 		}
-		if j.Sender == "" && in.Origin.Machine != "" {
-			j.Sender = "machine/" + in.Origin.Machine
+		if in.Origin.Machine != "" && j.Sender == "" && j.OrgKey == "" {
+			// A bare machine name can be reused. Do not share a journal with
+			// a later enrollment, or with the owner's console.
+			j.Sender = "isolated/" + j.ID
 		}
 	}
 	r.mu.Lock()
@@ -452,7 +444,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 // writes each message to as it arrives and takes it off when it is finished.
 func (r *runner) Idle() bool {
 	c, err := r.get()
-	return err == nil && len(c.Pending) == 0
+	return err == nil && len(c.runnable()) == 0
 }
 
 // Seen implements pool.Local: a hire has taken a message in once it has started on it, or is done with
@@ -503,10 +495,13 @@ func (r *runner) reads(o *pool.Origin) error {
 // extension have already been routed to the appropriate agent.
 func (r *runner) admits(o *pool.Origin) error {
 	c, err := r.get()
+	if err != nil {
+		return err
+	}
 	if c.ModelFrom == senderPlan {
 		return pool.Errorf("forbidden", needConsent)
 	}
-	if err != nil || c.People != PeopleOwner || o == nil {
+	if c.People != PeopleOwner || o == nil {
 		return nil
 	}
 	switch {

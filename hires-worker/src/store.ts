@@ -21,7 +21,7 @@ export function writtenIn(error: unknown): boolean {
 export const serverUrl = ({ api, org }: Pick<Server, "api" | "org">) => `${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/agents`;
 
 // logClient reaches one agent's log on the org server, as the agent.
-export function logClient(req: Server & { scope?: string; reader?: string; reader_source?: string; reader_since?: string }, turn = "", retiring = "") {
+export function logClient(req: Server & { scope?: string; reader?: string; reader_source?: string; reader_since?: string }, turn = "") {
 	const { token } = req;
 	async function call(path: string, body: object): Promise<Opened> {
 		const res = await fetch(`${serverUrl(req)}/log/${path}`, {
@@ -36,8 +36,8 @@ export function logClient(req: Server & { scope?: string; reader?: string; reade
 	}
 	return {
 		// A page at a time: the server says there is more while the log goes on after the page.
-		open: (seq: number, id: string) => call("open", { seq, id, page: true, scope: req.scope, turn: turn || undefined, retiring: retiring || undefined, reader: req.reader, reader_since: req.reader_since, reader_source: req.reader_source }),
-		commit: (entry: Entry) => call("commit", turn ? { ...entry, turn, retiring, scope: req.scope } : entry).then(() => {}),
+		open: (seq: number, id: string) => call("open", { seq, id, page: true, scope: req.scope, turn: turn || undefined, reader: req.reader, reader_since: req.reader_since, reader_source: req.reader_source }),
+		commit: (entry: Entry) => call("commit", turn ? { ...entry, turn, scope: req.scope } : entry).then(() => {}),
 	};
 }
 

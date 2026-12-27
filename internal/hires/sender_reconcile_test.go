@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"contextdrop.dev/context-drop/internal/corehost"
 )
 
 // A lost subscription receipt is probed without creating a model request or
@@ -64,6 +62,3 @@ func TestSenderReconcileRequiresTerminalOwnJournal(t *testing.T) {
 		})
 	}
 }
-
-// Keep this file tied to the internal host contract rather than production services.
-var _ corehost.CoreHost = (*timeoutInboxHost)(nil)

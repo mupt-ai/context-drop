@@ -2,7 +2,6 @@
 // agents and keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
 //
 //   GET  /v1/agent  authenticated WebSocket: run, offer, handoff, receipt
-//   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
 //   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
 //   POST /v1/check  {model, key}                                                             → {failed?}
@@ -21,7 +20,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { WebSocketServer, type WebSocket } from "ws";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, retireTurn, turnStatus } from "./session.ts";
+import { check, forget, read, turnStatus } from "./session.ts";
 import { turn, PushInputs } from "./agent.ts";
 import { UncertainInvocation } from "./journal.ts";
 import { writtenIn } from "./store.ts";
@@ -72,7 +71,6 @@ function need<T>(req: Record<string, unknown>, ...fields: (keyof T & string)[]):
 }
 
 const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal) => Promise<object>> = {
-	"/v1/turn/retire": (req) => retireTurn(need<ReadRequest & { id: string; next: string }>(req, "org", "agent", "id", "next", "api", "token", "model")),
 	"/v1/turn/status": (req) => turnStatus(need<ReadRequest & { id: string }>(req, "org", "agent", "id", "api", "token", "model")),
 	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),
 	"/v1/credentials/check": (req) => checkSavedKey(need<CheckRequest>(req, "key", "model")),

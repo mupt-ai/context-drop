@@ -61,6 +61,9 @@ func (r *runner) busyNow(busy bool) {
 func (r *runner) serveInbox(ctx context.Context, token string, wake <-chan struct{}) {
 	for ctx.Err() == nil {
 		st, err := r.get()
+		if err != nil && !errors.Is(err, errNoAgent) && pause(ctx, r.e.retry()) {
+			continue
+		}
 		if err != nil || !st.hosts(token) {
 			return
 		}
@@ -90,39 +93,24 @@ func (r *runner) serveInbox(ctx context.Context, token string, wake <-chan struc
 
 func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}) error {
 	for {
-		st, err := r.get()
-		if err != nil {
+		state, err := r.claim()
+		if err != nil || state.Turn == "" {
 			return err
-		}
-		if !st.hosts(token) {
-			return errNoAgent
-		}
-		st.Pending = st.runnable()
-		if len(st.Pending) == 0 {
-			return nil
-		}
-		tries, state, err := r.started(st.Pending[0])
-		if err != nil {
-			return err
-		}
-		if tries == 0 {
-			return errNoAgent
 		}
 		j := *state.turnJob()
-
 		if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
 			continue
 		}
 		// pi owns the model retry budget. A dropped connection alone
 		// cannot prove a model call ran or failed.
 		prepare, stop := context.WithTimeout(ctx, r.e.turnTimeout())
-		attempt, refused, err := r.prepareInput(prepare, j, token)
+		attempt, refused, err := r.prepareInput(prepare, state, j, token)
 		stop()
 		if err != nil {
 			return err
 		}
 		if refused != "" {
-			if tries > 1 {
+			if j.Tries > 1 {
 				// An earlier attempt may have reached pi even if this one
 				// cannot start. Fence the old context before the next input.
 				return r.park(j)

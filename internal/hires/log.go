@@ -7,9 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/internal/corehost"
-
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -40,7 +39,6 @@ const (
 type logAccess struct {
 	Scope        string `json:"scope"`
 	Turn         string `json:"turn"`
-	Retiring     string `json:"retiring"`
 	Reader       string `json:"reader"`
 	ReaderSince  string `json:"reader_since"`
 	ReaderSource string `json:"reader_source"`
@@ -63,16 +61,22 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 		e.bindPolicy(st, h)
 		switch {
 		case a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "":
-			if write || a.Turn != "" || a.Retiring != "" || (a.Reader == "") != (a.ReaderSince == "") ||
-				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/") && !strings.HasPrefix(a.ReaderSource, "org-api/")) {
+			if write || a.Turn != "" || (a.Reader == "") != (a.ReaderSince == "") {
 				return "", errLogAuthority
 			}
 			key, byKey := strings.CutPrefix(a.ReaderSource, "org-api/")
-			if !byKey {
+			if byKey {
+				if a.Reader == "" || key == "" {
+					return "", errLogAuthority
+				}
+			} else {
 				key = ""
-			}
-			if byKey && (a.Reader == "" || key == "") {
-				return "", errLogAuthority
+				if a.ReaderSource != "" {
+					machine, epoch, ok := strings.Cut(strings.TrimPrefix(a.ReaderSource, "machine/"), "/")
+					if !strings.HasPrefix(a.ReaderSource, "machine/") || !ok || machine == "" || epoch == "" {
+						return "", errLogAuthority
+					}
+				}
 			}
 			if a.Reader != "" {
 				if ok, err := check(a.Reader, a.ReaderSince, key); err != nil {
@@ -92,10 +96,8 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 				reader = job{OrgKey: key, KeyOwner: a.Reader, MemberSince: a.ReaderSince}
 			}
 			return h.scopedLog(h.inputScope(reader)), nil
-		case a.Retiring != "":
-			if a.Retiring != h.Unsettled || a.Turn == "" || h.Turn != a.Turn || a.Scope != h.UnsettledScope {
-				return "", errLogAuthority
-			}
+		case !write && h.ModelFrom == senderPlan && a.Turn != "" && a.Turn == h.Unsettled && a.Scope == h.UnsettledScope:
+			// Status probes can inspect the exact paid receipt even after a policy change.
 			return h.scopedLog(a.Scope), nil
 		case a.Scope == "" && a.Turn == "":
 			// Legacy administrative reads can still access the old journal; writes never can.

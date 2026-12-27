@@ -32,13 +32,12 @@ func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
 func (c *hire) opensSteering(turn string) bool {
 	t := c.turnJob()
-	return t != nil && (t.Scope == "" || c.inputScope(*t) == t.Scope) && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+	return t != nil && t.Scope != "" && c.inputScope(*t) == t.Scope && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
 }
 
-// steer hands the turn the messages that may join it, marking them, and returns those handed to it that the worker
-// does not have yet. turn is the turn the worker asks for: once the hire is on another, nothing joins.
-// changed is set when it marked any.
-func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
+// Select a FIFO prefix. The caller can bound the second pass to the inputs
+// whose attachments it has prepared. Later arrivals have their own wake-up.
+func (c *hire) steer(turn string, have []string, limit int) (out []job, changed bool) {
 	if !c.opensSteering(turn) {
 		return nil, false
 	}
@@ -53,7 +52,7 @@ func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
 		switch {
 		case j.ID == t.ID:
 			continue
-		case steerable(*t, *j) && (t.Scope == "" || c.inputScope(*j) == t.Scope) && (j.Scope == "" || j.Scope == t.Scope):
+		case steerable(*t, *j) && c.inputScope(*j) == t.Scope && (j.Scope == "" || j.Scope == t.Scope):
 			if !c.steered(*j) {
 				j.Steer, j.Scope, changed = t.ID, t.Scope, true
 			}
@@ -63,6 +62,9 @@ func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
 		}
 		if !slices.Contains(have, j.ID) {
 			out = append(out, *j)
+			if len(out) == limit {
+				break
+			}
 		}
 	}
 	return out, changed
@@ -74,7 +76,7 @@ func (c *hire) settle(turn string, steered []string) {
 	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.Steer == turn && slices.Contains(steered, p.ID) })
 	for i := range c.Pending {
 		if c.Pending[i].Steer == turn {
-			c.Pending[i].Steer = ""
+			c.Pending[i].Steer, c.Pending[i].Scope = "", ""
 		}
 	}
 }
@@ -92,10 +94,10 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 	// Fast check on the already-fetched snapshot before opening a write transaction.
 	preview := ch
 	preview.Pending = slices.Clone(ch.Pending)
-	if offered, changed := preview.steer(turn, have); len(offered) == 0 && !changed {
+	given, _ := preview.steer(turn, have, maxPending)
+	if len(given) == 0 {
 		return nil, nil
 	}
-	var given []job
 	fenced := func(mark bool) error {
 		var st orgState
 		err := r.e.host.UpdateAsHostWithMembership(ctx, Name, r.org, Machine(r.name), token, &st, func(check corehost.CheckMembership) error {
@@ -104,7 +106,7 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 				return errNoAgent
 			}
 			r.e.bindPolicy(st, p)
-			if !p.opensSteering(turn) {
+			if !p.opensSteering(turn) || p.turnJob().Scope != given[0].Scope {
 				return errNoAgent
 			}
 			t := p.turnJob() // all eligible offers share this authority
@@ -115,11 +117,15 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 					return errNoAgent
 				}
 			}
-			if mark {
-				var changed bool
-				if given, changed = p.steer(turn, have); changed {
-					return nil
-				}
+			if !mark {
+				return errNoChange
+			}
+			marked, changed := p.steer(turn, have, len(given))
+			if !slices.EqualFunc(marked, given, func(a, b job) bool { return a.ID == b.ID }) {
+				return errNoAgent
+			}
+			if changed {
+				return nil
 			}
 			return errNoChange
 		})
@@ -128,27 +134,27 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 		}
 		return err
 	}
-	if err := fenced(true); err != nil {
-		return nil, err
+	// Verify before any external fetch, but do not link the offers until we
+	// can publish them. Losing authority during a download leaves them queued.
+	if slices.ContainsFunc(given, func(j job) bool { return len(j.Files) > 0 }) {
+		if err := fenced(false); err != nil {
+			return nil, err
+		}
 	}
-	fetched := false
 	out := make([]steerSpec, 0, len(given))
 	for _, j := range given {
 		s := steerSpec{ID: j.ID, Text: j.Text}
 		if len(j.Files) > 0 {
-			fetched = true
 			var notes []string
-			s.Images, notes = r.e.attached(ctx, r.org, ch.id(r.org), j)
+			s.Images, notes = r.attached(ctx, j)
 			if len(notes) > 0 {
 				s.Text += "\n\n" + strings.Join(notes, "\n")
 			}
 		}
 		out = append(out, s)
 	}
-	if fetched {
-		if err := fenced(false); err != nil {
-			return nil, err
-		}
+	if err := fenced(true); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

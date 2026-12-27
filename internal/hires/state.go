@@ -78,8 +78,8 @@ type hire struct {
 	// acts as one made again under the name.
 	Host        string `json:"host,omitempty"`
 	Permissions `json:"permissions"`
-	Owner        string `json:"owner,omitempty"`
-	OwnerName    string `json:"owner_name,omitempty"`
+	Owner       string `json:"owner,omitempty"`
+	OwnerName   string `json:"owner_name,omitempty"`
 	Model
 	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
 	// (ModelFrom), or else the server's model and key.
@@ -216,8 +216,7 @@ func (e *Ext) update(org, name string, fn func(*hire) error) error {
 	})
 }
 
-// updateInbox changes pending inputs and wakes the current owner and its
-// steering stream, even when this server is not the one hosting the hire.
+// updateInbox wakes the lease owner after commit, including on another server.
 func (e *Ext) updateInbox(ctx context.Context, org, name string, fn func(*hire) error) error {
 	var st orgState
 	err := e.host.UpdateAndSignal(ctx, Name, org, &st, steerTopic(org, name), func() error {

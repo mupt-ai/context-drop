@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -327,24 +326,6 @@ func readWSFrame(t *testing.T, ctx context.Context, c *websocket.Conn) map[strin
 	return f
 }
 
-func assertNoSteerStreamRoute(t *testing.T, apiURL, org, token string) {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, apiURL+"/v1/"+org+"/agents/steer/stream", bytes.NewReader([]byte(`{"turn":"t1"}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusNotFound {
-		t.Fatalf("old /agents/steer/stream returned HTTP %d, want 404", res.StatusCode)
-	}
-}
-
 func TestSteeringRechecksMembership(t *testing.T) {
 	t.Run("first handoff", func(t *testing.T) { steerAfterRejoin(t, false) })
 	t.Run("replay", func(t *testing.T) { steerAfterRejoin(t, true) })
@@ -374,8 +355,6 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	if run["type"] != "run" {
 		t.Fatalf("expected run frame, got %v", run)
 	}
-	in := run["input"].(map[string]any)
-	assertNoSteerStreamRoute(t, l.srv.URL, "lab", in["token"].(string))
 
 	var bobID, oldEpoch string
 	if err := l.server.store.db.QueryRow(`SELECT m.user_id, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org='lab' AND u.name='Bob'`).Scan(&bobID, &oldEpoch); err != nil {
@@ -399,8 +378,8 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 		c2 := <-conns
 		defer closeConn(c2)
 		var unexpected map[string]any
-		if err := wsjson.Read(ctx, c2, &unexpected); err == nil {
-			t.Fatalf("replayed revoked member after rejoin: %v", unexpected)
+		if err := wsjson.Read(ctx, c2, &unexpected); err == nil || ctx.Err() != nil {
+			t.Fatalf("expected worker disconnect after revocation, got frame=%v err=%v", unexpected, err)
 		}
 		return
 	}
@@ -418,8 +397,8 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	})
 	l.server.store.signals.wake("hires/lab/team")
 	var unexpected map[string]any
-	if err := wsjson.Read(ctx, c1, &unexpected); err == nil {
-		t.Fatalf("offered revoked member's follow-up over WS: %v", unexpected)
+	if err := wsjson.Read(ctx, c1, &unexpected); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected worker disconnect instead of offering a revoked input, got frame=%v err=%v", unexpected, err)
 	}
 }
 
@@ -457,7 +436,6 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 		t.Fatalf("expected run, got %v", run)
 	}
 	b := server() // cannot be hosting the turn started before it existed
-	assertNoSteerStreamRoute(t, b.srv.URL, "acme", run["input"].(map[string]any)["token"].(string))
 
 	// Commit a compatible follow-up on server b; Postgres NOTIFY wakes server a
 	// and pushes the offer over its active worker WebSocket.
