@@ -20,7 +20,7 @@ export interface AgentFrame {
 	type: string;
 	id?: string;
 	status?: number;
-	result?: { failed: string; steered: string[]; computer_seconds?: number };
+	result?: { failed: string; accepted: string[]; computer_seconds?: number };
 }
 
 export async function connectAgent(endpoint: string, token: string, t: TestContext) {
@@ -40,7 +40,7 @@ export async function connectAgent(endpoint: string, token: string, t: TestConte
 		send,
 		next,
 		async run(input: Body) {
-			await send({ type: "run", input });
+			await send({ type: "input", input });
 		},
 	};
 }

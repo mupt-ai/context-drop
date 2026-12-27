@@ -2,7 +2,6 @@ package hires
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -81,8 +80,8 @@ func (c *hire) settle(turn string, steered []string) {
 	}
 }
 
-// steerSpec is a message as the worker steers it into a turn.
-type steerSpec struct {
+// inputSpec is the payload of every message.
+type inputSpec struct {
 	ID     string      `json:"id"`
 	Text   string      `json:"text"`
 	Images []imageSpec `json:"images,omitempty"`
@@ -90,7 +89,7 @@ type steerSpec struct {
 
 func steerTopic(org, name string) string { return "hires/" + org + "/" + name }
 
-func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, have []string) ([]steerSpec, error) {
+func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, have []string) ([]inputSpec, error) {
 	// Fast check on the already-fetched snapshot before opening a write transaction.
 	preview := ch
 	preview.Pending = slices.Clone(ch.Pending)
@@ -99,13 +98,7 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 		return nil, nil
 	}
 	fenced := func(mark bool) error {
-		var st orgState
-		err := r.e.host.UpdateAsHostWithMembership(ctx, Name, r.org, Machine(r.name), token, &st, func(check corehost.CheckMembership) error {
-			p := st.Agents[r.name]
-			if p == nil || !p.hosts(token) {
-				return errNoAgent
-			}
-			r.e.bindPolicy(st, p)
+		return r.updateHosted(ctx, token, false, func(p *hire, check corehost.CheckMembership) error {
 			if !p.opensSteering(turn) || p.turnJob().Scope != given[0].Scope {
 				return errNoAgent
 			}
@@ -129,10 +122,6 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 			}
 			return errNoChange
 		})
-		if errors.Is(err, errNoChange) {
-			return nil
-		}
-		return err
 	}
 	// Verify before any external fetch, but do not link the offers until we
 	// can publish them. Losing authority during a download leaves them queued.
@@ -141,20 +130,25 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 			return nil, err
 		}
 	}
-	out := make([]steerSpec, 0, len(given))
+	out := make([]inputSpec, 0, len(given))
 	for _, j := range given {
-		s := steerSpec{ID: j.ID, Text: j.Text}
-		if len(j.Files) > 0 {
-			var notes []string
-			s.Images, notes = r.attached(ctx, j)
-			if len(notes) > 0 {
-				s.Text += "\n\n" + strings.Join(notes, "\n")
-			}
-		}
-		out = append(out, s)
+		out = append(out, r.input(ctx, j))
 	}
 	if err := fenced(true); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// The same message reaches pi whether it starts a turn or joins one.
+func (r *runner) input(ctx context.Context, j job) inputSpec {
+	s := inputSpec{ID: j.ID, Text: j.Text}
+	if len(j.Files) > 0 && j.API == nil {
+		images, notes := r.attached(ctx, j)
+		s.Images = images
+		if len(notes) > 0 {
+			s.Text += "\n\n" + strings.Join(notes, "\n")
+		}
+	}
+	return s
 }

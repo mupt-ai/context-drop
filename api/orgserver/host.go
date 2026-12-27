@@ -415,11 +415,7 @@ func checkHosting(tx *db.Tx, org, machine, lease string) error {
 	return err
 }
 
-func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error {
-	return h.UpdateAsHostWithMembership(ctx, name, org, machine, credential, v, func(corehost.CheckMembership) error { return fn() })
-}
-
-func (h host) UpdateAsHostWithMembership(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.CheckMembership) error) error {
+func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.CheckMembership) error) error {
 	who, lease, ok := h.s.hostedCredential(credential)
 	if !ok || who.org != org || who.name != machine {
 		return corehost.ErrHeld

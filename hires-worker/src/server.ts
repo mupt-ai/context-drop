@@ -1,27 +1,11 @@
-// The agents' worker: pi-durable behind a small HTTP/WebSocket API, for the org server to call. It serves every org's
-// agents and keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
-//
-//   GET  /v1/agent  authenticated WebSocket: run, offer, handoff, receipt
-//   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
-//   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
-//   POST /v1/check  {model, key}                                                             → {failed?}
-//   POST /v1/forget {org, agent}
-//   POST /v1/computer/check {key}                                                           → {failed?}
-//   POST /v1/computer/kill {org, agent, key, unless?}
-//   POST /v1/subscriptions/…  a person's own subscription: sign-in and renewal (subscriptions.ts)
-//   GET  /health
-//
-// Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
-// org server for the agent: its log, and its tools. computer is {key, template?, metered?}: the E2B account the agent's
-// own computer is in, for an agent that has one (sandbox/). A metered computer is paused at the end of each message,
-// and computer_seconds is how long it ran for it, which the server bills the org for.
+// Authenticated transport only. One socket belongs to one leased hire.
 import { checkSavedKey } from "./credential-keys.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
 import { check, forget, read, turnStatus } from "./session.ts";
-import { turn, PushInputs } from "./agent.ts";
+import { Conversation } from "./agent.ts";
 import { UncertainInvocation } from "./journal.ts";
 import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
@@ -111,9 +95,12 @@ export const server = createServer(async (req, res) => {
  * server supplies saved inputs, credentials, and durable ownership checks. */
 function runConnection(socket: WebSocket) {
 	const stopped = new AbortController();
-	let active: { request: TurnRequest; pushes: PushInputs } | undefined;
+	let active: { request: TurnRequest; conversation: Conversation } | undefined;
 	let identity: Pick<TurnRequest, "org" | "agent" | "token"> | undefined;
-	const reject = () => socket.close(1008, "invalid input lifecycle frame");
+	const reject = () => {
+		stopped.abort();
+		socket.close(1008, "invalid input lifecycle frame");
+	};
 	const send = (frame: object) => {
 		active = undefined;
 		if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
@@ -122,33 +109,33 @@ function runConnection(socket: WebSocket) {
 	socket.on("close", () => stopped.abort());
 	socket.on("error", () => socket.terminate());
 	socket.on("message", (raw, binary) => {
-		if (binary) return reject();
+		if (binary || stopped.signal.aborted) return reject();
 		try {
 			const frame = JSON.parse(raw.toString());
 			switch (frame.type) {
-				case "run": {
+				case "input": {
+					if (frame.turn !== undefined) {
+						// A receipt can cross a late input. Its sender still owns it.
+						if (!active || active.request.id !== frame.turn) return;
+						if (active.request.sender_plan || active.request.scope !== frame.scope) return reject();
+						active.conversation.input(need<TurnRequest>(frame.input, "id", "text"));
+						return;
+					}
 					if (draining) return socket.close(1012);
 					const request = need<TurnRequest>(frame.input, "id", "scope", "org", "agent", "api", "token", "key", "model", "text");
 					if (active) return reject();
 					if (identity && (identity.org !== request.org || identity.agent !== request.agent || identity.token !== request.token)) return reject();
 					identity ??= { org: request.org, agent: request.agent, token: request.token };
-					const pushes = new PushInputs();
-					active = { request, pushes };
-					void turn(request, stopped.signal, pushes).then(
+					const conversation = new Conversation();
+					active = { request, conversation };
+					void conversation.open(request, stopped.signal).then(
 						(result) => send({ type: "receipt", id: request.id, status: 200, result }),
 						(error) => send({ type: "receipt", id: request.id, status: error instanceof UncertainInvocation ? 423 : writtenIn(error) ? 409 : 500 }),
 					);
 					return;
 				}
-				case "offer":
-					// A late frame raced a receipt. Leave it durable in the
-					// inbox; the next run will see it without duplication.
-					if (!active || active.request.id !== frame.turn) return;
-					if (active.request.sender_plan || active.request.scope !== frame.scope) return reject();
-					active.pushes.offer(need<TurnRequest>(frame.input, "id", "text"));
-					return;
 				case "handoff":
-					if (active && active.request.id === frame.id) active.pushes.handoff = true;
+					if (active && active.request.id === frame.id) active.conversation.handoff = true;
 					return;
 				default: return reject();
 			}

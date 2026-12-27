@@ -52,14 +52,12 @@ type modelSpec struct {
 func workerModel(m Model) modelSpec { return modelSpec{m.Provider, m.Model, m.BaseURL} }
 
 type turnRequest struct {
-	Replay     []string `json:"steer_replay,omitempty"`
+	Replay     []string `json:"replay,omitempty"`
 	Scope      string   `json:"scope,omitempty"`
 	SenderPlan bool     `json:"sender_plan,omitempty"`
 	Org        string   `json:"org"`
 	Agent      string   `json:"agent"`
-	// ID names the message: one sent twice runs once.
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	inputSpec
 	// API is where the worker reaches this server, and Token is the hire's own credential there.
 	API    string     `json:"api"`
 	Token  string     `json:"token"`
@@ -69,8 +67,6 @@ type turnRequest struct {
 	Tools  []toolSpec `json:"tools"`
 	// Computer is set for a hire that has a computer of its own, whose tools the worker runs.
 	Computer *computerSpec `json:"computer,omitempty"`
-	// Images are the images the message came with, given to the model with its text.
-	Images []imageSpec `json:"images,omitempty"`
 }
 
 // computerSpec is the E2B account a hire's computer is in, and the template it is made from (empty for
@@ -286,16 +282,8 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
-	req := turnRequest{Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+	req := turnRequest{Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(), inputSpec: r.input(ctx, j), API: r.e.api(), Token: token,
 		Model: workerModel(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
-	// An app's message never fetches files from an external messaging source.
-	if len(j.Files) > 0 && j.API == nil {
-		var notes []string
-		req.Images, notes = r.attached(ctx, j)
-		if len(notes) > 0 {
-			req.Text += "\n\n" + strings.Join(notes, "\n")
-		}
-	}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(r.org, st)

@@ -325,7 +325,7 @@ type workerInput struct {
 	Tools           []struct{ Name string }
 	Computer        *computer
 	Images          []workerImage
-	Replay          []string `json:"steer_replay"`
+	Replay          []string `json:"replay"`
 }
 
 func (f *fakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan workertransport.Offer) (int, any) {
@@ -359,9 +359,9 @@ func (f *fakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 		if strings.Contains(in.Text, "run: ") {
 			ran = meteredSeconds
 		}
-		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "steered": steered}
+		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "accepted": steered}
 	default:
-		return http.StatusOK, map[string]any{"failed": failed, "steered": steered}
+		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered}
 	}
 }
 

@@ -28,7 +28,7 @@ type workerInputFrame struct {
 	ID     string `json:"id"`
 	Status int    `json:"status,omitempty"`
 	Result struct {
-		Steered         []string `json:"steered"`
+		Steered         []string `json:"accepted"`
 		Failed          string   `json:"failed"`
 		ComputerSeconds *int64   `json:"computer_seconds"`
 	} `json:"result"`
@@ -139,7 +139,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 		defer stop()
 		return wsjson.Write(until, conn, frame)
 	}
-	if err := write(map[string]any{"type": "run", "input": a.request}); err != nil {
+	if err := write(map[string]any{"type": "input", "input": a.request}); err != nil {
 		return err
 	}
 	var f workerInputFrame
@@ -167,7 +167,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 				return err
 			}
 			for _, offer := range offers {
-				if err := write(map[string]any{"type": "offer", "turn": j.ID, "scope": j.Scope, "input": offer}); err != nil {
+				if err := write(map[string]any{"type": "input", "turn": j.ID, "scope": j.Scope, "input": offer}); err != nil {
 					return err
 				}
 				sent = append(sent, offer.ID)

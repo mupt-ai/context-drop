@@ -3,12 +3,12 @@
 Runs [hires](../docs/hires.mdx) on pi-durable. The org server owns the inbox, lease and journal. The worker owns one execution loop (`src/agent.ts`); pi-durable owns model and tool scheduling. Slack and other channels enter through the same inbox.
 
 ```
-GET  /v1/agent   authenticated WebSocket: run, offer/handoff, receipt
+GET  /v1/agent   authenticated WebSocket: input, handoff, receipt
 POST /v1/turn/status  read-only sender receipt recovery
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed hire
-POST /v1/computer/check try an E2B key before an agent gets a computer with it
+POST /v1/computer/check try a sandbox key before an agent gets a computer with it
 POST /v1/computer/kill  throw a hire's computer away
 POST /v1/subscriptions/providers  the plans a person can sign in to
 POST /v1/subscriptions/authorize  start a sign-in: a link and a code for the person, and a state for the server
@@ -23,11 +23,11 @@ Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORK
 
 ```text
 input committed → server wakes the lease owner → WebSocket → pi-durable → durable receipt
-                                                        ├─ same scope: steer
+                                                        ├─ same scope: submit
                                                         └─ other scope: hand off
 ```
 
-Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. Already-received compatible inputs steer after the current tool round and before the next model request. A parallel tool batch is one round; an already-sent model request cannot change.
+Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. Already-received compatible inputs enter after the current tool round and before the next model request. A parallel tool batch is one round; an already-sent model request cannot change.
 
 Each input is independently authorized. A change in requester, conversation, policy or payer requires a clean context: no shared model history, tools, credentials or sandbox. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
 
@@ -41,12 +41,12 @@ Legacy shared journals and sandbox files do not have verified per-input provenan
 
 If work parks, check provider activity before deciding whether to send it again. An authorized hire editor can `GET /api/agents/{name}/parked?org={org}` for IDs and timestamps, then `POST` to the same endpoint with `{"agent":"<exact hire ID>","input":"<parked input ID>","confirm":true}`. This archives the unresolved input and its offered follow-ups without rerunning them or declaring them completed. The old journal and computer files stay separate. New work for that conversation starts in a fresh scope; an archived legacy input never reopens the shared journal for execution. The endpoint does not show message contents. There is no console recovery button yet.
 
-When the server bills the org for a computer on its own E2B account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
+When the server bills the org for a computer on its own account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
 
 ```sh
 npm ci
 AGENTS_WORKER_TOKEN=secret node src/server.ts     # listens on $PORT, default 8080
-npm test                                          # E2B_API_KEY=… runs the test against a real sandbox too
+npm test                                          # synthetic providers only
 npm run check                                     # typecheck (tsc); Node runs the .ts files as they are
 ```
 
@@ -58,4 +58,10 @@ npm run check                                     # typecheck (tsc); Node runs t
 
 A person's own subscription, such as a ChatGPT plan, goes through Dari's SDK (`@mupt-ai/dari-gateway/sdk`), which keeps nothing: the server keeps what the provider gave, sealed, and sends it with each call. A message on one is a turn whose model's provider is `subscription` and whose key is those credentials, as JSON; the SDK serves the model's requests in this process. The SDK is loaded when it is first asked for. A worker without the package installed lists no providers and answers the other three calls `501`.
 
-Files: `src/server.ts` (the API), `src/subscriptions.ts` (subscriptions, through Dari's SDK), `src/agent.ts` (pi-durable input and receipt), `src/session.ts` (tool and model adapters, transcript reads), `src/journal.ts` (pi-durable's storage: its writes in the server's log, a copy in memory, and snapshots), `src/store.ts` (the log's client), `src/sandbox/` (a hire's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24.
+## Where to start
+
+`src/agent.ts` is the loop. Every message uses `input`. The first carries the authorized session; subsequent inputs refer to its ID and scope. There is no separate delivery mode. `src/session.ts` installs the granted tools and binds model calls to the journal.
+
+`src/journal.ts` stores pi’s writes, not a second chat transcript. Each server entry has a sequence, a unique commit ID and ordered pi batches (entries, tasks, submissions and documents). `src/trace.ts` reconstructs receipts from these records. A cold worker replays the journal; a warm worker checks its cursor and reads only the missing pages. A lost write acknowledgment is checked by commit ID. Reads project the same entries without starting a model.
+
+`src/sandbox/types.ts` is the provider contract. The bare worker has no sandbox SDK or host-shell fallback. For the optional managed provider, install dependencies in `../hires-sandbox` and start Node with `--import ../hires-sandbox/register.ts` before `src/server.ts`. Build from the repository root with `docker build -f hires-worker/Dockerfile --target worker .` (bare) or `--target managed`.

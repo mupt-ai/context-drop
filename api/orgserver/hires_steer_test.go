@@ -352,7 +352,7 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	defer closeConn(c1)
 	run := readWSFrame(t, ctx, c1)
 	primaryID := run["input"].(map[string]any)["id"].(string)
-	if run["type"] != "run" {
+	if run["type"] != "input" {
 		t.Fatalf("expected run frame, got %v", run)
 	}
 
@@ -369,7 +369,7 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	if replay {
 		send("check the build")
 		offer := readWSFrame(t, ctx, c1)
-		if offer["type"] != "offer" || offer["turn"] != primaryID {
+		if offer["type"] != "input" || offer["turn"] != primaryID {
 			t.Fatalf("expected initial WS offer, got %v", offer)
 		}
 		rejoinBob()
@@ -432,7 +432,7 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	defer closeConn(c1)
 	run := readWSFrame(t, ctx, c1)
 	primaryID := run["input"].(map[string]any)["id"].(string)
-	if run["type"] != "run" {
+	if run["type"] != "input" {
 		t.Fatalf("expected run, got %v", run)
 	}
 	b := server() // cannot be hosting the turn started before it existed
@@ -456,29 +456,29 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	}
 	enqueueOnB("cross-1", "committed on the other server")
 	offer1 := readWSFrame(t, ctx, c1)
-	if offer1["type"] != "offer" || offer1["input"].(map[string]any)["id"] != "cross-1" {
+	if offer1["type"] != "input" || offer1["input"].(map[string]any)["id"] != "cross-1" {
 		t.Fatalf("wrong cross-instance WS offer: %v", offer1)
 	}
 
 	// Disconnect the WebSocket, commit another follow-up while disconnected,
-	// and verify durable reconnect carries steer_replay and resends both offers.
+	// and verify durable reconnect carries replay and resends both offers.
 	closeConn(c1)
 	enqueueOnB("cross-2", "committed while disconnected")
 	c2 := <-conns
 	defer closeConn(c2)
 	run2 := readWSFrame(t, ctx, c2)
-	if run2["type"] != "run" || run2["input"].(map[string]any)["id"] != primaryID {
+	if run2["type"] != "input" || run2["input"].(map[string]any)["id"] != primaryID {
 		t.Fatalf("reconnect run: %v", run2)
 	}
 	in2 := run2["input"].(map[string]any)
-	replayRaw, _ := in2["steer_replay"].([]any)
+	replayRaw, _ := in2["replay"].([]any)
 	if len(replayRaw) != 1 || replayRaw[0] != "cross-1" {
-		t.Fatalf("reconnect steer_replay = %v, want [cross-1]", in2["steer_replay"])
+		t.Fatalf("reconnect replay = %v, want [cross-1]", in2["replay"])
 	}
 	var gotOffers []string
 	for range 2 {
 		f := readWSFrame(t, ctx, c2)
-		if f["type"] != "offer" {
+		if f["type"] != "input" {
 			t.Fatalf("expected resent offer, got %v", f)
 		}
 		gotOffers = append(gotOffers, f["input"].(map[string]any)["id"].(string))
@@ -486,7 +486,7 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	if !slices.Equal(gotOffers, []string{"cross-1", "cross-2"}) {
 		t.Fatalf("reconnect offers = %v, want [cross-1 cross-2]", gotOffers)
 	}
-	if err := wsjson.Write(ctx, c2, map[string]any{"type": "receipt", "id": primaryID, "status": 200, "result": map[string]any{"steered": gotOffers}}); err != nil {
+	if err := wsjson.Write(ctx, c2, map[string]any{"type": "receipt", "id": primaryID, "status": 200, "result": map[string]any{"accepted": gotOffers}}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "reconnected receipt to settle all inputs", func() bool { return waiting(c) == 0 })

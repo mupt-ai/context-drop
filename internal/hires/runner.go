@@ -66,18 +66,18 @@ func (r *runner) update(fn func(*hire) error) error {
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
-	return r.updateHosted(context.Background(), token, false, fn)
+	return r.updateHosted(context.Background(), token, false, func(c *hire, _ corehost.CheckMembership) error { return fn(c) })
 }
 
-func (r *runner) updateHosted(ctx context.Context, token string, initializing bool, fn func(*hire) error) error {
+func (r *runner) updateHosted(ctx context.Context, token string, initializing bool, fn func(*hire, corehost.CheckMembership) error) error {
 	var st orgState
-	err := r.e.host.UpdateAsHost(ctx, Name, r.org, Machine(r.name), token, &st, func() error {
+	err := r.e.host.UpdateAsHost(ctx, Name, r.org, Machine(r.name), token, &st, func(check corehost.CheckMembership) error {
 		c := st.Agents[r.name]
 		if c == nil || c.session(r.org) != r.session || (!initializing && !c.hosts(token)) {
 			return errNoAgent
 		}
 		r.e.bindPolicy(st, c)
-		return fn(c)
+		return fn(c, check)
 	})
 	if errors.Is(err, corehost.ErrHeld) {
 		return errNoAgent
@@ -135,7 +135,7 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 		}
 	}()
 	// Its worker acts as this hire with this hosting's credential, and no earlier one.
-	err := r.updateHosted(ctx, h.Credential, true, func(c *hire) error {
+	err := r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.CheckMembership) error {
 		c.Host = hostOf(h.Credential)
 		return nil
 	})

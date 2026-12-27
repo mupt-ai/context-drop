@@ -95,3 +95,10 @@ jobs:
 
       - run: npm test
         working-directory: hires-worker
+
+      - name: Check managed sandbox adapter
+        working-directory: hires-sandbox
+        run: |
+          npm ci --ignore-scripts
+          ../hires-worker/node_modules/.bin/tsc -p tsconfig.json
+          node --test github.test.ts

@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Computer } from "../types.ts";
-import type { RunOptions, Sandbox } from "./types.ts";
+import type { RunOptions, Sandbox } from "../../hires-worker/src/sandbox/types.ts";
 
-type Checkout = NonNullable<Computer["github"]>;
+export type Checkout = { repos: string[]; token: string }[];
 
 // Each turn has its own grant object. Reopening the same sandbox in that turn
 // shouldn't repeatedly fetch (even when the network was unavailable).

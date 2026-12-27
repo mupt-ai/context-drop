@@ -1,11 +1,18 @@
-FROM node:24-slim
-WORKDIR /app
-# What the packages depend on is exactly what package-lock.json has, checksums included, and no
-# package's install script is run.
-COPY package.json package-lock.json ./
+FROM node:24-slim AS worker
+WORKDIR /app/hires-worker
+COPY hires-worker/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY src ./src
+COPY hires-worker/src ./src
 ENV NODE_ENV=production
 USER node
 EXPOSE 8080
 CMD ["node", "src/server.ts"]
+
+FROM worker AS managed
+USER root
+COPY hires-sandbox/package*.json ../hires-sandbox/
+RUN npm ci --prefix ../hires-sandbox --omit=dev --ignore-scripts --no-audit --no-fund
+COPY hires-sandbox/src ../hires-sandbox/src
+COPY hires-sandbox/register.ts ../hires-sandbox/
+USER node
+CMD ["node", "--import", "../hires-sandbox/register.ts", "src/server.ts"]

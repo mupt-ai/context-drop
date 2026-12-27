@@ -37,8 +37,8 @@ func WorkerSession[T any](w http.ResponseWriter, r *http.Request, secret string,
 		if wsjson.Read(ctx, conn, &frame) != nil {
 			return
 		}
-		switch frame.Type {
-		case "run":
+		switch {
+		case frame.Type == "input" && frame.Turn == "":
 			var in struct{ ID string }
 			if json.Unmarshal(frame.Input, &in) != nil {
 				return
@@ -66,7 +66,7 @@ func WorkerSession[T any](w http.ResponseWriter, r *http.Request, secret string,
 					cancel()
 				}
 			}()
-		case "offer":
+		case frame.Type == "input":
 			var offer Offer
 			if json.Unmarshal(frame.Input, &offer) != nil {
 				return

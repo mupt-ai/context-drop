@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
-import { Sandbox } from "e2b";
 import type { AddressInfo } from "node:net";
 import { listen, orgServer, runAgentTurn, scriptedModel } from "./fakes.ts";
 
@@ -269,18 +268,17 @@ test("an agent with a computer is given pi-durable's own tools, the ones the ser
 	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const tools = [...request(org, model).tools, { name: "bash" }, { name: "read" }];
-	const res = await runTurn(request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no E2B key" } }), t);
+	const res = await runTurn(request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no sandbox key" } }), t);
 	assert.equal(res.body.failed, "", JSON.stringify(res.body));
 	const offered = model.seen[0].tools.map((tool: Body) => tool.function.name).sort();
 	assert.deepEqual(offered, ["bash", "list_agents", "message_agent", "read"]);
-	assert.match(JSON.stringify(model.seen.at(-1)), /your computer is not available: the org has no E2B key/);
+	assert.match(JSON.stringify(model.seen.at(-1)), /your computer is not available: the org has no sandbox key/);
 	assert.deepEqual(org.calls, [], "a computer's tool went to the org server");
 	forget("acme-pc", "ops");
 });
 
 test("a computer the org is billed for is paused after each message, which says how long it ran", async (t) => {
 	const { useProvider } = await import("../src/sandbox/index.ts");
-	const { e2b } = await import("../src/sandbox/e2b.ts");
 	const events: string[] = [];
 	useProvider({
 		home: "/home/user",
@@ -289,7 +287,7 @@ test("a computer the org is billed for is paused after each message, which says 
 		pause: async (who) => void events.push(`pause ${who.org}`),
 		open: async (who) => {
 			events.push(`open ${who.org}`);
-			if (who.org === "acme-down") throw new Error("E2B is down");
+			if (who.org === "acme-down") throw new Error("sandbox is down");
 			return {
 				read: async () => new Uint8Array(),
 				write: async () => {},
@@ -303,12 +301,12 @@ test("a computer the org is billed for is paused after each message, which says 
 			};
 		},
 	});
-	t.after(() => useProvider(e2b));
+	t.after(() => useProvider());
 	const org = await orgServer({});
 	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }, { say: "nothing to run" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const tools = [{ name: "bash" }];
-	const metered = { key: "e2b_server", metered: true };
+	const metered = { key: "fake_server", metered: true };
 
 	const used = await runTurn(request(org, model, { org: "acme-bill", tools, computer: metered }), t);
 	assert.equal(used.body.failed, "", JSON.stringify(used.body));
@@ -327,49 +325,14 @@ test("a computer the org is billed for is paused after each message, which says 
 	assert.deepEqual(events.slice(2), ["open acme-down", "pause acme-down"]);
 	events.splice(2);
 
-	// An org's own E2B account is neither paused nor timed.
-	const own = await runTurn(request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "e2b_theirs" } }), t);
+	// An org's own sandbox account is neither paused nor timed.
+	const own = await runTurn(request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "fake_theirs" } }), t);
 	assert.equal(own.body.failed, "", JSON.stringify(own.body));
 	assert.equal(own.body.computer_seconds, undefined);
 	assert.deepEqual(events.slice(2), ["open acme-own"]);
 	forget("acme-bill", "ops");
 	forget("acme-down", "ops");
 	forget("acme-own", "ops");
-});
-
-// With E2B_API_KEY set, an agent's computer is a real E2B sandbox. Run by hand: CI has no key.
-test("an agent's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
-	const org = await orgServer({});
-	const model = await scriptedModel([
-		{ call: ["write", { path: "notes/plan.txt", content: "kept\n" }] },
-		{ say: "wrote it" },
-		{ call: ["bash", { command: "tr a-z A-Z < notes/plan.txt; exit 3" }] },
-		(body: Body) => ({ say: `saw: ${JSON.stringify(body.messages.at(-1))}` }),
-	]);
-	t.after(() => (org.server.close(), model.server.close()));
-	const computer = { key: process.env.E2B_API_KEY };
-	const agent = `live-${process.pid}`;
-	const scopedAgent = `${agent}/scope/default`;
-	const req = request(org, model, { org: "acme-live", agent, tools: [], computer });
-	const kill = () => post("/v1/computer/kill", { org: "acme-live", agent: scopedAgent, key: computer.key });
-	t.after(kill);
-	// Its computer's tools are pi-durable's own: the server only names the ones it may use.
-	const sandboxTools = [{ name: "bash" }, { name: "write" }];
-	assert.equal((await runTurn({ ...req, tools: sandboxTools }, t)).body.failed, "");
-	assert.equal((await runTurn({ ...req, tools: sandboxTools, id: "job-2", text: "read it back" }, t)).body.failed, "");
-	const last = JSON.stringify(model.seen.at(-1));
-	assert.match(last, /KEPT/, "the file was not on the computer the next message used");
-	assert.match(last, /exited with code 3/);
-	assert.deepEqual(org.calls, [], "the computer's tools went to the org server");
-	assert.equal((await kill()).status, 200);
-	// E2B lists a killed sandbox for a few seconds more.
-	let left: unknown[] | undefined;
-	for (let i = 0; i < 40 && left?.length !== 0; i++) {
-		if (left) await new Promise((r) => setTimeout(r, 250));
-		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-agent": scopedAgent } } }).nextItems();
-	}
-	assert.deepEqual(left, [], "its sandbox outlived it");
-	forget("acme-live", agent);
 });
 
 // A 1x1 PNG, and bytes that only say they are one.

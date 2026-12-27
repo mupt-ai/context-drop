@@ -36,7 +36,7 @@ test("a sender-funded turn rejects steering offers", { timeout: 8000 }, async (t
 	});
 	await org.toolOpen;
 	const closed = once(c.socket, "close", { signal: AbortSignal.timeout(3000) });
-	await c.send({ type: "offer", turn: "paid", scope: "private", input: { id: "not-allowed", text: "another payer's input" } });
+	await c.send({ type: "input", turn: "paid", scope: "private", input: { id: "not-allowed", text: "another payer's input" } });
 	const [code] = await closed;
 	assert.equal(code, 1008);
 	assert.equal(model.seen.length, 1);
@@ -65,7 +65,7 @@ for (const scenario of ["offer", "handoff", "both"]) {
 		await org.toolOpen;
 		const offer = scenario !== "handoff";
 		const handoff = scenario !== "offer";
-		if (offer) await c.send({ type: "offer", turn: "alpha", scope: "alpha", input: { id: "b", text: "same authority push" } });
+		if (offer) await c.send({ type: "input", turn: "alpha", scope: "alpha", input: { id: "b", text: "same authority push" } });
 		if (handoff) await c.send({ type: "handoff", id: "alpha" });
 		// A pong proves the worker received both frames before the tools finished.
 		const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
@@ -75,7 +75,7 @@ for (const scenario of ["offer", "handoff", "both"]) {
 		org.releaseTool();
 		const first = await c.next();
 		assert.equal(first?.status, 200);
-		assert.deepEqual(first.result, { failed: "", steered: offer ? ["b"] : [] });
+		assert.deepEqual(first.result, { failed: "", accepted: offer ? ["b"] : [] });
 		assert.equal(org.calls.length, 2);
 		assert.equal(model.seen.length, offer ? 2 : 1);
 		if (offer) {
@@ -107,21 +107,21 @@ test("lost receipt: reconnect reconciles a durably admitted offer before the nex
 	const first = await connect(t);
 	await run(first, "primary", "first primary");
 	await org.toolOpen;
-	await first.send({ type: "offer", turn: "primary", scope: "alpha", input: { id: "offered", text: "distinct offered input" } });
+	await first.send({ type: "input", turn: "primary", scope: "alpha", input: { id: "offered", text: "distinct offered input" } });
 	// Await the actual durable log, not merely the socket write or tool start.
 	await waitForLog(org, "alpha", "distinct offered input");
 	// The server loses the connection/receipt after admission, while the tool is held.
 	first.socket.terminate();
 	org.releaseTool();
 	const second = await connect(t);
-	await run(second, "primary", "first primary", { steer_replay: ["offered"] });
+	await run(second, "primary", "first primary", { replay: ["offered"] });
 	// The server knows the ID was offered but not whether it reached pi. Re-send
 	// it on this connection too; the journal already contains its admission.
-	await second.send({ type: "offer", turn: "primary", scope: "alpha", input: { id: "offered", text: "distinct offered input" } });
+	await second.send({ type: "input", turn: "primary", scope: "alpha", input: { id: "offered", text: "distinct offered input" } });
 	const receipt = await second.next();
 	assert.equal(receipt?.type, "receipt");
 	assert.equal(receipt?.status, 200, JSON.stringify(receipt));
-	assert.deepEqual(receipt?.result?.steered, ["offered"]);
+	assert.deepEqual(receipt?.result?.accepted, ["offered"]);
 	await run(second, "next", "same scope next");
 	const next = await second.next();
 	assert.equal(next?.status, 200, JSON.stringify(next));
@@ -133,7 +133,7 @@ test("lost receipt: reconnect reconciles a durably admitted offer before the nex
 	const before = model.seen.length;
 	const denied = await connect(t);
 	org.authorized.delete("primary");
-	await denied.run({ ...base, id: "primary", text: "first primary", steer_replay: ["offered"] });
+	await denied.run({ ...base, id: "primary", text: "first primary", replay: ["offered"] });
 	const rejected = await denied.next();
 	assert.ok(rejected);
 	assert.notEqual(rejected.status, 200, "revoked replay must fail closed");

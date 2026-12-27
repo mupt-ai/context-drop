@@ -17,13 +17,13 @@ type senderFinishHost struct {
 	agent       hire
 }
 
-func (h *senderFinishHost) UpdateAsHost(_ context.Context, _, _, _, _ string, v any, fn func() error) error {
+func (h *senderFinishHost) UpdateAsHost(_ context.Context, _, _, _, _ string, v any, fn func(corehost.CheckMembership) error) error {
 	h.attempts++
 	if h.attempts == 1 {
 		return errors.New("store unavailable")
 	}
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
-	err := fn()
+	err := fn(nil)
 	if h.afterCommit != nil {
 		h.afterCommit()
 	}

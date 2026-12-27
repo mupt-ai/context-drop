@@ -4,16 +4,16 @@ import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type BinaryReader, err, type ExecutionEnv, ExecutionError, FileError, type FileInfo, LineScanner, ok, type Result } from "@earendil-works/pi-durable/env";
 import { exclusive, messageOf } from "../util.ts";
-import { e2b } from "./e2b.ts";
 import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "./types.ts";
 
-// E2B is the only kind of sandbox for now. Another implements Provider (types.ts) and is chosen here.
-let provider: Provider = e2b;
+// Only the process entrypoint can install a provider. Never fall back to the worker host.
+let provider: Provider | undefined;
+export function useProvider(p?: Provider) { provider = p; }
 
-// useProvider puts another provider in E2B's place, for the worker's tests, which reach no E2B.
-export const useProvider = (p: Provider) => {
-	provider = p;
-};
+function configured(): Provider {
+	if (!provider) throw new Error("no sandbox provider configured");
+	return provider;
+}
 
 /** Use is one message's use of an agent's computer: whether the message tried to open it, and when it first
  * did, if an open succeeded. */
@@ -37,7 +37,7 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 		// It runs from when it is asked to start or resume, once it has: an open that fails ran nothing.
 		const asked = Date.now();
 		if (use) use.tried = true;
-		const box = await provider.open(who, aliveMs);
+		const box = await configured().open(who, aliveMs);
 		if (use) use.since ??= asked;
 		return box;
 	});
@@ -50,18 +50,18 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 // the sandbox pauses by itself once it sits idle; the org is billed only up to here.
 export async function done(who: Who, use: Use): Promise<number> {
 	if (!use.tried) return 0;
-	await exclusive(keyOf(who), () => provider.pause(who)).catch((error) =>
+	await exclusive(keyOf(who), () => configured().pause(who)).catch((error) =>
 		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `a computer was not paused: ${messageOf(error)}`, org: who.org })}\n`),
 	);
 	return use.since === undefined ? 0 : Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
 }
 
-// check tries an E2B key before an agent is given a computer with it, and returns why it will not do.
-export const check = (key: string): Promise<string> => provider.check(key).then(() => "", messageOf);
+// check tries a sandbox key before an agent is given a computer with it, and returns why it will not do.
+export const check = async (key: string) => provider ? provider.check(key).then(() => "", messageOf) : "no sandbox provider configured";
 
 // kill throws an agent's computer away, when the agent is removed or loses it. With unless, the key its computer
 // is on now, one that key reaches too is kept.
-export const kill = (who: Who, unless?: string): Promise<void> => exclusive(keyOf(who), () => provider.kill(who, unless));
+export const kill = (who: Who, unless?: string): Promise<void> => exclusive(keyOf(who), () => configured().kill(who, unless));
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 // A file's text as it is, a byte-order mark included: the edit tool puts back the one it found.
@@ -74,7 +74,7 @@ type Used = "id" | "cwd" | "absolutePath" | "joinPath" | "canonicalPath" | "exis
 // env is an agent's computer as pi-durable's tools reach it. It is made at each use, and opens the sandbox only when
 // a tool calls it, so a message that uses no tool wakes no computer. use, given, notes when the message first opened it.
 export function env(who: Who, use?: Use): ExecutionEnv {
-	const home = provider.home;
+	const home = provider?.home ?? "/";
 	const file = async <T>(path: string, context: Context, call: (box: Sandbox, signal?: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> => {
 		try {
 			return ok(await call(await open(who, 0, use), context.abortSignal));

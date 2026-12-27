@@ -16,9 +16,8 @@ export interface ToolSpec {
 	safe?: boolean;
 }
 
-/** The E2B account an agent's own computer is in, or why the server has no key for it. */
+/** The sandbox account an agent's own computer is in, or why the server has no key for it. */
 export interface Computer {
-	github?: { repos: string[]; token: string }[];
 	key?: string;
 	template?: string;
 	error?: string;
@@ -60,7 +59,7 @@ export interface TurnRequest extends Agent, Server {
 	tools?: ToolSpec[];
 	computer?: Computer;
 	/** Previously offered IDs still authorized to resume with this turn. */
-	steer_replay?: string[];
+	replay?: string[];
 }
 
 export interface ReadRequest extends Agent, Server {

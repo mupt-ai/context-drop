@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepareRepos } from "../src/sandbox/github.ts";
-import type { Sandbox, RunOptions } from "../src/sandbox/types.ts";
+import { prepareRepos } from "./src/github.ts";
+import type { Sandbox, RunOptions } from "../hires-worker/src/sandbox/types.ts";
 
 test("a checkout uses the token only for its isolated download and only once per turn and box", async () => {
 	const calls: { cmd: string; opts: RunOptions }[] = [];

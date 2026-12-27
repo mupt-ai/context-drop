@@ -15,7 +15,7 @@ func TestSenderReconcileRequiresTerminalOwnJournal(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			const token = "fake-lease"
 			j := job{ID: "alpha", Tries: 1, Scope: "alpha-private-scope", Grant: &senderGrant{}}
-			h := &timeoutInboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta", Text: "other payer"}}}}
+			h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta", Text: "other payer"}}}}
 			var calls int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				calls++

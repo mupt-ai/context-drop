@@ -1,5 +1,5 @@
 // What a sandbox is to the worker, whoever runs it: a computer that is one agent's alone, with a shell and files,
-// kept between messages. A provider (e2b.ts, the only one for now) makes, finds and throws away the sandboxes, and
+// kept between messages. A provider makes, finds and throws away the sandboxes, and
 // index.ts gives one to pi-durable's tools.
 import { createHash } from "node:crypto";
 import type { Agent, Computer } from "../types.ts";

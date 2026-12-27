@@ -69,10 +69,8 @@ type CheckMembership func(userID, since, messageKey string) (bool, error)
 type CoreHost interface {
 	extensionapi.Host
 	MachineAccessHost
-	// UpdateAsHostWithMembership checks the hosting lease and membership within the state transaction.
-	UpdateAsHostWithMembership(ctx context.Context, name, org, machine, credential string, v any, fn func(CheckMembership) error) error
-	// UpdateAsHost checks the current hosting credential in the state transaction.
-	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error
+	// UpdateAsHost checks the hosting lease and membership within the state transaction.
+	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(CheckMembership) error) error
 	// FencedLog authorizes and accesses a log under the same lease and state locks.
 	FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(CheckMembership) (string, error), op func(LockedLog) error) error
 	// UpdateAndSignal publishes a wake-up to all servers when the state update commits.
