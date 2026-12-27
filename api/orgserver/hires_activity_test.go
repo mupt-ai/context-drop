@@ -11,11 +11,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A hire's conversation is read by its worker, which, once it has scaled to nothing, is sent the whole

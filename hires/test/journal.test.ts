@@ -104,9 +104,10 @@ test("paged open, catch-up, diverged/mid-read reset, legacy snapshots, and malfo
 		assert.deepEqual([cold.at, paged.opens], [copy.at, [{ seq: 0, id: "" }, ...log.entries.filter((_, i) => (i + 1) % pageSize === 0 && i + 1 < n).map((e) => ({ seq: e.seq, id: e.id }))]]);
 		for (const read of STORAGE_READ_BENCHMARKS) assert.equal(await read.run(s, dataset), read.expected(dataset), read.name);
 	}
-	const reader = fakeLog(log.entries, 4), kept = await openCopy(reader), upTo = kept.at, writer = new JournalStorage(copy, log);
-	const cid = (await writer.scanConversations({}, 1, undefined, ctx)).items[0].id;
-	for (let index = 0; index < 30; index++) await writer.commit([[{ type: "entry", value: { id: await writer.mintId(), conversationId: cid, kind: "later", data: { index } } as never }]], () => {}, ctx);
+	const writer = new JournalStorage(copy, log), cid = (await writer.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	const addEntry = async (s: JournalStorage, kind: string, data: object) => s.commit([[{ type: "entry", value: { id: await s.mintId(), conversationId: cid, kind, data } as never }]], () => {}, ctx);
+	const reader = fakeLog(log.entries, 4), kept = await openCopy(reader), upTo = kept.at;
+	for (let index = 0; index < 30; index++) await addEntry(writer, "later", { index });
 	reader.opens.length = 0;
 	const later = await openCopy(reader, kept);
 	assert.deepEqual([reader.opens[0], reader.opens.length], [upTo, Math.max(1, Math.ceil((log.entries.length - upTo.seq) / 4))]);
@@ -120,8 +121,7 @@ test("paged open, catch-up, diverged/mid-read reset, legacy snapshots, and malfo
 	const parts = snapshotOf(log.entries, 50, 1), moved = fakeLog([...parts], 3), read = await openCopy(moved), last = lastSeqOf(log);
 	assert.ok(parts.length > 3 && parts.some((p, i) => i > 0 && JSON.parse(p.data).batches[0].seq === JSON.parse(parts[i - 1].data).batches.at(-1).seq));
 	assert.deepEqual(await dump(new JournalStorage(read), last), await dump(new JournalStorage(copy), last));
-	const snapStorage = new JournalStorage(read, moved);
-	await snapStorage.commit([[{ type: "entry", value: { id: await snapStorage.mintId(), conversationId: cid, kind: "after", data: {} } as never }]], () => {}, ctx);
+	await addEntry(new JournalStorage(read, moved), "after", {});
 	assert.equal(moved.entries.at(-1)!.seq, parts.at(-1)!.seq + 1);
 	await assertSame(moved, read);
 	const short = snapshotOf(other.log.entries, 50, 1, "short").slice(0, 2), whole = snapshotOf(log.entries, 50, short.length + 1, "whole");
@@ -142,30 +142,29 @@ test("read-before-ack isolation, CAS conflicts, commit retries, partial refusal,
 	await started.promise;
 	const read = iso.conversation(isoId, ctx);
 	assert.equal(await Promise.race([read, new Promise((r) => setImmediate(r, "pending"))]), "pending");
-	ack.resolve();
-	await write;
+	ack.resolve(); await write;
 	assert.equal((await read)?.id, isoId);
 
 	const casLog = fakeLog(), staleCopy = await openCopy(casLog), stale = new JournalStorage(staleCopy, casLog);
-	const { id: winId, p: winP } = await putConv(new JournalStorage(await openCopy(casLog), casLog));
-	await winP;
-	const { id: loseId, p: loseP } = await putConv(stale);
-	await assert.rejects(loseP, Written);
+	const win = await putConv(new JournalStorage(await openCopy(casLog), casLog));
+	await win.p;
+	const lose = await putConv(stale);
+	await assert.rejects(lose.p, Written);
 	assert.ok(stale.broken);
-	await assert.rejects(stale.conversation(loseId, ctx), /failed to write to the log/);
+	await assert.rejects(stale.conversation(lose.id, ctx), /failed to write to the log/);
 	await assert.rejects(stale.mintId(), /failed to write to the log/);
 	assert.deepEqual([writtenIn(new SessionFailed(new Written())), writtenIn(new Error("down"))], [true, false]);
 	const recovered = new JournalStorage(await openCopy(casLog, staleCopy));
-	assert.deepEqual([(await recovered.conversation(winId, ctx))?.id, (await recovered.scanConversations({}, 10, undefined, ctx)).items.length], [winId, 1]);
+	assert.deepEqual([(await recovered.conversation(win.id, ctx))?.id, (await recovered.scanConversations({}, 10, undefined, ctx)).items.length], [win.id, 1]);
 
 	const retryLog = fakeLog(), retry = new JournalStorage(await openCopy(retryLog), retryLog), receipts: number[] = [];
 	retryLog.fail = 2;
 	await (await putConv(retry)).p;
 	assert.deepEqual([retryLog.entries.length, retryLog.commits], [1, 3]);
 	retryLog.lose = 1;
-	const { id: lostId, p: lostP } = await putConv(retry, (_, seq) => receipts.push(seq));
-	await lostP;
-	assert.deepEqual([retryLog.entries.length, receipts, retry.broken, (await new JournalStorage(await openCopy(retryLog)).conversation(lostId, ctx))?.id], [2, [2], false, lostId]);
+	const lost = await putConv(retry, (_, seq) => receipts.push(seq));
+	await lost.p;
+	assert.deepEqual([retryLog.entries.length, receipts, retry.broken, (await new JournalStorage(await openCopy(retryLog)).conversation(lost.id, ctx))?.id], [2, [2], false, lost.id]);
 	retryLog.fail = 3;
 	await assert.rejects((await putConv(retry)).p, /database down/);
 	assert.ok(retry.broken);

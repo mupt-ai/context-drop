@@ -5,11 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A hire goes by agent-<name>, which is listed, read and messaged like any agent ID and stands for

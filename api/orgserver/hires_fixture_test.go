@@ -9,10 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // must calls an org endpoint as c, and fails the test when it is refused.

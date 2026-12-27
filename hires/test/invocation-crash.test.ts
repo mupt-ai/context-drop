@@ -100,15 +100,15 @@ test("unterminated stream parks without retrying; definite refusal settles and s
 
 	const org2 = await intentGate(t), model = await scriptedModel(t, [{ refuse: [401, { error: { message: "synthetic refusal ".repeat(2500), type: "invalid_request_error" } }] }, { say: "next ran" }]);
 	const w2 = await startWorker(t), s2 = await w2.connect(), refReq = org2.base({ id: "known-refusal", key: "fake-key", model: { provider: "custom", model: "fake", base_url: model.url } });
+	const assertRefusal = (r: Awaited<ReturnType<typeof s2.next>>) => assert.ok(r?.status === 200 && /model_error/.test(r.result?.failed ?? "") && r.result!.failed.length <= 300 && model.seen.length === 1);
 	org2.authorized.set(refReq.id, scope);
 	await s2.run(refReq);
-	const res = await s2.next();
-	assert.ok(res?.status === 200 && /model_error/.test(res.result?.failed ?? "") && res.result!.failed.length <= 300 && model.seen.length === 1);
+	assertRefusal(await s2.next());
 	const resolution = (org2.logs.get(scope) ?? []).map((e) => JSON.parse(e.data)).find((e) => e.invocation === null);
 	assert.ok(resolution?.batches.some((b: { writes: Array<{ type: string; value: { id?: string; state?: { status: string } } }> }) =>
 		b.writes.some((w) => w.type === "task" && w.value.id === org2.markers[0]?.task && w.value.state?.status === "terminal")));
 	const { conn: s2Next, receipt: replay } = await respawnAndRun(t, w2, refReq);
-	assert.ok(replay?.status === 200 && /model_error/.test(replay.result?.failed ?? "") && replay.result!.failed.length <= 300 && model.seen.length === 1);
+	assertRefusal(replay);
 	org2.authorized.set("after-refusal", scope);
 	await s2Next.run({ ...refReq, id: "after-refusal" });
 	const after = await s2Next.next();

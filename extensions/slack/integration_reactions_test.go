@@ -5,16 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 	ext := newAgents(t, "")
-	o := staffedOrg(t, ext)
-	w := fakeWorkerOf(t, ext)
+	o, w := staffedOrg(t, ext), fakeWorkerOf(t, ext)
 	o.ops(t)
 	app := o.ownBot(t, "ops")
 	const dm, channel = "D0000ALX", "C0000DEP"
@@ -22,7 +20,6 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 
 	var turn workerTurn
 	active := func(event string) func() {
-		t.Helper()
 		release := w.HoldTurns()
 		t.Cleanup(release)
 		o.botEvent(t, app, "own-signing", event, msgEvent("U0000ALX", dm, "list agents\n"+event+"\nlist agents", slackTS(20+len(w.Given()))))
@@ -90,14 +87,13 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 
 func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 	ext := newAgents(t, "")
-	o := newOrg(t, ext)
+	o, w := newOrg(t, ext), fakeWorkerOf(t, ext)
 	c, ctx := o.Join(&fakeMachine{Name: "laptop"}), t.Context()
 	var hire hires.Status
 	require.NoError(t, c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-fake"}, &hire))
 	waitFor(t, "hire online", func() bool {
 		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == hire.Agent && a.Status != pool.StatusOffline })
 	})
-	w := fakeWorkerOf(t, ext)
 	defer w.HoldTurns()()
 	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: hire.Agent}, Text: "fixture"}); err != nil {
 		t.Fatal(err)

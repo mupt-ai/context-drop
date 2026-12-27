@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A hire has a picture of its own, which whoever changes the agent puts up and takes down in

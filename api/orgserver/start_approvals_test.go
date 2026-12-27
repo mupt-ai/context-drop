@@ -11,11 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // approvalCodeRE finds the code start_agent asks a machine's owner to approve by.

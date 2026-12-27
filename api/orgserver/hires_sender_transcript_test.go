@@ -8,12 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // senderPlanLab is a lab whose hire, team, each member pays for with their own subscription.

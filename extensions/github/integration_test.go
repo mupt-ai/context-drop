@@ -10,14 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/api/orgserver/orgtest"
 	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestNestedGitHubModKeepsHireCaller(t *testing.T) {

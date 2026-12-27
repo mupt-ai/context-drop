@@ -5,10 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A request that passed the credential check under the old lease must not append

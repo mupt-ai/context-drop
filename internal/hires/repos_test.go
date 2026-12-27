@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 type fakeRepoHost struct {

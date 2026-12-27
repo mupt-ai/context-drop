@@ -13,7 +13,7 @@ class DariError extends Error {
 	constructor(code: string) { super(code); this.name = "DariError"; this.code = code; }
 }
 
-function fakeSdk(upstream = "") {
+function fakeSdk(upstream = "", listModels?: Sdk["listModels"]) {
 	const asked: { routes: Body[]; path: string; body: Body }[] = [];
 	let polls = 0;
 	const sdk: Sdk = {
@@ -21,11 +21,11 @@ function fakeSdk(upstream = "") {
 		authorize: async (p) => { if (p !== "openai_codex") throw new DariError("unsupported_provider"); return { authorization: { type: "device_code", url: "https://auth.example/device", code: "ABCD-1234", interval: 5, expiresAt: soon() }, state: "private-state" }; },
 		complete: async (state, input) => {
 			if ((state !== "private-state" && state !== "slower-state") || input) throw new DariError("invalid_authorization");
-			polls++;
-			return polls === 1 ? { status: "pending", retryAfter: 5 } : polls === 2 ? { status: "pending", retryAfter: 10, state: "slower-state" } : { status: "connected", credentials: ada() };
+			if (state === "slower-state") return { status: "connected", credentials: ada() };
+			return ++polls === 1 ? { status: "pending", retryAfter: 5 } : { status: "pending", retryAfter: 10, state: "slower-state" };
 		},
 		refresh: async (c) => { if (c.refreshToken !== "rt-1") throw new DariError("reauthorization_required"); return { ...c, accessToken: "at-2", refreshToken: "rt-2" }; },
-		listModels: async (c) => (c.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : []),
+		listModels: listModels ?? (async (c) => (c.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : [])),
 		handle: async (request, options) => {
 			const body = await request.json();
 			asked.push({ routes: [...options.routes], path: new URL(request.url).pathname, body });
@@ -56,13 +56,9 @@ test("installed Dari SDK contract, subscription auth routes, error mapping, and 
 		const bad = await sub("refresh", { credentials }); assert.deepEqual([bad.status, bad.body.code], [400, "invalid_credentials"]);
 	}
 
-	const noList = fakeSdk().sdk;
-	noList.listModels = async () => { throw new Error("no list"); };
-	useSdk(noList);
-	const renewed = await sub("refresh", { credentials: ada() });
+	useSdk(fakeSdk("", async () => { throw new Error("no list"); }).sdk);
+	const renewed = await sub("refresh", { credentials: ada() }), completed = await sub("complete", { state: "slower-state" });
 	assert.deepEqual([renewed.status, renewed.body.credentials.refreshToken, "models" in renewed.body], [200, "rt-2", false]);
-	await sub("complete", { state: "private-state" }); await sub("complete", { state: "private-state" });
-	const completed = await sub("complete", { state: "slower-state" });
 	assert.deepEqual([completed.body.status, completed.body.credentials.accessToken, "models" in completed.body], ["connected", "at-1", false]);
 
 	useSdk(undefined);
@@ -95,10 +91,9 @@ test("shared hire credential isolation, error redaction, vision filtering, and G
 	assert.ok(/not a subscription's credentials/.test(bad.body.failed) && asked.length === before[0] && model.seen.length === before[1]);
 
 	const through = (key: string) => {
-		let given: typeof fetch | undefined;
-		const api = { stream: (_m: unknown, _c: unknown, options: { fetch: typeof fetch }) => ((given = options.fetch), undefined) } as never;
-		(served(api, "openai/gpt-sol", key).stream as (...args: unknown[]) => void)({}, {}, {});
-		return given!("https://subscription.invalid/v1/chat/completions", { method: "POST", body: "{}" });
+		let given!: typeof fetch;
+		(served({ stream: (_m: unknown, _c: unknown, o: { fetch: typeof fetch }) => ((given = o.fetch), undefined) } as never, "openai/gpt-sol", key).stream as (...a: unknown[]) => void)({}, {}, {});
+		return given("https://subscription.invalid/v1/chat/completions", { method: "POST", body: "{}" });
 	};
 	sdk.handle = async () => { throw new Error("private provider detail: at-1"); };
 	const failed = await through(JSON.stringify(ada()));
@@ -106,19 +101,18 @@ test("shared hire credential isolation, error redaction, vision filtering, and G
 	sdk.handle = async () => new Response("private provider detail: at-1", { status: 403 });
 	const denied = await through(JSON.stringify(ada()));
 	assert.ok(denied.status === 403 && !/private|at-1/.test(await denied.text()));
-	for (const key of ["sk-not-json", JSON.stringify({ provider: "openai_codex" })]) assert.deepEqual([(await through(key)).status, (await (await through(key)).json()).error.code], [400, "invalid_credentials"]);
+	for (const key of ["sk-not-json", JSON.stringify({ provider: "openai_codex" })]) {
+		const refused = await through(key);
+		assert.deepEqual([refused.status, (await refused.json()).error.code], [400, "invalid_credentials"]);
+	}
 
+	const vModel = await scriptedModel(t, [{ say: "OK" }]);
+	useSdk(fakeSdk(vModel.url).sdk);
 	for (const [name, vision] of [["openai/gpt-5.5", true], ["openai/unknown", false], ["openrouter/~deepseek/deepseek-pro-latest", false]] as const) {
-		const vOrg = await orgServer(t), vModel = await scriptedModel(t, [{ say: "OK" }]);
 		t.after(() => w.forget("acme-sub-vision", name));
-		useSdk(fakeSdk(vModel.url).sdk);
-		assert.equal((await w.turn(w.req(vOrg, vModel, { org: "acme-sub-vision", agent: name, model: { provider: "subscription", model: name }, key: JSON.stringify(ada()), tools: [], images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }] }), t)).body.failed, "");
-		const sent = JSON.stringify(vModel.seen[0].messages);
+		assert.equal((await w.turn(w.req(await orgServer(t), vModel, { org: "acme-sub-vision", agent: name, model: { provider: "subscription", model: name }, key: JSON.stringify(ada()), tools: [], images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }] }), t)).body.failed, "");
+		const sent = JSON.stringify(vModel.seen.at(-1)!.messages);
 		assert.deepEqual([sent.includes(`data:image/png;base64,${PNG}`), sent.includes("image omitted")], [vision, !vision]);
 	}
-	const gOrg = await orgServer(t), summary = (b: Body) => /context summarization assistant/.test(JSON.stringify(b.messages[0]));
-	const gModel = await scriptedModel(t, [{ say: "noted", prompt: 180_000 }, (b) => ({ say: summary(b) ? "the summary" : "done" })]);
-	useSdk(fakeSdk(gModel.url).sdk);
-	const gReq = w.req(gOrg, gModel, { org: "acme-sub-window", text: "a".repeat(100_000), tools: [], model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }) });
-	assert.deepEqual([(await w.turn(gReq, t)).body.failed, (await w.turn({ ...gReq, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, gModel.seen.some(summary)], ["", "", true]);
+	await w.checkCompaction(t, 180_000, true, (url) => (useSdk(fakeSdk(url).sdk), { org: "acme-sub-window", model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }) }));
 });

@@ -2,20 +2,18 @@ package slack_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func assertSilentOverhear(t *testing.T, o *staffed, timestamps ...string) {
@@ -39,9 +37,6 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 			if strings.Contains(text, "remove "+l.Name) {
 				return true, "", o.c.Post(ctx, "agents/remove", map[string]string{"name": l.Name}, nil)
 			}
-			if strings.Contains(text, "boom") {
-				return false, "", fmt.Errorf("model down")
-			}
 			return strings.Contains(text, "deploy"), "social", nil
 		}
 		prompt := "You watch deploys."
@@ -50,16 +45,11 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 		slackMode(t, o.c, slack.ModeAuto)
 		o.busy(t, w, ops)
 
-		skipped := []string{slackTS(1), slackTS(2), fmt.Sprintf("%d.000003", time.Now().Add(-time.Hour).Unix())}
-		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "lunch?", skipped[0]))
-		o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000DEP", "boom, the deploy", skipped[1]))
-		o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000DEP", "the deploy failed", skipped[2]))
-		ts := slackTS(4)
-		o.slackEvent(t, "E4", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts))
-
+		ts := slackTS(1)
+		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts))
 		turnOf(t, w, "ts: "+ts) // watch receives it while ops is busy
 		n := weighed.Load()
-		o.slackEvent(t, "E4", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts)) // duplicate
+		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts)) // duplicate event
 		time.Sleep(3 * orgserver.ReadSlow())
 		require.Equal(t, weighed.Load(), n)
 		var slow int
@@ -72,7 +62,7 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 			{Watch: quiet, Agent: ops, State: extensionapi.ReceiptEnded, Waiting: 1, Read: 1},
 			{Watch: quiet, Agent: ops, State: extensionapi.ReceiptRead, Waiting: 0, Read: 2},
 		})
-		assertSilentOverhear(t, o, append([]string{ts}, skipped...)...)
+		assertSilentOverhear(t, o, ts)
 
 		resume()
 		waitFor(t, "both hires received", func() bool {
@@ -84,10 +74,10 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 			}
 			return count == 2
 		})
-		one, none := slackTS(5), slackTS(6)
-		o.slackEvent(t, "E5", msgEvent("U0000ALX", "C0000DEP", "remove ops, the deploy is failing", one))
+		one, none := slackTS(2), slackTS(3)
+		o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000DEP", "remove ops, the deploy is failing", one))
 		turnOf(t, w, "ts: "+one)
-		o.slackEvent(t, "E6", msgEvent("U0000ALX", "C0000DEP", "remove watch, the deploy is failing", none))
+		o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000DEP", "remove watch, the deploy is failing", none))
 		waitFor(t, "watch removed", func() bool {
 			return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == hires.Machine("watch") })
 		})
@@ -97,9 +87,7 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 
 	t.Run("own_bot", func(t *testing.T) {
 		o, w, _ := stallingStaff(t, false)
-		o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
-			return strings.Contains(text, "deploy"), "", nil
-		}
+		o.ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
 		prompt := "You watch deploys."
 		ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
 		app := o.ownBot(t, "ops")

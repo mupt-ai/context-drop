@@ -6,9 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // One hire messages another with message_agent. These run on the stand-in worker, which answers

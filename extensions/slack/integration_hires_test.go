@@ -6,10 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func (o *staffed) people(t *testing.T) pool.Client {
@@ -46,13 +45,13 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 
 	// With a front hire, top-level DM is answered as the org app without reaching laptop agents.
 	front := o.ops(t)
-	o.slackEvent(t, "E1", msgEvent("U0000ALX", "D0000ALX", "what is everyone doing?", "1700000020.000000"))
+	o.dm(t, "E1", "what is everyone doing?", "1700000020.000000")
 	waitFor(t, "hire DM answer", func() bool { return len(o.posts()) == 2 })
 	if got := o.posts()[1]; got["channel"] != "D0000ALX" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil || got["username"] != nil || got["icon_url"] != nil || o.laptop.SentCount() != 0 {
 		t.Fatalf("DM posted %v (laptop sent=%d)", got, o.laptop.SentCount())
 	}
 
-	// Unmentioned chatter is ignored; a mention is answered in a thread that stays routed to the hire.
+	// Unmentioned chatter is ignored; mention is answered in a thread that stays routed to the hire.
 	o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000030.000000"))
 	o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOT> who has the login bug?", "1700000031.000000"))
 	waitFor(t, "mention answer", func() bool { return len(o.posts()) == 3 })
@@ -65,7 +64,7 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
 	})
 	o.slackEvent(t, "E4", threadEvent("U0000ALX", "C0000DEP", "1700000031.000000", "and the signup one?", "1700000032.000000"))
-	waitFor(t, "thread follow-up answer", func() bool { return len(o.posts()) == 4 })
+	waitFor(t, "thread follow-up", func() bool { return len(o.posts()) == 4 })
 	if got := o.posts()[3]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("thread follow-up posted %v", got)
 	}
@@ -76,9 +75,8 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	o.slackEvent(t, "E5", threadEvent("U0000ALX", "D0000ALX", ts, "us-east", "1700000041.000000"))
 	waitFor(t, "thread reply to laptop agent", func() bool { return o.laptop.SentCount() == 1 })
-	o.slackEvent(t, "E6", msgEvent("U0000ALX", "D0000ALX", "actually eu-west", "1700000042.000000"))
-	got := turnOf(t, fakeWorkerOf(t, agents), "ts: 1700000042.000000")
-	if pool.AgentPrefix+got.Agent != front || !strings.Contains(got.Text, "actually eu-west") || !strings.Contains(got.Text, "Agent laptop/cc-00000001 last messaged this person") || o.laptop.SentCount() != 1 {
+	o.dm(t, "E6", "actually eu-west", "1700000042.000000")
+	if got := turnOf(t, fakeWorkerOf(t, agents), "ts: 1700000042.000000"); pool.AgentPrefix+got.Agent != front || !strings.Contains(got.Text, "actually eu-west") || !strings.Contains(got.Text, "Agent laptop/cc-00000001 last messaged this person") || o.laptop.SentCount() != 1 {
 		t.Fatalf("DM handoff: agent=%s text=%q laptopSent=%d", got.Agent, got.Text, o.laptop.SentCount())
 	}
 
@@ -95,9 +93,7 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	agents := newAgents(t, "")
 	o := staffedOrg(t, agents)
-	w := fakeWorkerOf(t, agents)
-	desk := o.people(t)
-	ops := o.ops(t)
+	w, desk, ops := fakeWorkerOf(t, agents), o.people(t), o.ops(t)
 	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
 	ctx := t.Context()
 
@@ -114,12 +110,12 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 		t.Fatalf("posted %v", got)
 	}
 
-	// Denying message_agent keeps the hire from messaging machine agents while still answering Slack.
+	// Denying message_agent prevents messaging machine agents while still answering Slack.
 	o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_agent"}}, nil)
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	o.slackEvent(t, "E2", msgEvent("U0000ALX", "D0000ALX", "still there?", "1700000060.000000"))
+	o.dm(t, "E2", "still there?", "1700000060.000000")
 	waitFor(t, "DM answer without message_agent", func() bool { return len(o.posts()) == 2 })
 	require.Equal(t, o.laptop.SentCount(), 0)
 
@@ -132,7 +128,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	o.slackEvent(t, "E4", msgEvent("U0000BOB", "D0000BOB", "call list_machines {}", "1700000951.000000"))
 	bobScope, got := o.slackTool(t, ops, "1700000951.000000", "list_machines")
 	if !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") || adaScope == bobScope {
-		t.Fatalf("Bob list_machines: %q (shared scope=%v)", got, adaScope == bobScope)
+		t.Fatalf("Bob list_machines: %q (shared=%v)", got, adaScope == bobScope)
 	}
 
 	// Personal hire reaches only granted machines/people and rejects other members' machines.
@@ -159,7 +155,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	o.slackEvent(t, "E5", msgEvent("U0000ALX", "D0000ALX", "what am I on today?", "1700000070.000000"))
+	o.dm(t, "E5", "what am I on today?", "1700000070.000000")
 	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "what am I on today?") {
 		t.Fatalf("Ada DM went to %s (%q)", got.Agent, got.Text)
 	}

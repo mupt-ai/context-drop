@@ -136,29 +136,21 @@ func (e *Ext) bindPolicy(st orgState, c *hire) {
 }
 
 func (c hire) runnable() []job {
-	var blocked map[string]bool
+	blocked := map[string]bool{}
 	for _, j := range c.Pending {
-		if !j.Parked {
-			continue
+		if j.Parked {
+			if j.Scope == "" {
+				return nil
+			}
+			blocked[j.Scope] = true
 		}
-		if j.Scope == "" {
-			return nil
-		}
-		if blocked == nil {
-			blocked = map[string]bool{}
-		}
-		blocked[j.Scope] = true
 	}
-	if blocked == nil {
+	if len(blocked) == 0 {
 		return c.Pending
 	}
-	var ready []job
-	for _, j := range c.Pending {
-		if !blocked[j.Scope] && !blocked[c.inputScope(j)] {
-			ready = append(ready, j)
-		}
-	}
-	return ready
+	return slices.DeleteFunc(slices.Clone(c.Pending), func(j job) bool {
+		return blocked[j.Scope] || blocked[c.inputScope(j)]
+	})
 }
 
 func (r *runner) park(j job) error {
@@ -184,10 +176,12 @@ func (c *hire) archiveParked(id string) error {
 	if active := c.turnJob(); active != nil && active.Scope == parked.Scope {
 		return errNotParked
 	}
-	var archive []job
+	var archive, keep []job
 	for _, p := range c.Pending {
 		if p.ID == id || p.Steer == id {
 			archive = append(archive, p)
+		} else {
+			keep = append(keep, p)
 		}
 	}
 	if len(c.Archived)+len(archive) > maxPending {
@@ -199,8 +193,7 @@ func (c *hire) archiveParked(id string) error {
 		}
 		c.ScopeGeneration[parked.Scope] = id
 	}
-	c.Archived = append(c.Archived, archive...)
-	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == id || p.Steer == id })
+	c.Archived, c.Pending = append(c.Archived, archive...), keep
 	if c.Unsettled == id {
 		c.Unsettled, c.UnsettledScope = "", ""
 	}
@@ -213,14 +206,14 @@ func (e *Ext) handleWebParked(w http.ResponseWriter, r *http.Request, caller ext
 		return
 	}
 	if r.Method == http.MethodGet {
-		type parkedInput struct {
+		type parkedItem struct {
 			ID string    `json:"id"`
 			At time.Time `json:"at"`
 		}
-		out := []parkedInput{}
+		out := []parkedItem{}
 		for _, j := range c.Pending {
 			if j.Parked {
-				out = append(out, parkedInput{ID: j.ID, At: j.At})
+				out = append(out, parkedItem{j.ID, j.At})
 			}
 		}
 		extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"agent": c.id(caller.Org), "parked": out})
@@ -352,10 +345,7 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 	for i, j := range given {
 		out[i] = r.input(ctx, j)
 	}
-	if err := fenced(true); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, fenced(true)
 }
 
 func (r *runner) input(ctx context.Context, j job) inputSpec {

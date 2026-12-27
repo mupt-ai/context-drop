@@ -9,7 +9,7 @@ import { WebSocket } from "ws";
 
 // biome-ignore lint: test fakes read untyped JSON
 export type Body = Record<string, any>;
-export type AgentFrame = { type: string; id?: string; status?: number; result?: { failed: string; accepted: string[]; computer_seconds?: number } };
+type AgentFrame = { type: string; id?: string; status?: number; result?: { failed: string; accepted: string[]; computer_seconds?: number } };
 
 export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 export const LIST_TOOL = { name: "list_agents", description: "List the agents.", schema: { type: "object", properties: { machine: { type: "string" } } }, safe: true };
@@ -76,6 +76,13 @@ export async function workerFixture(token = "shared") {
 			api: org.url, token: "cdh_test", key: "k", system: "You are the ops agent.", tools: [LIST_TOOL],
 			model: { provider: "custom", model: "fake", base_url: model.url }, ...extra,
 		}),
+		async checkCompaction(t: TestContext, prompt: number, compacts: boolean, makeExtra: (url: string) => Body) {
+			const org = await orgServer(t), summary = (b: Body) => /context summarization assistant/.test(JSON.stringify(b.messages[0]));
+			const m = await scriptedModel(t, [{ say: "noted", prompt }, (b) => ({ say: summary(b) ? "the summary" : "done" })]);
+			const req = this.req(org, m, { text: "a".repeat(100_000), tools: [], ...makeExtra(m.url) });
+			t.after(() => forget(req.org, req.agent));
+			assert.deepEqual([(await this.turn(req, t)).body.failed, (await this.turn({ ...req, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, m.seen.some(summary)], ["", "", compacts]);
+		},
 	};
 }
 

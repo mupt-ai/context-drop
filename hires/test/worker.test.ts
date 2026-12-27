@@ -49,18 +49,15 @@ test("auth refusal, denied org tool, 409 log conflict, turn limit, and /v1/check
 	assert.equal((await w.turn(w.req(org, deniedModel, { org: "acme-err", agent: "denied", tools: [LIST_TOOL, MSG_TOOL] }), t)).body.failed, "");
 	assert.match(JSON.stringify(deniedModel.seen.at(-1)), /you were not given message_agent/);
 
-	const loopOrg = await orgServer(t, { list_agents: () => "working" });
+	const loopOrg = await orgServer(t, { list_agents: () => "working" }), conflictOrg = await orgServer(t);
 	const limited = await w.turn(w.req(loopOrg, await scriptedModel(t, [{ call: ["list_agents", {}] }]), { org: "acme-err", agent: "loop" }), t);
 	assert.ok(/turn_limit/.test(limited.body.failed) && loopOrg.calls.length < 60);
-
-	const conflictOrg = await orgServer(t);
 	conflictOrg.log.push({ seq: 1, id: "other", data: "[]" });
 	conflictOrg.hideFromOpen();
 	assert.equal((await w.turn(w.req(conflictOrg, await scriptedModel(t, [{ say: "never" }]), { org: "acme-err", agent: "conflict" }), t)).status, 409);
 
 	const model = await scriptedModel(t, [{ say: "OK" }, { say: "OK" }]);
-	assert.deepEqual((await w.post("/v1/check", { model: { provider: "custom", model: "fake", base_url: model.url }, key: "k" })).body, { failed: "" });
-	assert.deepEqual((await w.post("/v1/check", { model: { provider: "dari", model: "dari/routing", base_url: model.url }, key: "dari_k" })).body, { failed: "" });
+	assert.deepEqual([(await w.post("/v1/check", { model: { provider: "custom", model: "fake", base_url: model.url }, key: "k" })).body, (await w.post("/v1/check", { model: { provider: "dari", model: "dari/routing", base_url: model.url }, key: "dari_k" })).body], [{ failed: "" }, { failed: "" }]);
 	assert.ok(model.seen[1].model === "dari/routing" && model.headers[1].authorization === "Bearer dari_k" && !!model.headers[1]["x-session-affinity"]);
 	const endpoint = await listen((req, res) => {
 		if (req.url === "/v1/models") { assert.equal(req.method, "GET"); if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401; return res.end(JSON.stringify({ data: [{ id: "one" }] })); }
@@ -68,21 +65,15 @@ test("auth refusal, denied org tool, 409 log conflict, turn limit, and /v1/check
 		if (req.url === "/unexpected") assert.fail("followed a redirect");
 		res.end("not JSON");
 	}, t);
-	assert.equal((await w.post("/v1/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/v1` }, key: "synthetic" })).body.failed, "");
-	assert.match((await w.post("/v1/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/v1` }, key: "wrong" })).body.failed, /401/);
-	for (const path of ["redirect", "bad-json"]) {
-		const reply = await w.post("/v1/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key: "synthetic" });
-		assert.ok(reply.status === 200 && /Could not verify/.test(reply.body.failed));
-	}
+	const keyCheck = (path: string, key = "synthetic") => w.post("/v1/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key });
+	assert.equal((await keyCheck("v1")).body.failed, "");
+	assert.match((await keyCheck("v1", "wrong")).body.failed, /401/);
+	for (const path of ["redirect", "bad-json"]) assert.ok((await keyCheck(path)).status === 200 && /Could not verify/.test((await keyCheck(path)).body.failed));
 });
 
 test("Dari compaction, image filtering/limits, computer billing, and models.json catalog", async (t) => {
 	for (const [prompt, compacts] of [[260_000, true], [211_000, false]] as const) {
-		const org = await orgServer(t), summary = (b: Body) => /context summarization assistant/.test(JSON.stringify(b.messages[0]));
-		const dari = await scriptedModel(t, [{ say: "noted", prompt }, (b) => ({ say: summary(b) ? "the summary" : "done" })]);
-		t.after(() => w.forget("acme-window", `w-${prompt}`));
-		const req = w.req(org, dari, { org: "acme-window", agent: `w-${prompt}`, text: "a".repeat(100_000), model: { provider: "dari", model: "dari/routing", base_url: dari.url }, key: "dari_k" });
-		assert.deepEqual([(await w.turn(req, t)).body.failed, (await w.turn({ ...req, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, dari.seen.some(summary)], ["", "", compacts]);
+		await w.checkCompaction(t, prompt, compacts, (base_url) => ({ org: "acme-window", agent: `w-${prompt}`, key: "dari_k", model: { provider: "dari", model: "dari/routing", base_url } }));
 	}
 
 	const model = await scriptedModel(t, [{ say: "OK" }, { say: "seen" }, { say: "big" }]);
@@ -98,7 +89,8 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	const big = await w.turn(w.req(await orgServer(t), model, { org: "acme-img", agent: "big", id: "big-1", text: "these", images: [0, 1].map((i) => ({ data: large, mime_type: "image/png", name: `big${i}.png` })) }), t);
 	assert.ok(big.status === 200 && big.body.failed === "" && /cannot be prepared for the model and was left out/.test(JSON.stringify(model.seen[2])));
 
-	const pcOrg = await orgServer(t), pcModel = await scriptedModel(t, [{ call: ["bash", { command: "echo hi" }] }, { say: "done" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }, { say: "idle" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }, { call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
+	const bash = [{ call: ["bash", { command: "echo hi" }] as [string, object] }, { say: "done" }];
+	const pcOrg = await orgServer(t), pcModel = await scriptedModel(t, [...bash, ...bash, { say: "idle" }, ...bash, ...bash]);
 	t.after(() => { for (const o of ["acme-pc", "acme-bill", "acme-down", "acme-own"]) w.forget(o, "ops"); });
 	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-pc", tools: [LIST_TOOL, MSG_TOOL, { name: "bash" }, { name: "read" }], computer: { error: "no sandbox key" } }), t)).body.failed, "");
 	assert.deepEqual([pcModel.seen[0].tools.map((x: Body) => x.function.name).sort(), pcOrg.calls], [["bash", "list_agents", "message_agent", "read"], []]);
@@ -114,10 +106,8 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	});
 	t.after(() => useProvider());
 	const metered = { key: "fake_server", metered: true };
-	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-bill", id: "bill-1", tools: [{ name: "bash" }], computer: metered }), t)).body.computer_seconds, 1);
-	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-bill", id: "bill-2", tools: [{ name: "bash" }], computer: metered }), t)).body.computer_seconds, 0);
-	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-down", id: "down-1", tools: [{ name: "bash" }], computer: metered }), t)).body.computer_seconds, 0);
-	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-own", id: "own-1", tools: [{ name: "bash" }], computer: { key: "fake_theirs" } }), t)).body.computer_seconds, undefined);
+	const pc = (org: string, id: string, computer: Body) => w.turn(w.req(pcOrg, pcModel, { org, id, tools: [{ name: "bash" }], computer }), t).then((r) => r.body.computer_seconds);
+	assert.deepEqual([await pc("acme-bill", "b1", metered), await pc("acme-bill", "b2", metered), await pc("acme-down", "d1", metered), await pc("acme-own", "o1", { key: "fake_theirs" })], [1, 0, 0, undefined]);
 	assert.deepEqual(events, ["open acme-bill", "pause acme-bill", "open acme-down", "pause acme-down", "open acme-own"]);
 
 	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../internal/hires/models.json", import.meta.url), "utf8"));

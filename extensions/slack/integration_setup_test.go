@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // No org installs the server's shared app new; one that has it keeps it until it runs setup.
@@ -27,12 +28,8 @@ func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
 	}
 	// A bot of an agent's own takes the org's own app, and says so.
 	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Agent: "agent-ops"}, nil)
-	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
-		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
-	}
-	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.That(t, err != nil && strings.Contains(err.Error(), "cdrop slack setup"), "a bot without the org's own app: %v, want a pointer to slack setup", err)
+	require.NoError(t, c.Post(ctx, "slack/uninstall", struct{}{}, nil))
 	// An org without it is offered nothing of it: not by a command, not in the console.
 	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
 		t.Fatalf("installing the shared app new: %v, want a pointer to slack setup", err)
@@ -54,16 +51,10 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	ctx := context.Background()
 	var made slack.SetupResult
 	req := slack.SetupRequest{Refresh: "xoxe-refresh-1", App: "A0BROUGHT", ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}
-	if err := c.Post(ctx, "slack/setup", req, &made); err != nil {
-		t.Fatal(err)
-	}
-	if len(fs.called("apps.manifest.create")) != 0 {
-		t.Fatal("made an app when one was brought")
-	}
+	require.NoError(t, c.Post(ctx, "slack/setup", req, &made))
+	require.Equal(t, len(fs.called("apps.manifest.create")), 0)
 	upd := fs.called("apps.manifest.update")
-	if len(upd) != 1 || upd[0]["app_id"] != "A0BROUGHT" {
-		t.Fatalf("update %v", upd)
-	}
+	require.That(t, len(upd) == 1 && upd[0]["app_id"] == "A0BROUGHT", "update %v", upd)
 	m := upd[0]["manifest"].(string)
 	for _, want := range []string{`"name":"Their App"`, "files:read", "chat:write", "reaction_added", "message.im", o.Srv.URL + "/v1/slack/events/acme"} {
 		if !strings.Contains(m, want) {
@@ -73,9 +64,7 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	if strings.Contains(m, "old.example") {
 		t.Errorf("events still go to the old URL: %s", m)
 	}
-	if made.AppID != "A0BROUGHT" || made.Name != "Their App" || !strings.Contains(made.InstallURL, "client_id=their-cid") {
-		t.Fatalf("setup returned %+v", made)
-	}
+	require.That(t, made.AppID == "A0BROUGHT" && made.Name == "Their App" && strings.Contains(made.InstallURL, "client_id=their-cid"), "setup returned %+v", made)
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
@@ -93,22 +82,16 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-2"}, &again); err != nil || !again.Kept || again.AppID != "A0BROUGHT" {
 		t.Fatalf("setup again %+v %v", again, err)
 	}
-	if len(fs.called("apps.manifest.update")) != 1 || len(fs.called("tooling.tokens.rotate")) != 2 {
-		t.Fatal("setup again changed the app, or kept no fresh token")
-	}
+	require.That(t, len(fs.called("apps.manifest.update")) == 1 && len(fs.called("tooling.tokens.rotate")) == 2, "setup again changed the app, or kept no fresh token")
 }
 
 func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
 	ctx := context.Background()
-	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Maya", Agent: "cc-00000001", App: "A0BROUGHT",
 		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}).Bots[0]
-	if made.AppID != "A0BROUGHT" || approvalOf(t, made.InstallURL).Query().Get("client_id") != "their-cid" {
-		t.Fatalf("made %+v", made)
-	}
+	require.That(t, made.AppID == "A0BROUGHT" && approvalOf(t, made.InstallURL).Query().Get("client_id") == "their-cid", "made %+v", made)
 	if n := len(fs.called("apps.manifest.create")); n != 1 { // the org's app, not the bot's
 		t.Fatalf("%d apps made", n)
 	}
@@ -124,9 +107,7 @@ func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 		t.Fatalf("rename sent %s", m)
 	}
 	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Ada"})
-	if len(fs.called("apps.manifest.delete")) != 0 {
-		t.Fatal("deleted an app the org brought")
-	}
+	require.Equal(t, len(fs.called("apps.manifest.delete")), 0)
 	if l := bots(t, c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 0 {
 		t.Fatalf("bots %+v after delete", l.Bots)
 	}
@@ -140,9 +121,7 @@ func TestAnAppDeletedInSlackIsForgottenAndSetupMakesAnother(t *testing.T) {
 	slack.AppCheckEvery = 0
 	t.Cleanup(func() { slack.AppCheckEvery = time.Minute })
 	var first slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first))
 	if sum := ext.Summary(ctx, "acme"); !strings.Contains(sum.Link, first.AppID) {
 		t.Fatalf("summary link %q, want the app's settings", sum.Link)
 	}
@@ -168,9 +147,7 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	o, fs, _, c, ext := slackOrgExt(t)
 	ctx := context.Background()
 	var first slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first))
 	u, _ := url.Parse(first.InstallURL)
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
@@ -179,9 +156,7 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.InstalledAppID != first.AppID {
 		t.Fatalf("status %+v %v, want the org's app installed", st, err)
 	}
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil))
 	// Status found the app a moment ago, and it is cached; the app is deleted after that.
 	fs.mu.Lock()
 	fs.missing = first.AppID
@@ -194,12 +169,8 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 		t.Fatalf("status %+v %v, want the deleted app's install gone and its rule kept", st, err)
 	}
 	// The rule can still be changed meanwhile, and what is set is what the next install takes.
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": false}, nil); err != nil {
-		t.Fatalf("changing the rule with no install: %v", err)
-	}
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(ctx, "slack/restrict", map[string]bool{"restricted": false}, nil))
+	require.NoError(t, c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil))
 	if sum := ext.Summary(ctx, "acme"); sum.Connected {
 		t.Fatalf("summary %+v, want not connected", sum)
 	}

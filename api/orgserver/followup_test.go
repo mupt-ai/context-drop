@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensionapi/remote"
 	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 type followExt struct{ *fakeExt }

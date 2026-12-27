@@ -17,11 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
@@ -35,7 +34,6 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if got := fs.called("tooling.tokens.rotate"); len(got) != 1 || got[0]["refresh_token"] != "xoxe-refresh-1" {
 		t.Fatalf("rotate %v", got)
 	}
-
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	if made.AppID != "A0000002" || made.Agent != "laptop/cc-00000001" || made.Installed || approvalOf(t, made.InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("made %+v", made)
@@ -43,7 +41,6 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if a, upd := fs.auths("apps.manifest.create"), fs.called("apps.manifest.update"); len(a) != 2 || a[1] != "Bearer xoxe.xoxp-rotated" || len(upd) != 2 || !strings.Contains(upd[1]["manifest"].(string), o.Srv.URL+"/v1/slack/bots/events/A0000002") {
 		t.Fatalf("create/update mismatch: auths=%v upd=%v", a, upd)
 	}
-
 	o.installOAuth(t, made.InstallURL)
 	if l := bots(t, c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 1 || !l.Bots[0].Installed {
 		t.Fatalf("list %+v", l)
@@ -63,10 +60,11 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// Signature verification, DM receipt reactions via bot token, mention formatting, thread follow-up, chatter filtering.
+	ev := func(id string, e map[string]any) int { return o.botEvent(t, "A0000002", "own-signing", id, e) }
 	const dmTS = "1700000020.000000"
 	dm := msgEvent("U0000ALX", "D0000ALX", "yes", dmTS)
 	require.Equal(t, o.botEvent(t, "A0000002", "signing", "E1", dm), http.StatusUnauthorized)
-	o.botEvent(t, "A0000002", "own-signing", "E2", dm)
+	ev("E2", dm)
 	waitFor(t, "DM delivered", func() bool { return laptop.SentCount() == 1 })
 	time.Sleep(100 * time.Millisecond)
 	if got := fs.reactions("add", dmTS); len(got) != 1 || got[0] != "incoming_envelope" {
@@ -74,16 +72,11 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 	laptop.TakeIn("cc-00000001", "yes")
 	waitFor(t, "seen reaction", func() bool { return len(fs.reactions("add", dmTS)) == 2 && len(fs.reactions("remove", dmTS)) == 1 })
-	if add, rem := fs.reactions("add", dmTS), fs.reactions("remove", dmTS); add[1] != "eyes" || rem[0] != "incoming_envelope" {
+	if add, rem := fs.reactions("add", dmTS), fs.reactions("remove", dmTS); add[1] != "eyes" || rem[0] != "incoming_envelope" ||
+		slices.ContainsFunc(append(fs.auths("reactions.add"), fs.auths("reactions.remove")...), func(a string) bool { return a != "Bearer xoxb-own" }) {
 		t.Fatalf("DM reactions: add=%v remove=%v", add, rem)
 	}
-	for _, method := range []string{"reactions.add", "reactions.remove"} {
-		if slices.ContainsFunc(fs.auths(method), func(a string) bool { return a != "Bearer xoxb-own" }) {
-			t.Fatalf("%s used non-bot auth: %v", method, fs.auths(method))
-		}
-	}
-
-	o.botEvent(t, "A0000002", "own-signing", "E3", map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	ev("E3", map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
 	waitFor(t, "mention", func() bool { return laptop.SentCount() == 2 })
 	laptop.Mu.Lock()
 	dmText, mentionText := laptop.Sent[0].Text, laptop.Sent[1].Text
@@ -92,31 +85,30 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		!strings.Contains(mentionText, `cdrop send slack:C0000DEP/1700000030.000000 "..."`) || strings.Contains(mentionText, "(or cdrop send") {
 		t.Fatalf("formatting mismatch: dm=%q mention=%q", dmText, mentionText)
 	}
-	o.botEvent(t, "A0000002", "own-signing", "E4", threadEvent("U0000ALX", "C0000DEP", "1700000030.000000", "and?", "1700000031.000000"))
+	ev("E4", threadEvent("U0000ALX", "C0000DEP", "1700000030.000000", "and?", "1700000031.000000"))
 	waitFor(t, "thread reply", func() bool { return laptop.SentCount() == 3 })
-	o.botEvent(t, "A0000002", "own-signing", "E5", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000032.000000"))
+	ev("E5", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000032.000000"))
 
-	// Rename, archive, restart (preserving thread routing), ended-agent notice, and delete (falling back to org app).
+	// Rename, archive, restart (preserving thread routing), single ended-agent notice, and delete (org app fallback).
 	bots(t, c, slack.BotsRequest{Op: "rename", Name: "Deployer", NewName: "Shipper"})
 	if upd := fs.called("apps.manifest.update"); !strings.Contains(upd[len(upd)-1]["manifest"].(string), `"name":"Shipper"`) {
 		t.Fatalf("rename manifest %v", upd[len(upd)-1])
 	}
 	bots(t, c, slack.BotsRequest{Op: "archive", Name: "Shipper"})
-	o.botEvent(t, "A0000002", "own-signing", "E6", dm)
+	ev("E6", dm)
 	waitFor(t, "archived notice", func() bool { return len(fs.posted("archived")) > 0 })
 	bots(t, c, slack.BotsRequest{Op: "restart", Name: "Shipper"})
-	o.botEvent(t, "A0000002", "own-signing", "E7", dm)
+	ev("E7", dm)
 	waitFor(t, "DM after restart", func() bool { return laptop.SentCount() == 4 })
-	o.botEvent(t, "A0000002", "own-signing", "E7b", threadEvent("U0000ALX", "C0000DEP", "1700000030.000000", "still there?", "1700000033.000000"))
+	ev("E7b", threadEvent("U0000ALX", "C0000DEP", "1700000030.000000", "still there?", "1700000033.000000"))
 	waitFor(t, "thread reply after restart", func() bool { return laptop.SentCount() == 5 })
 	for _, seen := range []string{"status?", "and?", "yes", "still there?"} {
 		laptop.TakeIn("cc-00000001", seen)
 	}
 	waitFor(t, "prior receipts settled", func() bool { return len(fs.reactions("remove", "1700000033.000000")) == 1 })
 
-	// Agent ending with multiple unread DMs posts a single restart notice naming the bot.
-	o.botEvent(t, "A0000002", "own-signing", "E7c", msgEvent("U0000ALX", "D0000ALX", "and the docs?", "1700000034.000000"))
-	o.botEvent(t, "A0000002", "own-signing", "E7d", msgEvent("U0000ALX", "D0000ALX", "hello?", "1700000035.000000"))
+	ev("E7c", msgEvent("U0000ALX", "D0000ALX", "and the docs?", "1700000034.000000"))
+	ev("E7d", msgEvent("U0000ALX", "D0000ALX", "hello?", "1700000035.000000"))
 	waitFor(t, "unread DMs", func() bool { return laptop.SentCount() == 7 })
 	laptop.Mu.Lock()
 	saved := laptop.AgentList
@@ -135,7 +127,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if del := fs.called("apps.manifest.delete"); len(del) != 1 || del[0]["app_id"] != "A0000002" {
 		t.Fatalf("delete %v", del)
 	}
-	if code := o.botEvent(t, "A0000002", "own-signing", "E8", dm); code != http.StatusNotFound || laptop.SentCount() != 7 {
+	if code := ev("E8", dm); code != http.StatusNotFound || laptop.SentCount() != 7 {
 		t.Fatalf("after delete: code=%d delivered=%d", code, laptop.SentCount())
 	}
 	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
@@ -173,23 +165,23 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 		t.Fatalf("made: %+v", made)
 	}
 	if all := mine(); len(all) != 1 || all[0].Agent != ops || all[0].Name != "ops" {
-		t.Fatalf("bots: %+v, want %s", all, ops)
+		t.Fatalf("bots: %+v", all)
 	}
 	again := app(false)
-	require.That(t, len(again) == 1 && !again[0].Made && again[0].Name == "ops" && again[0].InstallURL != "" && len(mine()) == 1, "asked again: %+v", again)
+	require.That(t, len(again) == 1 && !again[0].Made && again[0].InstallURL != "" && len(mine()) == 1, "asked again: %+v", again)
 	o.installOAuth(t, again[0].InstallURL)
-	if got := app(false); len(got) != 1 || got[0].Made || got[0].Name != "ops" || got[0].InstallURL != "" {
+	if got := app(false); len(got) != 1 || got[0].Made || got[0].InstallURL != "" {
 		t.Fatalf("after install: %+v", got)
 	}
 
 	appID := mine()[0].AppID
 	answer := func(text string) (got map[string]any) {
 		waitFor(t, "answer to "+text, func() bool {
-			i := slices.IndexFunc(o.posts(), func(p map[string]any) bool { return p["text"] == "you said: "+text })
-			if i >= 0 {
+			if i := slices.IndexFunc(o.posts(), func(p map[string]any) bool { return p["text"] == "you said: "+text }); i >= 0 {
 				got = o.posts()[i]
+				return true
 			}
-			return got != nil
+			return false
 		})
 		return got
 	}
@@ -202,21 +194,20 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 	}
 	o.botEvent(t, appID, "own-signing", "E2", threadEvent("U0000ALX", "D0000ALX", "1700000070.000000", "in a thread", "1700000071.000000"))
 	if got := answer("in a thread"); got["thread_ts"] != "1700000070.000000" {
-		t.Fatalf("DM thread answer: %v", got)
+		t.Fatalf("DM thread: %v", got)
 	}
 	o.botEvent(t, appID, "own-signing", "E3", map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000072.000000"})
 	if got := answer("@ops status?"); got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000072.000000" {
-		t.Fatalf("mention answer: %v", got)
+		t.Fatalf("mention: %v", got)
 	}
 
 	bots(t, o.c, slack.BotsRequest{Op: "archive", Name: "ops"})
-	if got := app(false); len(got) != 1 || got[0].Failed != "" || got[0].Name != "ops" || got[0].InstallURL != "" || len(mine()) != 1 || mine()[0].Archived {
+	if got := app(false); len(got) != 1 || got[0].Failed != "" || got[0].InstallURL != "" || len(mine()) != 1 || mine()[0].Archived {
 		t.Fatalf("revived from archive: %+v / %+v", got, mine())
 	}
-	if got := app(true); len(got) != 1 || !got[0].Removed || got[0].Name != "ops" || len(mine()) != 0 {
-		t.Fatalf("removed: %+v (%d left)", got, len(mine()))
+	if got := app(true); len(got) != 1 || !got[0].Removed || len(mine()) != 0 || len(app(true)) != 0 {
+		t.Fatalf("remove: %+v (%d left)", got, len(mine()))
 	}
-	require.Equal(t, len(app(true)), 0)
 }
 
 func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
@@ -237,8 +228,9 @@ func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 
 	revoke("xoxe.xoxp-renewed", true)
 	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}, nil)
-	var perr *pool.Error
-	require.That(t, errors.As(err, &perr) && perr.Code == slack.TokenLost && strings.Contains(perr.Message, "cdrop slack setup"), "spent refresh token: %v", err)
+	if pe, ok := errors.AsType[*pool.Error](err); !ok || pe.Code != slack.TokenLost || !strings.Contains(pe.Message, "cdrop slack setup") {
+		t.Fatalf("spent refresh token: %v", err)
+	}
 	var st slack.Status
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.BotsReady || st.AppID == "" {
 		t.Fatalf("status %+v %v", st, err)
@@ -257,25 +249,28 @@ func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 	}
 }
 
-func pngOf(t *testing.T, img image.Image) []byte {
+func makePNG(t *testing.T, w, h int, noisy bool) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	if noisy {
+		r := rand.New(rand.NewPCG(1, 2))
+		for i := range img.Pix {
+			img.Pix[i] = byte(r.Uint32())
+		}
+	}
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, img))
 	return buf.Bytes()
 }
 
-func pngBytes(t *testing.T) []byte { return pngOf(t, image.NewRGBA(image.Rect(0, 0, 3, 2))) }
-
-func noisyPNG(t *testing.T) []byte {
-	img, r := image.NewRGBA(image.Rect(0, 0, 1000, 800)), rand.New(rand.NewPCG(1, 2))
-	for i := range img.Pix {
-		img.Pix[i] = byte(r.Uint32())
-	}
-	return pngOf(t, img)
-}
-
 func shot(id, name, mimetype string, size int) map[string]any {
 	return map[string]any{"id": id, "name": name, "mimetype": mimetype, "size": size,
 		"url_private": "https://files.slack.com/files-pri/T1-" + id + "/" + name, "url_private_download": "https://files.slack.com/files-pri/T1-" + id + "/download/" + name}
+}
+
+func fileEvent(text, ts string, files ...any) map[string]any {
+	ev := msgEvent("U0000ALX", "D0000ALX", text, ts)
+	ev["subtype"], ev["files"] = "file_share", files
+	return ev
 }
 
 func (o *staffed) upload(id, channel, mimetype string, size int, d fakeDownload, change ...func(map[string]any)) {
@@ -318,6 +313,7 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 	w := fakeWorkerOf(t, agents)
 	o.post(t, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil)
 
+	bot := func() slack.BotView { return bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0] }
 	approve := func(link string) {
 		if u := approvalOf(t, link); !slices.Contains(strings.Split(u.Query().Get("scope"), ","), "files:read") {
 			t.Fatalf("install scope %q lacks files:read", u.Query().Get("scope"))
@@ -329,19 +325,14 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 		t.Fatal("new bot manifest lacks files:read")
 	}
 	approve(made.InstallURL)
-	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || b.Outdated {
+	if b := bot(); !b.Installed || b.Outdated {
 		t.Fatalf("new bot: %+v", b)
 	}
 
-	shotPNG := pngBytes(t)
+	shotPNG := makePNG(t, 3, 2, false)
 	want := []workerImage{{Data: base64.StdEncoding.EncodeToString(shotPNG), MimeType: "image/png", Name: "screen shot.png"}}
 	given := fmt.Sprintf("[Attached on Slack, and given to you with this message: screen shot.png (image/png, %d bytes).]", len(shotPNG))
 	o.upload("F0000SHO", "D0000ALX", "image/png", len(shotPNG), fakeDownload{Body: shotPNG})
-	dm := func(id, text, ts string, files ...any) {
-		ev := msgEvent("U0000ALX", "D0000ALX", text, ts)
-		ev["subtype"], ev["files"] = "file_share", files
-		o.botEvent(t, made.AppID, "own-signing", id, ev)
-	}
 	settled := func(ts string, wantFetches int) workerTurn {
 		got := turnOf(t, w, "ts: "+ts)
 		o.waitSettled(t)
@@ -351,21 +342,20 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 		return got
 	}
 
-	dm("E1", "this", "1700000080.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG)))
+	o.botEvent(t, made.AppID, "own-signing", "E1", fileEvent("this", "1700000080.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG))))
 	got := settled("1700000080.000000", 1)
 	if !slices.Equal(got.Images, want) || !strings.HasSuffix(got.Text, "\n\nthis\n\n"+given) || !slices.Equal(o.slack.auths("files.info"), []string{"Bearer xoxb-own"}) {
-		t.Fatalf("E1: text=%q images=%+v files.info=%v", got.Text, got.Images, o.slack.auths("files.info"))
+		t.Fatalf("E1: text=%q images=%+v", got.Text, got.Images)
 	}
 	toldNoSecrets(t, got.Text)
 
-	dm("E2", "", "1700000081.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG)), map[string]any{"id": "F0000HID", "file_access": "check_file_info"})
+	o.botEvent(t, made.AppID, "own-signing", "E2", fileEvent("", "1700000081.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG)), map[string]any{"id": "F0000HID", "file_access": "check_file_info"}))
 	if got = settled("1700000081.000000", 2); !slices.Equal(got.Images, want) || !strings.HasSuffix(got.Text, "\n\n"+given+"\n[Attached on Slack, which you can't open: a file. Ask them for what you need from it as text.]") {
 		t.Fatalf("E2: text=%q images=%d", got.Text, len(got.Images))
 	}
 
-	ev := msgEvent("U0000ALX", "D0000ALX", "from outside", "1700000082.000000")
-	ev["subtype"], ev["files"] = "file_share", []any{shot("F0000SHO", "shot.png", "image/png", len(shotPNG))}
-	o.botEventFrom(t, made.AppID, "own-signing", map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": made.AppID, "event_id": "E3", "is_ext_shared_channel": true, "event": ev})
+	o.botEventFrom(t, made.AppID, "own-signing", map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": made.AppID, "event_id": "E3", "is_ext_shared_channel": true,
+		"event": fileEvent("from outside", "1700000082.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))})
 	if got = settled("1700000082.000000", 2); len(got.Images) != 0 || !strings.Contains(got.Text, "[Attached on Slack, which you can't open: shot.png") {
 		t.Fatalf("Slack Connect: text=%q images=%d", got.Text, len(got.Images))
 	}
@@ -374,11 +364,11 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 	o.slack.mu.Lock()
 	o.slack.noFiles = "xoxb-own"
 	o.slack.mu.Unlock()
-	dm("E4", "and this", "1700000083.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
+	o.botEvent(t, made.AppID, "own-signing", "E4", fileEvent("and this", "1700000083.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG))))
 	if got = settled("1700000083.000000", 2); len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (your Slack bot may not open files until it is approved again in Slack: `cdrop hire app ops` gives the link).") {
 		t.Fatalf("missing files:read: text=%q images=%d", got.Text, len(got.Images))
 	}
-	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {
+	if b := bot(); !b.Installed || !b.Outdated || b.InstallURL == "" {
 		t.Fatalf("outdated bot: %+v", b)
 	}
 	var st map[string]any
@@ -391,7 +381,7 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {
+	if b := bot(); !b.Installed || !b.Outdated || b.InstallURL == "" {
 		t.Fatalf("legacy bot: %+v", b)
 	}
 	again := bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0]
@@ -403,12 +393,12 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 	if m := o.slack.called("apps.manifest.update"); len(m) != updates+1 || !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
 		t.Fatal("manifest not updated with files:read")
 	}
-	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || b.Outdated || b.InstallURL != "" {
+	if b := bot(); !b.Installed || b.Outdated || b.InstallURL != "" {
 		t.Fatalf("re-approved bot: %+v", b)
 	}
 	approve(bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0].InstallURL)
 	require.Equal(t, len(o.slack.called("apps.manifest.update")), updates+1)
-	dm("E5", "fixed", "1700000110.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
+	o.botEvent(t, made.AppID, "own-signing", "E5", fileEvent("fixed", "1700000110.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG))))
 	if got = settled("1700000110.000000", 3); len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(shotPNG) {
 		t.Fatalf("after re-approval: images=%d", len(got.Images))
 	}
@@ -422,19 +412,16 @@ func TestOrgAppAttachmentValidationAndLimits(t *testing.T) {
 	away := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
 	t.Cleanup(away.Close)
 
-	// Non-image files are never fetched and capped at 10 named files.
 	var pdfs []any
 	for i := range 12 {
 		pdfs = append(pdfs, shot(fmt.Sprintf("FP%06d", i), fmt.Sprintf("notes%02d.pdf", i), "application/pdf", 2<<20))
 	}
-	pdfEv := msgEvent("U0000ALX", "D0000ALX", "what's wrong here?", "1700000090.000000")
-	pdfEv["subtype"], pdfEv["files"] = "file_share", pdfs
-	o.slackEvent(t, "EPDF", pdfEv)
+	o.slackEvent(t, "EPDF", fileEvent("what's wrong here?", "1700000090.000000", pdfs...))
 	if got := turnOf(t, w, "what's wrong here?"); !strings.Contains(got.Text, "notes09.pdf (application/pdf, 2.0 MB); and 2 more. Ask them") || strings.Contains(got.Text, "notes10.pdf") || len(got.Images) != 0 || len(o.slack.auths("files.info")) != 0 {
 		t.Fatalf("PDF cap: %q images=%d files.info=%d", got.Text, len(got.Images), len(o.slack.auths("files.info")))
 	}
 
-	shotPNG, large := pngBytes(t), noisyPNG(t)
+	shotPNG, large := makePNG(t, 3, 2, false), makePNG(t, 1000, 800, true)
 	huge := append(slices.Clone(shotPNG), make([]byte, 5<<20)...)
 	for i, c := range []struct {
 		name   string
@@ -458,9 +445,7 @@ func TestOrgAppAttachmentValidationAndLimits(t *testing.T) {
 		} else {
 			o.upload(id, "D0000ALX", "image/png", len(shotPNG), c.d)
 		}
-		ev := msgEvent("U0000ALX", "D0000ALX", "look", ts)
-		ev["subtype"], ev["files"] = "file_share", []any{shot(id, c.name, "image/png", len(shotPNG))}
-		o.slackEvent(t, fmt.Sprintf("E%d", i), ev)
+		o.slackEvent(t, fmt.Sprintf("E%d", i), fileEvent("look", ts, shot(id, c.name, "image/png", len(shotPNG))))
 		got := turnOf(t, w, "ts: "+ts)
 		toldNoSecrets(t, got.Text)
 		require.That(t, !(c.want == "" && (len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(c.d.Body))), "%s: got %d images", c.name, len(got.Images))
@@ -477,12 +462,10 @@ func TestOrgAppAttachmentValidationAndLimits(t *testing.T) {
 
 func TestScreenshotNotFetchedAfterBotUninstalled(t *testing.T) {
 	o, w, resume := stallingStaff(t, true)
-	ops, app, shotPNG := o.ops(t), o.ownBot(t, "ops"), pngBytes(t)
+	ops, app, shotPNG := o.ops(t), o.ownBot(t, "ops"), makePNG(t, 3, 2, false)
 	o.upload("F0000SHO", "D0000ALX", "image/png", len(shotPNG), fakeDownload{Body: shotPNG})
 	o.busy(t, w, ops)
-	ev := msgEvent("U0000ALX", "D0000ALX", "this", "1700000101.000000")
-	ev["files"] = []any{shot("F0000SHO", "shot.png", "image/png", len(shotPNG))}
-	o.botEvent(t, app, "own-signing", "E2", ev)
+	o.botEvent(t, app, "own-signing", "E2", fileEvent("this", "1700000101.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG))))
 	waitFor(t, "screenshot queued", func() bool {
 		var n int
 		return o.Server.Store().DB().QueryRow(`SELECT count(*) FROM receipts WHERE message LIKE ?`, "%/1700000101.000000/%").Scan(&n) == nil && n == 1

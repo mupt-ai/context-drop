@@ -8,6 +8,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 type renamed struct{ Name, Agent, Apps string }
@@ -15,9 +16,7 @@ type renamed struct{ Name, Agent, Apps string }
 func renameAgent(t *testing.T, c pool.Client, from, to string) renamed {
 	t.Helper()
 	var out renamed
-	if err := c.Post(context.Background(), "agents/rename", map[string]string{"name": from, "new_name": to}, &out); err != nil {
-		t.Fatalf("renaming %s to %s: %v", from, to, err)
-	}
+	require.NoError(t, c.Post(context.Background(), "agents/rename", map[string]string{"name": from, "new_name": to}, &out))
 	return out
 }
 
@@ -45,26 +44,20 @@ func (f *fakeSlack) refuseUpdates(on bool) {
 func TestRenamingAHireRenamesItsOwnSlackBot(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
-	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Agent: "agent-ops"}).Bots[0]
 	chosen := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Night Desk", Agent: "agent-ops"}).Bots[0]
 	other := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops Laptop", Agent: "cc-00000001"}).Bots[0]
 	before := len(o.slack.called("apps.manifest.update"))
 
 	got := renameAgent(t, o.c, "ops", "dispatch")
-	if got.Name != "dispatch" || got.Agent != ops || got.Apps != "" {
-		t.Fatalf("rename answered %+v", got)
-	}
+	require.That(t, got.Name == "dispatch" && got.Agent == ops && got.Apps == "", "rename answered %+v", got)
 	upd := o.slack.updatedSince(before)
 	if len(upd) != 1 || upd[0]["app_id"] != own.AppID || !strings.Contains(upd[0]["manifest"].(string), `"name":"dispatch"`) {
 		t.Fatalf("Slack was asked %v, want only %s renamed to dispatch", upd, own.AppID)
 	}
 	names := botNames(t, o.c)
-	if names[own.AppID] != "dispatch" || names[chosen.AppID] != "Night Desk" || names[other.AppID] != "Ops Laptop" {
-		t.Fatalf("bots are now %v", names)
-	}
+	require.That(t, names[own.AppID] == "dispatch" && names[chosen.AppID] == "Night Desk" && names[other.AppID] == "Ops Laptop", "bots are now %v", names)
 }
 
 // When Slack refuses, the agent is renamed all the same and the answer says its bot kept its old name. A
@@ -73,9 +66,7 @@ func TestASlackRefusalLeavesTheAgentRenamedWithAWarning(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	ctx := context.Background()
-	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	own := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Agent: "agent-ops"}).Bots[0]
 
 	o.slack.refuseUpdates(true)
@@ -86,17 +77,13 @@ func TestASlackRefusalLeavesTheAgentRenamedWithAWarning(t *testing.T) {
 	if res, err := o.c.Read(ctx, "agent-dispatch", pool.ReadOptions{}); err != nil || res.Agent.ID != ops {
 		t.Fatalf("agent-dispatch is %+v (%v), want %s", res.Agent, err, ops)
 	}
-	if n := botNames(t, o.c)[own.AppID]; n != "ops" {
-		t.Fatalf("Slack refused, yet the bot is called %q here", n)
-	}
+	require.Equal(t, botNames(t, o.c)[own.AppID], "ops")
 
 	o.slack.refuseUpdates(false)
 	if got := renameAgent(t, o.c, "dispatch", "triage"); got.Apps != "" {
 		t.Fatalf("rename answered %+v", got)
 	}
-	if n := botNames(t, o.c)[own.AppID]; n != "triage" {
-		t.Fatalf("the bot named for the agent's first name is called %q, want triage", n)
-	}
+	require.Equal(t, botNames(t, o.c)[own.AppID], "triage")
 }
 
 // An agent with no bot is renamed without asking Slack anything, set up or not.
@@ -106,26 +93,20 @@ func TestRenamingAnAgentWithNoBotLeavesSlackAlone(t *testing.T) {
 	if got := renameAgent(t, o.c, "ops", "dispatch"); got.Apps != "" {
 		t.Fatalf("before setup, rename answered %+v", got)
 	}
-	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "dispatch", Agent: "cc-00000001"})
 	before := len(o.slack.called("apps.manifest.update"))
 	if got := renameAgent(t, o.c, "dispatch", "triage"); got.Apps != "" {
 		t.Fatalf("after setup, rename answered %+v", got)
 	}
-	if upd := o.slack.updatedSince(before); len(upd) != 0 {
-		t.Fatalf("Slack was asked %v for an agent with no bot", upd)
-	}
+	require.Equal(t, len(o.slack.updatedSince(before)), 0)
 }
 
 // An app the org brought is its own: renaming its agent leaves it named as it was, and says how to rename it.
 func TestABroughtAppKeepsItsNameWhenItsAgentIsRenamed(t *testing.T) {
 	o := staffedOrg(t)
 	o.ops(t)
-	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Agent: "agent-ops", App: "A0BROUGHT",
 		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"})
 	before := len(o.slack.called("apps.manifest.update"))
@@ -158,7 +139,5 @@ func TestRenamingFromTheConsoleRenamesTheAgentsBot(t *testing.T) {
 		out["name"] != "dispatch" || !strings.Contains(out["apps"], "invalid_manifest") {
 		t.Fatalf("Ada renaming ops while Slack refuses: %d %v", code, out)
 	}
-	if bot("dispatch") != "ops" {
-		t.Fatalf("Slack refused, yet the bot is called %q", bot("dispatch"))
-	}
+	require.Equal(t, bot("dispatch"), "ops")
 }

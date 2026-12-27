@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // fakeSubs simulates the worker subscription provider endpoints (device code, refresh, usage).
@@ -38,9 +37,19 @@ const (
 
 func newFakeSubs() *fakeSubs { return &fakeSubs{lasts: 10 * 24 * time.Hour, asked: map[string]int{}} }
 
-func (s *fakeSubs) set(fn func(*fakeSubs)) { s.mu.Lock(); defer s.mu.Unlock(); fn(s) }
-func (s *fakeSubs) approve()               { s.set(func(s *fakeSubs) { s.approved = true }) }
-func (s *fakeSubs) count(what string) int  { s.mu.Lock(); defer s.mu.Unlock(); return s.asked[what] }
+func (s *fakeSubs) set(fn func(*fakeSubs)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s)
+}
+
+func (s *fakeSubs) approve() { s.set(func(s *fakeSubs) { s.approved = true }) }
+
+func (s *fakeSubs) count(what string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asked[what]
+}
 
 func (s *fakeSubs) give(provider string) map[string]any {
 	s.n++
@@ -62,15 +71,11 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked[what]++
-	withModels := func(out map[string]any) map[string]any {
-		if !s.unlisted {
-			models := []string{subAstra, subSol}
-			if s.serves != nil {
-				models = s.serves
-			}
-			out["models"] = models
-		}
-		return out
+	var had struct{ Provider, AccessToken, RefreshToken string }
+	_ = json.Unmarshal(given, &had)
+	models := []string{subAstra, subSol}
+	if s.serves != nil {
+		models = s.serves
 	}
 	switch what {
 	case "providers":
@@ -87,12 +92,13 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 			"interval": 1, "expiresAt": time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339),
 		}}
 	case "complete":
-		switch {
-		case state != s.state:
+		if state != s.state {
 			return refused(400, "invalid_authorization")
-		case s.declined:
+		}
+		if s.declined {
 			return refused(403, "authorization_denied")
-		case !s.approved:
+		}
+		if !s.approved {
 			out := map[string]any{"status": "pending", "retry_after": 1}
 			if next, ok := strings.CutSuffix(s.state, "-first"); ok {
 				s.state, out["state"] = next+"-second", next+"-second"
@@ -100,17 +106,17 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 			return 200, out
 		}
 		s.state = ""
-		return 200, withModels(map[string]any{"status": "connected", "credentials": s.give(strings.Split(state, "-")[1])})
+		out := map[string]any{"status": "connected", "credentials": s.give(strings.Split(state, "-")[1])}
+		if !s.unlisted {
+			out["models"] = models
+		}
+		return 200, out
 	case "usage":
-		var had struct{ AccessToken string }
-		_ = json.Unmarshal(given, &had)
 		if had.AccessToken == "" {
 			return refused(401, "invalid_credentials")
 		}
 		return 200, map[string]any{"windows": []map[string]any{{"minutes": 300, "utilization": .42, "resets_at": time.Now().Add(time.Hour)}}}
 	case "refresh":
-		var had struct{ Provider, RefreshToken string }
-		_ = json.Unmarshal(given, &had)
 		if s.down > 0 {
 			s.down--
 			return refused(502, "provider_error")
@@ -118,7 +124,11 @@ func (s *fakeSubs) serve(what, provider, state string, given json.RawMessage) (i
 		if had.RefreshToken == "" || had.RefreshToken != s.live {
 			return refused(401, "reauthorization_required")
 		}
-		return 200, withModels(map[string]any{"credentials": s.give(had.Provider)})
+		out := map[string]any{"credentials": s.give(had.Provider)}
+		if !s.unlisted {
+			out["models"] = models
+		}
+		return 200, out
 	}
 	return 404, map[string]any{"error": "not found"}
 }
@@ -143,7 +153,10 @@ func failedWith(t *testing.T, l lab, want string) {
 	waitFor(t, "ops to say "+want, func() bool { return strings.Contains(hireOf(t, l.ada, "ops").Failed, want) })
 }
 
-func signIn(t *testing.T, b *browser, s *fakeSubs) { t.Helper(); signInTo(t, b, s, subChatGPT) }
+func signIn(t *testing.T, b *browser, s *fakeSubs) {
+	t.Helper()
+	signInTo(t, b, s, subChatGPT)
+}
 
 func signInTo(t *testing.T, b *browser, s *fakeSubs, kind string) {
 	t.Helper()
@@ -179,12 +192,30 @@ func opsPlan(t *testing.T, l lab, model string) hires.Settings {
 	return hires.Settings{Name: "ops", UsePlan: hireOf(t, l.ada, "ops").Agent, PlanAt: mineSub(t, l.ada).At, Model: hires.Model{Provider: subChatGPT, Model: model}}
 }
 
-func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
+func TestSubscriptionLifecycleAndExplicitSelection(t *testing.T) {
+	// Worker built without subscriptions offers none and rejects connect/create.
+	noSub := newLab(t, newAgents(t, ""))
+	require.That(t, len(credentials(t, noSub.ada).Subscriptions) == 0, "offered subscriptions without SDK")
+	runCalls(t,
+		callCase{noSub.ada, "POST", subPath, nil, 400},
+		callCase{noSub.ada, "POST", "agents", hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, 400},
+	)
+
 	l, s, w := subsLab(t)
 	subs := credentials(t, l.ada).Subscriptions
 	require.That(t, len(subs) == 2 && subs[0] == (hires.SubKind{ID: subChatGPT, Name: "ChatGPT", Usage: true}) && subs[1].ID == "xai_grok", "subs: %+v", subs)
 	labCall(t, l.ada, "POST", "agent-credentials/subscriptions/anthropic_claude_code", nil, nil, 400)
 
+	// Declined sign-in saves nothing and closes the attempt.
+	labCall(t, l.ada, "POST", subPath, nil, nil, 200)
+	s.set(func(s *fakeSubs) { s.declined = true })
+	var errResp struct{ Error struct{ Code string } }
+	labCall(t, l.ada, "POST", subPath+"/finish", nil, &errResp, 409)
+	require.That(t, errResp.Error.Code == "denied", "declined code = %q", errResp.Error.Code)
+	labCall(t, l.ada, "POST", subPath+"/finish", nil, nil, 410)
+	require.That(t, len(*credentials(t, l.ada).Mine) == 0, "declined sign-in saved credential")
+
+	// Device-code start never leaks state; pending polls survive provider state rotation; only starter finishes.
 	var raw json.RawMessage
 	var start hires.SubConnect
 	labCall(t, l.ada, "POST", subPath, nil, &raw, 200)
@@ -204,9 +235,8 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 	labCall(t, l.ada, "POST", subPath+"/finish", nil, nil, 410)
 	assertNotStored(t, l, "at-1", "rt-1")
 
-	got := mineSub(t, l.ada)
+	got, theirs := mineSub(t, l.ada), credentials(t, l.bob)
 	require.That(t, got.Subscription && got.Name == "ChatGPT" && got.Account == "ada@example.com" && got.Model == subAstra && len(got.Models) == 2 && got.Models[1].ID == subSol && got.Reconnect == "", "Ada sub: %+v", got)
-	theirs := credentials(t, l.bob)
 	require.That(t, len(*theirs.Mine) == 0 && len(theirs.Org) == 0, "Bob creds: %+v", theirs)
 
 	runCalls(t,
@@ -229,8 +259,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 		callCase{l.ada, "PUT", "agents/ops", hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, BaseURL: "https://example.com/v1"}}, 400},
 	)
 	ops := hireOf(t, l.ada, "ops")
-	require.That(t, ops.Model == (hires.Model{Provider: subChatGPT, Model: subSol}) && ops.KeyFrom == "Ada Lovelace", "ops: %+v", ops.Status)
-	require.That(t, slices.Equal(mineSub(t, l.ada).UsedBy, []string{"adas", "ops", "scout"}), "UsedBy: %v", mineSub(t, l.ada).UsedBy)
+	require.That(t, ops.Model == (hires.Model{Provider: subChatGPT, Model: subSol}) && ops.KeyFrom == "Ada Lovelace" && slices.Equal(mineSub(t, l.ada).UsedBy, []string{"adas", "ops", "scout"}), "ops/UsedBy: %+v", ops.Status)
 
 	say(t, l, "what shipped today?")
 	require.That(t, wantSubToken(t, w, 0, "at-1") == (workerModel{Provider: "subscription", Model: subSol}), "wrong worker model")
@@ -253,97 +282,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 		return out
 	}
 	require.That(t, slices.Equal(offered(l.ada), []string{subAstra, subSol}) && len(offered(l.bob)) == 0, "offered: Ada=%v Bob=%v", offered(l.ada), offered(l.bob))
-}
 
-func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
-	setupExpiring := func(t *testing.T, model string) (lab, *fakeSubs, *fakeWorker) {
-		t.Helper()
-		l, s, w := subsLab(t)
-		s.set(func(s *fakeSubs) { s.lasts = 10 * time.Minute })
-		signIn(t, l.ada, s)
-		labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, model), nil, 200)
-		return l, s, w
-	}
-
-	t.Run("token_lifecycle", func(t *testing.T) {
-		l, s, w := setupExpiring(t, "")
-		s.set(func(s *fakeSubs) { s.lasts = 10 * 24 * time.Hour })
-		say(t, l, "one")
-		wantSubToken(t, w, 0, "at-2")
-		say(t, l, "two")
-		wantSubToken(t, w, 1, "at-2")
-		require.That(t, s.count("refresh") == 1, "refreshes = %d, want 1", s.count("refresh"))
-		assertNotStored(t, l, "at-2", "rt-2")
-
-		// Transient provider error keeps using the still-valid token; revoked refresh marks reconnect required.
-		s.set(func(s *fakeSubs) { s.lasts, s.down = 10*time.Minute, 1 })
-		signIn(t, l.ada, s)
-		say(t, l, "three")
-		wantSubToken(t, w, 2, "at-3")
-
-		s.set(func(s *fakeSubs) { s.live = "" })
-		say(t, l, "four")
-		failedWith(t, l, "ChatGPT sign-in ended: sign in again")
-		require.That(t, mineSub(t, l.ada).Reconnect == "sign_in", "ended sub: %+v", mineSub(t, l.ada))
-		labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "late"}, nil, 400)
-
-		s.set(func(s *fakeSubs) { s.lasts = 10 * 24 * time.Hour })
-		signIn(t, l.ada, s)
-		say(t, l, "five")
-		waitFor(t, "ops answers on renewed sign-in", func() bool {
-			given := w.Given()
-			last := given[len(given)-1]
-			return strings.Contains(last.Key, "at-4") && strings.Contains(last.Text, "five")
-		})
-		got := mineSub(t, l.ada)
-		require.That(t, got.Reconnect == "" && slices.Equal(got.UsedBy, []string{"ops"}), "reconnected sub: %+v", got)
-	})
-
-	t.Run("model_catalog", func(t *testing.T) {
-		l, s, w := setupExpiring(t, subSol)
-		s.set(func(s *fakeSubs) { s.unlisted = true })
-		say(t, l, "one")
-		wantSubToken(t, w, 0, "at-2")
-		got := mineSub(t, l.ada)
-		require.That(t, len(got.Models) == 2 && got.Model == subAstra, "unlisted renewal: %+v", got)
-
-		s.set(func(s *fakeSubs) { s.unlisted, s.serves = false, []string{subSol} })
-		say(t, l, "two")
-		wantSubToken(t, w, 1, "at-3")
-		got = mineSub(t, l.ada)
-		require.That(t, len(got.Models) == 1 && got.Model == subSol, "narrowed renewal: %+v", got)
-		var made consoleAgent
-		labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, &made, 201)
-		require.That(t, made.Model.Model == subSol, "new hire default = %q", made.Model.Model)
-
-		s.set(func(s *fakeSubs) { s.serves = []string{} })
-		say(t, l, "three")
-		failedWith(t, l, "subscription does not serve")
-		got = mineSub(t, l.ada)
-		require.That(t, len(got.Models) == 0 && got.Model == "", "empty catalog: %+v", got)
-
-		s.set(func(s *fakeSubs) { s.unlisted, s.lasts = true, 10*24*time.Hour })
-		labCall(t, l.ada, "DELETE", "agent-credentials/mine/"+subChatGPT, nil, nil, 200)
-		signIn(t, l.ada, s)
-		got = mineSub(t, l.ada)
-		require.That(t, got.Subscription && len(got.Models) == 0 && got.Reconnect == "", "fresh unlisted: %+v", got)
-		labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "late"}, nil, 400)
-	})
-}
-
-func TestSubscriptionDeclinedAndDisconnected(t *testing.T) {
-	l, s, _ := subsLab(t)
-	labCall(t, l.ada, "POST", subPath, nil, nil, 200)
-	s.set(func(s *fakeSubs) { s.declined = true })
-	var errResp struct{ Error struct{ Code string } }
-	labCall(t, l.ada, "POST", subPath+"/finish", nil, &errResp, 409)
-	require.That(t, errResp.Error.Code == "denied", "declined code = %q", errResp.Error.Code)
-	labCall(t, l.ada, "POST", subPath+"/finish", nil, nil, 410)
-	require.That(t, len(*credentials(t, l.ada).Mine) == 0, "declined sign-in saved credential")
-
-	signIn(t, l.ada, s)
-	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, ""), nil, 200)
-	require.That(t, hireOf(t, l.ada, "ops").Model.Provider == subChatGPT, "ops not on subscription")
 	// Disconnect cancels an in-flight sign-in and stops hires on the subscription.
 	runCalls(t,
 		callCase{l.ada, "POST", subPath, nil, 200},
@@ -357,13 +296,69 @@ func TestSubscriptionDeclinedAndDisconnected(t *testing.T) {
 	require.That(t, !hireOf(t, l.ada, "ops").OwnKey, "ops kept OwnKey after removal")
 }
 
-func TestWorkerWithoutSubscriptionsOffersNone(t *testing.T) {
-	l := newLab(t, newAgents(t, ""))
-	require.That(t, len(credentials(t, l.ada).Subscriptions) == 0, "offered subscriptions without SDK")
-	runCalls(t,
-		callCase{l.ada, "POST", subPath, nil, 400},
-		callCase{l.ada, "POST", "agents", hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, 400},
-	)
+func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
+	l, s, w := subsLab(t)
+	s.set(func(s *fakeSubs) { s.lasts = 10 * time.Minute })
+	signIn(t, l.ada, s)
+	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), nil, 200)
+
+	// Expiring token refreshes before first message; unlisted catalog keeps prior models; renewed token is cached & sealed.
+	s.set(func(s *fakeSubs) { s.unlisted, s.lasts = true, 10*24*time.Hour })
+	say(t, l, "one")
+	wantSubToken(t, w, 0, "at-2")
+	say(t, l, "two")
+	wantSubToken(t, w, 1, "at-2")
+	got := mineSub(t, l.ada)
+	require.That(t, s.count("refresh") == 1 && len(got.Models) == 2 && got.Model == subAstra, "unlisted renewal: refreshes=%d %+v", s.count("refresh"), got)
+	assertNotStored(t, l, "at-2", "rt-2")
+
+	// Transient provider outage keeps using the still-valid token.
+	s.set(func(s *fakeSubs) { s.unlisted, s.lasts, s.down = false, 10*time.Minute, 1 })
+	signIn(t, l.ada, s)
+	say(t, l, "three")
+	wantSubToken(t, w, 2, "at-3")
+
+	// Narrowed catalog updates default model for new hires; empty catalog blocks messaging.
+	s.set(func(s *fakeSubs) { s.serves = []string{subSol} })
+	say(t, l, "four")
+	wantSubToken(t, w, 3, "at-4")
+	got = mineSub(t, l.ada)
+	require.That(t, len(got.Models) == 1 && got.Model == subSol, "narrowed renewal: %+v", got)
+	var made consoleAgent
+	labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "scout", Model: hires.Model{Provider: subChatGPT}}, &made, 201)
+	require.That(t, made.Model.Model == subSol, "new hire default = %q", made.Model.Model)
+
+	s.set(func(s *fakeSubs) { s.serves = []string{} })
+	say(t, l, "five")
+	failedWith(t, l, "subscription does not serve")
+	got = mineSub(t, l.ada)
+	require.That(t, len(got.Models) == 0 && got.Model == "", "empty catalog: %+v", got)
+
+	// Revoked refresh marks reconnect required and blocks new hires until re-signed in.
+	s.set(func(s *fakeSubs) { s.serves, s.live = nil, "" })
+	say(t, l, "six")
+	failedWith(t, l, "ChatGPT sign-in ended: sign in again")
+	require.That(t, mineSub(t, l.ada).Reconnect == "sign_in", "ended sub: %+v", mineSub(t, l.ada))
+	labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "late"}, nil, 400)
+
+	s.set(func(s *fakeSubs) { s.lasts = 10 * 24 * time.Hour })
+	signIn(t, l.ada, s)
+	say(t, l, "seven")
+	waitFor(t, "ops answers on renewed sign-in", func() bool {
+		given := w.Given()
+		last := given[len(given)-1]
+		return strings.Contains(last.Key, "at-6") && strings.Contains(last.Text, "seven")
+	})
+	got = mineSub(t, l.ada)
+	require.That(t, got.Reconnect == "" && slices.Equal(got.UsedBy, []string{"ops", "scout"}), "reconnected sub: %+v", got)
+
+	// Fresh sign-in with unlisted models keeps empty catalog and blocks implicit hires.
+	s.set(func(s *fakeSubs) { s.unlisted = true })
+	labCall(t, l.ada, "DELETE", "agent-credentials/mine/"+subChatGPT, nil, nil, 200)
+	signIn(t, l.ada, s)
+	got = mineSub(t, l.ada)
+	require.That(t, got.Subscription && len(got.Models) == 0 && got.Reconnect == "", "fresh unlisted: %+v", got)
+	labCall(t, l.ada, "POST", "agents", hires.Settings{Name: "late"}, nil, 400)
 }
 
 func TestMachineSubscriptionSignIn(t *testing.T) {
@@ -372,47 +367,43 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	ask := map[string]string{"kind": "xai_grok"}
 
 	var has hires.Credentials
-	must(t, laptop.Client, "agents/credentials/list", struct{}{}, &has)
-	require.That(t, len(has.Subscriptions) == 2, "subs: %+v", has.Subscriptions)
 	var start hires.SubConnect
-	must(t, laptop.Client, "agents/credentials/connect", ask, &start)
-	require.That(t, start.Code != "" && start.URL != "" && start.Kind == "xai_grok", "connect: %+v", start)
 	var done hires.SubFinished
+	var made hires.Status
+	must(t, laptop.Client, "agents/credentials/list", struct{}{}, &has)
+	must(t, laptop.Client, "agents/credentials/connect", ask, &start)
 	must(t, laptop.Client, "agents/credentials/connect/finish", ask, &done)
-	require.That(t, done.Status == "pending", "pending: %+v", done)
+	require.That(t, len(has.Subscriptions) == 2 && start.Code != "" && start.URL != "" && start.Kind == "xai_grok" && done.Status == "pending", "start/pending: %+v %+v", start, done)
+
 	s.approve()
 	must(t, laptop.Client, "agents/credentials/connect/finish", ask, &done)
 	require.That(t, done.Status == "connected" && done.Account == "ada@example.com", "connected: %+v", done)
 	got := item(*credentials(t, l.ada).Mine, "xai_grok")
-	require.That(t, got.Subscription && got.Name == "Grok", "console creds: %+v", got)
-	var made hires.Status
 	must(t, laptop.Client, "agents/create", hires.Settings{Name: "scout", Model: hires.Model{Provider: "xai_grok"}}, &made)
-	require.That(t, made.Model.Provider == "xai_grok" && made.KeyFrom == "Ada Lovelace", "create: %+v", made)
+	require.That(t, got.Subscription && got.Name == "Grok" && made.Model.Provider == "xai_grok" && made.KeyFrom == "Ada Lovelace", "created: %+v %+v", got, made)
 
 	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
 	var perr *pool.Error
 	err := bobbox.Post(t.Context(), "agents/credentials/connect/finish", ask, &done)
-	require.That(t, errors.As(err, &perr) && perr.Code == "expired", "Bob finish: %v", err)
 	must(t, bobbox.Client, "agents/credentials/list", struct{}{}, &has)
-	require.That(t, len(*has.Mine) == 0, "Bob creds: %+v", has.Mine)
+	require.That(t, errors.As(err, &perr) && perr.Code == "expired" && len(*has.Mine) == 0, "Bob: %v %+v", err, has.Mine)
 }
 
 func TestLegacyHireSubscriptionRules(t *testing.T) {
-	t.Run("shared_cannot_reuse_legacy_sign_in", func(t *testing.T) {
-		l, s, w := subsLab(t)
-		signIn(t, l.ada, s)
-		labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, ""), nil, 200)
-		setAgentState(t, l, "ops", func(a map[string]any) { delete(a, "permissions") })
-		labCall(t, l.ada, "PUT", "agents/ops", hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, Model: subSol}}, nil, 400)
-		say(t, l, "test")
-		failedWith(t, l, "subscription requires payer control")
-		require.That(t, len(w.Given()) == 0 && s.count("refresh") == 0, "legacy shared plan reached worker")
-	})
-
 	for _, personal := range []bool{false, true} {
-		t.Run(fmt.Sprintf("switch_personal=%v", personal), func(t *testing.T) {
+		t.Run(fmt.Sprintf("personal=%v", personal), func(t *testing.T) {
 			l, s, w := subsLab(t)
 			signIn(t, l.ada, s)
+			if !personal {
+				// Pre-upgrade shared hire already on a subscription cannot run or edit without payer control.
+				labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, ""), nil, 200)
+				setAgentState(t, l, "ops", func(a map[string]any) { delete(a, "permissions") })
+				labCall(t, l.ada, "PUT", "agents/ops", hires.Settings{Name: "ops", Model: hires.Model{Provider: subChatGPT, Model: subSol}}, nil, 400)
+				say(t, l, "blocked legacy")
+				failedWith(t, l, "subscription requires payer control")
+				require.That(t, len(w.Given()) == 0 && s.count("refresh") == 0, "legacy shared plan reached worker")
+				labCall(t, l.ada, "PUT", "agents/ops", hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil, 200)
+			}
 			setAgentState(t, l, "ops", func(a map[string]any) {
 				delete(a, "permissions")
 				a["personal"], a["machines"] = personal, []string{"desk"}
@@ -439,7 +430,7 @@ func TestLegacyHireSubscriptionRules(t *testing.T) {
 
 			resume := stallWorker(t, w)
 			say(t, l, "stall once")
-			waitSignal(t, w.Stalled, "worker start")
+			<-w.Stalled
 			back := hires.Settings{Key: "sk-ant-right"}
 			say(t, l, "queued")
 			labCall(t, l.ada, "PUT", "agents/ops", back, nil, 409)
@@ -473,6 +464,11 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	finish := func(b *browser, a hires.SubConnect, want int) {
 		labCall(t, b, "POST", subPath+"/finish", map[string]string{"attempt": a.Attempt}, nil, want)
 	}
+	connect := func(body map[string]any) {
+		a := start(body)
+		s.approve()
+		finish(l.ada, a, 200)
+	}
 
 	stale := start(map[string]any{"add": true, "label": "Abandoned"})
 	first := start(map[string]any{"add": true, "label": "First"})
@@ -481,9 +477,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	require.That(t, s.count("complete") == 0, "stale or peer attempt reached provider")
 	s.approve()
 	finish(l.ada, first, 200)
-	sec := start(map[string]any{"add": true, "label": "Second"})
-	s.approve()
-	finish(l.ada, sec, 200)
+	connect(map[string]any{"add": true, "label": "Second"})
 
 	mine := *credentials(t, l.ada).Mine
 	require.That(t, len(mine) == 2 && len(*credentials(t, l.bob).Mine) == 0, "private inventory: %+v", mine)
@@ -491,10 +485,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	path := "agent-credentials/mine/" + second.ID
 
 	var usage struct {
-		Windows []struct {
-			Minutes     int
-			Utilization float64
-		}
+		Windows []struct{ Utilization float64 }
 	}
 	runCalls(t,
 		callCase{l.bob, "POST", path + "/usage", nil, 404},
@@ -517,9 +508,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	require.That(t, changed.Model.Credential == second.ID && changed.Model.Model == subSol, "CLI edit: %+v", changed.Model)
 
 	// Reconnecting invalidates prior consent for CLI edits, messaging, and stale PUTs.
-	again := start(map[string]any{"slot": second.ID})
-	s.approve()
-	finish(l.ada, again, 200)
+	connect(map[string]any{"slot": second.ID})
 	fromCLI.Model.Model = subAstra
 	err := laptop.Post(t.Context(), "agents/edit", fromCLI, nil)
 	require.That(t, err != nil && strings.Contains(err.Error(), "sign-in changed"), "old consent reused: %v", err)

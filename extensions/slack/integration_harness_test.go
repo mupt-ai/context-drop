@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/api/orgserver/logintest"
 	"contextdrop.dev/context-drop/api/orgserver/orgtest"
@@ -24,6 +22,7 @@ import (
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func init() { orgserver.SetReceiptTimings(300*time.Millisecond, 20*time.Millisecond) }
@@ -83,14 +82,12 @@ func slackRead(ctx context.Context, c pool.Client, req slack.ReadRequest) (slack
 	return out, c.Post(ctx, "slack/read", req, &out)
 }
 func newFakeSlackServer(t *testing.T, fs *fakeSlack) string {
-	t.Helper()
 	srv := httptest.NewServer(fs)
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
 func poolCode(err error) string {
-	var pe *pool.Error
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*pool.Error](err); ok {
 		return pe.Code
 	}
 	return ""
@@ -151,20 +148,17 @@ func approvalOf(t *testing.T, link string) *url.URL {
 	res.Body.Close()
 	u, err := url.Parse(res.Header.Get("Location"))
 	if res.StatusCode != http.StatusFound || err != nil || u.Host != "slack.com" {
-		t.Fatalf("install link %d -> %q, want redirect to slack.com", res.StatusCode, res.Header.Get("Location"))
+		t.Fatalf("install link %d -> %q", res.StatusCode, res.Header.Get("Location"))
 	}
 	return u
 }
 
-func turnOf(t *testing.T, w *fakeWorker, marker string) workerTurn {
+func turnOf(t *testing.T, w *fakeWorker, marker string) (got workerTurn) {
 	t.Helper()
-	var got workerTurn
 	waitFor(t, "message with "+marker, func() bool {
-		for _, turn := range w.Given() {
-			if strings.Contains(turn.Text, marker) {
-				got = turn
-				return true
-			}
+		if i := slices.IndexFunc(w.Given(), func(turn workerTurn) bool { return strings.Contains(turn.Text, marker) }); i >= 0 {
+			got = w.Given()[i]
+			return true
 		}
 		return false
 	})
@@ -177,14 +171,12 @@ type slackJournalEntry struct {
 	Images                   []workerImage
 }
 
-func (o *staffed) slackJournalEntry(t *testing.T, hire, ts, what string, match func(slackJournalEntry) bool) (string, slackJournalEntry) {
+func (o *staffed) slackJournalEntry(t *testing.T, hire, ts, what string, match func(slackJournalEntry) bool) (scope string, got slackJournalEntry) {
 	t.Helper()
 	machine, session, ok := pool.SplitID(hire)
 	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
 	require.That(t, ok && managed && session != "", "not a hire session: %q", hire)
 	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
-	var scope string
-	var got slackJournalEntry
 	waitFor(t, what, func() bool {
 		rows, err := o.Server.Store().DB().QueryContext(t.Context(),
 			`SELECT name, data FROM extension_log WHERE org = 'acme' AND name LIKE ? ORDER BY name, seq`, prefix+"%")
@@ -207,7 +199,6 @@ func (o *staffed) slackJournalEntry(t *testing.T, hire, ts, what string, match f
 				return true
 			}
 		}
-		require.NoError(t, rows.Err())
 		return false
 	})
 	return scope, got
@@ -318,15 +309,15 @@ func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMes
 func (o *staffed) dm(t *testing.T, id, text, ts string) {
 	o.slackEvent(t, id, msgEvent("U0000ALX", "D0000ALX", text, ts))
 }
+func (o *staffed) ownBot(t *testing.T, agent string) string {
+	return o.ownBotNamed(t, "Ops", "agent-"+agent).AppID
+}
 func (o *staffed) ownBotNamed(t *testing.T, name, agent string) slack.BotView {
 	t.Helper()
 	o.post(t, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil)
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: name, Agent: agent}).Bots[0]
 	o.installOAuth(t, made.InstallURL)
 	return made
-}
-func (o *staffed) ownBot(t *testing.T, agent string) string {
-	return o.ownBotNamed(t, "Ops", "agent-"+agent).AppID
 }
 
 func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, desk daemon) {

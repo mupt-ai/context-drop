@@ -11,10 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // An app is a server-to-server caller of the agent API: it holds one hire's key, and nothing else.

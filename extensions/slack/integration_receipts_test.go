@@ -5,14 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
-func (f *fakeSlack) reactions(method, ts string) []string {
-	var out []string
+func (f *fakeSlack) reactions(method, ts string) (out []string) {
 	for _, a := range f.called("reactions." + method) {
 		if a["timestamp"] == ts {
 			out = append(out, a["name"].(string))
@@ -21,8 +19,7 @@ func (f *fakeSlack) reactions(method, ts string) []string {
 	return out
 }
 
-func (f *fakeSlack) posted(text string) []string {
-	var out []string
+func (f *fakeSlack) posted(text string) (out []string) {
 	for _, m := range f.called("chat.postMessage") {
 		if s, _ := m["text"].(string); strings.Contains(s, text) {
 			out = append(out, s)
@@ -49,10 +46,11 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	laptop.Sent = nil
 	laptop.Mu.Unlock()
 	thread := strings.TrimPrefix(threadID, "slack:C0000DEP/")
+	reply := func(id, text, ts string) { o.slackEvent(t, id, threadEvent("U0000ALX", "C0000DEP", thread, text, ts)) }
 
 	// Delivered stays incoming_envelope until first TakeIn (adds eyes) and comes off once both take it in.
 	const ts1 = "1700000011.000000"
-	o.slackEvent(t, "E1", threadEvent("U0000ALX", "C0000DEP", thread, "ship it", ts1))
+	reply("E1", "ship it", ts1)
 	waitFor(t, "delivered to both", func() bool { return laptop.SentCount() == 2 && len(fs.reactions("add", ts1)) == 1 })
 	time.Sleep(100 * time.Millisecond)
 	if got := fs.reactions("add", ts1); len(got) != 1 || got[0] != "incoming_envelope" {
@@ -77,7 +75,7 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	waitFor(t, "agents' status", func() bool { return o.Server.AgentStatus("acme", "laptop/cc-00000002") == "blocked" })
 	for i, text := range []string{"ship it", "actually, wait", "ok now ship it"} {
 		ts := "170000002" + string(rune('0'+i)) + ".000000"
-		o.slackEvent(t, "E"+ts, threadEvent("U0000ALX", "C0000DEP", thread, text, ts))
+		reply("E"+ts, text, ts)
 	}
 	waitFor(t, "slow notice", func() bool { return len(fs.posted("will see your message")) > 0 })
 	time.Sleep(2 * orgserver.ReadSlow())
@@ -97,8 +95,8 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 
 	// Ended agent is reported once; replies keep reaching the remaining live agent.
 	before := laptop.SentCount()
-	o.slackEvent(t, "E30", threadEvent("U0000ALX", "C0000DEP", thread, "ping one", "1700000030.000000"))
-	o.slackEvent(t, "E31", threadEvent("U0000ALX", "C0000DEP", thread, "ping two", "1700000031.000000"))
+	reply("E30", "ping one", "1700000030.000000")
+	reply("E31", "ping two", "1700000031.000000")
 	waitFor(t, "both delivered to both", func() bool { return laptop.SentCount() == before+4 })
 	laptop.Mu.Lock()
 	laptop.AgentList = laptop.AgentList[1:]
@@ -108,7 +106,7 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	if n := fs.posted("ended"); len(n) != 1 || !strings.Contains(n[0], "laptop/cc-00000001") || !strings.Contains(n[0], "other agents still will") {
 		t.Fatalf("ended notices: %q", n)
 	}
-	o.slackEvent(t, "E32", threadEvent("U0000ALX", "C0000DEP", thread, "still there?", "1700000032.000000"))
+	reply("E32", "still there?", "1700000032.000000")
 	waitFor(t, "reply reaches live agent", func() bool { return laptop.SentCount() == before+5 })
 	time.Sleep(100 * time.Millisecond)
 	require.Equal(t, len(fs.posted("ended")), 1)

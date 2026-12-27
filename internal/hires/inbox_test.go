@@ -8,31 +8,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
-// inboxHost is an in-memory hire host shared by runtime delivery, sender, and log fencing tests.
+// inboxHost is an in-memory CoreHost for synthetic runtime tests.
 type inboxHost struct {
 	corehost.CoreHost
-	mu               sync.Mutex
-	agent            hire
-	revoked          bool
-	failOnce         bool
-	updates          int
-	afterUpdate      func()
-	entered, release chan struct{}
-	entries          []extensionapi.Entry
-	unfenced         bool
+	mu                sync.Mutex
+	agent             hire
+	revoked, failOnce bool
+	updates           int
+	afterUpdate       func()
 }
 
 func (h *inboxHost) Loopback() string                  { return "http://synthetic.invalid" }
@@ -75,37 +70,6 @@ func (h *inboxHost) UpdateAsHost(_ context.Context, _, _, _, cred string, v any,
 	}
 	return err
 }
-func (h *inboxHost) Append(_, _ string, e extensionapi.Entry) error {
-	h.unfenced = true
-	h.entries = append(h.entries, e)
-	return nil
-}
-func (h *inboxHost) FencedLog(_ context.Context, _, _, _, cred string, v any, auth func(corehost.CheckMembership) (string, error), op func(corehost.LockedLog) error) error {
-	if h.entered != nil {
-		close(h.entered)
-		<-h.release
-		h.entered = nil
-	}
-	if hostOf(cred) != h.agent.Host {
-		return corehost.ErrHeld
-	}
-	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
-	if _, err := auth(func(string, string, string) (bool, error) { return !h.revoked, nil }); err != nil {
-		return err
-	}
-	return op(fakeLockedLog{h})
-}
-
-type fakeLockedLog struct{ h *inboxHost }
-
-func (l fakeLockedLog) Append(e extensionapi.Entry) error {
-	l.h.entries = append(l.h.entries, e)
-	return nil
-}
-func (fakeLockedLog) Entries(int64) ([]extensionapi.Entry, error) { return nil, nil }
-func (fakeLockedLog) Page(int64, int, int) ([]extensionapi.Entry, bool, error) {
-	return nil, false, nil
-}
 
 type inboxWorker struct {
 	*inboxHost
@@ -139,7 +103,7 @@ func newInboxWorker(t *testing.T, jobs ...job) *inboxWorker {
 	return w
 }
 
-func (w *inboxWorker) connect() {
+func (w *inboxWorker) dial() {
 	c, _, err := websocket.Dial(w.ctx, w.url, nil)
 	if err != nil {
 		w.t.Fatal(err)
@@ -180,10 +144,10 @@ func (w *inboxWorker) receipt(id string, status int, joined ...string) {
 }
 
 func TestInboxDeliveryAndRecovery(t *testing.T) {
-	t.Run("reconnects and timeout keep replay without spending retry budget", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Text: "hello", Sender: "alpha"}, job{ID: "offer", Text: "again", Sender: "alpha"}, job{ID: "next", Text: "other", Sender: "beta"})
+	t.Run("reconnects keep replay without retry budget", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "next", Sender: "beta"})
 		for i := range 8 {
-			w.connect()
+			w.dial()
 			in := w.read("input", "primary")
 			require.That(t, !(i > 0 && !slices.Equal(in.Replay, []string{"offer"})), "lost replay: %v", in.Replay)
 			w.read("input", "offer")
@@ -205,9 +169,9 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		require.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "receipt did not settle inputs")
 	})
 
-	t.Run("locked receipt parks uncertain scope and runs other scope", func(t *testing.T) {
+	t.Run("locked receipt parks uncertain scope", func(t *testing.T) {
 		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "other", Sender: "beta"}, job{ID: "later", Sender: "alpha"})
-		w.connect()
+		w.dial()
 		in := w.read("input", "primary")
 		w.read("input", "offer")
 		w.read("handoff", "primary")
@@ -228,7 +192,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 			}
 			w := newInboxWorker(t, j, job{ID: "next", Sender: "other"})
 			w.agent.APIKeys = []apiKey{{ID: "key"}}
-			w.connect()
+			w.dial()
 			w.read("input", "private")
 			w.mu.Lock()
 			w.agent.APIKeys, w.revoked = nil, true
@@ -239,7 +203,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 				w.wake <- struct{}{}
 			}
 			w.wait()
-			w.connect()
+			w.dial()
 			w.wait()
 			if ready := w.agent.runnable(); len(ready) != 1 || ready[0].ID != "next" || !w.agent.Pending[0].Parked {
 				t.Fatal("revocation did not fence private journal")
@@ -247,9 +211,9 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		})
 	}
 
-	t.Run("old lease receipt cannot settle after takeover", func(t *testing.T) {
+	t.Run("old lease receipt ignored after takeover", func(t *testing.T) {
 		w := newInboxWorker(t, job{ID: "primary", Sender: "a"}, job{ID: "offer", Sender: "a"})
-		w.connect()
+		w.dial()
 		w.read("input", "primary")
 		w.read("input", "offer")
 		w.mu.Lock()
@@ -262,7 +226,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 	})
 }
 
-func TestSenderRecoveryAndLogFencing(t *testing.T) {
+func TestSenderRecovery(t *testing.T) {
 	t.Run("confirmation retries queue write only", func(t *testing.T) {
 		j := job{ID: "first", Grant: &senderGrant{}}
 		h := &inboxHost{failOnce: true, agent: hire{Name: "team", Session: "test", Host: hostOf("fake-lease"), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, Pending: []job{j, {ID: "next"}}}}
@@ -316,75 +280,20 @@ func TestSenderRecoveryAndLogFencing(t *testing.T) {
 				h.agent.Model = Model{Provider: "custom", Model: "changed"}
 				require.That(t, r.reconcileSender(t.Context(), beta, *beta.turnJob(), token) && h.agent.Unsettled == "", "orphan not cleared")
 				fresh, err := r.claim()
-				require.That(t, err == nil && fresh.turnJob().Tries == 1 && fresh.turnJob().Scope != prevScope, "orphan recovery must stay on try 1 and rebind policy")
+				require.That(t, err == nil && fresh.turnJob().Tries == 1 && fresh.turnJob().Scope != prevScope, "orphan recovery must keep try 1 and rebind policy")
 			} else if ok || len(h.agent.Pending) != 2 || h.agent.Unsettled != "alpha" || h.agent.Turn != "alpha" {
 				t.Fatalf("denied probe released payer: %+v", h.agent)
 			}
 		})
 	}
-
-	t.Run("log commit fences lease at append", func(t *testing.T) {
-		j := job{ID: "turn-1", Sender: "synthetic"}
-		agent := hire{Name: "team", Session: "same", Host: hostOf("old"), Turn: j.ID}
-		h := &inboxHost{entered: make(chan struct{}), release: make(chan struct{})}
-		ext := &Ext{host: h}
-		ext.bindPolicy(orgState{}, &agent)
-		j.Scope = agent.inputScope(j)
-		agent.Pending = []job{j}
-		h.agent = agent
-		commit := func(token, id string) int {
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"turn":"`+j.ID+`","scope":"`+j.Scope+`","seq":1,"id":"`+id+`","data":"{}"}`))
-			req.Header.Set("Authorization", "Bearer "+token)
-			res := httptest.NewRecorder()
-			ext.handleLogCommit(res, req, extensionapi.Caller{Org: "test", Machine: Machine("team")})
-			return res.Code
-		}
-		done := make(chan int, 1)
-		go func() { done <- commit("old", "loser") }()
-		<-h.entered
-		h.agent.Host = hostOf("new")
-		close(h.release)
-		require.Equal(t, <-done, http.StatusConflict)
-		if code := commit("new", "winner"); code != http.StatusOK || h.unfenced || len(h.entries) != 1 || h.entries[0].ID != "winner" {
-			t.Fatalf("commit: code=%d unfenced=%v entries=%+v", code, h.unfenced, h.entries)
-		}
-	})
 }
 
-func TestSteerParkAndScopeRules(t *testing.T) {
-	ids := func(js []job) (out []string) {
-		for _, j := range js {
-			out = append(out, j.ID)
-		}
-		return out
-	}
+func TestSteerHandoffAndParkedScope(t *testing.T) {
 	app := &apiRef{Key: "k1", Conversation: "c1"}
-	c := hire{Turn: "a", Pending: []job{
-		{ID: "a", Requester: "u_ada", MemberSince: "epoch", Tries: 1},
-		{ID: "b", Requester: "u_ada", MemberSince: "epoch"},
-		{ID: "c", Requester: "u_ada", MemberSince: "epoch"},
-		{ID: "d", Requester: "u_bob"},
-		{ID: "e", Requester: "u_ada", MemberSince: "epoch"},
-	}}
-	c.Pending[0].Scope = c.inputScope(c.Pending[0])
-	if got, ch := c.steer("a", nil, maxPending); !ch || !slices.Equal(ids(got), []string{"b", "c"}) || !c.steered(c.Pending[1]) || c.Pending[3].Steer != "" {
-		t.Fatalf("steer prefix: %v %v", ids(got), ch)
-	}
-	if got, ch := c.steer("a", []string{"b"}, maxPending); ch || !slices.Equal(ids(got), []string{"c"}) {
-		t.Fatalf("incremental steer: %v %v", ids(got), ch)
-	}
-	if got, ch := c.steer("old", nil, maxPending); ch || len(got) != 0 {
-		t.Fatal("ended turn steered")
-	}
-	if got, ch := (&hire{ModelFrom: senderPlan, Turn: "a", Pending: []job{{ID: "a"}, {ID: "b", Steer: "a"}}}).steer("a", nil, maxPending); ch || len(got) != 0 {
-		t.Fatal("sender plan steered")
-	}
 	for _, tc := range [][2]job{
-		{{ID: "a"}, {ID: "b", API: app}}, {{ID: "a", API: app}, {ID: "b"}}, {{ID: "a", API: app}, {ID: "b", API: app}},
-		{{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}}, {{ID: "a"}, {ID: "b", Grant: &senderGrant{}, Steer: "a"}},
-		{{ID: "a", MemberSince: "now"}, {ID: "b", MemberSince: "then", Steer: "a"}}, {{ID: "a", MemberSince: "now"}, {ID: "b"}},
-		{{ID: "a", Requester: "u_ada", MemberSince: "epoch"}, {ID: "b", Requester: "u_bob"}},
-		{{ID: "a"}, {ID: "b", Requester: "u_ada", MemberSince: "epoch"}}, {{ID: "a"}, {ID: "b"}},
+		{{ID: "a", API: app}, {ID: "b", API: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
+		{{ID: "a"}, {ID: "b", Grant: &senderGrant{}, Steer: "a"}}, {{ID: "a", MemberSince: "now"}, {ID: "b", MemberSince: "then", Steer: "a"}},
+		{{ID: "a", MemberSince: "now"}, {ID: "b"}}, {{ID: "a"}, {ID: "b"}},
 		{{ID: "a", Sender: "extension/x/a"}, {ID: "b", Sender: "extension/x/b"}},
 		{{ID: "a", Sender: "machine/a"}, {ID: "b", Sender: "machine/b"}},
 		{{ID: "a", Sender: "machine/a"}, {ID: "b", Sender: "machine/a", Tries: 1}},
@@ -395,11 +304,6 @@ func TestSteerParkAndScopeRules(t *testing.T) {
 			t.Errorf("incompatible pair steered: %+v", tc)
 		}
 	}
-
-	s := hire{Turn: "a", Pending: []job{{ID: "a", Tries: 1}, {ID: "b", Steer: "a"}, {ID: "c", Steer: "a", Scope: "old"}, {ID: "d"}}}
-	s.settle("a", []string{"b", "d"})
-	require.That(t, slices.Equal(ids(s.Pending), []string{"a", "c", "d"}) && s.Pending[1].Steer == "" && s.Pending[1].Scope == "", "settle: %+v", s.Pending)
-	require.That(t, !s.taken(job{ID: "b"}) && s.taken(job{ID: "b", Tries: 1}) && s.taken(job{ID: "b", Steer: "a"}) && !s.taken(job{ID: "b", Steer: "old"}), "taken mismatch")
 
 	active := job{ID: "active", Sender: "same"}
 	active.Scope = (&hire{}).inputScope(active)

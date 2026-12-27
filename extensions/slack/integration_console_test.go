@@ -13,13 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/require"
-
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
+
+func setupLabSlack(t *testing.T, l lab) {
+	t.Helper()
+	values := map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}
+	require.Equal(t, l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": values}, nil), http.StatusOK)
+}
 
 func madeAt(t *testing.T, b *browser, name string) string {
 	t.Helper()
@@ -30,9 +35,7 @@ func madeAt(t *testing.T, b *browser, name string) string {
 
 func slackWithBots(t *testing.T, l lab, agents ...string) string {
 	t.Helper()
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
+	setupLabSlack(t, l)
 	for _, name := range agents {
 		who := l.Ada
 		if name == "bob" {
@@ -262,9 +265,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
+	setupLabSlack(t, l)
 	app := func(c pool.Client, name string) ([]hires.HireApp, error) {
 		var out struct{ Apps []hires.HireApp }
 		return out.Apps, c.Post(ctx, "agents/app", map[string]string{"name": name}, &out)
@@ -294,9 +295,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatalf("before the org has an app of its own: %+v, want the command that gives it one", s)
 	}
 	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusBadRequest)
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
+	setupLabSlack(t, l)
 	require.Equal(t, l.Bob.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusForbidden)
 	made := len(fs.called("apps.manifest.create"))
 	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
@@ -360,9 +359,7 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 
 func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T) {
 	l, ext, _, _, _ := staffedLab(t)
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
+	setupLabSlack(t, l)
 	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	slackOf := func() extensionapi.AgentSource {
 		t.Helper()
@@ -385,9 +382,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 
 func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	l, _, fs, _, _ := staffedLab(t)
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
+	setupLabSlack(t, l)
 	apps := func(name string) []extensionapi.App {
 		t.Helper()
 		a := consoleAgents(t, l.Ada)[name]

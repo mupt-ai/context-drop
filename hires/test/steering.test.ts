@@ -33,8 +33,7 @@ for (const scenario of ["offer", "handoff", "both"] as const) {
 		if (withOffer) await offer(c, "b", "same authority push", "alpha", "alpha");
 		if (withHandoff) await c.send({ type: "handoff", id: "alpha" });
 		const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
-		c.socket.ping();
-		await pong;
+		c.socket.ping(); await pong;
 		assert.equal(model.seen.length, 1);
 		org.releaseTool();
 		const first = await c.next();
@@ -100,28 +99,29 @@ test("lost receipt reconciles durably admitted offer and rejects revoked replay"
 	const org = await scopedOrg(t), model = await scriptedModel(t, [{ call: ["held_tool", {}] }, { say: "recovered" }, { say: "next done" }]);
 	t.after(() => w.forget("scope-test", "reconnect"));
 	const base = w.req(org, model, { org: "scope-test", agent: "reconnect", scope: "alpha", key: "fake-key", tools: heldTools });
-	const run = async (c: Awaited<ReturnType<typeof w.connect>>, id: string, text: string, extra: Body = {}) => { org.authorized.set(id, "alpha"); await c.run({ ...base, id, text, ...extra }); };
+	const primary = { ...base, id: "primary", text: "first primary" };
 	const first = await w.connect(t);
-	await run(first, "primary", "first primary");
+	org.authorized.set("primary", "alpha");
+	await first.run(primary);
 	await org.toolOpen;
 	await offer(first, "offered", "distinct offered input", "primary");
 	await waitFor(() => org.holds("distinct offered input", "alpha"));
-	first.socket.terminate();
-	org.releaseTool();
+	first.socket.terminate(); org.releaseTool();
 
 	const second = await w.connect(t);
-	await run(second, "primary", "first primary", { replay: ["offered"] });
+	await second.run({ ...primary, replay: ["offered"] });
 	await offer(second, "offered", "distinct offered input", "primary");
 	const receipt = await second.next();
 	assert.deepEqual([receipt?.type, receipt?.status, receipt?.result?.accepted], ["receipt", 200, ["offered"]]);
-	await run(second, "next", "same scope next");
+	org.authorized.set("next", "alpha");
+	await second.run({ ...base, id: "next", text: "same scope next" });
 	assert.equal((await second.next())?.status, 200);
 	const last = JSON.stringify(model.seen.at(-1)!.messages);
 	assert.deepEqual([/same scope next/.test(last), (last.match(/distinct offered input/g) ?? []).length, (last.match(/first primary/g) ?? []).length], [true, 1, 1]);
 
 	const before = model.seen.length, denied = await w.connect(t);
 	org.authorized.delete("primary");
-	await denied.run({ ...base, id: "primary", text: "first primary", replay: ["offered"] });
+	await denied.run({ ...primary, replay: ["offered"] });
 	assert.ok((await denied.next())?.status !== 200 && model.seen.length === before);
 });
 
@@ -155,16 +155,15 @@ test("lost sender receipt, opaque A->B->A isolation, uncertain live disconnect, 
 		await c.run(w.req(org, model, { org: "scope-test", agent: "sender-iso", id, scope, key, text, sender_plan: true, tools: [] }));
 		assert.equal((await c.next())?.status, 200);
 	};
-	const first = await w.connect(t);
+	const first = await w.connect(t), second = await w.connect(t);
 	await run(first, "a1", "scope-a", "fake-payer-a", "alpha private");
 	first.socket.terminate();
-	const second = await w.connect(t);
 	await run(second, "a1", "scope-a", "fake-payer-a", "alpha private");
 	assert.equal(model.seen.length, 1);
 	await run(second, "b1", "scope-b", "fake-payer-b", "beta private");
 	await run(second, "a2", "scope-a", "fake-payer-a", "alpha next");
-	assert.deepEqual(model.headers.map((h) => h.authorization), ["Bearer fake-payer-a", "Bearer fake-payer-b", "Bearer fake-payer-a"]);
 	const [p0, p1, p2] = model.seen.map((m) => JSON.stringify(m.messages));
+	assert.deepEqual(model.headers.map((h) => h.authorization), ["Bearer fake-payer-a", "Bearer fake-payer-b", "Bearer fake-payer-a"]);
 	assert.ok(/alpha private/.test(p0) && /beta private/.test(p1) && !/alpha private|alpha complete/.test(p1) && /alpha private/.test(p2) && /alpha next/.test(p2) && !/beta private|beta complete/.test(p2));
 	assert.ok(org.requests.some((r) => r.path.endsWith("/open")) && org.requests.some((r) => r.path.endsWith("/commit")) && org.requests.every((r) => org.authorized.get(r.turn) === r.scope));
 
@@ -174,9 +173,7 @@ test("lost sender receipt, opaque A->B->A isolation, uncertain live disconnect, 
 	const paidReq = w.req(org, slow, { org: "scope-test", agent: "uncertain-paid", id: "paid-1", scope: "scope-u", key: "fake-payer", sender_plan: true, tools: [] });
 	org.authorized.set("paid-1", "scope-u");
 	const s1 = await w.connect(t), s2 = await w.connect(t);
-	await s1.run(paidReq);
-	await entered.promise;
-	s1.socket.terminate();
+	await s1.run(paidReq); await entered.promise; s1.socket.terminate();
 	await s2.run(paidReq);
 	assert.deepEqual([(await s2.next())?.status, slow.seen.length], [423, 1]);
 
