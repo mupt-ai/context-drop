@@ -18,28 +18,19 @@ import (
 )
 
 // A hire's tools run here, and the server checks every call against what the hire was given before it
-// does anything. Its computer is reached from here, with the server's or the org's E2B key; the hire
-// itself never holds a key.
+// does anything. The hire itself never holds a key.
 
-// tool is one call of a tool, as the host sends it.
+// tool is one call of a tool, as the worker sends it.
 type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
-	// Turn is the message the call was made for; a worker from before it sends none.
+	// Turn is the message the call was made for.
 	Turn string `json:"turn,omitempty"`
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !pool.IsAgentMachine(c.Machine) {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire calls its tools")
-		return
-	}
-	ch, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
-	if err == nil && !ch.hosts(r.Header.Get("Authorization")) {
-		err = errNoAgent
-	}
-	if err != nil {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+	ch, ok := e.agentOf(w, r, c)
+	if !ok {
 		return
 	}
 	var in tool
@@ -114,7 +105,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		if _, err := e.host.CallTool(ctx, org, e.toolCaller(org, ch), "send_to_agent", args); err != nil {
 			return "", err
 		}
-		return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
+		return delivered(id), nil
 	case appTool:
 		return e.appReply(org, ch, a.Text)
 	case "list_mods":
@@ -136,16 +127,12 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	case "bash", "read", "write", "edit":
 		// These run on the hire's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
-	default:
-		if e.host != nil {
-			caller := sdk.NewCaller(org, Machine(ch.Name), "", nil)
-			caller.OriginHost = hostOf(auth)
-			caller.ReplyTo = ch.id(org)
-			caller.Requester = e.toolCaller(org, ch).Requester
-			return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
-		}
 	}
-	return "", fmt.Errorf("no tool named %s", in.Tool)
+	caller := sdk.NewCaller(org, Machine(ch.Name), "", nil)
+	caller.OriginHost = hostOf(auth)
+	caller.ReplyTo = ch.id(org)
+	caller.Requester = e.toolCaller(org, ch).Requester
+	return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
 }
 
 // messagePeer sends another of the org's hires a message, which it takes or refuses by its
@@ -166,7 +153,11 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch hire, id, text str
 		}
 		return "", err
 	}
-	return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
+	return delivered(id), nil
+}
+
+func delivered(id string) string {
+	return "Delivered to " + id + ". What it sends back comes to you as a message."
 }
 
 // toolCaller is a hire as the org's tools know it: the machines it was given, whom it speaks for, and

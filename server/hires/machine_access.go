@@ -62,8 +62,8 @@ type machineAccessPolicy struct {
 	Request    *machineAccessRequest `json:"request,omitempty"`
 }
 
-// A revocation is retained as a denial so overlapping legacy grants do not silently come back.
-// Only a fresh confirmation for the same pair can grant access after revocation.
+// active is what the machine's owner granted, while it is still that machine and still theirs. A revocation is kept
+// as a denial, so a hire given every machine does not get this one back: only a new confirmation grants it again.
 func (p machineAccessPolicy) active(t corehost.MachineAccessTarget) *machineScope {
 	if p.Target != t.ID || p.Owner != t.Owner || p.OwnerSince != t.OwnerSince || t.Owner == "" {
 		return nil
@@ -72,7 +72,7 @@ func (p machineAccessPolicy) active(t corehost.MachineAccessTarget) *machineScop
 }
 
 // MachineAccess is used by the core tools. An override with an invalid machine or ownership epoch
-// fails closed instead of falling through to a broader legacy grant.
+// fails closed instead of falling through to the hire's own list of machines.
 func (e *Ext) MachineAccess(org, id string, t corehost.MachineAccessTarget) (corehost.MachineAccess, error) {
 	if !e.ready {
 		return corehost.MachineAccess{}, errNoAgent
@@ -193,10 +193,10 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 		}
 		p := c.MachineAccess[t.Name]
 		g := p.active(t)
-		legacy := slices.Contains(c.Machines, All) || slices.Contains(c.Machines, t.Name) ||
+		given := slices.Contains(c.Machines, All) || slices.Contains(c.Machines, t.Name) ||
 			c.DelegateCreator && c.Owner != "" && c.Owner == t.Owner && slices.Contains(c.Machines, "mine")
 		row := machineAccessRow{ID: t.ID, Name: t.Name, OwnerName: t.OwnerName, CanRequest: edits && t.Owner != "", CanManage: owns,
-			CanRevoke: owns || edits, LegacyGiven: legacy && p.Generation == "", Revoked: p.Generation != "" && g == nil, Grant: g, Pending: []machineAccessView{}}
+			CanRevoke: owns || edits, LegacyGiven: given && p.Generation == "", Revoked: p.Generation != "" && g == nil, Grant: g, Pending: []machineAccessView{}}
 		if req := p.Request; visibleRequest(t, p, viewer.UserID, edits) && req.Status == "pending" && time.Now().Before(req.Expires) {
 			row.Pending = append(row.Pending, accessView(e.accessBase(r), viewer.Org, c, t, *req, viewer.UserID))
 		}
@@ -476,8 +476,9 @@ func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool
 	return fmt.Sprintf("Nothing has changed yet. %s, the owner of %s, must sign in and confirm the exact scope for %s: %s", t.OwnerName, t.Name, c.preferred(), view.URL), nil
 }
 
-// Console edits may keep or reduce an existing legacy selector, never expand it.
-func legacyReduction(old, next []string) bool {
+// onlyReduces reports whether next, a hire's machines as the console sends them, adds none to old: a machine is added
+// only by its owner confirming a request.
+func onlyReduces(old, next []string) bool {
 	if len(next) == 0 || len(next) == 1 && next[0] == None || slices.Contains(old, All) {
 		return true
 	}

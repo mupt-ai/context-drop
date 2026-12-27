@@ -113,7 +113,7 @@ func (e *Ext) httpClient() *http.Client {
 // worker calls one of the worker's endpoints.
 func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if e.off() {
-		return errors.New("this server has no worker for hires: set CONTEXT_DROP_AGENTS_WORKER to the address of one (see hires-worker)")
+		return errNoWorker
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -242,28 +242,42 @@ func (e *Ext) forgetWorker(org string, c hire) {
 	_ = e.worker(ctx, "forget", map[string]string{"org": org, "agent": c.workerKey()}, nil)
 }
 
-// turn gives the hire one message and waits for the worker to finish it. It returns why the model could
-// not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
-// by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
-// any other is not, and the model is told. with is what the hire thought with for it.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, confirmedSender bool, steered []string, err error) {
+// turnResult is how a message ended.
+type turnResult struct {
+	// failed is why there was no answer, empty when there was one.
+	failed string
+	// with is what the hire thought with for it, nil when that is not known: failed is not kept for a hire that has been
+	// given another model since.
+	with *thinking
+	// confirmedSender is set when the worker confirmed the end of a message its sender's subscription paid for.
+	confirmedSender bool
+	// steered are the messages that joined the turn (see steer.go).
+	steered []string
+}
+
+const (
+	membershipChanged = "the sender's org membership changed"
+	keyRevoked        = "the API key this message came with was revoked"
+)
+
+// turn gives the hire one message and waits for the worker to finish it. The worker carries on from the
+// conversation's log, so a message cut off by a restart of either side is picked up where it stopped: a tool call
+// that only reads is made again, any other is not, and the model is told.
+func (r *runner) turn(ctx context.Context, j job, token string, try int) (turnResult, error) {
 	st, err := r.get()
 	if err != nil {
-		return "", with, false, nil, err
-
+		return turnResult{}, err
 	}
-	with = st.thinking()
-	if j.MemberSince != "" {
-		if ok, err := r.e.currentMember(r.org, j); err != nil {
-			return "", with, false, nil, err
-		} else if !ok {
-			return "the sender's org membership changed", with, false, nil, nil
-		}
+	with := st.thinking()
+	failed := func(why string) (turnResult, error) { return turnResult{failed: why, with: &with}, nil }
+	if ok, err := r.e.currentMember(r.org, j); err != nil {
+		return turnResult{}, err
+	} else if !ok && j.MemberSince != "" {
+		return failed(membershipChanged)
 	}
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, with, false, nil, nil
-
+		return failed(refused)
 	}
 	var model Model
 	var key string
@@ -273,85 +287,52 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	} else {
 		model, key, err = r.e.config(ctx, r.org, st)
 	}
-	if err != nil {
-		if sender && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
-			return "", with, false, nil, err
-		}
-		return err.Error(), with, false, nil, nil
+	if sender && err != nil && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
+		return turnResult{}, err
 	}
-	connected, _ := r.e.host.RepoConnected(r.org)
-	var hold string
+	if err != nil {
+		return failed(err.Error())
+	}
 	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: workerModel(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
+		Model: workerModel(model), Key: key, Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
-		req.Images, notes = r.attached(ctx, j)
-		if len(notes) > 0 {
-			req.Text += "\n\n" + strings.Join(notes, "\n")
-		}
+		req.Images, notes = r.e.attached(ctx, r.org, r.id(), j)
+		req.Text = withNotes(req.Text, notes)
 	}
+	var hold string
 	if st.Sandbox {
-		// Without the key its computer's tools fail, and tell the model why.
-		e2b, err := r.e.e2bKey(r.org, st)
-		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
-		if err == nil && !st.ownE2B() && r.e.Computers != nil {
-			// On the server's account, and billed: the message holds its time first.
-			hold = holdID(r.org, st.workerKey(), j.ID, try)
-			if err = r.e.Computers.Hold(ctx, r.org, hold); err != nil {
-				hold = ""
-				r.e.host.Log().Info("hire: its computer was refused", "org", r.org, "agent", st.Name, "why", err)
-			}
-			req.Computer.Metered = hold != ""
-		}
-		if err != nil {
-			req.Computer = &computerSpec{Error: err.Error()}
-		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
-			timed, cancel := context.WithTimeout(ctx, 15*time.Second)
-			clone, err := r.e.host.RepoClone(timed, r.org, st.workerKey(), st.Repos)
-			cancel()
-			if err == nil && clone != nil {
-				req.Computer.Repos = clone
-				req.System = systemPrompt(r.org, st, true)
-			} else if err != nil {
-				r.e.host.Log().Warn("repository clone unavailable", "org", r.org, "agent", st.Name, "err", err)
-			}
-		}
+		req.Computer, hold = r.computer(ctx, st, j, tools, try)
 	}
-	var res struct {
-		Steered []string `json:"steered"`
-		Failed  string   `json:"failed"`
-		// ComputerSeconds is how long a metered computer ran for the message.
-		ComputerSeconds *int64 `json:"computer_seconds"`
-	}
+	req.System = systemPrompt(r.org, st, req.Computer != nil && req.Computer.Repos != nil)
+
+	// Holding the computer's time and cloning repositories can take a while: whoever the message is for is checked
+	// again, and a hold it no longer needs is let go.
+	var accessErr error
 	if sender {
-		// A computer reservation or a repository clone can take time. Check again
-		// before dispatch and release unused time if the sender disconnected.
-		checkErr := r.checkGrant(ctx, st, j)
-		if checkErr == nil {
+		if accessErr = r.checkGrant(ctx, st, j); accessErr == nil {
 			err = r.markSenderTurn(ctx, j, try)
 		}
-		if err != nil || checkErr != nil {
-			if hold != "" {
-				r.counted(hold, new(int64), nil)
-			}
-			if err != nil {
-				return "", with, false, nil, err
-			}
-			if ctx.Err() != nil || errors.Is(checkErr, errSenderUnavailable) {
-				return "", with, false, nil, checkErr
-			}
-			return checkErr.Error(), with, false, nil, nil
-		}
 	} else if j.MemberSince != "" && st.Sandbox {
-		if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
-			if hold != "" {
-				r.counted(hold, new(int64), nil)
-			}
-			return "the sender's org membership changed", with, false, nil, err
+		var ok bool
+		if ok, err = r.e.currentMember(r.org, j); err == nil && !ok {
+			accessErr = errors.New(membershipChanged)
 		}
 	}
-	if !sender && j.API == nil {
+	if accessErr != nil && (ctx.Err() != nil || errors.Is(accessErr, errSenderUnavailable)) {
+		err = accessErr
+	}
+	if err != nil || accessErr != nil {
+		r.settleComputer(hold, new(int64), nil)
+		if err != nil {
+			return turnResult{}, err
+		}
+		return failed(accessErr.Error())
+	}
+
+	steers := !sender && j.API == nil
+	if steers {
 		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
 		// Only previously offered messages may already be in the durable log.
 		for _, p := range st.Pending {
@@ -364,28 +345,64 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 			req.Replay = append(req.Replay, p.ID)
 		}
 	}
+	var res struct {
+		Steered []string `json:"steered"`
+		Failed  string   `json:"failed"`
+		// ComputerSeconds is how long a metered computer ran for the message.
+		ComputerSeconds *int64 `json:"computer_seconds"`
+	}
 	err = r.e.worker(ctx, "turn", req, &res)
-	if sender && err != nil && ctx.Err() == nil && !errors.Is(err, sdk.ErrWritten) {
-		err = errors.New("subscription worker did not confirm completion")
+	r.settleComputer(hold, res.ComputerSeconds, err)
+	if err != nil {
+		if sender && ctx.Err() == nil && !errors.Is(err, sdk.ErrWritten) {
+			err = errors.New("subscription worker did not confirm completion")
+		}
+		return turnResult{}, err
 	}
 	if sender && res.Failed != "" {
-		res.Failed = "The subscription could not complete this turn."
+		res.Failed = senderTurnFailed
 	}
-	if hold != "" {
-		r.counted(hold, res.ComputerSeconds, err)
+	out := turnResult{failed: res.Failed, with: &with, confirmedSender: sender}
+	if steers {
+		out.steered = res.Steered
 	}
-	if err != nil {
-		return "", with, false, nil, err
-	}
-	if req.SteerUntil != 0 {
-		steered = res.Steered
-	}
-	return res.Failed, with, sender, steered, nil
+	return out, nil
 }
 
-// counted settles a message's computer time at what the worker said it ran, or charges it in full when the
-// worker said nothing, as when it failed or the message was cut off.
-func (r *runner) counted(hold string, seconds *int64, failed error) {
+// computer is the hire's computer for one message, with the hold on its time where the org is billed for it.
+// Without a key for it the computer's tools fail, and tell the model why.
+func (r *runner) computer(ctx context.Context, st hire, j job, tools []string, try int) (spec *computerSpec, hold string) {
+	key, err := r.e.e2bKey(r.org, st)
+	if err != nil {
+		return &computerSpec{Error: err.Error()}, ""
+	}
+	if !st.ownE2B() && r.e.Computers != nil {
+		hold = holdID(r.org, st.workerKey(), j.ID, try)
+		if err := r.e.Computers.Hold(ctx, r.org, hold); err != nil {
+			r.e.host.Log().Info("hire: its computer was refused", "org", r.org, "agent", st.Name, "why", err)
+			return &computerSpec{Error: err.Error()}, ""
+		}
+	}
+	spec = &computerSpec{Key: key, Template: r.e.E2BTemplate, Metered: hold != ""}
+	usesComputer := slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) })
+	if connected, _ := r.e.host.RepoConnected(r.org); !connected || j.API != nil || len(st.Repos) == 0 || !usesComputer {
+		return spec, hold
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if spec.Repos, err = r.e.host.RepoClone(ctx, r.org, st.workerKey(), st.Repos); err != nil {
+		spec.Repos = nil
+		r.e.host.Log().Warn("repository clone unavailable", "org", r.org, "agent", st.Name, "err", err)
+	}
+	return spec, hold
+}
+
+// settleComputer settles a message's computer time at what the worker said it ran, or charges it in full when the
+// worker said nothing, as when it failed or the message was cut off. With no hold there is nothing to count.
+func (r *runner) settleComputer(hold string, seconds *int64, failed error) {
+	if hold == "" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var err error

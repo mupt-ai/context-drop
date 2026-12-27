@@ -2,9 +2,6 @@ package hires
 
 import (
 	"context"
-	"fmt"
-	"regexp"
-	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -36,39 +33,4 @@ func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, e
 		return nil, pool.Errorf("forbidden", "%s", why)
 	}
 	return c.Repos, nil
-}
-
-var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
-
-func (e *Ext) normalizeRepo(raw string) (string, error) {
-	if e != nil && e.host != nil {
-		return e.host.NormalizeRepo(raw)
-	}
-	n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), ".git"))
-	if !repoNameRE.MatchString(n) || strings.Contains(n, "..") {
-		return "", fmt.Errorf("use owner/repo, got %q", raw)
-	}
-	return n, nil
-}
-
-func (c hire) defaultDeniedTools(tools toolCatalog) map[string]bool {
-	out := map[string]bool{}
-	for _, rt := range tools {
-		if c.needsGrant(rt.Tool) {
-			out[rt.Tool.Name] = true
-		}
-	}
-	return out
-}
-
-func (tools toolCatalog) denied(c hire) []string {
-	defDenied := c.defaultDeniedTools(tools)
-	var denied []string
-	for _, t := range tools.names() {
-		if slices.Contains(c.Denied, t) || (defDenied[t] && !slices.Contains(c.EnabledWrites, t)) {
-			denied = append(denied, t)
-		}
-	}
-	slices.Sort(denied)
-	return denied
 }

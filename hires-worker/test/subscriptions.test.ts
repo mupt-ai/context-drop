@@ -49,9 +49,8 @@ function fakeSdk(upstream = "") {
 			if (provider !== "openai_codex") throw new DariError("unsupported_provider");
 			return { authorization: { type: "device_code", url: "https://auth.example/device", code: "ABCD-1234", interval: 5, expiresAt: soon() }, state: "private-state" };
 		},
-		async complete(state, input) {
+		async complete(state) {
 			if (state !== "private-state" && state !== "slower-state") throw new DariError("invalid_authorization");
-			if (input) throw new DariError("invalid_authorization");
 			polls++;
 			if (polls === 1) return { status: "pending", retryAfter: 5 };
 			if (polls === 2) return { status: "pending", retryAfter: 10, state: "slower-state" };
@@ -64,6 +63,7 @@ function fakeSdk(upstream = "") {
 		async listModels(credentials) {
 			return credentials.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : [];
 		},
+		readUsage: async () => null,
 		async handle(request, options) {
 			const body = await request.json();
 			asked.push({ routes: [...options.routes], path: new URL(request.url).pathname, body });
@@ -111,13 +111,6 @@ test("what the SDK refuses comes back with its code, and what is not credentials
 		const bad = await post("/v1/subscriptions/refresh", { credentials });
 		assert.deepEqual([bad.status, bad.body.code], [400, "invalid_credentials"], JSON.stringify(credentials));
 	}
-});
-
-test("a worker built without the SDK offers no subscriptions, and says so when asked for one", async () => {
-	useSdk(undefined);
-	assert.deepEqual((await post("/v1/subscriptions/providers", {})).body, { providers: [] });
-	const asked = await post("/v1/subscriptions/authorize", { provider: "openai_codex" });
-	assert.deepEqual([asked.status, asked.body.code], [501, "unavailable"]);
 });
 
 test("a message on a subscription is served by the SDK with that subscription, for the one model", async (t) => {

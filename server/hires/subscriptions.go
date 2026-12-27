@@ -7,8 +7,8 @@ package hires
 // keeps it: Dari's SDK, which the hires' worker loads (hires-worker/src/subscriptions.ts), signs the person in,
 // renews what the provider gave, and serves a message with it, and holds nothing in between.
 //
-// A subscription is only ever a person's, never the org's. They have one of each kind: signing in again takes
-// the place of the one before, for every hire on it. Before a message, a sign-in close to running out is
+// A subscription is only ever a person's, never the org's. Each account they connect is in a slot of its own, the
+// first of a kind in the one named for it, and signing in to it again takes the place of the sign-in before. Before a message, a sign-in close to running out is
 // renewed, one at a time for each person and kind, and the new one is kept before it is used, as a provider may
 // end the one it replaced. A provider that says the sign-in is over leaves it marked ended, and the hires on it
 // say to sign in again. Taking a subscription away deletes what is kept here; the provider is not told, so the
@@ -133,8 +133,8 @@ type subGiven struct {
 }
 
 // subKinds are the kinds of subscription a person can connect on this server: those its worker signs people in
-// to with a code, of the kinds that serve any app's requests. None on a server with no worker, or one whose
-// worker was built without Dari's SDK. The worker is asked at most once a minute.
+// to with a code, of the kinds that serve any app's requests. None on a server with no worker. The worker is asked at
+// most once a minute.
 func (e *Ext) subKinds(ctx context.Context) []SubKind {
 	if e.off() {
 		return nil
@@ -156,7 +156,7 @@ func (e *Ext) subKinds(ctx context.Context) []SubKind {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := e.worker(ctx, "subscriptions/providers", struct{}{}, &out); err != nil {
-		// A worker from before subscriptions has no such call. What was known stands for a little longer.
+		// What was known stands for a little longer.
 		e.subUntil = time.Now().Add(10 * time.Second)
 		return e.subs
 	}
@@ -187,60 +187,60 @@ func (e *Ext) subLock(org, whose, kind string) func() {
 	return mu.(*sync.Mutex).Unlock
 }
 
-// subConnect starts a person's sign-in to a kind of subscription, and answers with what they are shown. One
-// they started before and did not finish is dropped. When it could not, it has answered.
-func (e *Ext) subConnect(w http.ResponseWriter, r *http.Request, org, who, name, kind, slot, label string) (SubConnect, bool) {
-	kind = strings.TrimSpace(kind)
+// providerFailed is a subscription's provider, or the worker that asks it, giving no answer a person can use.
+func providerFailed(format string, args ...any) error {
+	return refusal{http.StatusBadGateway, "provider", fmt.Sprintf(format, args...)}
+}
+
+// subConnect starts a person's sign-in to a kind of subscription, and returns what they are shown. One they
+// started before and did not finish is dropped. The subscription is kept in slot, or its kind's own when empty;
+// label names a new one.
+func (e *Ext) subConnect(ctx context.Context, org, who, name, kind, slot, label string) (SubConnect, error) {
 	if e.off() {
-		noWorker(w)
-		return SubConnect{}, false
+		return SubConnect{}, errNoWorker
 	}
-	kinds := e.subKinds(r.Context())
+	kinds := e.subKinds(ctx)
+	if len(kinds) == 0 {
+		return SubConnect{}, refusal{http.StatusBadRequest, "unsupported", "this server's worker for hires takes no subscriptions; save a key instead with `cdrop hire credentials set --org --key KEY`"}
+	}
 	at := slices.IndexFunc(kinds, func(k SubKind) bool { return k.ID == kind })
-	switch {
-	case len(kinds) == 0:
-		sdk.WriteError(w, http.StatusBadRequest, "unsupported", "this server's worker for hires was built without subscriptions; save a key instead with `cdrop hire credentials set --key KEY`")
-		return SubConnect{}, false
-	case at < 0:
+	if at < 0 {
 		ids := make([]string, len(kinds))
 		for i, k := range kinds {
 			ids[i] = k.ID
 		}
-		bad(w, "say which subscription to connect: %s", strings.Join(ids, ", "))
-		return SubConnect{}, false
+		return SubConnect{}, refuse("say which subscription to connect: %s", strings.Join(ids, ", "))
 	}
+	title := kinds[at].Name
 	var out struct {
 		Authorization struct {
-			Type      string `json:"type"`
-			URL       string `json:"url"`
-			ExpiresAt string `json:"expiresAt"`
-			Code      string `json:"code"`
-			Interval  int    `json:"interval"`
+			Type      string    `json:"type"`
+			URL       string    `json:"url"`
+			ExpiresAt time.Time `json:"expiresAt"`
+			Code      string    `json:"code"`
+			Interval  int       `json:"interval"`
 		} `json:"authorization"`
 		State string `json:"state"`
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := e.worker(ctx, "subscriptions/authorize", map[string]string{"provider": kind}, &out); err != nil {
-		sdk.WriteError(w, http.StatusBadGateway, "provider", fmt.Sprintf("%s could not be asked to sign you in: %v", kinds[at].Name, subWhy(err)))
-		return SubConnect{}, false
+		return SubConnect{}, providerFailed("%s could not be asked to sign you in: %v", title, subWhy(err))
 	}
 	a := out.Authorization
-	until, err := time.Parse(time.RFC3339, a.ExpiresAt)
-	if u, uerr := url.Parse(a.URL); a.Type != subCode || a.Code == "" || out.State == "" || err != nil || uerr != nil || u.Scheme != "https" || u.Host == "" {
-		sdk.WriteError(w, http.StatusBadGateway, "provider", kinds[at].Name+" answered with no sign-in a hire can use")
-		return SubConnect{}, false
+	if u, err := url.Parse(a.URL); a.Type != subCode || a.Code == "" || out.State == "" || a.ExpiresAt.IsZero() || err != nil || u.Scheme != "https" || u.Host == "" {
+		return SubConnect{}, providerFailed("%s answered with no sign-in a hire can use", title)
 	}
+	until := a.ExpiresAt
 	if most := time.Now().Add(subStartTTL); until.After(most) {
 		until = most
 	}
 	sealed, err := e.host.Seal(out.State)
 	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return SubConnect{}, false
+		return SubConnect{}, err
 	}
 	start := &subStart{ID: newID(), Provider: kind, Slot: slot, Label: label, State: sealed, Until: until.UTC()}
-	if !credsChanged(w, e.changeCreds(org, who, name, func(cr *creds) error {
+	err = e.changeCreds(org, who, name, func(cr *creds) error {
 		// Only Add may create a new non-default slot. A reconnect can never
 		// revive a slot disconnected during the authorization request.
 		if slot != "" && label == "" {
@@ -253,11 +253,11 @@ func (e *Ext) subConnect(w http.ResponseWriter, r *http.Request, org, who, name,
 		}
 		cr.SubStart = start
 		return nil
-	})) {
-		return SubConnect{}, false
+	})
+	if err != nil {
+		return SubConnect{}, err
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	return SubConnect{Attempt: start.ID, Kind: kind, Name: kinds[at].Name, URL: a.URL, Code: a.Code, Interval: max(a.Interval, 1), Expires: start.Until}, true
+	return SubConnect{Attempt: start.ID, Kind: kind, Name: title, URL: a.URL, Code: a.Code, Interval: max(a.Interval, 1), Expires: start.Until}, nil
 }
 
 // subWhy is why the worker's SDK refused, as people read it.
@@ -273,58 +273,51 @@ func subWhy(err error) error {
 		return errors.New("it could not be reached")
 	case "provider_error":
 		return errors.New("it answered with an error")
-	case "unavailable":
-		return errors.New("this server's worker for hires was built without subscriptions")
 	}
 	return err
 }
 
+var errSignInOver = refusal{http.StatusGone, "expired", "that sign-in ran out or was finished already: start it again"}
+
 // subFinish asks whether the person has approved the sign-in they started, and keeps the subscription once they
-// have. When there is nothing to say of it, it has answered: the sign-in ran out, or was refused.
-func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, kind, attempt string) (SubFinished, bool) {
-	kind = strings.TrimSpace(kind)
-	gone := func() (SubFinished, bool) {
-		sdk.WriteError(w, http.StatusGone, "expired", "that sign-in ran out or was finished already: start it again")
-		return SubFinished{}, false
-	}
+// have.
+func (e *Ext) subFinish(ctx context.Context, org, who, name, kind, attempt string) (SubFinished, error) {
 	if !isSub(kind) {
-		return gone()
+		return SubFinished{}, errSignInOver
 	}
 	defer e.subLock(org, who, kind)()
 	st, err := e.all(org)
 	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return SubFinished{}, false
+		return SubFinished{}, err
 	}
 	cr, err := e.read(st, org, who)
 	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return SubFinished{}, false
+		return SubFinished{}, err
 	}
 	if cr == nil || cr.SubStart == nil || cr.SubStart.Provider != kind ||
 		(attempt == "" && cr.SubStart.Slot != "") || (attempt != "" && cr.SubStart.ID != attempt) {
-		return gone()
+		return SubFinished{}, errSignInOver
 	}
 	start := *cr.SubStart
-	// same reports whether the sign-in this asks about is still the one they have started.
-	same := func(cr *creds) bool { return cr.SubStart != nil && cr.SubStart.ID == start.ID }
-	drop := func() {
-		_ = e.changeCreds(org, who, "", func(cr *creds) error {
-			if !same(cr) {
+	// change changes their saved credentials while the sign-in this asks about is still the one they have started.
+	change := func(fn func(*creds)) (kept bool, err error) {
+		err = e.changeCreds(org, who, name, func(cr *creds) error {
+			if kept = cr.SubStart != nil && cr.SubStart.ID == start.ID; !kept {
 				return errNoChange
 			}
-			cr.SubStart = nil
+			fn(cr)
 			return nil
 		})
+		return kept, err
 	}
+	drop := func() { _, _ = change(func(cr *creds) { cr.SubStart = nil }) }
 	if time.Now().After(start.Until) {
 		drop()
-		return gone()
+		return SubFinished{}, errSignInOver
 	}
 	state, err := e.host.Unseal(start.State)
 	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return SubFinished{}, false
+		return SubFinished{}, err
 	}
 	var out struct {
 		Status      string          `json:"status"`
@@ -333,78 +326,64 @@ func (e *Ext) subFinish(w http.ResponseWriter, r *http.Request, org, who, name, 
 		Credentials json.RawMessage `json:"credentials"`
 		Models      []string        `json:"models"`
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	title := e.subName(ctx, kind)
+	asking, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	label := e.subName(r.Context(), kind)
-	err = e.worker(ctx, "subscriptions/complete", map[string]string{"state": state}, &out)
-	var we *workerError
-	switch {
-	case errors.As(err, &we) && (we.Code == "authorization_expired" || we.Code == "invalid_authorization"):
-		drop()
-		return gone()
-	case errors.As(err, &we) && we.Code == "authorization_denied":
-		drop()
-		sdk.WriteError(w, http.StatusConflict, "denied", "the sign-in was declined at "+label+", so nothing changed")
-		return SubFinished{}, false
-	case errors.As(err, &we) && we.Code == "rate_limited":
-		return SubFinished{Status: "pending", RetryAfter: 15}, true
-	case err != nil:
-		sdk.WriteError(w, http.StatusBadGateway, "provider", fmt.Sprintf("%s could not be asked whether you signed in: %v", label, subWhy(err)))
-		return SubFinished{}, false
+	if err := e.worker(asking, "subscriptions/complete", map[string]string{"state": state}, &out); err != nil {
+		var we *workerError
+		_ = errors.As(err, &we)
+		switch {
+		case we == nil:
+		case we.Code == "authorization_expired", we.Code == "invalid_authorization":
+			drop()
+			return SubFinished{}, errSignInOver
+		case we.Code == "authorization_denied":
+			drop()
+			return SubFinished{}, refusal{http.StatusConflict, "denied", "the sign-in was declined at " + title + ", so nothing changed"}
+		case we.Code == "rate_limited":
+			return SubFinished{Status: "pending", RetryAfter: 15}, nil
+		}
+		return SubFinished{}, providerFailed("%s could not be asked whether you signed in: %v", title, subWhy(err))
 	}
 	if out.Status != "connected" {
 		if out.State != "" && out.State != state {
 			// The provider is asked with another state from here on.
 			if sealed, err := e.host.Seal(out.State); err == nil {
-				_ = e.changeCreds(org, who, "", func(cr *creds) error {
-					if !same(cr) {
-						return errNoChange
-					}
-					cr.SubStart.State = sealed
-					return nil
-				})
+				_, _ = change(func(cr *creds) { cr.SubStart.State = sealed })
 			}
 		}
-		return SubFinished{Status: "pending", RetryAfter: max(out.RetryAfter, 1)}, true
+		return SubFinished{Status: "pending", RetryAfter: max(out.RetryAfter, 1)}, nil
 	}
-	k, err := e.subKey(kind, label, out.Credentials, out.Models)
+	k, err := e.subKey(kind, title, out.Credentials, out.Models)
 	if err != nil {
 		drop()
-		sdk.WriteError(w, http.StatusBadGateway, "provider", err.Error())
-		return SubFinished{}, false
+		return SubFinished{}, providerFailed("%v", err)
 	}
-	kept := false
-	err = e.changeCreds(org, who, name, func(cr *creds) error {
-		// They took it back, or started another, while the provider was asked: this one is not kept.
-		if kept = same(cr); !kept {
-			return errNoChange
-		}
+	// They may have taken it back, or started another, while the provider was asked: this one is then not kept.
+	kept, err := change(func(cr *creds) {
 		if cr.Keys == nil {
 			cr.Keys = map[string]*savedKey{}
 		}
-		// A hire that names no model stays on the one the subscription before this started them on.
 		slot := start.slot()
 		if was := cr.Keys[slot]; was != nil {
 			k.Meta.Label = was.Meta.Label
+			// A hire that names no model stays on the one the subscription before this started them on.
 			if slices.Contains(k.Sub.Models, was.Model.Model) {
 				k.Model.Model = was.Model.Model
 			}
 		}
-		if start.Label != "" {
-			k.Meta.Label = start.Label
-		}
+		k.Meta.Label = firstOf(start.Label, k.Meta.Label)
 		cr.Keys[slot], cr.SubStart = k, nil
-		return nil
 	})
-	if !credsChanged(w, err) {
-		return SubFinished{}, false
+	if err != nil {
+		return SubFinished{}, err
 	}
 	if !kept {
-		return gone()
+		return SubFinished{}, errSignInOver
 	}
 	e.wake()
 	e.host.Log().Info("hires: a person connected a subscription", "org", org, "person", who, "kind", kind)
-	return SubFinished{Status: "connected", Name: label, Account: k.Sub.Account}, true
+	return SubFinished{Status: "connected", Name: title, Account: k.Sub.Account}, nil
 }
 
 // subKey is a subscription as it is kept: what the provider gave, sealed, with what the server reads of it.
@@ -609,6 +588,9 @@ func subItem(kind string, k *savedKey, used []string) SavedItem {
 
 // The calls that sign a person in, from a machine and from the console. They do the same thing.
 
+// errPersonal refuses a sign-in for the org.
+var errPersonal = refuse("subscriptions are personal only")
+
 type subAsk struct {
 	Org     bool   `json:"org,omitempty"`
 	Kind    string `json:"kind"`
@@ -616,41 +598,36 @@ type subAsk struct {
 }
 
 type webSubStart struct {
-	subAsk
+	Org   bool   `json:"org,omitempty"`
 	Add   bool   `json:"add,omitempty"`
 	Label string `json:"label,omitempty"`
 	Slot  string `json:"slot,omitempty"`
 }
 
 func (e *Ext) handleSubConnect(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	e.handleSub(w, r, c, func(id, name, kind, _ string) (any, bool) { return e.subConnect(w, r, c.Org, id, name, kind, "", "") })
+	if in, id, name, ok := e.subCaller(w, r, c); ok {
+		out, err := e.subConnect(r.Context(), c.Org, id, name, in.Kind, "", "")
+		answerSignIn(w, out, err)
+	}
 }
 
 func (e *Ext) handleSubFinish(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	e.handleSub(w, r, c, func(id, name, kind, attempt string) (any, bool) {
-		return e.subFinish(w, r, c.Org, id, name, kind, attempt)
-	})
+	if in, id, name, ok := e.subCaller(w, r, c); ok {
+		out, err := e.subFinish(r.Context(), c.Org, id, name, in.Kind, in.Attempt)
+		answerSignIn(w, out, err)
+	}
 }
 
-func (e *Ext) handleSub(w http.ResponseWriter, r *http.Request, c sdk.Caller, do func(id, name, kind, attempt string) (any, bool)) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in subAsk
-	if !sdk.Decode(w, r, &in) {
-		return
+// subCaller is what a machine asks of a sign-in, and the person it asks for. When it may not, it has answered.
+func (e *Ext) subCaller(w http.ResponseWriter, r *http.Request, c sdk.Caller) (in subAsk, id, name string, ok bool) {
+	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
+		return in, "", "", false
 	}
 	if in.Org {
-		bad(w, "subscriptions are personal only")
-		return
+		return in, "", "", succeeded(w, errPersonal)
 	}
-	id, name, ok := e.credsCaller(w, r, c, false, "connect", nil)
-	if !ok {
-		return
-	}
-	if out, ok := do(id, name, in.Kind, in.Attempt); ok {
-		sdk.WriteJSON(w, http.StatusOK, out)
-	}
+	id, name, ok = e.credsCaller(w, r, c, false, "connect", "")
+	return in, id, name, ok
 }
 
 func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -659,23 +636,23 @@ func (e *Ext) handleWebSubConnect(w http.ResponseWriter, r *http.Request, c sdk.
 		return
 	}
 	if in.Org {
-		bad(w, "subscriptions are personal only")
+		succeeded(w, errPersonal)
 		return
 	}
-	if id, ok := webCreds(w, c, false); ok {
-		if in.Add || in.Label != "" {
-			var valid bool
-			in.Label, valid = credentialLabel(in.Label)
-			if !valid || in.Slot != "" {
-				bad(w, "enter a name of up to 80 characters for the new account")
-				return
-			}
-			in.Slot = newID()
-		}
-		if out, ok := e.subConnect(w, r, c.Org, id, c.Name, r.PathValue("kind"), in.Slot, in.Label); ok {
-			sdk.WriteJSON(w, http.StatusOK, out)
-		}
+	id, ok := webCreds(w, c, false)
+	if !ok {
+		return
 	}
+	if in.Add || in.Label != "" {
+		var valid bool
+		if in.Label, valid = credentialLabel(in.Label); !valid || in.Slot != "" {
+			bad(w, "enter a name of up to 80 characters for the new account")
+			return
+		}
+		in.Slot = newID()
+	}
+	out, err := e.subConnect(r.Context(), c.Org, id, c.Name, r.PathValue("kind"), in.Slot, in.Label)
+	answerSignIn(w, out, err)
 }
 
 func (e *Ext) handleWebSubFinish(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -684,12 +661,19 @@ func (e *Ext) handleWebSubFinish(w http.ResponseWriter, r *http.Request, c sdk.W
 		return
 	}
 	if in.Org {
-		bad(w, "subscriptions are personal only")
+		succeeded(w, errPersonal)
 		return
 	}
 	if id, ok := webCreds(w, c, false); ok {
-		if out, ok := e.subFinish(w, r, c.Org, id, c.Name, r.PathValue("kind"), in.Attempt); ok {
-			sdk.WriteJSON(w, http.StatusOK, out)
-		}
+		out, err := e.subFinish(r.Context(), c.Org, id, c.Name, r.PathValue("kind"), in.Attempt)
+		answerSignIn(w, out, err)
+	}
+}
+
+// answerSignIn answers with how a sign-in stands, which is kept nowhere on the way: it may hold the person's code.
+func answerSignIn(w http.ResponseWriter, out any, err error) {
+	if succeeded(w, err) {
+		w.Header().Set("Cache-Control", "no-store")
+		sdk.WriteJSON(w, http.StatusOK, out)
 	}
 }

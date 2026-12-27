@@ -27,16 +27,16 @@ func (e *Ext) handleWebSubUsage(w http.ResponseWriter, r *http.Request, c sdk.We
 	defer e.subLock(c.Org, id, slot)()
 	st, err := e.all(c.Org)
 	if err != nil {
-		credsChanged(w, err)
+		succeeded(w, err)
 		return
 	}
 	cr, err := e.read(st, c.Org, id)
 	if err != nil {
-		credsChanged(w, err)
+		succeeded(w, err)
 		return
 	}
 	if cr == nil || cr.Keys[slot] == nil || cr.Keys[slot].Sub == nil {
-		credsChanged(w, errNoCredential)
+		succeeded(w, errNoCredential)
 		return
 	}
 	k := cr.Keys[slot]

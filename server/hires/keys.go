@@ -39,90 +39,62 @@ func keyInfo(k apiKey) KeyInfo {
 	return KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At, Tools: k.Tools}
 }
 
-// keyTarget is the hire a key call names; when there is none, it has answered.
-func (e *Ext) keyTarget(w http.ResponseWriter, c sdk.Caller, name string) (hire, bool) {
-	cur, err := e.lookup(c.Org, name)
-	switch {
-	case errors.Is(err, errNoAgent):
-		sdk.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", name))
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+func keyInfos(c hire) []KeyInfo {
+	out := []KeyInfo{}
+	for _, k := range c.APIKeys {
+		out = append(out, keyInfo(k))
 	}
-	return cur, err == nil
-}
-
-// mayKey admits making or revoking a key of cur's: from its person for one of their own, and with an owner's
-// approval of what for the org's.
-func (e *Ext) mayKey(w http.ResponseWriter, r *http.Request, c sdk.Caller, cur hire, what string) bool {
-	if cur.CreatorEdits {
-		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
-			sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they make and revoke its API keys, from a machine they added", cur.Name, firstOf(cur.OwnerName, "someone else")))
-			return false
-		}
-		return true
-	}
-	return e.host.Approved(w, r, c, Name+".key", what)
+	return out
 }
 
 func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
 	var in struct {
 		Name  string `json:"name"`
 		Label string `json:"label"`
 	}
-	if !sdk.Decode(w, r, &in) {
+	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
 	in.Label = strings.TrimSpace(in.Label)
-	if !keyLabel.MatchString(in.Label) {
-		bad(w, "a key's label is up to 40 letters, digits, spaces, and . _ -, like billing-app")
-		return
-	}
-	cur, ok := e.keyTarget(w, c, in.Name)
-	if !ok {
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) || !e.owns(w, c, cur) || !succeeded(w, cur.mayAddKey(in.Label)) {
 		return
 	}
 	what, _ := json.Marshal(map[string]any{"create": cur.Name, "label": in.Label})
-	if !e.mayKey(w, r, c, cur, string(what)) {
+	if !e.allowChange(w, r, c, cur, "key", string(what)) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
 	e.makeKey(w, r, c.Org, cur, in.Label, firstOf(person, c.Machine))
 }
 
+// mayAddKey refuses an API key labelled label that the hire may not have.
+func (c hire) mayAddKey(label string) error {
+	switch {
+	case c.ModelFrom == senderPlan:
+		return refuse(needConsent)
+	case !keyLabel.MatchString(label):
+		return refuse("a key's label is up to 40 letters, digits, spaces, and . _ -, like billing-app")
+	case len(c.APIKeys) >= maxKeys:
+		return refuse("%s has %d API keys, the most it may have; revoke one first", c.Name, maxKeys)
+	case slices.ContainsFunc(c.APIKeys, func(k apiKey) bool { return k.Label == label }):
+		return refuse("%s has an API key labelled %s already", c.Name, label)
+	}
+	return nil
+}
+
 // makeKey makes cur an API key labelled label, for by, and answers with it: the one time its secret is shown.
 func (e *Ext) makeKey(w http.ResponseWriter, r *http.Request, org string, cur hire, label, by string) {
-	if cur.ModelFrom == senderPlan {
-		bad(w, needConsent)
-		return
-	}
 	secret := newSecret()
 	k := apiKey{ID: newID(), Label: label, Hash: keyHash(secret), By: by, At: time.Now().UTC(), Tools: true}
-	full, taken := false, false
 	err := e.update(org, cur.Name, func(p *hire) error {
-		if full = len(p.APIKeys) >= maxKeys; full {
-			return errNoChange
-		}
-		if taken = slices.ContainsFunc(p.APIKeys, func(o apiKey) bool { return o.Label == k.Label }); taken {
-			return errNoChange
+		if err := p.mayAddKey(label); err != nil {
+			return err
 		}
 		p.APIKeys = append(p.APIKeys, k)
 		return nil
 	})
-	switch {
-	case errors.Is(err, errNoAgent):
-		sdk.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s", cur.Name))
-		return
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	case full:
-		bad(w, "%s has %d API keys, the most it may have; revoke one first", cur.Name, maxKeys)
-		return
-	case taken:
-		bad(w, "%s has an API key labelled %s already", cur.Name, k.Label)
+	if !succeeded(w, err) {
 		return
 	}
 	e.forget(org)
@@ -135,53 +107,30 @@ func (e *Ext) makeKey(w http.ResponseWriter, r *http.Request, org string, cur hi
 }
 
 func (e *Ext) handleKeyList(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !sdk.Decode(w, r, &in) {
+	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
-	cur, ok := e.keyTarget(w, c, in.Name)
-	if !ok {
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) || !e.owns(w, c, cur) {
 		return
 	}
-	if cur.CreatorEdits {
-		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
-			sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they see its API keys", cur.Name, firstOf(cur.OwnerName, "someone else")))
-			return
-		}
-	}
-	out := []KeyInfo{}
-	for _, k := range cur.APIKeys {
-		out = append(out, keyInfo(k))
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]any{"keys": out})
+	sdk.WriteJSON(w, http.StatusOK, map[string]any{"keys": keyInfos(cur)})
 }
 
 func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
 	var in struct {
 		Name string `json:"name"`
 		ID   string `json:"id"`
 	}
-	if !sdk.Decode(w, r, &in) {
+	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
-	cur, ok := e.keyTarget(w, c, in.Name)
-	if !ok {
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) || !e.owns(w, c, cur) {
 		return
-	}
-	// Key metadata follows creator edit restrictions.
-	if cur.CreatorEdits {
-		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
-			sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they make and revoke its API keys, from a machine they added", cur.Name, firstOf(cur.OwnerName, "someone else")))
-			return
-		}
 	}
 	k := cur.keyNamed(in.ID)
 	if k == nil {
@@ -189,7 +138,7 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c sdk.Call
 		return
 	}
 	what, _ := json.Marshal(map[string]any{"revoke": cur.Name, "id": k.ID})
-	if !e.mayKey(w, r, c, cur, string(what)) {
+	if !e.allowChange(w, r, c, cur, "key", string(what)) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
@@ -215,8 +164,7 @@ func (e *Ext) revokeKey(w http.ResponseWriter, r *http.Request, org string, cur 
 		p.APIKeys = slices.DeleteFunc(p.APIKeys, func(o apiKey) bool { return o.ID == k.ID })
 		return nil
 	})
-	if err != nil && !errors.Is(err, errNoAgent) {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if !errors.Is(err, errNoAgent) && !succeeded(w, err) {
 		return
 	}
 	e.forget(org)
@@ -233,11 +181,7 @@ func (e *Ext) handleWebKeys(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	out := []KeyInfo{}
-	for _, k := range cur.APIKeys {
-		out = append(out, keyInfo(k))
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]any{"keys": out, "endpoint": strings.TrimRight(e.host.PublicURL(), "/") + "/v1/" + c.Org + "/agents/" + cur.Name + "/api"})
+	sdk.WriteJSON(w, http.StatusOK, map[string]any{"keys": keyInfos(cur), "endpoint": strings.TrimRight(e.host.PublicURL(), "/") + "/v1/" + c.Org + "/agents/" + cur.Name + "/api"})
 }
 
 func (e *Ext) handleWebMakeKey(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -251,12 +195,7 @@ func (e *Ext) handleWebMakeKey(w http.ResponseWriter, r *http.Request, c sdk.Web
 	if !sdk.Decode(w, r, &in) {
 		return
 	}
-	in.Label = strings.TrimSpace(in.Label)
-	if !keyLabel.MatchString(in.Label) {
-		bad(w, "a key's label is up to 40 letters, digits, spaces, and . _ -, like billing-app")
-		return
-	}
-	e.makeKey(w, r, c.Org, cur, in.Label, c.Name)
+	e.makeKey(w, r, c.Org, cur, strings.TrimSpace(in.Label), c.Name)
 }
 
 func (e *Ext) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -324,9 +263,7 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(res.Keys)
+				return env.JSON(cmd.OutOrStdout(), res.Keys)
 			}
 			if len(res.Keys) == 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s has no API keys (`cdrop hire key create %s --label APP`).\n", args[0], args[0])

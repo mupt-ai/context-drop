@@ -531,7 +531,6 @@ func sendAsking(w clikit.Wizard, in Settings, model *modelPages, send func(Setti
 // createWizard asks for everything a new hire needs that was not said and makes it.
 // in holds the settings the command's flags gave.
 func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, startHere, noOpen bool) (Status, error) {
-	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
 	h, starts := hereOf(cmd.Context(), env, c), []string(nil)

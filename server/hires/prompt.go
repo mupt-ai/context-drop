@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// systemPrompt is what a hire is told it is: the whole of its system prompt.
-func systemPrompt(org string, c hire, clonePaths ...bool) string {
+// systemPrompt is what a hire is told it is: the whole of its system prompt. cloned says its repositories are on its
+// computer.
+func systemPrompt(org string, c hire, cloned bool) string {
 	var who, reach strings.Builder
 	if c.CreatorEdits {
 		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.preferred(), Machine(c.preferred()), c.OwnerName, org, c.OwnerName)
@@ -51,7 +52,7 @@ func systemPrompt(org string, c hire, clonePaths ...bool) string {
 			repos = "every repository on the org's connected repository integration"
 		}
 		where := ""
-		if len(clonePaths) > 0 && clonePaths[0] {
+		if cloned {
 			where = " (read-only clones under ~/repos/<owner>/<repo>)"
 		}
 		fmt.Fprintf(&reach, "- Repositories: %s%s.\n", repos, where)

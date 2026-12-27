@@ -3,6 +3,7 @@ package hires
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,10 @@ func (h *fakeRepoHost) Sources(context.Context, string, string) []sdk.AgentSourc
 	return nil
 }
 func (h *fakeRepoHost) NormalizeRepo(raw string) (string, error) {
-	return (&Ext{}).normalizeRepo(raw)
+	if !strings.Contains(raw, "/") {
+		return "", errors.New("use owner/repo")
+	}
+	return strings.ToLower(raw), nil
 }
 
 func fakeRepoTools() []sdk.RegisteredTool {
@@ -98,7 +102,7 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	if err := e.apply("org", &c, Settings{Repos: []string{"all", "team/docs"}}, false); err == nil {
 		t.Fatal("accepted mixed wildcard")
 	}
-	if err := e.apply("org", &c, Settings{Repos: []string{"none"}}, false); err != nil || len(c.Repos) != 0 || e.agentHas(context.Background(), "org", c, "git_list") || strings.Contains(systemPrompt("org", c), "Repositories:") {
+	if err := e.apply("org", &c, Settings{Repos: []string{"none"}}, false); err != nil || len(c.Repos) != 0 || e.agentHas(context.Background(), "org", c, "git_list") || strings.Contains(systemPrompt("org", c, false), "Repositories:") {
 		t.Fatal(c.Repos, err)
 	}
 }

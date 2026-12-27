@@ -6,6 +6,7 @@ Runs [hires](../docs/hires.mdx) on pi-durable. The Context Drop server calls it 
 POST /v1/turn    run one message and any compatible follow-ups to completion
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
+POST /v1/credentials/check  ask a provider whether it takes a key, without a prompt
 POST /v1/forget  drop what this instance holds of a removed hire
 POST /v1/computer/check try an E2B key before an agent gets a computer with it
 POST /v1/computer/kill  throw a hire's computer away
@@ -13,6 +14,7 @@ POST /v1/subscriptions/providers  the plans a person can sign in to
 POST /v1/subscriptions/authorize  start a sign-in: a link and a code for the person, and a state for the server
 POST /v1/subscriptions/complete   ask whether they approved, and get what the provider gave
 POST /v1/subscriptions/refresh    renew what the provider gave
+POST /v1/subscriptions/usage      how much of the plan is used
 GET  /health
 ```
 
@@ -33,6 +35,6 @@ npm run check                                     # typecheck (tsc); Node runs t
 | `PORT` | `8080` | |
 | `AGENTS_WORKER_CACHE_MB` | `256` | how much of the logs an instance keeps copies of in memory between messages |
 
-A person's own subscription, such as a ChatGPT plan, goes through Dari's SDK (`@mupt-ai/dari-gateway/sdk`), which keeps nothing: the server keeps what the provider gave, sealed, and sends it with each call. A message on one is a turn whose model's provider is `subscription` and whose key is those credentials, as JSON; the SDK serves the model's requests in this process. The SDK is loaded when it is first asked for. A worker without the package installed lists no providers and answers the other three calls `501`.
+A person's own subscription, such as a ChatGPT plan, goes through Dari's SDK (`@mupt-ai/dari-gateway/sdk`), which keeps nothing: the server keeps what the provider gave, sealed, and sends it with each call. A message on one is a turn whose model's provider is `subscription` and whose key is those credentials, as JSON; the SDK serves the model's requests in this process.
 
-Files: `src/server.ts` (the API), `src/subscriptions.ts` (subscriptions, through Dari's SDK), `src/session.ts` (a message and a read), `src/journal.ts` (pi-durable's storage: its writes in the server's log, a copy in memory, and snapshots), `src/store.ts` (the log's client), `src/sandbox/` (a hire's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`, to move older logs).
+Files: `src/server.ts` (the API), `src/subscriptions.ts` (subscriptions, through Dari's SDK), `src/session.ts` (a message and a read), `src/input.ts` (a message with its images), `src/tools.ts` (an agent's tools), `src/transcript.ts` (what a read shows), `src/steer.ts` (messages that join a running one), `src/journal.ts` (pi-durable's storage: its writes in the server's log, a copy in memory, and snapshots), `src/store.ts` (the log's client), `src/sandbox/` (a hire's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24.

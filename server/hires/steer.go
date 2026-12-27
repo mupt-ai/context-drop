@@ -1,13 +1,12 @@
 package hires
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -89,65 +88,26 @@ type steerSpec struct {
 	Images []imageSpec `json:"images,omitempty"`
 }
 
-// handleSteer gives the worker running a hire's turn the messages that may join it, as the hire
-// agent, as handleTool runs its tools.
+// handleSteer gives the worker running a hire's turn the messages that may join it, as handleTool runs its tools. The
+// worker asks no more once it is told not_found: this server no longer has the hire run there, or it is gone.
 func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !pool.IsAgentMachine(c.Machine) {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire takes messages into its turn")
-		return
-	}
 	var in struct {
 		Turn string   `json:"turn"`
 		Have []string `json:"have"`
 	}
-	if !sdk.Decode(w, r, &in) {
+	ch, ok := e.agentOf(w, r, c)
+	if !ok || !sdk.Decode(w, r, &in) {
 		return
 	}
-	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	auth := r.Header.Get("Authorization")
 	// The worker asks every few seconds, and mostly nothing has come: the record is written only when a message
 	// joins the turn.
-	ch, err := e.get(c.Org, name)
-	if err == nil && !ch.hosts(auth) {
-		err = errNoAgent
-	}
-	var given []job
-	if err == nil {
-		var changed bool
-		if given, changed = ch.steer(in.Turn, in.Have); changed {
-			var st orgState
-			err = e.host.UpdateWithMembership(r.Context(), Name, c.Org, &st, func(check corehost.CheckMembership) error {
-				p := st.Agents[name]
-				if p == nil || !p.hosts(auth) || p.Turn != in.Turn {
-					return errNoAgent
-				}
-				// All eligible jobs share the turn's requester and epoch. Lock that
-				// membership through commit, not just before waiting for the hire row.
-				if t := p.turnJob(); t != nil && t.MemberSince != "" {
-					if ok, err := check(t.Requester, t.MemberSince); err != nil {
-						return err
-					} else if !ok {
-						return errNoAgent
-					}
-				}
-				if given, changed = p.steer(in.Turn, in.Have); !changed {
-					return errNoChange
-				}
-				return nil
-			})
-			if errors.Is(err, errNoChange) {
-				err = nil
-			}
+	given, changed := ch.steer(in.Turn, in.Have)
+	if changed {
+		var err error
+		if given, err = e.joinTurn(r.Context(), c.Org, ch.Name, r.Header.Get("Authorization"), in.Turn, in.Have); err != nil {
+			steerFailed(w, err)
+			return
 		}
-	}
-	switch {
-	case errors.Is(err, errNoAgent):
-		// The worker asks no more: this server no longer has the agent run here, or it is gone.
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	case err != nil:
-		sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-		return
 	}
 	// Replays may not have written anything. Check them too, and recheck
 	// after potentially slow attachment fetches before disclosing the input.
@@ -156,14 +116,13 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c sdk.Caller) 
 			return true
 		}
 		ok, err := e.currentMember(c.Org, given[0])
+		if err == nil && !ok {
+			err = errNoAgent
+		}
 		if err != nil {
-			sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-			return false
+			steerFailed(w, err)
 		}
-		if !ok {
-			sdk.WriteError(w, http.StatusNotFound, "not_found", errNoAgent.Error())
-		}
-		return ok
+		return err == nil
 	}
 	if !current() {
 		return
@@ -176,9 +135,7 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c sdk.Caller) 
 			fetched = true
 			var notes []string
 			s.Images, notes = e.attached(r.Context(), c.Org, ch.id(c.Org), j)
-			if len(notes) > 0 {
-				s.Text += "\n\n" + strings.Join(notes, "\n")
-			}
+			s.Text = withNotes(s.Text, notes)
 		}
 		out = append(out, s)
 	}
@@ -186,6 +143,44 @@ func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c sdk.Caller) 
 		return
 	}
 	sdk.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
+}
+
+func steerFailed(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNoAgent) {
+		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+}
+
+// joinTurn marks the messages that may join a turn on the hire's record, and returns those the worker lacks. It fails
+// with errNoAgent once the turn, its worker, or its requester's membership is over.
+func (e *Ext) joinTurn(ctx context.Context, org, name, auth, turn string, have []string) (given []job, err error) {
+	var st orgState
+	err = e.host.UpdateWithMembership(ctx, Name, org, &st, func(check corehost.CheckMembership) error {
+		p := st.Agents[name]
+		if p == nil || !p.hosts(auth) || p.Turn != turn {
+			return errNoAgent
+		}
+		// All eligible jobs share the turn's requester and epoch. Lock that
+		// membership through commit, not just before waiting for the hire row.
+		if t := p.turnJob(); t != nil && t.MemberSince != "" {
+			if ok, err := check(t.Requester, t.MemberSince); err != nil {
+				return err
+			} else if !ok {
+				return errNoAgent
+			}
+		}
+		var changed bool
+		if given, changed = p.steer(turn, have); !changed {
+			return errNoChange
+		}
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		err = nil
+	}
+	return given, err
 }
 
 // steerWindow is how much of a turn's time messages may join it in: a turn that took them in later could run out of

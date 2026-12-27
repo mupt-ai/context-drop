@@ -65,8 +65,7 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 		return { requestId: req.id, joined, until: 0 };
 	}
 
-	// Older workers could leave unseen inputs behind an idle failed run.
-	// New runs withdraw these atomically (afterFailedRun).
+	// Unseen inputs may sit in the log behind an idle failed run, from before runs withdrew them (afterFailedRun).
 	const queued = submissions.filter((s) => s.status === "queued" && s.conversationId === rootId);
 	if (queued.length && (await harness.snapshot(durable.LiveDoc, rootId, ctx))?.run === undefined) {
 		for (const s of queued) await harness.abortSubmission(s.id, ctx, rootId);
@@ -82,8 +81,8 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 	return { requestId, joined, until };
 }
 
-/** steers asks the server for the messages that may join the turn, besides those the turn has. undefined means the
- * server hands out none: one from before steering, or one that no longer has this agent here. */
+/** steers asks the server for the messages that may join the turn, besides those the turn has. undefined means it
+ * hands out none: it no longer has this agent here. */
 async function steers(req: TurnRequest, have: string[], stopped: AbortSignal): Promise<Steer[] | undefined> {
 	const res = await fetch(`${serverUrl(req)}/steer`, {
 		method: "POST",

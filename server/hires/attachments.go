@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,15 +30,10 @@ type imageSpec struct {
 	Name     string `json:"name,omitempty"`
 }
 
-// attached fetches the files a message came with, from the extension that took the message, which checks again
-// that the agent may have them. It returns them as images for the worker, and a line for each it could not
+// attached fetches the files a message to a hire came with, from the extension that took the message, which checks
+// again that the agent may have them. It returns them as images for the worker, and a line for each it could not
 // fetch, for the message, so that no file is left out without a word. Neither has an address the file was
 // fetched from: the extension keeps that.
-func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes []string) {
-	return r.e.attached(ctx, r.org, r.id(), j)
-}
-
-// attached fetches the files a message to a hire came with (see runner.attached).
 func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []imageSpec, notes []string) {
 	ctx, cancel := context.WithTimeout(ctx, attachmentWait)
 	defer cancel()
@@ -54,7 +50,7 @@ func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []
 		switch {
 		case err != nil:
 			failed(err.Error())
-		case !isImage(f.Type):
+		case !slices.Contains(imageTypes, f.Type):
 			failed("only PNG and JPEG images are opened")
 		case len(f.Data) > maxAttachmentBytes:
 			failed(fmt.Sprintf("it is larger than %d MB", maxAttachmentBytes>>20))
@@ -68,13 +64,12 @@ func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []
 	return images, notes
 }
 
-func isImage(t string) bool {
-	for _, it := range imageTypes {
-		if t == it {
-			return true
-		}
+// withNotes is a message's text with what is said of the files that could not be opened.
+func withNotes(text string, notes []string) string {
+	if len(notes) == 0 {
+		return text
 	}
-	return false
+	return text + "\n\n" + strings.Join(notes, "\n")
 }
 
 // attachments are the files a message to a hire keeps for its server to fetch: those from a person,

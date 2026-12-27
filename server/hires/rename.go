@@ -49,11 +49,23 @@ func (e *Ext) lookup(org, name string) (hire, error) {
 	return hire{}, errNoAgent
 }
 
+// hireNamed is lookup for a request: one with no such hire is told so.
+func (e *Ext) hireNamed(org, name string) (hire, error) {
+	c, err := e.lookup(org, name)
+	if errors.Is(err, errNoAgent) {
+		err = refusal{http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", name)}
+	}
+	return c, err
+}
+
 func validName(name string) bool {
 	return hireName.MatchString(name) && pool.ValidMachineName(Machine(name))
 }
 
-var errTaken = errors.New("that name already belongs to another hire")
+var (
+	errTaken = refusal{http.StatusConflict, "exists", "that name already belongs to another hire"}
+	errMoved = refusal{http.StatusConflict, "changed", "the agent changed; refresh and try again"}
+)
 
 type renameRequest struct {
 	Name    string `json:"name"`
@@ -66,13 +78,8 @@ func (e *Ext) handleRename(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
-	cur, err := e.lookup(c.Org, in.Name)
-	if errors.Is(err, errNoAgent) {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	}
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) {
 		return
 	}
 	e.rename(w, r, c.Org, c.Machine, cur, in, func(next string) bool {
@@ -97,7 +104,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		return
 	}
 	if in.Name != cur.preferred() || in.Agent != "" && in.Agent != cur.id(org) {
-		sdk.WriteError(w, http.StatusConflict, "changed", "the agent changed; refresh and try again")
+		succeeded(w, errMoved)
 		return
 	}
 	if next == in.Name {
@@ -110,7 +117,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 	err := e.change(org, func(st *orgState) error {
 		p := st.Agents[cur.Name]
 		if p == nil || p.Session != cur.Session || p.preferred() != in.Name {
-			return errNoAgent
+			return errMoved
 		}
 		if other := st.named(next); other != nil && other != p {
 			return errTaken
@@ -122,22 +129,16 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		p.Names = append([]string{next}, slices.DeleteFunc(p.Names, func(n string) bool { return n == next })...)
 		return nil
 	})
-	switch {
-	case errors.Is(err, errTaken):
-		sdk.WriteError(w, http.StatusConflict, "exists", err.Error())
-	case errors.Is(err, errNoAgent):
-		sdk.WriteError(w, http.StatusConflict, "changed", "the agent changed; refresh and try again")
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-	default:
-		e.forget(org)
-		e.host.Changed(r, org, by, "hire "+in.Name+" renamed to "+next)
-		out := map[string]string{"name": next, "agent": cur.id(org)}
-		if apps := e.renameApps(r.Context(), org, cur); apps != nil {
-			out["apps"] = oneLine(apps.Error(), 500)
-		}
-		sdk.WriteJSON(w, http.StatusOK, out)
+	if !succeeded(w, err) {
+		return
 	}
+	e.forget(org)
+	e.host.Changed(r, org, by, "hire "+in.Name+" renamed to "+next)
+	out := map[string]string{"name": next, "agent": cur.id(org)}
+	if apps := e.renameApps(r.Context(), org, cur); apps != nil {
+		out["apps"] = oneLine(apps.Error(), 500)
+	}
+	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
 // renameAppsWait is the longest a rename waits on the agent's apps at its sources.

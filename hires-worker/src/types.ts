@@ -1,4 +1,4 @@
-// What the org server sends the worker (internal/hires/worker.go has the other side).
+// What the org server sends the worker (server/hires/worker.go has the other side).
 import type { Schema } from "@earendil-works/pi-schema";
 
 /** The model an agent thinks with. */
@@ -73,7 +73,7 @@ export interface CheckRequest {
 	key: string;
 }
 
-/** A line of a transcript, as `context-drop read` shows it. */
+/** A line of a transcript, as `cdrop read` shows it. */
 export interface Line {
 	role: "user" | "assistant" | "tool" | "error" | "compacted";
 	text?: string;

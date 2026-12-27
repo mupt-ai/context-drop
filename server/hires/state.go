@@ -7,16 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
-	"net/url"
-	"slices"
 	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
@@ -30,19 +26,9 @@ func (c hire) thinking() thinking {
 	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt, c.PersonalPlanAt}
 }
 
-// Model is the model a hire thinks with, and where it is served.
-type Model struct {
-	// Provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, dari for a Dari router (BaseURL is one of the
-	// account's routers, empty for its default), a kind of subscription (see subscriptions.go), or custom for an
-	// OpenAI-compatible endpoint at BaseURL.
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	BaseURL  string `json:"base_url,omitempty"`
-	// Credential is an explicit saved slot; empty uses the historic provider slot.
-	Credential string `json:"credential,omitempty"`
+func (c *hire) think(t thinking) {
+	c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt, c.PersonalPlanAt = t.model, t.sealed, t.fromWho, t.sharedPlanAt, t.personalPlanAt
 }
-
-func (m Model) slot() string { return firstOf(m.Credential, m.Provider) }
 
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
 // for them (see credentials.go), by whose they are: a person's ID, or CredsOrg for the org's own.
@@ -51,6 +37,13 @@ type orgState struct {
 	Retired map[string]string `json:"retired,omitempty"`
 	Agents  map[string]*hire  `json:"agents,omitempty"`
 	Creds   map[string]*creds `json:"creds,omitempty"`
+}
+
+// clearFront leaves the org with no front hire, for another to be it.
+func (st *orgState) clearFront() {
+	for _, c := range st.Agents {
+		c.Front = false
+	}
 }
 
 // Who a hire may message among people, and who may message it.
@@ -87,7 +80,7 @@ type hire struct {
 	// ID, or CredsOrg. Model is then what it asks them for.
 	ModelFrom string `json:"model_from,omitempty"`
 	// SharedPlanAt binds an administrator's explicit offer to pay to one sign-in.
-	// Legacy shared ModelFrom values alone never authorize spending.
+	// ModelFrom alone never authorizes spending it.
 	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
 	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
@@ -169,9 +162,6 @@ const maxTries = 5
 // maxPending is how many unfinished messages a hire holds; more are refused.
 const maxPending = 200
 
-// errRemade is a change made to a hire that was removed, and made again under its name, meanwhile.
-var errRemade = errors.New("made again")
-
 // errNoChange makes an update write nothing.
 var errNoChange = errors.New("no change")
 
@@ -252,17 +242,11 @@ func hostOf(credential string) string {
 
 // hosts reports whether a call made with auth, its Authorization header, is the hire's own: made with
 // the credential its server gave the worker. One not yet served has no worker, and takes no call: what calls is a
-// worker of another, such as a removed agent of its name. Only one made before agents had sessions of their own,
-// still served by a server from then, has none to check.
-func (c hire) hosts(auth string) bool {
-	return c.matchesHost(hostOf(auth))
-}
+// worker of another, such as a removed agent of its name.
+func (c hire) hosts(auth string) bool { return c.matchesHost(hostOf(auth)) }
 
 func (c hire) matchesHost(fingerprint string) bool {
-	if c.Host == "" {
-		return c.Session == ""
-	}
-	return subtle.ConstantTimeCompare([]byte(c.Host), []byte(fingerprint)) == 1
+	return c.Host != "" && subtle.ConstantTimeCompare([]byte(c.Host), []byte(fingerprint)) == 1
 }
 
 // newSession makes a hire's session.
@@ -272,10 +256,7 @@ func newSession() string { return agents.MakeID(agents.Pi, newID()) }
 // hires does not read their conversations. Each has a log of its own, which one made again under its
 // name never reads.
 func (c hire) logName() string {
-	if c.Session == "" {
-		return Name + "-log/" + c.Name
-	}
-	return Name + "-log/" + c.Name + "/" + c.Session
+	return Name + "-log/" + c.workerKey()
 }
 
 // forgetSession deletes a hire's conversation.
@@ -283,265 +264,8 @@ func (e *Ext) forgetSession(org string, c hire) error {
 	return e.host.Trim(c.logName(), org, math.MaxInt64)
 }
 
-// Tools are the core tools a hire can do, by the names its model calls them.
-// Extension tools are added dynamically from the org server's extension registry.
-var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", requestMachineAccess, "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
-
-// sandboxTools are the tools that run on its computer, which a hire without one does not have. They are
-// pi-durable's own, which the worker has: the server only says which of them the agent may use.
-var sandboxTools = []string{"bash", "read", "write", "edit"}
-
-// A registry lookup also asks each extension for its connection status. Use one
-// snapshot for a response, never shared across requests or authorization checks.
-type toolCatalog []sdk.RegisteredTool
-
-func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
-	if e == nil || e.host == nil {
-		return nil
-	}
-	return e.host.ExtensionTools(ctx, org, sdk.AudienceHires)
-}
-
-func (tools toolCatalog) names() []string {
-	names := slices.Clone(Tools)
-	for _, rt := range tools {
-		if !slices.Contains(names, rt.Tool.Name) {
-			names = append(names, rt.Tool.Name)
-		}
-	}
-	return names
-}
-
-// agentTools returns the tools a hire is allowed to use in org (core tools plus
-// connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos/APIKeys).
-// An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
-// active for this agent when the agent has an installed app of its own at that source.
-func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
-	return e.agentToolsFrom(ctx, org, c, e.catalog(ctx, org))
-}
-
-func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools []sdk.RegisteredTool) []string {
-	return agentToolsWithSources(c, extTools, func() []sdk.AgentSource { return e.host.Sources(ctx, org, c.id(org)) })
-}
-
-func agentToolsWithSources(c hire, extTools []sdk.RegisteredTool, sources func() []sdk.AgentSource) []string {
-	out := c.tools()
-	extByName := make(map[string]sdk.RegisteredTool, len(extTools))
-	for _, rt := range extTools {
-		extByName[rt.Tool.Name] = rt
-	}
-	var sourceApps map[string]bool
-	hasSourceApp := func(extName string) bool {
-		if sourceApps == nil {
-			sourceApps = map[string]bool{}
-			for _, src := range sources() {
-				for _, app := range src.Apps {
-					if app.Installed {
-						sourceApps[src.Kind] = true
-						break
-					}
-				}
-			}
-		}
-		return sourceApps[extName]
-	}
-	extActive := func(rt sdk.RegisteredTool) bool {
-		return rt.Connected || hasSourceApp(rt.Extension)
-	}
-	// Drop any tool owned by a registered extension that is currently disconnected,
-	// or gated by DefaultDenied/RequiresRepos.
-	filtered := out[:0]
-	for _, name := range out {
-		if rt, managed := extByName[name]; managed {
-			if !extActive(rt) || !c.permitsExtension(rt.Tool) {
-				continue
-			}
-		}
-		filtered = append(filtered, name)
-	}
-	out = filtered
-	// Append connected extension tools not already in core Tools.
-	for _, rt := range extTools {
-		name := rt.Tool.Name
-		if slices.Contains(out, name) || !extActive(rt) {
-			continue
-		}
-		if !c.permitsExtension(rt.Tool) {
-			continue
-		}
-		out = append(out, name)
-	}
-	return out
-}
-
-func (e *Ext) agentHas(ctx context.Context, org string, c hire, tool string) bool {
-	return slices.Contains(e.agentTools(ctx, org, c), tool)
-}
-
-// agentPermits reports whether c's configured policy permits tool, independent of whether the owning
-// extension is currently connected in org.
-func (e *Ext) agentPermits(ctx context.Context, org string, c hire, tool string) bool {
-	if c.has(tool) {
-		return true
-	}
-	if e == nil || e.host == nil {
-		return false
-	}
-	for _, rt := range e.host.ExtensionTools(ctx, org, sdk.AudienceHires) {
-		if rt.Tool.Name != tool {
-			continue
-		}
-		return c.permitsExtension(rt.Tool)
-	}
-	return false
-}
-
-// Store the creation catalog alongside the denials so a server running the old
-// schema preserves both when it rewrites the org. A colon cannot occur in a tool
-// name. The marker alone represents an empty catalog; no marker means legacy.
-const appCatalog = "app:"
-
-func (c hire) needsGrant(t sdk.ToolSpec) bool {
-	return t.DefaultDenied || (slices.Contains(c.Denied, appCatalog) && !slices.Contains(c.Denied, appCatalog+t.Name))
-}
-
-func (c hire) permitsExtension(t sdk.ToolSpec) bool {
-	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
-		(!c.needsGrant(t) || slices.Contains(c.EnabledWrites, t.Name))
-}
-
-// tools are the core tools a hire has: the ones not taken away, and those of a computer only with one.
-func (c hire) tools() []string {
-	out := []string{}
-	for _, t := range Tools {
-		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-func (c hire) has(tool string) bool { return slices.Contains(c.tools(), tool) }
-
-// defaultModels are the model providers an org can bring a key for, with the model used when it names
-// none.
-var defaultModels = map[string]string{
-	"anthropic":         "claude-sonnet-5-5",
-	"openai":            "gpt-6.2-sol",
-	"google":            "gemini-flash-latest",
-	"xai":               "grok-4.7",
-	"meta":              "muse-spark-1.3",
-	"openrouter":        "",
-	"vercel-ai-gateway": "",
-	dari:                dariRouter,
-	custom:              "",
-}
-
-// dari is the provider of a Dari router: the account's default one, or one at its own endpoint. A router
-// picks the model for each request, so the model it is asked for is always dariRouter.
-const (
-	dari       = "dari"
-	dariRouter = "dari/routing"
-)
-
-// custom is the provider of an OpenAI-compatible endpoint the org or the server names by URL.
-const custom = "custom"
-
-// providerOf guesses a key's provider from how it starts.
-func providerOf(key string) string {
-	switch {
-	case strings.HasPrefix(key, "dari_"):
-		return dari
-	case strings.HasPrefix(key, "sk-ant-"):
-		return "anthropic"
-	case strings.HasPrefix(key, "sk-or-"):
-		return "openrouter"
-	case strings.HasPrefix(key, "AIza"):
-		return "google"
-	case strings.HasPrefix(key, "xai-"):
-		return "xai"
-	case strings.HasPrefix(key, "sk-"):
-		return "openai"
-	}
-	return ""
-}
-
-// complete fills in what a model leaves out, and says what is still missing. key is the key it will
-// be used with.
-func (m Model) complete(key string) (Model, error) {
-	m, err := m.providerEndpoint(key)
-	if err != nil {
-		return m, err
-	}
-	if m.Model == "" {
-		m.Model = defaultModels[m.Provider]
-	}
-	if m.Model == "" {
-		return m, errors.New("name the model with --model")
-	}
-	return m, nil
-}
-
-// providerEndpoint validates the destination independently of any hire's model.
-func (m Model) providerEndpoint(key string) (Model, error) {
-	m.Provider, m.Model, m.BaseURL = strings.TrimSpace(m.Provider), strings.TrimSpace(m.Model), strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
-	if m.Provider == "" && providerOf(key) == dari {
-		// A Dari key, with a router's endpoint or for the default one.
-		m.Provider = dari
-	}
-	if m.BaseURL != "" && m.Provider == "" {
-		m.Provider = custom
-	}
-	if m.Provider == "" {
-		m.Provider = providerOf(key)
-	}
-	_, ok := defaultModels[m.Provider]
-	switch {
-	case isSub(m.Provider):
-		return m, errors.New("a subscription is signed in to, not given a key: connect it under Credentials in the console, or with `cdrop hire credentials connect`")
-	case m.Provider == "":
-		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
-	case !ok:
-		return m, errors.New("provider is anthropic, openai, google, xai, meta, openrouter, vercel-ai-gateway, or dari; or give an OpenAI-compatible endpoint with --base-url")
-	case m.Provider == custom && m.BaseURL == "":
-		return m, errors.New("a custom provider needs --base-url")
-	case m.Provider != custom && m.Provider != dari && m.BaseURL != "":
-		return m, errors.New("--base-url is for an endpoint of your own, or a Dari router's; leave out --provider with it")
-	case m.Provider == dari && m.Model != "" && m.Model != dariRouter:
-		return m, fmt.Errorf("a Dari router picks the model itself: leave out --model (it is asked for %s)", dariRouter)
-	}
-	if m.BaseURL != "" {
-		if u, err := url.Parse(m.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return m, fmt.Errorf("%s is not an endpoint: give one that starts with https://", m.BaseURL)
-		}
-	}
-	return m, nil
-}
-
-// AuthorizeFollowUp requires the worker fingerprint at issue only. Later
-// calls authenticate the sealed instance ID, never the current worker.
-func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read sdk.ToolSpec) bool {
-	machine, _, ok := pool.SplitID(id)
-	if !ok || !pool.IsAgentMachine(machine) {
-		return false
-	}
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
-	if err != nil || c.Session == "" || c.id(org) != id || (fingerprint != "" && !c.matchesHost(fingerprint)) {
-		return false
-	}
-	// Turn restrictions apply to the originating call, not unrelated later turns.
-	for _, t := range []sdk.ToolSpec{tool, read} {
-		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name, "") != "") {
-			return false
-		}
-	}
-	return repo == "" || slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo)
-}
-
 // Permissions are independent of the model and of the machine allowlist.
-// Only imported records can delegate the creator's identity or receive their DMs.
+// Only a hire made for one person before permissions were kept speaks as its creator or receives their DMs.
 type Permissions struct {
 	CreatorEdits    bool `json:"creator_edits"`
 	PrivateHistory  bool `json:"private_history"`
@@ -551,14 +275,14 @@ type Permissions struct {
 	OrgKeys         bool `json:"org_keys"`
 }
 
-// Decode at the record boundary so reads, cached lists and transactional updates
-// agree before the first write. Never infer grants from an empty new allowlist.
+// UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it
+// had then. An empty list of machines stored since is no machines, never all of them.
 func (c *hire) UnmarshalJSON(data []byte) error {
 	type record hire
 	var in struct {
 		*record
-		Legacy bool            `json:"personal"`
-		Policy json.RawMessage `json:"permissions"`
+		Personal bool            `json:"personal"`
+		Policy   json.RawMessage `json:"permissions"`
 	}
 	in.record = (*record)(c)
 	if err := json.Unmarshal(data, &in); err != nil {
@@ -570,7 +294,7 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 		}
 		return json.Unmarshal(in.Policy, &c.Permissions)
 	}
-	if in.Legacy {
+	if in.Personal {
 		c.Permissions = Permissions{CreatorEdits: true, PrivateHistory: true, DelegateCreator: true, CreatorDM: true}
 		if c.Machines == nil {
 			c.Machines = []string{"mine"}

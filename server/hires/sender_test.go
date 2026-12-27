@@ -35,7 +35,7 @@ func TestSenderConfirmationRetriesOnlyTheQueueWrite(t *testing.T) {
 	h := &senderFinishHost{agent: hire{Session: "test", ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, Pending: []job{j, {ID: "next"}}}}
 	r := runner{e: &Ext{host: h}, session: "test", name: "team", queue: h.agent.Pending}
 	with := h.agent.thinking()
-	r.finish(t.Context(), j, "", &with, true)
+	r.finish(t.Context(), j, turnResult{with: &with, confirmedSender: true})
 	if h.attempts != 2 || h.agent.Unsettled != "" || h.agent.Turn != "" || len(h.agent.Pending) != 1 || h.agent.Pending[0].ID != "next" {
 		t.Fatal("completion and removal were not committed together")
 	}

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -90,49 +89,8 @@ type apiRef struct {
 	Request      string `json:"request"`
 }
 
-// apiState is what the API keeps of one hire's apps: their conversations, by key and conversation.
-type apiState struct {
-	Convs map[string]*apiConv `json:"convs,omitempty"`
-}
-
-type apiConv struct {
-	Key          string       `json:"key"`
-	Conversation string       `json:"conversation"`
-	Last         time.Time    `json:"last"`
-	Requests     []apiRequest `json:"requests,omitempty"`
-}
-
-// apiRequest is one message an app sent, by its request ID. Digest tells the same message sent again from
-// another one under the same ID, and Queued is set once it is on the hire's record.
-type apiRequest struct {
-	ID      string    `json:"id"`
-	Message string    `json:"message"`
-	Digest  string    `json:"digest"`
-	At      time.Time `json:"at"`
-	Queued  bool      `json:"queued,omitempty"`
-}
-
-// apiEvent is one event in a conversation, as an app reads it.
-type apiEvent struct {
-	Seq     int64     `json:"seq"`
-	Type    string    `json:"type"`
-	Message string    `json:"message_id"`
-	Request string    `json:"request_id,omitempty"`
-	Text    string    `json:"text,omitempty"`
-	Error   string    `json:"error,omitempty"`
-	At      time.Time `json:"at"`
-}
-
 // apiID is what a conversation and a request ID may be.
 var apiID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-
-func apiStateName(agent string) string { return Name + "-api/" + agent }
-
-func convKey(key, conversation string) string { return key + "/" + conversation }
-
-func convLog(agent, key, conversation string) string {
-	return Name + "-api/" + agent + "/" + key + "/" + conversation
-}
 
 func keyHash(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
@@ -178,7 +136,7 @@ func (e *Ext) turnTools(ctx context.Context, org string, c hire, j job) (names [
 	}
 	k := c.key(j.API.Key)
 	if k == nil {
-		return nil, "the API key this message came with was revoked"
+		return nil, keyRevoked
 	}
 	if k.Tools {
 		return all, ""
@@ -186,15 +144,11 @@ func (e *Ext) turnTools(ctx context.Context, org string, c hire, j job) (names [
 	return slices.DeleteFunc(all, func(t string) bool { return t != appTool }), ""
 }
 
-func turnTools(c hire, j job) (names []string, refused string) {
-	var e *Ext
-	return e.turnTools(context.Background(), "", c, j)
-}
-
 // mayCallNow refuses a tool call the message the hire is working on does not allow. turn is the
 // message the worker made the call for: a call made for another than the one the agent is on now outlived its
 // message, and is refused whatever the tool. While the agent answers an app it has message_app alone, unless the
-// app's key has the agent's tools, and message_app answers only an app, for a call that names its message.
+// app's key has the agent's tools, and message_app answers only an app. turn is empty for a call that is not the
+// worker's own, as one an extension makes for the hire is.
 func (c hire) mayCallNow(tool, turn string) string {
 	j := c.turnJob()
 	if turn != "" && turn != c.Turn {
@@ -214,8 +168,6 @@ func (c hire) mayCallNow(tool, turn string) string {
 		return ""
 	case tool != appTool:
 		return fmt.Sprintf("while you answer an app, message_app is your only tool, and %s is not it", tool)
-	case turn == "":
-		return "message_app needs a worker that names the message each call is for; nothing was sent"
 	}
 	return ""
 }
@@ -310,7 +262,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	org := r.PathValue("org")
 	if e.off() {
-		noWorker(w)
+		succeeded(w, errNoWorker)
 		return
 	}
 	if cur.ModelFrom == senderPlan {
@@ -347,16 +299,8 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(in.Text))
 	digest := hex.EncodeToString(sum[:16])
-	ref, dup, queued, why, err := e.claim(org, cur.Name, cur.keyIDs(), k.ID, in.Conversation, in.RequestID, digest, now)
-	switch {
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	case why == "conflict":
-		sdk.WriteError(w, http.StatusConflict, "conflict", "this request_id was sent with another message; use a new request_id for a new message")
-		return
-	case why != "":
-		sdk.WriteError(w, http.StatusTooManyRequests, "busy", why)
+	ref, dup, queued, err := e.claim(org, cur.Name, cur.keyIDs(), k.ID, in.Conversation, in.RequestID, digest, now)
+	if !succeeded(w, err) {
 		return
 	}
 	// A message taken before but not noted as queued may have been queued and finished long ago: its
@@ -367,7 +311,6 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if !queued {
 		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
-		full := false
 		err := e.update(org, cur.Name, func(c *hire) error {
 			switch {
 			case c.key(k.ID) == nil:
@@ -375,22 +318,17 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 			case slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID }), slices.Contains(c.APIDone, j.ID):
 				return errNoChange
 			case len(c.Pending) >= maxPending:
-				full = true
-				return errNoChange
+				w.Header().Set("Retry-After", "30")
+				return refusal{http.StatusTooManyRequests, "busy", fmt.Sprintf("the hire has %d messages waiting; try again later with the same request_id", maxPending)}
 			}
 			c.Pending = append(c.Pending, j)
 			return nil
 		})
-		switch {
-		case errors.Is(err, errNoAgent):
+		if errors.Is(err, errNoAgent) {
 			unauthorized(w) // the key was revoked meanwhile
 			return
-		case err != nil:
-			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		case full:
-			w.Header().Set("Retry-After", "30")
-			sdk.WriteError(w, http.StatusTooManyRequests, "busy", fmt.Sprintf("the hire has %d messages waiting; try again later with the same request_id", maxPending))
+		}
+		if !succeeded(w, err) {
 			return
 		}
 		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
@@ -403,114 +341,6 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		"request_id": in.RequestID, "duplicate": dup})
 }
 
-// claim records an app's message under its request ID, or finds the one sent before under it. why is set when
-// it was not taken: "conflict" for another message under the ID, else why not.
-// live are the agent's keys as its record had them: a conversation a revoked key left, which nobody reads and
-// which goes with the agent, takes no place of the new ones'.
-func (e *Ext) claim(org, agent string, live []string, key, conversation, request, digest string, now time.Time) (ref apiRef, dup, queued bool, why string, err error) {
-	var st apiState
-	var dropped []string
-	err = e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
-		dropped = st.prune(now)
-		if st.Convs == nil {
-			st.Convs = map[string]*apiConv{}
-		}
-		id := convKey(key, conversation)
-		c := st.Convs[id]
-		if c == nil {
-			if st.count(live) >= maxConvs {
-				why = fmt.Sprintf("the hire has %d conversations with apps; one is let go after %d days unused", maxConvs, int(convIdle.Hours()/24))
-				return nil
-			}
-			c = &apiConv{Key: key, Conversation: conversation}
-			st.Convs[id] = c
-		}
-		if i := slices.IndexFunc(c.Requests, func(q apiRequest) bool { return q.ID == request }); i >= 0 {
-			q := c.Requests[i]
-			if q.Digest != digest {
-				why = "conflict"
-				return nil
-			}
-			ref, dup, queued = apiRef{Key: key, Conversation: conversation, Message: q.Message, Request: request}, true, q.Queued
-			return nil
-		}
-		ref = apiRef{Key: key, Conversation: conversation, Message: "msg_" + newID() + newID(), Request: request}
-		c.Requests = append(c.Requests, apiRequest{ID: request, Message: ref.Message, Digest: digest, At: now})
-		if len(c.Requests) > maxRequests {
-			c.Requests = c.Requests[len(c.Requests)-maxRequests:]
-		}
-		c.Last = now
-		return nil
-	})
-	if err == nil {
-		e.dropLogs(org, agent, dropped, true)
-	}
-	return ref, dup, queued, why, err
-}
-
-// queued notes that a message is on the hire's record. Not noting it does no harm: sent again,
-// the message is found there or among those finished, and is not queued twice.
-func (e *Ext) queued(org, agent, key, conversation, request string) {
-	var st apiState
-	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
-		if c := st.Convs[convKey(key, conversation)]; c != nil {
-			for i := range c.Requests {
-				if c.Requests[i].ID == request {
-					c.Requests[i].Queued = true
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		e.host.Log().Warn("hire api", "org", org, "agent", agent, "err", err)
-	}
-}
-
-// count is how many conversations these keys have.
-func (st *apiState) count(keys []string) int {
-	n := 0
-	for _, c := range st.Convs {
-		if slices.Contains(keys, c.Key) {
-			n++
-		}
-	}
-	return n
-}
-
-// prune forgets the request IDs older than requestTTL, and the conversations unused for convIdle, whose logs
-// it returns.
-func (st *apiState) prune(now time.Time) (dropped []string) {
-	for id, c := range st.Convs {
-		c.Requests = slices.DeleteFunc(c.Requests, func(q apiRequest) bool { return now.Sub(q.At) > requestTTL })
-		if now.Sub(c.Last) > convIdle {
-			dropped = append(dropped, id)
-			delete(st.Convs, id)
-		}
-	}
-	return dropped
-}
-
-// dropLogs deletes the events of conversations, by key and conversation. A conversation that may come back,
-// one let go for being unused, keeps its last event, so its places carry on from there.
-func (e *Ext) dropLogs(org, agent string, convs []string, keepLast bool) {
-	for _, id := range convs {
-		key, conversation, _ := strings.Cut(id, "/")
-		name := convLog(agent, key, conversation)
-		before := int64(math.MaxInt64)
-		if keepLast {
-			ents, err := e.host.Entries(name, org, 0)
-			if err != nil || len(ents) == 0 {
-				continue
-			}
-			before = ents[len(ents)-1].Seq
-		}
-		if err := e.host.Trim(name, org, before); err != nil {
-			e.host.Log().Warn("hire api", "org", org, "agent", agent, "err", err)
-		}
-	}
-}
-
 // keyIDs are the IDs of c's API keys.
 func (c hire) keyIDs() []string {
 	ids := make([]string, 0, len(c.APIKeys))
@@ -518,108 +348,6 @@ func (c hire) keyIDs() []string {
 		ids = append(ids, k.ID)
 	}
 	return ids
-}
-
-// dropAPI forgets the conversations of these keys of a hire's.
-func (e *Ext) dropAPI(org, agent string, keys ...string) {
-	e.dropAPIWhere(org, agent, func(key string) bool { return slices.Contains(keys, key) })
-}
-
-// dropAPIExcept forgets the conversations of every key of a hire's but these: a removed agent's,
-// revoked keys' included, while one made again under the name keeps its own.
-func (e *Ext) dropAPIExcept(org, agent string, keep []string) {
-	e.dropAPIWhere(org, agent, func(key string) bool { return !slices.Contains(keep, key) })
-}
-
-func (e *Ext) dropAPIWhere(org, agent string, drop func(key string) bool) {
-	var st apiState
-	var dropped []string
-	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
-		for id, c := range st.Convs {
-			if drop(c.Key) {
-				dropped = append(dropped, id)
-				delete(st.Convs, id)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		e.host.Log().Warn("hire api", "org", org, "agent", agent, "err", err)
-		return
-	}
-	e.dropLogs(org, agent, dropped, false)
-}
-
-// event adds an event to a conversation's log, at the place after its last.
-func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
-	name := convLog(agent, ref.Key, ref.Conversation)
-	ev.Message, ev.Request, ev.At = ref.Message, ref.Request, time.Now().UTC()
-	for range 10 {
-		ents, err := e.host.Entries(name, org, 0)
-		if err != nil {
-			return err
-		}
-		// The same answer, or the same message done, is written once: a tool call cut off by a restart may
-		// be made again, and a message finished again after one.
-		for _, en := range ents {
-			var was apiEvent
-			if json.Unmarshal([]byte(en.Data), &was) == nil && was.Message == ev.Message && was.Type == ev.Type && was.Text == ev.Text {
-				return nil
-			}
-		}
-		ev.Seq = 1
-		if len(ents) > 0 {
-			ev.Seq = ents[len(ents)-1].Seq + 1
-		}
-		data, _ := json.Marshal(ev)
-		err = e.host.Append(name, org, sdk.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
-		if errors.Is(err, sdk.ErrWritten) {
-			continue
-		}
-		if err == nil && ev.Seq > maxEvents {
-			err = e.host.Trim(name, org, ev.Seq-maxEvents+1)
-		}
-		return err
-	}
-	return errors.New("the conversation is being written too fast; try again")
-}
-
-// answered reports whether a conversation's log has an event of a message.
-func (e *Ext) answered(org, agent string, ref apiRef) bool {
-	ents, err := e.host.Entries(convLog(agent, ref.Key, ref.Conversation), org, 0)
-	if err != nil {
-		return false
-	}
-	for _, en := range ents {
-		var ev apiEvent
-		if json.Unmarshal([]byte(en.Data), &ev) == nil && ev.Message == ref.Message {
-			return true
-		}
-	}
-	return false
-}
-
-// apiDone tells the app a message of its is done, unless its key is gone. An error is the store's: the
-// message stays on the queue, to be finished again.
-func (e *Ext) apiDone(org, agent string, j job, failed string) error {
-	c, err := e.get(org, agent)
-	if errors.Is(err, errNoAgent) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if c.key(j.API.Key) == nil {
-		return nil
-	}
-	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
-		return err
-	}
-	// Revoked while it was written: its conversations are deleted already, and this one goes too.
-	if now, err := e.get(org, agent); err == nil && now.key(j.API.Key) == nil {
-		e.dropLogs(org, agent, []string{convKey(j.API.Key, j.API.Conversation)}, false)
-	}
-	return nil
 }
 
 // appReply is message_app: an answer to the app whose message the hire is working on.
@@ -682,8 +410,7 @@ func (e *Ext) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	ents, err := e.host.Entries(convLog(cur.Name, k.ID, conversation), r.PathValue("org"), after+1)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if !succeeded(w, err) {
 		return
 	}
 	out := map[string]any{"conversation": conversation, "events": []apiEvent{}, "next": after}

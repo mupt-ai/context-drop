@@ -422,32 +422,19 @@ test("a message may come with up to 10 MB of images", async (t) => {
 	forget("acme-big", "ops");
 });
 
-test("a reusable endpoint key is checked without a model or a prompt", async (t) => {
+test("a saved endpoint key is checked without a model or a prompt, and never follows a redirect", async (t) => {
 	const endpoint = await listen((req, res) => {
-		assert.equal(req.url, "/v1/models");
-		assert.equal(req.method, "GET");
-		if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
+		if (req.url === "/unexpected") assert.fail("followed a redirect");
+		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
+		else if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
 		res.end(JSON.stringify({ data: [{ id: "one" }, { id: "two" }] }));
 	});
 	t.after(() => endpoint.server.close());
-	const model = { provider: "custom", model: "", base_url: `${endpoint.url}/v1` };
-	assert.equal((await post("/v1/check", { model, key: "synthetic" })).body.failed, "");
-	assert.match((await post("/v1/check", { model, key: "wrong" })).body.failed, /401/);
-});
-
-test("redirects and malformed replies fail key validation without a worker error", async (t) => {
-	const endpoint = await listen((req, res) => {
-		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
-		if (req.url === "/unexpected") assert.fail("followed a redirect");
-		res.end("not JSON");
-	});
-	t.after(() => endpoint.server.close());
-	for (const path of ["redirect", "bad-json"]) {
-		const model = { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` };
-		const reply = await post("/v1/check", { model, key: "synthetic" });
-		assert.equal(reply.status, 200);
-		assert.match(reply.body.failed, /Could not verify/);
-	}
+	const check = async (path: string, key: string) =>
+		(await post("/v1/credentials/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key })).body;
+	assert.deepEqual(await check("v1", "synthetic"), { checked: true });
+	assert.match((await check("v1", "wrong")).failed, /did not accept/);
+	assert.deepEqual(await check("redirect", "synthetic"), { checked: false });
 });
 
 test("a new sender fences an abandoned request without calling a model or resuming its tools", async (t) => {

@@ -1,7 +1,6 @@
 package hires
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -45,12 +44,8 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
-	cur, err := e.lookup(c.Org, in.Name)
-	if errors.Is(err, errNoAgent) {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", in.Name))
-		return
-	} else if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) {
 		return
 	}
 	if cur.ModelFrom == senderPlan {
