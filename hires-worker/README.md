@@ -1,10 +1,9 @@
 # Hires' worker
 
-Runs [hires](../docs/hires.mdx) on pi-durable. The org server owns the durable inbox and opens an authenticated WebSocket to the worker when work is available. The worker claims inputs, submits them to pi-durable, and receives pushes while pi is working. It calls back to the org server for journal commits and permitted tools. It can run file and shell tools on the hire's scoped E2B sandbox. It keeps only disposable copies of the durable journal in memory.
+Runs [hires](../docs/hires.mdx) on pi-durable. The org server owns the inbox, lease and journal. The worker owns one execution loop (`src/agent.ts`); pi-durable owns model and tool scheduling. Slack and other channels enter through the same inbox.
 
 ```
 GET  /v1/agent   authenticated WebSocket: available, claim, run, offer/handoff, receipt
-POST /v1/turn    compatibility endpoint for pre-WebSocket servers
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed hire
@@ -21,15 +20,21 @@ Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORK
 
 ## Delivery and Isolation
 
-A queue write notifies the runner after commit. Postgres `LISTEN`/`NOTIFY` wakes the owning replica; reconnect wakes it to catch up from durable state. SQLite signals in process after commit. There is no inbox poll, heartbeat, or fetch at a tool boundary. The worker waits for already-received admissions, and pi places compatible follow-ups after the current tool round before its next model request. Parallel tools form one round. A message cannot alter a request already sent to the provider.
+```text
+input committed → server wakes the lease owner → WebSocket → pi-durable → durable receipt
+                                                        ├─ same scope: steer
+                                                        └─ other scope: hand off
+```
 
-A different requester, conversation, policy or payer does not join a running context. The worker hands off at the next safe tool boundary and opens the new input's independently authorized history, computer and tools. App inputs also keep their own reply routing; sender-funded inputs keep their individual consent and journal. Slack read, messaging and deliberate `react_slack` are extension tools; receiving a Slack input sends no acknowledgment. Reactions require the extension's tool grant and the selected bot's `reactions:write` scope and existing access to the conversation.
+Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. Already-received compatible inputs steer after the current tool round and before the next model request. A parallel tool batch is one round; an already-sent model request cannot change.
 
-On a lost connection the inbox keeps the input and linked offers. Recovery first inspects the committed journal without running the model to find a receipt or an unresolved provider invocation. Generation and compaction write a lease-fenced invocation marker before entering the SDK. The marker clears only in the journal commit that advances pi after a known provider outcome. A crash or ambiguous result can park the scope rather than redispatch a paid request; unrelated scopes can continue. This does not fence retries internal to a provider SDK or promise exactly-once side effects from arbitrary tools.
+Each input is independently authorized. A change in requester, conversation, policy or payer requires a clean context: no shared model history, tools, credentials or sandbox. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
+
+After disconnect, the inbox keeps the primary input and linked offers. The worker first checks the journal without calling a model. It records a lease-fenced intent before each logical generation or compaction call and resolves it in the same commit as the known outcome. An uncertain call parks that scope; unrelated scopes can continue. This does not prevent SDK-internal retries or make arbitrary tool effects exactly once.
 
 ## Rollout and Existing Data
 
-Coordinate server and worker revisions. The new server requires the authenticated `/v1/agent` upgrade; an old worker cannot drain the new inbox. Drain active legacy turns first. Do not roll back a server owning scoped pending work to one that can run those inputs in the old shared journal. Check WebSocket upgrades and request limits on the actual Cloud Run path only after deployment is approved. No new broker is required.
+Drain active legacy turns, then coordinate the server and worker upgrade: the old unary and steering-stream endpoints cannot bridge mixed legacy/current revisions. Verify authenticated WebSocket upgrades and request limits on the deployed path before opening traffic. Do not roll back scoped pending work into the legacy shared journal. No new broker is required.
 
 Legacy shared journals and sandbox files do not have verified per-input provenance, including for currently personal hires. They are not moved or deleted, and previous transcript permissions still apply to legacy entries. **All new execution scopes start with empty model history and no legacy computer files**: console, enrolled machines, Slack conversations, peers, app conversations, and sender-funded inputs. The console adds the reader's own current console scope and up to 30 completed sender-funded journals from the reader's current org membership, even if they disconnected their provider. Reading cannot authorize a model request. An enrolled machine can add its own enrollment's current scope, but cannot read paid receipts on the member's behalf. Neither view adds another requester's history, or an app's or Slack conversation's private entries. An org API key sees only its current key scope. A hire app reads its own replies through its event API; its pending or archived inputs are not transcript grants.
 
