@@ -545,8 +545,25 @@ func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 		o.botEvent(t, made.AppID, "own-signing", id, ev)
 	}
 
+	// Seeing the worker's request is not the same as settling its receipt. Keep
+	// these messages standalone rather than offering the next one's attachments
+	// for steering while the current input is still active.
+	settledTurn := func(ts string, wantFetches int) workerTurn {
+		t.Helper()
+		got := turnOf(t, w, "ts: "+ts)
+		waitFor(t, "receipt for "+ts, func() bool {
+			var list hires.List
+			return o.c.Post(t.Context(), "agents/list", struct{}{}, &list) == nil && len(list.Agents) == 1 && list.Agents[0].Waiting == 0
+		})
+		fetched := o.fetched()
+		if len(fetched) != wantFetches || slices.ContainsFunc(fetched, func(auth string) bool { return auth != "Bearer xoxb-own" }) {
+			t.Fatalf("after %s fetched files as %v, want %d cumulative downloads as the bot that took the message", ts, fetched, wantFetches)
+		}
+		return got
+	}
+
 	dm("E1", "this", "1700000080.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG)))
-	got := turnOf(t, w, "ts: 1700000080.000000")
+	got := settledTurn("1700000080.000000", 1)
 	if !slices.Equal(got.Images, want) {
 		t.Fatalf("it was given the images %+v, want the screenshot as it is on Slack", got.Images)
 	}
@@ -554,13 +571,13 @@ func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 		t.Fatalf("it was told %q, want what was said and the screenshot named", got.Text)
 	}
 	toldNoSecrets(t, got.Text)
-	if a := o.slack.auths("files.info"); len(a) != 1 || a[0] != "Bearer xoxb-own" || !slices.Equal(o.fetched(), []string{"Bearer xoxb-own"}) {
-		t.Fatalf("asked Slack for the file as %v and fetched it as %v, want the bot that took the message, once each", a, o.fetched())
+	if a := o.slack.auths("files.info"); len(a) != 1 || a[0] != "Bearer xoxb-own" {
+		t.Fatalf("asked Slack for the file as %v, want the bot that took the message, once", a)
 	}
 
 	// A screenshot alone is a message all the same; one Slack gives no more than the ID of is said to be there.
 	dm("E2", "", "1700000081.000000", shot("F0000SHO", "screen\nshot.png", "image/png", len(shotPNG)), map[string]any{"id": "F0000HID", "file_access": "check_file_info"})
-	got = turnOf(t, w, "ts: 1700000081.000000")
+	got = settledTurn("1700000081.000000", 2)
 	if !slices.Equal(got.Images, want) || !strings.HasSuffix(got.Text, "\n\n"+given+"\n"+
 		"[Attached on Slack, which you can't open: a file. Ask them for what you need from it as text.]") {
 		t.Fatalf("it was given %q with %d images, want the screenshot, and the file it can't see said to be there", got.Text, len(got.Images))
@@ -570,7 +587,7 @@ func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 	o.botEventFrom(t, made.AppID, "own-signing", map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": made.AppID, "event_id": "E3", "is_ext_shared_channel": true,
 		"event": map[string]any{"type": "message", "subtype": "file_share", "user": "U0000ALX", "text": "from outside", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000082.000000",
 			"files": []any{shot("F0000SHO", "shot.png", "image/png", len(shotPNG))}}})
-	got = turnOf(t, w, "ts: 1700000082.000000")
+	got = settledTurn("1700000082.000000", 2)
 	if len(got.Images) != 0 || !strings.Contains(got.Text, "[Attached on Slack, which you can't open: shot.png") {
 		t.Fatalf("in Slack Connect it was given %q with %d images, want the file named and not given", got.Text, len(got.Images))
 	}
@@ -581,15 +598,12 @@ func TestAHiresBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 	o.slack.noFiles = "xoxb-own"
 	o.slack.mu.Unlock()
 	dm("E4", "and this", "1700000083.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
-	got = turnOf(t, w, "ts: 1700000083.000000")
+	got = settledTurn("1700000083.000000", 2)
 	if len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (your Slack bot may not open files until it is approved again in Slack: `cdrop hire app ops` gives the link).") {
 		t.Fatalf("without files:read it was given %q with %d images, want it told how its bot is approved again", got.Text, len(got.Images))
 	}
 	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {
 		t.Fatalf("the bot is listed as %+v, want it installed, needing approving again, with the link that does it", b)
-	}
-	if n := len(o.fetched()); n != 2 {
-		t.Fatalf("the file was fetched %d times, want twice: for the two messages that gave it", n)
 	}
 }
 
