@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/extensionapi"
@@ -319,9 +321,7 @@ func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, err
 func (a *agentsServer) mustRun(t *testing.T, s *script, args ...string) string {
 	t.Helper()
 	out, err := a.run(t, s, args...)
-	if err != nil {
-		t.Fatalf("hire %v: %v\n%s", args, err, out)
-	}
+	require.NoError(t, err)
 	return out
 }
 
@@ -339,16 +339,12 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 		"E2B API Key":                {"e2b_org_key"},
 	}}
 	out := srv.mustRun(t, s, "create")
-	if len(srv.sent) != 1 {
-		t.Fatalf("sent %d creates, want 1", len(srv.sent))
-	}
+	require.Equal(t, len(srv.sent), 1)
 	got := srv.sent[0]
 	// Every agent has a computer: with no E2B account on the server, the key for it is asked for, not whether.
 	want := Settings{Name: "ops", Key: "sk-ant-secret", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"},
 		Machines: []string{"laptop", "devbox"}, E2BKey: "e2b_org_key"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("made %+v, want %+v", got, want)
-	}
+	require.That(t, reflect.DeepEqual(got, want), "made %+v, want %+v", got, want)
 	if !s.running("ops") || !s.closed {
 		t.Fatalf("closed %v, notes %v, said:\n%s", s.closed, s.notes, out)
 	}
@@ -396,9 +392,7 @@ func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
 	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[1], "server") {
 		t.Fatalf("offered %v", o)
 	}
-	if len(srv.saved) != 0 {
-		t.Fatalf("saved %+v, with nothing typed", srv.saved)
-	}
+	require.Equal(t, len(srv.saved), 0)
 }
 
 // The keys a person types making their first agent are saved for the org where they say so, once, and the agent
@@ -439,9 +433,7 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 	if want := (Settings{Name: "docs", KeySaved: true, Model: Model{Provider: "anthropic", Model: "claude-haiku-5-5"}, Machines: []string{"*"}}); len(srv.sent) != 2 || !reflect.DeepEqual(srv.sent[1], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent[1:], want)
 	}
-	if len(srv.saved) != 1 {
-		t.Fatalf("saved again: %+v", srv.saved)
-	}
+	require.Equal(t, len(srv.saved), 1)
 }
 
 // Keys kept only for the agent are sent with it, as before there was anything to save.
@@ -622,9 +614,7 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 		"That Model Did Not Work":    {"Choose another"},
 	}}
 	srv.mustRun(t, s, "create")
-	if len(srv.sent) != 2 {
-		t.Fatalf("sent %d creates, want the refused one and another", len(srv.sent))
-	}
+	require.Equal(t, len(srv.sent), 2)
 	first, second := srv.sent[0], srv.sent[1]
 	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !reflect.DeepEqual(first.Machines, []string{None}) {
 		t.Fatalf("first %+v", first)
@@ -759,9 +749,7 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 // A provider's refusal reads as its sentence, not the JSON it came in.
 func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 	got := why(&pool.Error{Code: "model", Message: `anthropic did not answer as claude-opus-5-5: model_error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}`})
-	if want := "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key"; got != want {
-		t.Fatalf("%q, want %q", got, want)
-	}
+	require.Equal(t, got, "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key")
 	if got := why(&pool.Error{Code: "model", Message: "openai did not answer as gpt-6.2-sol: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
 		t.Fatalf("a plain error was changed: %q", got)
 	}
@@ -815,9 +803,7 @@ const opsID = "agent-ops/pi-0a1b2c3d"
 func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 	const asked, where = "Can It Start Agents Here?", "Where Can It Start Them?"
 	here, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	other := t.TempDir()
 	for _, tc := range []struct {
 		name     string
@@ -882,9 +868,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 	ops := Status{Name: "ops", Agent: opsID, Tools: Tools, Machines: []string{All}}
 	sam := Status{Name: "sam", Agent: samID, Permissions: Permissions{DelegateCreator: true}, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
 	here, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	app := t.TempDir()
 	for _, tc := range []struct {
 		name    string
@@ -952,9 +936,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			if err != nil {
 				out += err.Error()
 			}
-			if !strings.Contains(out, tc.says) {
-				t.Fatalf("it said %q, want %q", out, tc.says)
-			}
+			require.Contains(t, out, tc.says)
 			who := opsID
 			if len(tc.args) > 1 && tc.args[1] == "sam" {
 				who = samID
@@ -962,9 +944,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			if !slices.Equal(srv.starters, tc.after) || !slices.Equal(srv.folders[who], tc.in) {
 				t.Fatalf("the list is %v and its folders %v, want %v and %v", srv.starters, srv.folders[who], tc.after, tc.in)
 			}
-			if has := slices.Contains(srv.args, who); has != tc.hasArgs {
-				t.Fatalf("it may give arguments: %v, want %v", has, tc.hasArgs)
-			}
+			require.Equal(t, slices.Contains(srv.args, who), tc.hasArgs)
 			if tc.byArgs && !tc.hasArgs && slices.Contains(srv.args, "agent-ops") {
 				t.Fatal("its machine's name may still give arguments")
 			}
@@ -1004,9 +984,7 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 			if tc.open {
 				want = []string{app.InstallURL}
 			}
-			if !slices.Equal(opened, want) {
-				t.Fatalf("opened %v, want %v", opened, want)
-			}
+			require.Slice(t, opened, want)
 		})
 	}
 }

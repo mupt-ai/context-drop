@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // An agent no app has a key to is told nothing of apps, and has no message_app. One that has keys answers an
@@ -16,9 +18,7 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 	}
 	keyed := plain
 	keyed.APIKeys = []apiKey{{ID: "k1", Label: "a"}}
-	if !strings.Contains(systemPrompt("acme", keyed), "# Apps") {
-		t.Fatal("an agent with API keys is not told of apps")
-	}
+	require.Contains(t, systemPrompt("acme", keyed), "# Apps")
 	other, _ := turnTools(keyed, job{ID: "j0"})
 	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
@@ -51,9 +51,7 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	// Revoked in the middle of the message: nothing more reaches the app.
 	revoked := c
 	revoked.APIKeys = nil
-	if revoked.mayCallNow(appTool, "app1") == "" {
-		t.Fatal("message_app let through after its key was revoked")
-	}
+	require.That(t, revoked.mayCallNow(appTool, "app1") != "", "message_app let through after its key was revoked")
 	// The agent has moved on: a call made for the app's message, still in flight, does nothing, whatever the
 	// tool, and message_app answers no app while the agent is on another message.
 	c.Turn = "msg1"
@@ -67,17 +65,13 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	}
 	// A message the agent gave up on is off the record: a late call for it does nothing.
 	c.Pending, c.Turn = c.Pending[1:], ""
-	if c.mayCallNow(appTool, "app1") == "" {
-		t.Fatal("a call for a message off the record was let through")
-	}
+	require.That(t, c.mayCallNow(appTool, "app1") != "", "a call for a message off the record was let through")
 }
 
 // A conversation a revoked key left takes no place of the ones the agent's keys may have.
 func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
 	st := apiState{Convs: map[string]*apiConv{"k1/a": {Key: "k1"}, "k1/b": {Key: "k1"}, "gone/c": {Key: "gone"}}}
-	if n := st.count([]string{"k1", "k2"}); n != 2 {
-		t.Fatalf("the live keys have %d conversations, want 2", n)
-	}
+	require.Equal(t, st.count([]string{"k1", "k2"}), 2)
 }
 
 // A key made now has the agent's tools: its app's messages get every tool the agent was given, message_app

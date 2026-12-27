@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/internal/pool"
@@ -13,33 +15,25 @@ import (
 // What an org tells a hire comes after what it is given, and says who told it.
 func TestAHiresPromptIsAddedToItsSystemPrompt(t *testing.T) {
 	plain := systemPrompt("acme", hire{Name: "ops"})
-	if strings.Contains(plain, "told you") {
-		t.Fatalf("an agent with no prompt was given a section for one:\n%s", plain)
-	}
+	require.That(t, !strings.Contains(plain, "told you"), "an agent with no prompt was given a section for one:\n%s", plain)
 	org := systemPrompt("acme", hire{Name: "ops", Prompt: "Be brief."})
 	if !strings.HasPrefix(org, plain) || !strings.Contains(org, "# What the org told you") || !strings.HasSuffix(org, "Be brief.\n") {
 		t.Fatalf("org prompt not added after the base prompt:\n%s", org)
 	}
 	own := systemPrompt("acme", hire{Name: "sam", Permissions: Permissions{CreatorEdits: true}, OwnerName: "Sam", Prompt: "Page me."})
-	if !strings.Contains(own, "# What Sam told you") {
-		t.Fatalf("a personal agent's prompt does not say whose it is:\n%s", own)
-	}
+	require.Contains(t, own, "# What Sam told you")
 }
 
 // --prompt-file reads a file or standard input; an empty --prompt is a prompt taken away, and no flag leaves it as it was.
 func TestPromptFlagsSayWhatToDoWithThePrompt(t *testing.T) {
 	file := t.TempDir() + "/p.md"
-	if err := os.WriteFile(file, []byte("From a file.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(file, []byte("From a file.\n"), 0o600))
 	settings := func(stdin string, args ...string) (Settings, error) {
 		var f flags
 		cmd := &cobra.Command{}
 		f.add(cmd, true)
 		cmd.SetIn(strings.NewReader(stdin))
-		if err := cmd.ParseFlags(args); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, cmd.ParseFlags(args))
 		return f.settings(cmd, pool.Client{}, "ops")
 	}
 	if in, err := settings("", "--prompt-file", file); err != nil || in.Prompt == nil || strings.TrimSpace(*in.Prompt) != "From a file." {
