@@ -294,7 +294,7 @@ Hires run on pi-durable, Pi's durable agent harness. The server stores one log p
 
 ## The Worker
 
-pi-durable runs in a separate Node service, `hires-worker`. The server sends it one message at a time with the model, key, instructions and tools. It calls back to the server, as the hire, for the log and all non-computer tools, which the server checks. It reaches the E2B sandbox directly. It holds model keys, E2B keys and subscription sign-ins only for the running message.
+pi-durable runs in a separate Node service, `hires`. The server sends it one message at a time with the model, key, instructions and tools. It calls back to the server, as the hire, for the log and all non-computer tools, which the server checks. It reaches the E2B sandbox directly. It holds model keys, E2B keys and subscription sign-ins only for the running message.
 
 Run as many workers as you like. Only the server may call them.
 
@@ -308,7 +308,7 @@ Run as many workers as you like. Only the server may call them.
 
 A `.run.app` worker is called with the server's Google identity, so only its service account may call it.
 
-Try it locally: `cd hires-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. For sandbox support install `hires-sandbox` dependencies too and use `node --import ../hires-sandbox/register.ts src/server.ts`. Build `hires-worker/Dockerfile` from the repo root (`--target worker` or `--target managed`).
+Try it locally: `cd hires && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. For sandbox support install `hires-sandbox` dependencies too and use `node --import ../hires-sandbox/register.ts src/server.ts`. Build `hires/Dockerfile` from the repo root (`--target worker` or `--target managed`).
 
 ## On the Server
 

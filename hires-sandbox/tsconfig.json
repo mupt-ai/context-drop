@@ -1,5 +1,5 @@
 {
-  "extends": "../hires-worker/tsconfig.json",
-  "compilerOptions": { "typeRoots": ["../hires-worker/node_modules/@types"] },
+  "extends": "../hires/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["../hires/node_modules/@types"] },
   "include": ["*.ts", "src"]
 }

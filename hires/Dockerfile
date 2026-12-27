@@ -1,8 +1,8 @@
 FROM node:24-slim AS worker
-WORKDIR /app/hires-worker
-COPY hires-worker/package*.json ./
+WORKDIR /app/hires
+COPY hires/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY hires-worker/src ./src
+COPY hires/src ./src
 ENV NODE_ENV=production
 USER node
 EXPOSE 8080

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RunOptions, Sandbox } from "../../hires-worker/src/sandbox/types.ts";
+import type { RunOptions, Sandbox } from "../../hires/src/sandbox/types.ts";
 
 export type Checkout = { repos: string[]; token: string }[];
 

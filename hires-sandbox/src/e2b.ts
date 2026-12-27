@@ -3,8 +3,8 @@
 // and memory kept) and resumes it when it is connected to.
 import { CommandExitError, Sandbox as Box, NotFoundError, type SandboxInfo, TimeoutError } from "e2b";
 import { prepareRepos, type Checkout } from "./github.ts";
-import { messageOf } from "../../hires-worker/src/util.ts";
-import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "../../hires-worker/src/sandbox/types.ts";
+import { messageOf } from "../../hires/src/util.ts";
+import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "../../hires/src/sandbox/types.ts";
 
 // IDLE is how long a sandbox runs with nothing to do before E2B pauses it.
 const IDLE = 10 * 60_000;
