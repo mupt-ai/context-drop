@@ -18,6 +18,7 @@ export class Conversation {
 	handoff = false;
 
 	input(message: Input) {
+		if (this.closed) return;
 		this.pending = this.pending.then(async () => {
 			const submit = await this.ready.promise;
 			if (!this.closed) await submit?.(message);
@@ -26,6 +27,12 @@ export class Conversation {
 			this.closed = true;
 			if (!(error instanceof pi.ConversationIdle)) console.warn(messageOf(error));
 		});
+	}
+
+	private stopInputs() {
+		this.closed = true;
+		this.ready.resolve(undefined); // Setup failed or recovery needed no harness.
+		return this.pending;
 	}
 
 	private async afterTools() {
@@ -54,7 +61,8 @@ export class Conversation {
 				onReport: ({ kind, error }) => console.error(kind, messageOf(error)),
 			}, ctx);
 			// Losing the socket pauses pi; it is not a user cancellation.
-			const pause = () => void harness.close(ctx).catch(() => {});
+			const close = () => this.stopInputs().then(() => harness.close(ctx));
+			const pause = () => void close().catch(() => {});
 			signal.addEventListener("abort", pause, { once: true });
 			try {
 				signal.throwIfAborted();
@@ -66,7 +74,7 @@ export class Conversation {
 					const content = await inputOf(input, req.model, models);
 					signal.throwIfAborted();
 					return root.submit({
-					type: "input", content, requestId: id, whenBusy: "steer",
+						type: "input", content, requestId: id, whenBusy: "steer",
 						...(input === req ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
 					}, ctx);
 				};
@@ -77,16 +85,14 @@ export class Conversation {
 					joined.add(input.id);
 				});
 				await root.waitForIdle(ctx);
-				this.closed = true;
-				await this.pending;
+				await this.stopInputs();
 				signal.throwIfAborted();
 				return await receipt(storage, await first.wait(ctx), joined, harness);
 			} finally {
-				this.ready.resolve(undefined); // Release waiting inputs if setup failed.
 				signal.removeEventListener("abort", pause);
-				await harness.close(ctx);
+				await close();
 			}
-		}).catch(async (error) => {
+		}).finally(() => this.stopInputs()).catch(async (error) => {
 			if (computer?.metered) await sandbox.done(computer, use);
 			throw error;
 		});
