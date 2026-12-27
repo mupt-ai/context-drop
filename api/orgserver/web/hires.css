@@ -66,6 +66,10 @@
 .hire-sub-state.ended .dot { background: hsl(var(--warning)); }
 .hire-value:has(> .link + .btn) { gap: 16px; }
 .hire-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
+/* Payer buttons include a user-supplied plan label. Keep both actions in reach on narrow screens. */
+.hire-payer-actions { flex-wrap: wrap; }
+.hire-payer-actions > .btn[type="submit"] { max-width: 100%; height: auto; min-height: 36px; padding-block: 8px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+.hire-payer-actions > .btn.sm[type="submit"] { min-height: 32px; }
 .hire-card > .entries { border-top: 1px solid hsl(var(--border)); }
 .hire-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }
 .hire-card > .entries:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }

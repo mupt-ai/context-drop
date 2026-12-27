@@ -44,7 +44,7 @@ async function check(browser, mobile) {
         const [pathname, query] = url.split("?");
         const [, scope, slot, action] = pathname.split("/");
         assertFixture(new URLSearchParams(query).get("org") === "workshop", "missing scope");
-        if (pathname === "agents" && method === "GET") return { agents: [], can_make: true, providers: [chat,
+        if (pathname === "agents" && method === "GET") return { agents: [], can_make: true, server_sandbox: true, providers: [chat,
           { id: "anthropic", name: "Anthropic", models: [{ id: "sonnet", name: "Sonnet" }] }, { id: "custom", name: "Custom Endpoint", custom: true, models: [] }] };
         if (method === "GET") return structuredClone(inventory);
         if (scope === "mine" && action === "usage") {
@@ -62,10 +62,6 @@ async function check(browser, mobile) {
         credentialFixture.writes.push({ method, pathname, body });
         if (pathname === "agents") return {};
         if (method === "PUT" && !scope) {
-          if (body.e2b_key) {
-            assertFixture(body.org && body.e2b_key === "synthetic-e2b-lab" && !body.key, "unexpected keys shared");
-            return {};
-          }
           const item = inventory.org.find(x => x.id === body.id);
           if (item) Object.assign(item, { last_four: body.key.slice(-4), at: "2026-12-19T18:00:00Z" });
           else {
@@ -181,17 +177,13 @@ async function check(browser, mobile) {
     await choose("Provider", "Subscription");
     await choose("Plan", "ChatGPT · Lab Plan");
     const make = button("Make Agent", dialog);
-    assert.ok(await make.isDisabled());
-    await dialog.getByLabel("Use my subscription for this hire").check();
-    assert.ok(await make.isEnabled());
     await pause();
-    await make.click();
+    await button("Make Hire · Use ChatGPT · Lab Plan Subscription", dialog).click();
     assert.deepEqual(await page.evaluate(() => credentialFixture.writes.find(x => x.pathname === "agents").body),
       { name: "lab", model: "sol", provider: "openai_codex", credential: "plan-lab", plan_at: "2026-12-18T18:00:00Z" });
     await go("credentials");
     await page.evaluate(() => {
       const items = credentialFixture.inventory.org;
-      items.splice(items.findIndex(i => i.kind === "e2b"), 1);
       items.push({ kind: "custom", id: "saved-endpoint", label: "Team Route", base_url: "https://router.example.invalid/v1" },
         { kind: "anthropic", id: "anthropic", label: "Default Key" });
       hireHooks.reset();
@@ -207,20 +199,17 @@ async function check(browser, mobile) {
     await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-model-test");
     const keep = title => dialog.getByRole("checkbox", { name: title, exact: true });
     await keep("Save Model Key for the Organization").check();
-    await dialog.getByLabel("E2B API key", { exact: true }).fill("synthetic-e2b-lab");
-    assert.equal(await keep("Save Keys for the Organization").isChecked(), false);
     await choose("Provider", "Custom Endpoint");
     await dialog.getByLabel("Endpoint", { exact: true }).fill("https://personal.example.invalid/v1");
     await dialog.getByLabel("API Key", { exact: true }).fill("synthetic-personal-test");
     assert.equal(await keep(/Save .* for the Organization/).count(), 0);
     await choose("Saved Credential", "Team Route");
     await dialog.getByLabel("Model ID", { exact: true }).fill("demo-model");
-    await keep("Save E2B Key for the Organization").check();
+    assert.equal(await dialog.getByLabel(/E2B API Key/i).count(), 0);
+    await dialog.getByText("E2B Account: Team Computer").waitFor();
     await make.click();
-    assert.deepEqual(await page.evaluate(() => credentialFixture.writes.slice(-2).map(x => x.body)), [
-      { org: true, e2b_key: "synthetic-e2b-lab" },
-      { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model" },
-    ]);
+    assert.deepEqual(await page.evaluate(() => credentialFixture.writes.at(-1).body),
+      { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model", e2b_saved: true });
     await go("credentials");
     await button("Disconnect Codex · Lab Plan").click();
     await button("Disconnect", dialog).click();

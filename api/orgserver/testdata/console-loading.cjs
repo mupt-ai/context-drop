@@ -10,7 +10,7 @@ const data = {
   state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
-    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
+    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, org_keys: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
   chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
@@ -26,7 +26,8 @@ async function check(browser, width) {
     holds.set(key, new Promise(resolve => { release = resolve; }));
     return () => { holds.delete(key); release(); };
   }
-  const credentials = { mine: [], org: [], can_org: true, subscriptions: [{ id: "plan", name: "ChatGPT" }] };
+  const sandbox = { id: "e2b", kind: "e2b", label: "Workshop E2B", at: user.added_at };
+  const credentials = { mine: [], org: [sandbox], can_org: true, subscriptions: [{ id: "plan", name: "ChatGPT" }] };
   const writes = [];
   let failure;
   await page.route("**/*", async route => {
@@ -86,15 +87,15 @@ async function check(browser, width) {
   await page.locator("button.hire-model").filter({ hasText: "Mini" }).click();
   await link("Computer").click();
   await page.getByRole("combobox", { name: "E2B Account" }).click();
-  await page.getByRole("option", { name: "An E2B Key of Its Own" }).click();
-  await page.getByLabel("E2B API Key").fill("example");
+  await page.getByRole("option", { name: sandbox.label }).click();
   await link("Model").click();
   await save.click();
   await save.waitFor({ state: "hidden" });
   await link("Computer").click();
-  await save.click();
-  await save.waitFor({ state: "hidden" });
-  assert.deepEqual(writes, [{ provider: "nova", model: "Mini" }, { e2b_key: "example" }]);
+  const saveComputer = page.getByRole("button", { name: "Save · Use Saved E2B Key" });
+  await saveComputer.click();
+  await saveComputer.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, [{ provider: "nova", model: "Mini" }, { e2b_saved: true }]);
 
   await page.goto("about:blank");
   const release = delay("agents");
@@ -106,7 +107,7 @@ async function check(browser, width) {
   assert.equal(await page.locator(".hire-tabs [aria-current]").textContent(), "Computer");
   release();
   await page.getByRole("combobox", { name: "E2B Account" }).waitFor();
-  assert.deepEqual(await layout(), computer);
+  assert.deepEqual((await layout()).map(n => n.slice(0, 3)), computer.map(n => n.slice(0, 3)));
   assert.ok(await fits());
   for (const hash of ["machines", "people", "hires", "credentials", "activity", "mods", "hires/luka/prompt"]) {
     await go(hash);
@@ -115,6 +116,7 @@ async function check(browser, width) {
     await page.locator(view + " .bone:visible").first().waitFor({ state: "hidden" });
     assert.ok(await fits(), `${width}: ${hash} ready`);
   }
+  credentials.org = [];
   await go("credentials");
   const saved = page.locator("#hire-saved");
   await saved.getByRole("button", { name: "Add ChatGPT Account", exact: true }).waitFor();

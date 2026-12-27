@@ -29,6 +29,7 @@
   let credsError = null;
   let listError = null;
   let listRequest = null, credsRequest = null;
+  let refreshNewHire = null;
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
@@ -77,7 +78,7 @@
   // resumed is the plan a person signed in to from an agent's Model card, which its card opens on when the page
   // is drawn again with what the plan serves.
   let resumed = null;
-  const needsCredentials = () => onCreds() || (onPage() && ["model", "computer"].includes(at()[1]));
+  const needsCredentials = () => onCreds() || (onPage() && (["model", "computer"].includes(at()[1]) || (!!refreshNewHire && $("dialog").open)));
   // A mutation must read back after it committed. Passive refreshes share an in-flight read.
   function loadList(force = false) {
     if (!force && listRequest) return listRequest;
@@ -92,6 +93,7 @@
     }).finally(() => {
       if (listRequest !== request) return;
       listRequest = null;
+      refreshNewHire?.();
       if (state?.keeps_agents) { draw(); hear(); }
     });
     listRequest = request;
@@ -110,6 +112,7 @@
     }).finally(() => {
       if (credsRequest !== request) return;
       credsRequest = null;
+      refreshNewHire?.();
       if (state?.keeps_agents && (needsCredentials() || (onPage() && at()[0]))) draw();
     });
     credsRequest = request;
@@ -124,9 +127,9 @@
     loadList(true);
     for (let read = loadCredentials(true); read; read = credsRequest) await read;
   }
-  function credentialWait() {
+  function credentialWait(reload = () => { loadCredentials(true); draw(); }) {
     if (!credsError || credsRequest) return el("span", { role: "status", class: "muted" }, "Loading credentials…");
-    const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => { loadCredentials(true); draw(); } }, "Reload Credentials");
+    const retry = el("button", { type: "button", class: "btn outline sm", onclick: reload }, "Reload Credentials");
     return el("div", {}, el("p", { class: "notice error", role: "alert" }, "Couldn’t load credentials: " + credsError.message), retry);
   }
 
@@ -221,8 +224,24 @@
   const planProvider = (id) => plans().find(p => p.id === id) || provider(id);
   const savedPlan = (id) => (creds?.mine || []).find(i => i.subscription && slotOf(i) === id);
   const signedIn = (p) => p.models.length > 0 && !savedPlan(p.id)?.reconnect;
-  const planSelect = () => el("select", { "aria-label": "Plan" }, el("option", { value: "" }, "Choose your plan"),
-    plans().map(p => el("option", { value: p.id }, p.name)));
+  const planOptions = () => [el("option", { value: "" }, "Choose your plan"),
+    ...plans().map(p => el("option", { value: p.id }, p.name))];
+  const planSelect = () => el("select", { "aria-label": "Plan" }, ...planOptions());
+  // The select doubles as the payer choice. Defaults, reconnects, and model changes don't select a payer.
+  function payerChoice(plan) {
+    let choice;
+    plan.addEventListener("change", () => {
+      const item = savedPlan(plan.value);
+      choice = item?.at && signedIn(planProvider(plan.value)) ? { slot: plan.value, at: item.at } : null;
+    });
+    return {
+      clear: () => { choice = null; },
+      confirmed: () => !!choice && choice.slot === plan.value && choice.at === savedPlan(plan.value)?.at && signedIn(planProvider(plan.value)),
+    };
+  }
+  const payerName = (out) => planProvider(out.credential || out.provider).name;
+  const orgSandbox = () => creds?.can_org && (creds.org || []).find(i => i.kind === "e2b");
+  const sandboxLink = (onclick) => el("a", { class: "link", href: "#credentials", ...(onclick ? { onclick } : {}) }, "Credentials");
   const usualModel = (p) => {
     const usual = savedPlan(p.id)?.model;
     return p.models.some(m => m.id === usual) ? usual : p.models[0]?.id || "";
@@ -306,6 +325,8 @@
     const who = el("select", { "aria-label": "Provider" }, first ? none : null, offered ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.name)));
     const plan = planSelect();
+    const payer = payerChoice(plan);
+    let planVersion = keyOf(planOptions().map(o => [o.value, o.textContent, savedPlan(o.value)?.at]));
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
@@ -322,7 +343,11 @@
       return id ? (who.value === SUB ? planProvider(id) : provider(id)) : null;
     };
     // Signed in to from here, the plan serves its models at once.
-    const connect = planSignIn((id, loaded) => loaded && offer(""));
+    const connect = planSignIn((id, loaded) => {
+      if (!loaded || plan.value !== id) return;
+      payer.clear();
+      offer("");
+    });
     const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
       const p = chosen();
@@ -358,6 +383,7 @@
       if (start.provider && shownProviders(false, start.provider).some((p) => p.id === start.provider)) who.value = start.provider;
       else if (offered) who.value = "";
       plan.value = "";
+      payer.clear();
       base.value = start.base || "";
       router.value = start.base || "";
       key.value = "";
@@ -366,6 +392,7 @@
     };
     who.addEventListener("change", () => {
       plan.value = "";
+      payer.clear();
       const saved = savedKind(false, who.value, creds?.can_org);
       base.value = router.value = saved?.base_url || "";
       key.value = "";
@@ -381,7 +408,24 @@
     return {
       nodes: [whoField, planField, connect.node, whichField, otherField, slots.suggestions, slotField, baseField, routerField, keyField],
       key,
-      reset,
+      payerConfirmed: payer.confirmed,
+      refresh() {
+        const options = planOptions();
+        const version = keyOf(options.map(o => [o.value, o.textContent, savedPlan(o.value)?.at]));
+        if (version === planVersion) return;
+        planVersion = version;
+        const selected = plan.value;
+        plan.replaceChildren(...options);
+        plan.value = options.some(o => o.value === selected) ? selected : "";
+        if (who.value !== SUB) return;
+        // Don't leave the same account selected if its sign-in changed: the viewer must choose it again.
+        if (payer.confirmed()) offer(model());
+        else {
+          plan.value = "";
+          payer.clear();
+          offer("");
+        }
+      },
       onchange: (fn) => listen.push(fn),
       // differs is whether a model other than the one it opened on is chosen.
       differs: () => (chosen() ? chosen().id : "") !== (start.provider || "") || model() !== (start.model || "") || (!!chosen() && (chosen().custom || chosen().router) && endpoint().value.trim() !== (start.base || "")),
@@ -412,12 +456,12 @@
   // has, which it opens on.
   function modelPicker(start) {
     const eligible = plans();
-    const onPlan = () => eligible.some((p) => p.id === (start.credential || start.provider));
     const was = () => (provider(start.provider).sub ? (eligible.length ? SUB : "") : start.provider || "");
     const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
       eligible.length ? el("option", { value: SUB }, "Subscription") : null,
       shownProviders(false, start.provider).map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
     const plan = planSelect();
+    const payer = payerChoice(plan);
     const planRow = row("Plan", picker(plan));
     // Signed in to from here, the page is drawn again with what the plan serves, and opens on it (start.signed).
     const connect = planSignIn((id, loaded) => {
@@ -457,7 +501,7 @@
         // A subscription takes no key, and serves the models it lists: those of the viewer's own, where they
         // have signed in to one, and else only the one the agent is on, of someone else's.
         out.push(planRow);
-          if (!listed() && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
+        if (!listed() && picked) out.push(row("Model", el("code", { class: "id" }, picked)));
         if (!signedIn(p)) out.push(connect.node);
         for (const m of p.models) {
           out.push(el("button", { type: "button", class: "hire-model", "aria-pressed": String(m.id === picked), onclick: () => {
@@ -504,13 +548,14 @@
       draw();
       changed();
     };
-    who.addEventListener("change", () => { plan.value = ""; switched(); });
+    who.addEventListener("change", () => { plan.value = ""; payer.clear(); switched(); });
     plan.addEventListener("change", switched);
     slots.node.addEventListener("change", () => { key.value = ""; base.value = ""; draw(); changed(); });
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
       who.value = was();
-      plan.value = onPlan() ? start.credential || start.provider : "";
+      plan.value = "";
+      payer.clear();
       slots.show(chosen(), start.keyFrom ? start.credential || start.provider : "");
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
@@ -522,7 +567,6 @@
     reset();
     if (start.open && eligible.some((p) => p.id === start.open)) {
       who.value = SUB;
-      plan.value = start.open;
       switched();
     }
     return {
@@ -532,6 +576,7 @@
       key,
       reset,
       onchange: (fn) => listen.push(fn),
+      payerConfirmed: payer.confirmed,
       differs: () => (who.value ? chosen().kind || chosen().id : "") !== (start.provider || "") ||
         (!chosen().sub && (slots.selected() ? slotOf(slots.selected()) : "") !== (start.keyFrom ? start.credential || start.provider : "")) || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || "")),
       // unsigned is the plan chosen that the viewer is not signed in to, which no agent can be put on yet.
@@ -1065,7 +1110,7 @@
     const kinds = a.can_edit ? savedFor(false, a.org_keys).map((i) => i.kind) : [];
     // Which plans the viewer must sign in to again is part of what the card shows: one signed in to again
     // serves what it did, and is drawn as signed in.
-    const signIns = plans().map(p => savedPlan(p.id)?.at);
+    const signIns = plans().map(p => [p, savedPlan(p.id)?.at]);
     const ended = a.can_edit ? plans().filter((p) => !signedIn(p)).map((p) => p.id) : [];
     return [part(a, "model", [a.agent, a.creator_edits, signIns, a.provider, a.model, a.base_url, a.credential, a.own_key, a.key_from, a.can_edit, list.providers, subProviders(), a.subscription, a.failed, kinds, ended, !!creds, credsError?.message, !!credsRequest && !creds], () => {
       if (a.sender_plan) return card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own"));
@@ -1086,9 +1131,6 @@
       const fields = modelPicker({ allowKeys: a.org_keys, provider: a.provider, model: a.model,
         base: a.base_url, credential: a.credential, keyFrom: onSub ? "" : a.key_from, failed: a.failed, open,
         signed: (plan, loaded) => { resumed = loaded ? null : { agent: a.name, plan }; } });
-      const consentLabel = a.creator_edits ? "Use my subscription for this hire" : "Use my subscription for all requests to this hire";
-      const consent = tick(consentLabel, false);
-      const consentRow = pick(consentLabel, consent);
       const payer = el("p", { class: "hire-none" }, a.creator_edits
         ? "Saving replaces the current payer with your subscription."
         : "Saving replaces the current payer with your subscription, including requests from other people and integrations.");
@@ -1097,15 +1139,15 @@
       const changeButton = el("button", { type: "button", class: "btn outline sm", "data-hold": "model-change", "aria-expanded": "false",
         onclick: () => toggle(true) }, "Change");
       const cancel = el("button", { type: "button", class: "btn outline sm", onclick: () => toggle(false) }, "Cancel");
-      let consented, busy = false;
+      let busy = false;
       const needsKey = () => fields.differs() && !(a.own_key && !a.key_from && fields.chosen() === a.provider) && !fields.body().key_saved;
       function update() {
         const out = fields.body(), sub = !!provider(out.provider).sub;
         fields.key.placeholder = needsKey() ? "Your key for this model" : a.key_from ? whose : a.own_key ? "Its Own Key" : whose;
-        consentRow.hidden = payer.hidden = !sub;
-        consent.disabled = !!fields.unsigned() || !out.model || !out.plan_at;
+        payer.hidden = !sub;
+        save.textContent = sub && out.plan_at ? "Save · Use " + payerName(out) + " Subscription" : "Save";
         save.disabled = busy || fields.needsPlan() || !out.model || (sub
-          ? !consent.checked || consent.disabled || consented?.at !== out.plan_at || consented?.slot !== out.credential
+          ? !fields.payerConfirmed() || !!fields.unsigned()
           : !(fields.differs() || out.key) || (needsKey() && !out.key));
       }
       const use = onSaved && (!a.key_from || !a.own_key) ? el("button", { type: "button", class: "btn outline sm", onclick: () => submit(use,
@@ -1116,10 +1158,10 @@
         update();
         if (editor.hidden || save.disabled) return;
         const body = fields.body();
-        if (provider(body.provider).sub) Object.assign(body, { use_plan: a.agent, plan_at: consented.at });
+        if (provider(body.provider).sub) body.use_plan = a.agent;
         return submit(save, body);
-      } }, row("Provider", fields.side), ...fields.nodes, payer, consentRow, error,
-        el("div", { class: "hire-foot" }, cancel, save));
+      } }, row("Provider", fields.side), ...fields.nodes, payer, error,
+        el("div", { class: "hire-foot hire-payer-actions" }, cancel, save));
       function toggle(on, focus = true) {
         editor.hidden = !on;
         changeButton.hidden = on;
@@ -1144,16 +1186,7 @@
           update();
         }
       }
-      fields.onchange(() => {
-        consent.checked = false;
-        consented = undefined;
-        update();
-      });
-      consent.addEventListener("change", () => {
-        const out = fields.body();
-        consented = { at: out.plan_at, slot: out.credential };
-        update();
-      });
+      fields.onchange(update);
       toggle(!!open, false);
       update();
       return card("Model", { tip: "A new model or key is tried before it is kept. Keys are sealed on the server and never shown again.", side: changeButton }, summary, editor);
@@ -1161,38 +1194,41 @@
   }
 
   function computer(a) {
-    const savedE2B = a.can_edit && savedKind(false, "e2b", a.org_keys) ? "The Org's" : "";
-    return [part(a, "computer", [a.agent, a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, list.server_sandbox, savedE2B, !!creds, credsError?.message, !!credsRequest && !creds], () => {
-      const account = !a.sandbox ? "None" : a.e2b_from ? from(a.e2b_from) + " Saved Key" : a.own_e2b ? "The Org's Own" : "The Server's";
-      if (!a.can_edit) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account));
-      if (a.org_keys && !creds) return card("Computer", {}, row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account), credentialWait());
-      // Whose E2B account its computer is in is one choice, as its model's provider is: where it is now, the
-      // saved key where there is one to move it to, and a key of its own, which is typed below.
-      const on = !a.sandbox ? "" : a.e2b_from ? "saved" : a.own_e2b ? "own" : "server";
+    const saved = a.can_edit && a.org_keys ? orgSandbox() : null;
+    return [part(a, "computer", [a.agent, a.sandbox, a.own_e2b, a.e2b_from, a.can_edit, a.org_keys, !!saved, saved?.at, saved?.label, !!creds, credsError?.message, !!credsRequest && !creds], () => {
+      const onOrg = a.e2b_from === "org";
+      const label = saved?.label || "Organization’s Saved E2B Key";
+      const account = !a.sandbox ? "None Yet" : onOrg ? label :
+        a.e2b_from ? from(a.e2b_from) + " Saved E2B Key" : a.own_e2b ? "Its Own E2B Key" : "The Server’s E2B Account";
+      const detail = { tip: "Where it runs commands and keeps files. Moving to another E2B account replaces the computer and deletes its files." };
+      const rows = [row("Sandbox", a.sandbox ? "E2B" : "None Yet")];
+      const current = row("E2B Account", account);
+      if (!a.can_edit || !a.org_keys) return card("Computer", detail, ...rows, current);
+      if (!creds) return card("Computer", detail, ...rows, current, credentialWait());
+      if (!saved) return card("Computer", detail, ...rows, current,
+        creds.can_org ? el("p", { class: "hire-none" }, "No organization sandbox credential is saved. Add one in ", sandboxLink(), ".") : null);
+      if (onOrg && a.sandbox) return card("Computer", detail, ...rows, current);
+
       const which = el("select", { "aria-label": "E2B Account" },
-        on === "" ? el("option", { value: "" }, "No Computer Yet") : null,
-        on === "server" ? el("option", { value: "server" }, "The Server's E2B Account") : null,
-        on === "saved" ? el("option", { value: "saved" }, from(a.e2b_from) + " Saved E2B Key")
-          : savedE2B ? el("option", { value: "saved" }, savedE2B + " Saved E2B Key") : null,
-        el("option", { value: "own" }, on === "own" ? "Its Own E2B Key" : "An E2B Key of Its Own"));
-      const key = text("E2B API Key", on === "own" ? "Another Key, to Replace Its Own" : "From e2b.dev", true);
-      const keyRow = row("E2B API Key", key);
-      const foot = saving(() => {
-        which.value = on;
-        key.value = "";
-        typed();
-      });
+        el("option", { value: "current" }, account), el("option", { value: "saved" }, label));
+      const foot = saving(() => { which.value = "current"; typed(); });
+      foot.save.textContent = "Save · Use Saved E2B Key";
+      const impact = el("p", { class: "hire-none", hidden: "" }, "Moving to another E2B account replaces this computer and deletes its files.");
       const typed = () => {
-        keyRow.hidden = which.value !== "own";
-        const typedKey = which.value === "own" && !!key.value.trim();
-        foot.show(which.value !== on || typedKey, which.value === "saved" || typedKey);
+        const selected = which.value === "saved";
+        impact.hidden = !a.sandbox || !selected;
+        foot.show(selected);
       };
       which.addEventListener("change", typed);
-      key.addEventListener("input", typed);
-      which.value = on;
-      typed();
-      return card("Computer", { tip: "Where it runs commands and keeps files. Moving it to another E2B account throws away the computer it has, with what is on it.",
-        side: picker(which), form: () => edit(a, foot.save, foot.error, which.value === "saved" ? { e2b_saved: true } : { e2b_key: key.value.trim() }) }, keyRow, ...foot.nodes);
+      return card("Computer", { ...detail, form: async () => {
+        if (foot.save.disabled || which.value !== "saved") return;
+        const fresh = orgSandbox();
+        if (!fresh || fresh.at !== saved.at) return said(foot.error, "The saved sandbox credential changed. Reselect it before saving");
+        if (!await change(foot.save, foot.error, () => api("PUT", guardedPath(a), { e2b_saved: true }))) {
+          // A key removed while this form was open is no longer an available choice.
+          await loadCredentials(true);
+        }
+      } }, ...rows, row("E2B Account", picker(which)), impact, ...foot.nodes);
     })];
   }
 
@@ -1918,134 +1954,126 @@
       const first = !saved && list.server_model ? "The Server's Model" : plans().length && !saved ? "Choose a provider" : "";
       return modelFields({ start, first, wrap: field });
     };
-    const consent = tick("Use my subscription for this hire", false);
-    const consentField = el("label", { class: "hire-check", hidden: "" }, consent, "Use my subscription for this hire");
-    let consented;
+    const sandbox = el("div", { class: "muted", role: "status" });
     const sender = tick("Each sender uses their own subscription", false);
     const senderField = el("label", { class: "hire-check" }, sender, "Each sender uses their own subscription · Console only");
+    const modelFieldsBox = el("div", { class: "form" });
     let fields = makeFields();
-    const e2b = text("E2B API key", "From e2b.dev", true);
-    const e2bField = field("E2B API Key", e2b);
-    const keep = tick("Save keys for the organization", false);
-    const keepWords = el("span", {}, "Save Keys for the Organization");
-    const keepField = el("label", { class: "hire-check", hidden: "" }, keep, keepWords);
-    let shareScope = "";
+    const shareLabel = "Save Model Key for the Organization";
+    const keep = tick(shareLabel, false);
+    const keepField = el("label", { class: "hire-check", hidden: "" }, keep, shareLabel);
+    let shareScope = "", busy = false;
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
-    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const error = el("div", { class: "notice error hire-note", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    const asOrg = () => !!creds && creds.can_org;
-    const planConfirmed = () => {
-      const out = fields.body();
-      return consent.checked && !!consented?.at && consented.at === out.plan_at && consented.slot === out.credential;
-    };
+    const refreshCredentials = () => { loadCredentials(true); typed(); };
     const typed = () => {
+      if (!list) { go.disabled = true; return; }
       senderField.hidden = !list.sender_plans || !plans().length;
-      consentField.hidden = sender.checked || !provider(fields.chosen()).sub;
-      consent.disabled = !fields.body().plan_at || !!fields.unsigned();
-      go.disabled = !sender.checked && (fields.needsPlan() || (!consentField.hidden && !planConfirmed()));
-      fields.key.placeholder = "Your key for this model";
-      e2bField.hidden = list.server_sandbox || !!savedKind(false, "e2b", asOrg() && !provider(fields.chosen()).sub && !fields.body().key);
-      const body = fields.body();
-      // An inline model key (including a custom endpoint) makes a personal hire,
-      // unless the owner elects to use the shared key. Only org hires can use shared E2B.
-      const shareModel = !sender.checked && !!body.key && !body.base_url;
-      const shareE2B = (!body.key || shareModel || sender.checked) && !e2bField.hidden && !!e2b.value.trim();
-      const scope = asOrg() && (sender.checked || !provider(fields.chosen()).sub)
-        ? [shareModel ? body.provider : "", shareE2B ? "e2b" : ""].filter(Boolean).join("+") : "";
+      const bySender = !senderField.hidden && sender.checked;
+      const body = bySender ? { sender_plan: true } : fields.body();
+      const sub = !!provider(body.provider).sub;
+      const scope = creds?.can_org && !bySender && !!body.key && !body.base_url ? body.provider : "";
       if (scope !== shareScope) keep.checked = false;
       shareScope = scope;
       keepField.hidden = !scope;
-      const shareLabel = shareModel && shareE2B ? "Save Keys for the Organization"
-        : shareE2B ? "Save E2B Key for the Organization" : "Save Model Key for the Organization";
-      keepWords.textContent = shareLabel;
-      keep.setAttribute("aria-label", shareLabel);
+      const share = !!scope && keep.checked;
+      // Fixed subscriptions and inline model keys make personal hires. The shared
+      // sandbox must not turn either into an org hire unless the owner shares the model key.
+      const personal = !creds?.can_org || sub || (!!body.key && !share);
+      const saved = personal ? null : orgSandbox();
+      const missing = !saved && !list.server_sandbox;
+      if (credsRequest) sandbox.replaceChildren("Loading credentials…");
+      else if (!creds) sandbox.replaceChildren(credentialWait(refreshCredentials));
+      else if (saved) sandbox.textContent = "E2B Account: " + (saved.label || "Organization’s Saved E2B Key");
+      else if (!missing) sandbox.textContent = "E2B Account: The Server’s E2B Account";
+      else if (personal) sandbox.textContent = "Personal hires need a server with an E2B account and can’t use a saved organization key." +
+        (creds.can_org ? " Choose a shared model to create an organization hire instead." : "");
+      else sandbox.replaceChildren("No organization sandbox credential is saved. Add one in ", sandboxLink(() => $("dialog").close()), ".");
+      go.textContent = busy ? "Making Hire…" : sub && body.plan_at ? "Make Hire · Use " + payerName(body) + " Subscription" : "Make Agent";
+      go.disabled = busy || !list.can_make || !creds || !!credsRequest || missing ||
+        (!bySender && (fields.needsPlan() || (sub && (!fields.payerConfirmed() || !!fields.unsigned()))));
+      return { body, share, saved, bySender };
     };
-    const watch = () => fields.onchange(() => {
-      consent.checked = false;
-      consented = undefined;
-      typed();
-      error.hidden = true;
-    });
-    watch();
+    const watch = () => {
+      fields.key.placeholder = "Your key for this model";
+      fields.onchange(() => { error.hidden = true; typed(); });
+    };
     const rebuild = () => {
-      for (const node of fields.nodes) node.remove();
       fields = makeFields();
-      consented = undefined;
-      if (!sender.checked) consentField.before(...fields.nodes);
-      e2b.value = "";
+      modelFieldsBox.replaceChildren(...fields.nodes);
+      modelFieldsBox.hidden = sender.checked;
       keep.checked = false;
-      consent.checked = false;
       error.hidden = true;
       watch();
       typed();
     };
-
     sender.addEventListener("change", rebuild);
-    e2b.addEventListener("input", typed);
-    consent.addEventListener("change", () => {
-      const out = fields.body();
-      consented = { at: out.plan_at, slot: out.credential };
-      typed();
-    });
+    keep.addEventListener("change", typed);
+    modelFieldsBox.append(...fields.nodes);
+    watch();
     typed();
-    const form = el("form", { class: "form", onsubmit: (e) => {
+    const form = el("form", { class: "form", onsubmit: async (e) => {
       e.preventDefault();
-      typed();
-      if (!sender.checked && fields.needsPlan()) return;
-      if (!sender.checked && provider(fields.chosen()).sub && !planConfirmed()) {
-        consent.checked = false;
-        typed();
-        return said(error, "Confirm use of your current subscription first");
-      }
-      const body = { name: name.value.trim(), ...(sender.checked ? { sender_plan: true } : fields.body()) };
-      const chosen = !sender.checked && fields.chosen();
-      if (chosen && provider(chosen).sub) body.plan_at = consented.at;
-      if (!sender.checked && fields.unsigned()) return said(error, "Connect your " + fields.unsigned().name + " subscription first, or choose another provider");
-      if (!sender.checked && !chosen && !(asOrg() && savedModel()) && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
+      const selection = typed();
+      if (go.disabled) return;
+      const { body, share, saved, bySender } = selection;
+      body.name = name.value.trim();
+      const chosen = !bySender && fields.chosen();
+      if (!bySender && !chosen && !savedModel() && !list.server_model) return said(error, "This server has no model of its own for hires: choose one and give its key");
       if (chosen && !body.model && !provider(chosen).router) return said(error, "Choose a model or enter its ID");
       if (chosen && !body.key && !body.plan_at && !body.key_saved) return said(error, "Enter an API key or select a saved credential");
-      if (!e2bField.hidden && e2b.value.trim()) body.e2b_key = e2b.value.trim();
+      if (saved) body.e2b_saved = true;
       if (told.value.trim()) body.prompt = told.value;
-      // Keys to save are saved first, and the agent is made on them: it names its model, and holds no key.
-      let save = null;
-      if (asOrg() && !keepField.hidden && keep.checked) {
-        save = { org: true, ...(body.e2b_key ? { e2b_key: body.e2b_key } : {}) };
-        if (body.key && !body.base_url) {
-          body.provider = body.provider || "custom";
-          Object.assign(save, { key: body.key, provider: body.provider, base_url: body.base_url });
-        }
-      }
-      const make = async () => {
-        if (save) {
-          await api("PUT", credsPath(), save);
-          if (save.key) delete body.key;
-          if (save.e2b_key) delete body.e2b_key;
-          save = null;
-        }
-        await api("POST", inOrg("agents"), body);
-      };
+      const target = inOrg("agents"), credentials = credsPath();
+      const open = () => form.isConnected && $("dialog").open && target === inOrg("agents");
       error.hidden = true;
-      working(go, async () => {
-        try {
-          await make();
-        } catch (err) {
-          return said(error, err.message);
+      busy = true;
+      typed();
+      try {
+        if (share) {
+          await api("PUT", credentials, { org: true, key: body.key, provider: body.provider });
+          if (!open()) return;
+          delete body.key;
+          body.key_saved = true;
         }
-        $("dialog").close();
-        // Its page opens once the list has it.
-        await load();
-        location.hash = href(body.name);
-      });
+        await api("POST", target, body);
+      } catch (err) {
+        if (open()) {
+          // A credential can be revoked or replaced between opening the form and submitting it.
+          await loadCredentials(true);
+          said(error, err.message);
+        }
+        return;
+      } finally {
+        busy = false;
+        if (open()) typed();
+      }
+      if (!open()) return;
+      $("dialog").close();
+      // Its page opens once the list has it.
+      await load();
+      if (target === inOrg("agents")) location.hash = href(body.name);
     } },
       field("Name", name),
       senderField,
-      ...fields.nodes,
-      consentField,
-      e2bField,
+      modelFieldsBox,
+      field("Sandbox", sandbox),
       keepField,
       field("Prompt", told),
       error,
-      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+      el("div", { class: "actions hire-payer-actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+    refreshNewHire = () => {
+      if (!form.isConnected || !$("dialog").open || !onPage()) { refreshNewHire = null; return; }
+      if (!list) { typed(); return; }
+      if (sender.checked && (!list.sender_plans || !plans().length)) {
+        sender.checked = false;
+        rebuild();
+      } else {
+        if (creds) fields.refresh();
+        typed();
+      }
+    };
     openDialog("New Hire", NEW_HIRE_TIP, form);
     name.focus();
   }
@@ -2520,7 +2548,7 @@
     preloaded = false;
   };
   hireHooks.reset = () => {
-    list = creds = listError = credsError = listRequest = credsRequest = null;
+    list = creds = listError = credsError = listRequest = credsRequest = refreshNewHire = null;
     credentialLimits.clear();
     $("hire-saved").replaceChildren();
     delete $("hire-saved").dataset.key;
