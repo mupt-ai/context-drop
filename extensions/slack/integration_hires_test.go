@@ -95,7 +95,8 @@ func TestAMentionIsAnsweredInAThreadThatStaysTheHires(t *testing.T) {
 }
 
 func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToTheHire(t *testing.T) {
-	o := staffedOrg(t)
+	agents := newAgents(t, "")
+	o := staffedOrg(t, agents)
 	front := o.ops(t)
 	ctx := context.Background()
 	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
@@ -106,9 +107,9 @@ func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToTheHire(t *testing.T) {
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
 	waitFor(t, "the thread reply to reach the agent", func() bool { return o.laptop.SentCount() == 1 })
 	o.dm(t, "E2", "actually eu-west", "1700000042.000000")
-	got := said(t, o.c, front, "Slack message from")
-	if !strings.Contains(got, "actually eu-west") || !strings.Contains(got, "Agent laptop/cc-00000001 last messaged this person") {
-		t.Fatalf("the hire was told %q, want the message and the agent that may be waiting on the answer", got)
+	got := turnOf(t, fakeWorkerOf(t, agents), "ts: 1700000042.000000")
+	if pool.AgentPrefix+got.Agent != front || !strings.Contains(got.Text, "actually eu-west") || !strings.Contains(got.Text, "Agent laptop/cc-00000001 last messaged this person") {
+		t.Fatalf("%s was told %q, want %s to get the message and the agent that may be waiting on the answer", got.Agent, got.Text, front)
 	}
 	if o.laptop.SentCount() != 1 {
 		t.Fatal("the DM outside the agent's thread reached the agent as well")
@@ -182,7 +183,9 @@ func TestTrafficInAChannelDoesNotGiveAHireThatChannel(t *testing.T) {
 }
 
 func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
-	o := staffedOrg(t)
+	agents := newAgents(t, "")
+	o := staffedOrg(t, agents)
+	w := fakeWorkerOf(t, agents)
 	o.people(t)
 	orgAgent := o.ops(t)
 	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
@@ -197,18 +200,16 @@ func TestAPersonsDMGoesToTheirOwnHireAndEveryoneElsesToTheOrgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.dm(t, "E1", "what am I on today?", "1700000070.000000")
-	if got := said(t, o.c, mine, "Slack message from"); !strings.Contains(got, "what am I on today?") {
-		t.Fatalf("Ada's hire was told %q", got)
+	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "what am I on today?") {
+		t.Fatalf("%s was told %q, want Ada's hire %s to take her DM", got.Agent, got.Text, mine)
 	}
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000BOB", "text": "who is on call?", "channel": "D0000BOB", "channel_type": "im", "ts": "1700000071.000000"})
-	if got := said(t, o.c, orgAgent, "Slack message from"); !strings.Contains(got, "who is on call?") {
-		t.Fatalf("the org's hire was told %q", got)
+	if got := turnOf(t, w, "ts: 1700000071.000000"); pool.AgentPrefix+got.Agent != orgAgent || !strings.Contains(got.Text, "who is on call?") {
+		t.Fatalf("%s was told %q, want the org's hire %s to take Bob's DM", got.Agent, got.Text, orgAgent)
 	}
-	res, err := o.c.Read(context.Background(), orgAgent, pool.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "what am I on today?") }) {
+	if slices.ContainsFunc(w.Given(), func(got workerTurn) bool {
+		return pool.AgentPrefix+got.Agent == orgAgent && strings.Contains(got.Text, "ts: 1700000070.000000")
+	}) {
 		t.Fatal("Ada's DM reached the org's hire too")
 	}
 }
@@ -275,30 +276,17 @@ func TestASlackMessageIsFromThePersonWhoLinkedTheAccount(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
-	answers := func(n int) string {
-		t.Helper()
-		var got []string
-		waitFor(t, "list_machines to answer", func() bool {
-			res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
-			if err != nil {
-				return false
-			}
-			got = got[:0]
-			for _, e := range res.Entries {
-				if strings.HasPrefix(e.Text, "tool list_machines: ") {
-					got = append(got, e.Text)
-				}
-			}
-			return len(got) >= n
-		})
-		return got[n-1]
-	}
 	o.slackEvent(t, "EVREQ1", map[string]any{"type": "message", "user": "U0000ALX", "text": "call list_machines {}", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000950.000000"})
-	if got := answers(1); !strings.Contains(got, "laptop: owned by Ada, who you are working for now") || strings.Contains(got, "desk: owned by Bob, who you are working for now") {
+	adaScope, got := o.slackTool(t, ops, "1700000950.000000", "list_machines")
+	if !strings.Contains(got, "laptop: owned by Ada, who you are working for now") || strings.Contains(got, "desk: owned by Bob, who you are working for now") {
 		t.Fatalf("for Alex, linked from Ada's laptop, list_machines said %q", got)
 	}
 	o.slackEvent(t, "EVREQ2", map[string]any{"type": "message", "user": "U0000BOB", "text": "call list_machines {}", "channel": "D0000BOB", "channel_type": "im", "ts": "1700000951.000000"})
-	if got := answers(2); !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") {
+	bobScope, got := o.slackTool(t, ops, "1700000951.000000", "list_machines")
+	if !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") {
 		t.Fatalf("for Bob, list_machines said %q", got)
+	}
+	if adaScope == bobScope {
+		t.Fatal("Ada and Bob unexpectedly shared a private journal")
 	}
 }

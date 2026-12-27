@@ -246,15 +246,6 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		hear(id, text, slackTS(n), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": text,
 			"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(n), "thread_ts": ts}})
 	}
-	toolSaid := func(what, tool, text string) {
-		t.Helper()
-		waitFor(t, what, func() bool {
-			res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{})
-			return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
-				return strings.HasPrefix(e.Text, "tool "+tool+": ") && strings.Contains(e.Text, text)
-			})
-		})
-	}
 	ask("E8", "post in C0000DEP: all clear", 8)
 	waitFor(t, "the post at the top of the channel", func() bool { return len(o.posts()) == 3 })
 	if p := o.posts()[2]; p["channel"] != "C0000DEP" || p["thread_ts"] != nil || p["text"] != "all clear" {
@@ -264,15 +255,21 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		t.Fatalf("posted as %s, want its own bot", a[len(a)-1])
 	}
 	ask("E9", "read C0000DEP", 9)
-	toolSaid("the channel read", "read_slack", "ship it")
+	if _, got := o.slackTool(t, ops, slackTS(9), "read_slack"); !strings.Contains(got, "ship it") {
+		t.Fatalf("read the channel: %q, want ship it", got)
+	}
 	if a := o.slack.auths("conversations.history"); len(a) != 1 || a[0] != "Bearer xoxb-own" {
 		t.Fatalf("read with %v, want its own bot", a)
 	}
 	// A channel its bot is not in, it was not given: posting there and reading it are refused.
 	ask("E10", "post in C0000OTH: hello", 10)
-	toolSaid("posting where the bot is not refused", "message_slack", "was not given channel C0000OTH")
+	if _, got := o.slackTool(t, ops, slackTS(10), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+		t.Fatalf("posted where the bot is not: %q, want refused", got)
+	}
 	ask("E11", "read C0000OTH", 11)
-	toolSaid("reading where the bot is not refused", "read_slack", "was not given channel C0000OTH")
+	if _, got := o.slackTool(t, ops, slackTS(11), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+		t.Fatalf("read where the bot is not: %q, want refused", got)
+	}
 	if len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
 		t.Fatalf("it posted %v and read %d times, want nothing in C0000OTH", o.posts(), len(o.slack.called("conversations.history")))
 	}
@@ -281,11 +278,9 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask("E12", "still failing?", 12)
-	waitFor(t, "the thread refused once message_slack is taken away", func() bool {
-		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
-			return strings.HasPrefix(e.Text, "tool message_slack: ") && (strings.Contains(e.Text, "was not given message_slack") || strings.Contains(e.Text, "no such tool"))
-		})
+	o.slackJournalEntry(t, ops, slackTS(12), "the thread refused once message_slack is taken away", func(e slackJournalEntry) bool {
+		return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
+			e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
 	})
 	if len(o.posts()) != 3 {
 		t.Fatalf("it posted %v, want nothing once message_slack is taken away", o.posts())

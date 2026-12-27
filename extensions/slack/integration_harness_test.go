@@ -8,15 +8,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/api/orgserver/logintest"
 	"contextdrop.dev/context-drop/api/orgserver/orgtest"
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -72,6 +73,85 @@ func get(t *testing.T, rawURL string) (int, string) { return orgtest.Get(t, rawU
 func said(t *testing.T, c pool.Client, agent, prefix string) string {
 	return orgtest.Said(t, c, agent, prefix)
 }
+
+// slackJournalEntry is the fake worker's durable record, not a production read API.
+type slackJournalEntry struct {
+	Role, Text, Name, Result string
+	Images                   []workerImage
+}
+
+// slackJournal returns only the records for this event on this hire, up to the
+// next user message in the same private journal. A missing event returns no scope.
+func (o *staffed) slackJournal(t *testing.T, hire, ts string) (scope string, entries []slackJournalEntry) {
+	t.Helper()
+	machine, session, ok := pool.SplitID(hire)
+	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
+	if !ok || !managed || session == "" {
+		t.Fatalf("not a hire session: %q", hire)
+	}
+	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
+	rows, err := o.Server.Store().DB().QueryContext(t.Context(), `
+		SELECT name, data FROM extension_log
+		WHERE org = ? AND substr(name, 1, ?) = ? ORDER BY name, seq`, "acme", len(prefix), prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	active := false
+	for rows.Next() {
+		var log, data string
+		if err := rows.Scan(&log, &data); err != nil {
+			t.Fatal(err)
+		}
+		var e slackJournalEntry
+		if err := json.Unmarshal([]byte(data), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Role == "user" {
+			active = slices.Contains(strings.Split(e.Text, "\n"), "ts: "+ts)
+			if active {
+				if scope != "" || log == prefix {
+					t.Fatalf("Slack event %s did not have exactly one scoped admission on %s", ts, hire)
+				}
+				scope = strings.TrimPrefix(log, prefix)
+			}
+		}
+		if active && log == prefix+scope {
+			entries = append(entries, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return scope, entries
+}
+
+func (o *staffed) slackJournalEntry(t *testing.T, hire, ts, what string, match func(slackJournalEntry) bool) (string, slackJournalEntry) {
+	t.Helper()
+	var scope string
+	var got slackJournalEntry
+	waitFor(t, what, func() bool {
+		var entries []slackJournalEntry
+		scope, entries = o.slackJournal(t, hire, ts)
+		for _, e := range entries {
+			if match(e) {
+				got = e
+				return true
+			}
+		}
+		return false
+	})
+	return scope, got
+}
+
+func (o *staffed) slackTool(t *testing.T, hire, ts, tool string) (string, string) {
+	t.Helper()
+	scope, got := o.slackJournalEntry(t, hire, ts, tool+" result for "+ts, func(e slackJournalEntry) bool {
+		return e.Role == "tool" && e.Name == tool
+	})
+	return scope, got.Result
+}
+
 func picture(t *testing.T, kind string, w, h int, c color.Color) []byte {
 	return orgtest.Picture(t, kind, w, h, c)
 }

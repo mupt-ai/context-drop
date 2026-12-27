@@ -397,7 +397,7 @@ func TestAHiresBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.T) {
 	if got := answer("hi"); got["channel"] != "D0000ALX" || got["thread_ts"] != nil {
 		t.Fatalf("it answered a DM at the top with %v, want an answer at the top of the DM", got)
 	}
-	if got := said(t, o.c, ops, "tool message_slack: sent"); !strings.Contains(got, "sent to channel D0000ALX, at the top of the DM") {
+	if _, got := o.slackTool(t, ops, "1700000070.000000", "message_slack"); !strings.Contains(got, "sent to channel D0000ALX, at the top of the DM") {
 		t.Fatalf("it was told %q, want its answer said to be at the top of the DM", got)
 	}
 	if a := o.slack.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-own" {
@@ -638,8 +638,11 @@ func TestAScreenshotIsTakenOnlyFromSlacksFileHostAndOnlyAsTheImageItSaysItIs(t *
 		case c.want != "" && (len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: "+c.name+" ("+c.want+")")):
 			t.Fatalf("%s: it was given %q with %d images, want it told %q", c.name, got.Text, len(got.Images), c.want)
 		}
-		// The message, with what it was given, is in the agent's conversation.
-		said(t, o.c, ops, "ts: "+ts)
+		// The private journal keeps the same message and attachments the worker received.
+		scope, saved := o.slackJournalEntry(t, ops, ts, "the durable message for "+ts, func(e slackJournalEntry) bool { return e.Role == "user" })
+		if scope != got.Scope || saved.Text != got.Text || !slices.Equal(saved.Images, got.Images) {
+			t.Fatalf("%s: the private journal did not preserve the input and images in the worker's scope", c.name)
+		}
 	}
 	if n := elsewhere.Load(); n != 0 {
 		t.Fatalf("%d requests went to a host other than Slack's", n)
@@ -678,7 +681,7 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	agents := newAgents(t, "")
 	agents.Worker = slow.URL
 	o := staffedOrg(t, agents)
-	o.ops(t)
+	ops := o.ops(t)
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +695,11 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	dm := func(id, text, ts string, files ...any) {
 		o.botEvent(t, made.AppID, "own-signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": ts, "files": files})
 	}
-	dm("E1", "stall once", "1700000100.000000")
+	// This turn has a different scope, so the screenshot waits in the inbox
+	// rather than being materialized for a compatible steering offer.
+	if _, err := o.c.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "stall once"}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-slow.Stalled:
 	case <-time.After(10 * time.Second):
