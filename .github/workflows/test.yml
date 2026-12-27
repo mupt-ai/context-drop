@@ -85,13 +85,20 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: hires-worker/package-lock.json
+          cache-dependency-path: hires/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: hires-worker
+        working-directory: hires
 
       - run: npm run check
-        working-directory: hires-worker
+        working-directory: hires
 
       - run: npm test
-        working-directory: hires-worker
+        working-directory: hires
+
+      - name: Check managed sandbox adapter
+        working-directory: hires-sandbox
+        run: |
+          npm ci --ignore-scripts
+          ../hires/node_modules/.bin/tsc -p tsconfig.json
+          node --test github.test.ts

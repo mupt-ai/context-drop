@@ -1,15 +1,15 @@
 package hires
 
-import "testing"
+import (
+	"testing"
+
+	"contextdrop.dev/context-drop/internal/require"
+)
 
 func TestPaneToolsHaveIndependentGrantsAndReplay(t *testing.T) {
 	c := hire{Denied: []string{"start_agent", "stop_agent", "peek_pane"}}
-	if !c.has("send_keys") || c.has("peek_pane") {
-		t.Fatal("keys-only grant")
-	}
-	if !isSafe("peek_pane") || isSafe("send_keys") {
-		t.Fatal("wrong crash replay policy")
-	}
+	require.That(t, c.has("send_keys") && !c.has("peek_pane"), "keys-only grant")
+	require.That(t, isSafe("peek_pane") && !isSafe("send_keys"), "wrong crash replay policy")
 	for _, n := range []string{"peek_pane", "send_keys"} {
 		if toolDefs[n].Schema == nil {
 			t.Fatal(n)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/hires"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A hire has a picture of its own, which whoever changes the agent puts up and takes down in
@@ -56,9 +57,7 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 		t.Fatalf("Bob sees %q and %q, want each agent's picture", seen["ops"].Photo, seen["bob"].Photo)
 	}
 	code, typ, body := fetch(t, l.bob, seen["ops"].Photo)
-	if code != http.StatusOK || typ != "image/jpeg" {
-		t.Fatalf("ops's picture: %d %s", code, typ)
-	}
+	require.That(t, code == http.StatusOK && typ == "image/jpeg", "ops's picture: %d %s", code, typ)
 	if img, _, err := image.DecodeConfig(bytes.NewReader(body)); err != nil || img.Width != 512 || img.Height != 512 {
 		t.Fatalf("ops's picture is %+v (%v), want it drawn again at 512 a side", img, err)
 	}
@@ -66,12 +65,8 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 		t.Fatalf("a picture asked for in an org Bob is not in: %d", code)
 	}
 
-	if code := l.bob.call("DELETE", "agents/ops/photo"+at(l.bob, "ops"), true, nil, nil); code != http.StatusForbidden {
-		t.Fatalf("a member taking the org's agent's picture down: %d", code)
-	}
-	if code := l.ada.call("DELETE", "agents/ops/photo"+at(l.ada, "ops"), true, nil, nil); code != http.StatusOK {
-		t.Fatalf("Ada taking ops's picture down: %d", code)
-	}
+	require.Equal(t, l.bob.call("DELETE", "agents/ops/photo"+at(l.bob, "ops"), true, nil, nil), http.StatusForbidden)
+	require.Equal(t, l.ada.call("DELETE", "agents/ops/photo"+at(l.ada, "ops"), true, nil, nil), http.StatusOK)
 	if code, _, _ := fetch(t, l.ada, seen["ops"].Photo); code != http.StatusNotFound || consoleAgents(t, l.ada)["ops"].Photo != "" {
 		t.Fatalf("ops's picture after it was taken down: %d", code)
 	}
@@ -86,19 +81,13 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 		t.Fatalf("Bob's picture: %d %s", code, body)
 	}
 	was := consoleAgents(t, l.bob)["bob"].Photo
-	if code := l.bob.call("DELETE", "agents/bob?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing bob: %d", code)
-	}
+	require.Equal(t, l.bob.call("DELETE", "agents/bob?org=lab", true, nil, nil), http.StatusOK)
 	time.Sleep(2 * time.Millisecond)
-	if err := desk.Post(context.Background(), "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, desk.Post(context.Background(), "agents/create", hires.Settings{Name: "bob", Key: "sk-ant-right"}, nil))
 	if again := madeAt(t, l.bob, "bob"); again == first {
 		t.Fatalf("the agent made again was made at %s, as the first one", again)
 	}
-	if got := consoleAgents(t, l.bob)["bob"].Photo; got != "" {
-		t.Fatalf("bob made again shows %q, want no picture", got)
-	}
+	require.Equal(t, consoleAgents(t, l.bob)["bob"].Photo, "")
 	if code, _, _ := fetch(t, l.bob, was); code != http.StatusNotFound {
 		t.Fatalf("the first bob's picture is still served: %d", code)
 	}
@@ -109,20 +98,14 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 	if code, body := l.bob.send("PUT", "agents/bob/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.bob, "bob")), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("the second bob's own picture: %d %s", code, body)
 	}
-	if code := l.bob.call("DELETE", stale, true, nil, nil); code != http.StatusConflict {
-		t.Fatalf("taking the first bob's picture down: %d, want it refused", code)
-	}
-	if consoleAgents(t, l.bob)["bob"].Photo == "" {
-		t.Fatal("a removal meant for the first bob took the second's picture down")
-	}
+	require.Equal(t, l.bob.call("DELETE", stale, true, nil, nil), http.StatusConflict)
+	require.That(t, consoleAgents(t, l.bob)["bob"].Photo != "", "a removal meant for the first bob took the second's picture down")
 }
 
 func madeAt(t *testing.T, b *browser, name string) string {
 	t.Helper()
 	a, ok := consoleAgents(t, b)[name]
-	if !ok || a.At.IsZero() {
-		t.Fatalf("%s: %+v, want an agent with the time it was made", name, a)
-	}
+	require.That(t, ok && !a.At.IsZero(), "%s: %+v, want an agent with the time it was made", name, a)
 	return a.At.UTC().Format(time.RFC3339Nano)
 }
 
@@ -131,9 +114,7 @@ func fetch(t *testing.T, b *browser, path string) (int, string, []byte) {
 	req, _ := http.NewRequest("GET", b.base+path, nil)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	resp, err := b.c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header.Get("Content-Type"), body

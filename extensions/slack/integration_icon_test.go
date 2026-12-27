@@ -13,6 +13,7 @@ import (
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // An owner gives the org's own Slack app, and an agent's bot, a new icon from the console: the picture goes
@@ -31,12 +32,8 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 	if code, body := upload(l.Ada, "A0000001", icon); code != http.StatusNotFound {
 		t.Fatalf("an icon before the org has its own app: %d %s, want not found", code, body)
 	}
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
-	if code := l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("making ops a bot: %d", code)
-	}
+	setupLabSlack(t, l)
+	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	// Setup gave the app it made the Dari mark; what follows is the owner's own.
 	made := len(fs.called("apps.icon.set"))
 	var orgApp string
@@ -51,14 +48,11 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 	}
 
 	for _, app := range []string{orgApp, bot.ID} {
-		if code, body := upload(l.Ada, app, icon); code != http.StatusNoContent {
-			t.Fatalf("Ada changing %s's icon: %d %s", app, code, body)
-		}
+		code, _ := upload(l.Ada, app, icon)
+		require.Equal(t, code, http.StatusNoContent)
 	}
 	calls, auths := fs.called("apps.icon.set")[made:], fs.auths("apps.icon.set")[made:]
-	if len(calls) != 2 {
-		t.Fatalf("Slack was asked %d times, want once for each app", len(calls))
-	}
+	require.Equal(t, len(calls), 2)
 	for i, app := range []string{orgApp, bot.ID} {
 		f, _ := calls[i]["file"].(fakeFile)
 		if _, link := calls[i]["url"]; link || calls[i]["app_id"] != app || !bytes.Equal(f.Data, icon) || f.Type != "image/png" || auths[i] != "Bearer xoxe.xoxp-rotated" {
@@ -85,9 +79,7 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", c.what, code, body, c.code)
 		}
 	}
-	if n := len(fs.called("apps.icon.set")) - made; n != 2 {
-		t.Fatalf("Slack was asked %d times, want nothing refused here to reach it", n)
-	}
+	require.Equal(t, len(fs.called("apps.icon.set"))-made, 2)
 
 	// Slack does not take an icon from the server's token: the console says so, to change it in Slack.
 	fs.mu.Lock()
@@ -110,12 +102,8 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 // load in between; a bot not installed yet has none.
 func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	l, _, fs, _, _ := staffedLab(t)
-	if code := l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
-	if code := l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("making ops a bot: %d", code)
-	}
+	setupLabSlack(t, l)
+	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	// The console is given the picture itself, which its pages may show: they load pictures from the
 	// server alone.
 	shown := func(name string) string {
@@ -147,9 +135,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	}()
 	select {
 	case b := <-list:
-		if !b.Installed || b.Icon != "" {
-			t.Fatalf("the installed bot while its picture is held: %+v", b)
-		}
+		require.That(t, b.Installed && b.Icon == "", "the installed bot while its picture is held: %+v", b)
 	case <-time.After(3 * time.Second):
 		release()
 		<-list
@@ -173,7 +159,5 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 		t.Fatalf("a new icon: %d %s", code, body)
 	}
 	waitFor(t, "the replacement picture to appear", func() bool { return bot().Icon == shown("bot-2_72.png") })
-	if n := len(asked()); n != 2 {
-		t.Fatalf("after a new icon, asked %d times, want one refresh", n)
-	}
+	require.Equal(t, len(asked()), 2)
 }

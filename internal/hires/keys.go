@@ -211,7 +211,10 @@ func (c hire) keyNamed(idOrLabel string) *apiKey {
 
 // revokeKey takes k from cur, for by, and deletes what its app was told: no other key reads it.
 func (e *Ext) revokeKey(w http.ResponseWriter, r *http.Request, org string, cur hire, k apiKey, by string) {
-	err := e.update(org, cur.Name, func(p *hire) error {
+	err := e.updateInbox(r.Context(), org, cur.Name, func(p *hire) error {
+		if p.Session != cur.Session {
+			return errNoAgent
+		}
 		p.APIKeys = slices.DeleteFunc(p.APIKeys, func(o apiKey) bool { return o.ID == k.ID })
 		return nil
 	})

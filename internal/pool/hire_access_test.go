@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestHireScopeResolvesApprovedFolderButRejectsEscapingSymlinks(t *testing.T) {
@@ -11,17 +13,11 @@ func TestHireScopeResolvesApprovedFolderButRejectsEscapingSymlinks(t *testing.T)
 	approved := filepath.Join(root, "approved")
 	outside := filepath.Join(root, "outside")
 	for _, p := range []string{approved, outside, filepath.Join(approved, "child")} {
-		if err := os.Mkdir(p, 0700); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.Mkdir(p, 0700))
 	}
 	link := filepath.Join(root, "link")
-	if err := os.Symlink(approved, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(approved, "escape")); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Symlink(approved, link))
+	require.NoError(t, os.Symlink(outside, filepath.Join(approved, "escape")))
 	s := HireStartScope{Folders: []string{link}}
 	for _, tc := range []struct {
 		path string

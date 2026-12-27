@@ -26,7 +26,8 @@ type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
 	// Turn is the message the call was made for; a worker from before it sends none.
-	Turn string `json:"turn,omitempty"`
+	Turn  string `json:"turn,omitempty"`
+	Scope string `json:"scope,omitempty"`
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
@@ -49,15 +50,18 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 	if len(in.Args) == 0 || string(in.Args) == "null" {
 		in.Args = json.RawMessage("{}")
 	}
+	j := ch.turnJob()
+	if in.Scope == "" || in.Turn == "" || j == nil || j.ID != in.Turn || j.Scope != in.Scope || ch.inputScope(*j) != in.Scope {
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
+		return
+	}
 	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
-	if j := ch.turnJob(); j != nil {
-		if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
-			extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
-			return
-		}
+	if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
+		return
 	}
 	// An app's message gives the hire only what its key was given (see api.go).
 	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
@@ -116,7 +120,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
 	case appTool:
-		return e.appReply(org, ch, a.Text)
+		return e.appReply(ctx, auth, org, ch, a.Text)
 	case "list_mods":
 		var res json.RawMessage
 		if err := server("mods", struct{}{}, &res); err != nil {

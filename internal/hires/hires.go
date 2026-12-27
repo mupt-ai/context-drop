@@ -143,10 +143,8 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/app", h.Authed(e.handleApp))
 	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
-	mux.HandleFunc("POST /v1/{org}/agents/steer", h.Authed(e.handleSteer))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
 	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
-	mux.HandleFunc("POST /v1/{org}/agents/log/trim", h.Authed(e.handleLogTrim))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/create", h.Authed(e.handleKeyCreate))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/list", h.Authed(e.handleKeyList))
 	mux.HandleFunc("POST /v1/{org}/agents/keys/revoke", h.Authed(e.handleKeyRevoke))
@@ -659,6 +657,12 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
+	if slices.ContainsFunc(c.Pending, func(j job) bool { return j.Parked }) {
+		if out.Failed != "" {
+			out.Failed += " "
+		}
+		out.Failed += "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. An authorized editor can archive the unresolved input without retrying it."
+	}
 	// Some server runs it, perhaps another one, such as the one set aside for hires.
 	out.Running = e.host.Hosted(org, Machine(c.Name))
 	return out

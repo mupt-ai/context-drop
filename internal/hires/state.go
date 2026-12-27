@@ -66,8 +66,9 @@ const All = "*"
 
 // hire is one hire and everything it was given.
 type hire struct {
-	Name  string   `json:"name"`
-	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
+	scopePolicy string   // derived from a consistent state snapshot; never serialized
+	Name        string   `json:"name"`
+	Names       []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
 	// Session is its session on its machine, made with it: one made again under the same name is another
 	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
 	// is the one its name made.
@@ -90,10 +91,15 @@ type hire struct {
 	// Legacy shared ModelFrom values alone never authorize spending.
 	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
-	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
-	Unsettled      string    `json:"unsettled,omitempty"`
-	By             string    `json:"by,omitempty"`
-	At             time.Time `json:"at,omitzero"`
+	PersonalPlanAt  time.Time              `json:"personal_plan_at,omitzero"`
+	Unsettled       string                 `json:"unsettled,omitempty"`
+	UnsettledScope  string                 `json:"unsettled_scope,omitempty"`
+	Scopes          []string               `json:"scopes,omitempty"`
+	ScopeGeneration map[string]string      `json:"scope_generation,omitempty"`
+	PaidHistory     map[string]paidHistory `json:"paid_history,omitempty"`
+	Archived        []job                  `json:"archived_parked,omitempty"`
+	By              string                 `json:"by,omitempty"`
+	At              time.Time              `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
@@ -147,8 +153,10 @@ type job struct {
 	Text  string       `json:"text"`
 	At    time.Time    `json:"at"`
 	// Steer names the turn this message was offered to, until it settles.
-	Steer string `json:"steer,omitempty"`
-	// Tries counts the times a server started on it.
+	Steer  string `json:"steer,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+	Parked bool   `json:"parked,omitempty"`
+	// Tries is a transport attempt identifier, not a model retry budget.
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.
 	API *apiRef `json:"api,omitempty"`
@@ -160,11 +168,10 @@ type job struct {
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
+	Sender      string `json:"sender,omitempty"` // authenticated source identity
+	OrgKey      string `json:"org_key,omitempty"`
+	KeyOwner    string `json:"key_owner,omitempty"`
 }
-
-// maxTries is how many times a message is started before it is given up on: one that stops the server
-// every time must not stop it forever.
-const maxTries = 5
 
 // maxPending is how many unfinished messages a hire holds; more are refused.
 const maxPending = 200
@@ -194,6 +201,7 @@ func (e *Ext) get(org, name string) (hire, error) {
 	if c == nil {
 		return hire{}, errNoAgent
 	}
+	e.bindPolicy(st, c)
 	return *c, nil
 }
 
@@ -206,6 +214,23 @@ func (e *Ext) update(org, name string, fn func(*hire) error) error {
 		}
 		return fn(c)
 	})
+}
+
+// updateInbox wakes the lease owner after commit, including on another server.
+func (e *Ext) updateInbox(ctx context.Context, org, name string, fn func(*hire) error) error {
+	var st orgState
+	err := e.host.UpdateAndSignal(ctx, Name, org, &st, steerTopic(org, name), func() error {
+		c := st.Agents[name]
+		if c == nil {
+			return errNoAgent
+		}
+		e.bindPolicy(st, c)
+		return fn(c)
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
 }
 
 // change changes the org's hires.
@@ -280,7 +305,12 @@ func (c hire) logName() string {
 
 // forgetSession deletes a hire's conversation.
 func (e *Ext) forgetSession(org string, c hire) error {
-	return e.host.Trim(c.logName(), org, math.MaxInt64)
+	for _, scope := range append(slices.Clone(c.Scopes), "") {
+		if err := e.host.Trim(c.scopedLog(scope), org, math.MaxInt64); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Tools are the core tools a hire can do, by the names its model calls them.

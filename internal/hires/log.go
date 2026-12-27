@@ -4,64 +4,133 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A hire's conversation is the log pi-durable's storage writes: one entry for each transaction that
-// changes it, which the worker sends here before it is committed anywhere else (see hires-worker). It is
-// kept in the server's database, so a worker instance that dies loses nothing, and any instance can open
-// the log and carry on. The worker reaches it as the hire, with the credential of its hosted machine.
+const (
+	maxLogEntry    = 8 << 20
+	logPageBytes   = 4 << 20
+	logPageEntries = 512
+)
 
-// maxLogEntry is how large one entry may be: a message with its images is one, up to four at 1.5 MB of base64 each
-// (see the worker's session.ts), with room for the rest of the transaction.
-const maxLogEntry = 8 << 20
-
-// logEntry is one entry as the worker sends and reads it.
 type logEntry struct {
 	Seq  int64  `json:"seq"`
 	ID   string `json:"id"`
 	Data string `json:"data"`
 }
 
-// agentOf names the hire a call is made as, or answers the call with why it is not one.
-func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) (hire, bool) {
-	if !pool.IsAgentMachine(c.Machine) {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only a hire reads its own log")
-		return hire{}, false
-	}
-	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
-	if err == nil && !a.hosts(r.Header.Get("Authorization")) {
-		err = errNoAgent
-	}
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return hire{}, false
-	}
-	return a, true
+type logAccess struct {
+	Scope        string `json:"scope"`
+	Turn         string `json:"turn"`
+	Reader       string `json:"reader"`
+	ReaderSince  string `json:"reader_since"`
+	ReaderSource string `json:"reader_source"`
 }
 
-// A page of the log holds at most this much entry data, and this many entries: a conversation's whole log can be
-// far larger than one response should be (a long-running agent's grew to about 100 MB, which a cold worker could not
-// read in one piece), so a worker that asks for pages reads it a page at a time.
-const (
-	logPageBytes   = 4 << 20
-	logPageEntries = 512
-)
+// withLog checks lease, active input, and membership inside the journal transaction.
+func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write bool, op func(corehost.LockedLog) error) error {
+	if !pool.IsAgentMachine(c.Machine) {
+		return errLogAuthority
+	}
+	var st orgState
+	auth := r.Header.Get("Authorization")
+	return e.host.FencedLog(r.Context(), Name, c.Org, c.Machine, auth, &st, func(check corehost.CheckMembership) (string, error) {
+		h := st.Agents[strings.TrimPrefix(c.Machine, pool.AgentPrefix)]
+		if h == nil || !h.hosts(auth) {
+			return "", errLogAuthority
+		}
+		e.bindPolicy(st, h)
+		verify := func(who, epoch, key string) error {
+			ok, err := check(who, epoch, key)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errLogAuthority
+			}
+			return nil
+		}
+		switch {
+		case a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "":
+			if write || a.Turn != "" || (a.Reader == "") != (a.ReaderSince == "") {
+				return "", errLogAuthority
+			}
+			key, byKey := strings.CutPrefix(a.ReaderSource, "org-api/")
+			if byKey {
+				if a.Reader == "" || key == "" {
+					return "", errLogAuthority
+				}
+			} else if a.ReaderSource != "" {
+				key = ""
+				rest, ok := strings.CutPrefix(a.ReaderSource, "machine/")
+				m, epoch, sep := strings.Cut(rest, "/")
+				if !ok || !sep || m == "" || epoch == "" {
+					return "", errLogAuthority
+				}
+			}
+			if a.Reader != "" {
+				if err := verify(a.Reader, a.ReaderSince, key); err != nil {
+					return "", err
+				}
+			}
+			if a.Scope != "" {
+				if a.ReaderSource != "" || !slices.Contains(h.paidScopes(a.Reader, a.ReaderSince), a.Scope) {
+					return "", errLogAuthority
+				}
+				return h.scopedLog(a.Scope), nil
+			}
+			reader := job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource}
+			if byKey {
+				reader = job{OrgKey: key, KeyOwner: a.Reader, MemberSince: a.ReaderSince}
+			}
+			return h.scopedLog(h.inputScope(reader)), nil
+		case !write && h.ModelFrom == senderPlan && a.Turn != "" && a.Turn == h.Unsettled && a.Scope == h.UnsettledScope:
+			return h.scopedLog(a.Scope), nil
+		case a.Scope == "" && a.Turn == "":
+			if write {
+				return "", errLogAuthority
+			}
+			return h.logName(), nil
+		default:
+			j := h.turnJob()
+			if (write && a.Scope == "") || j == nil || j.ID != a.Turn || j.Scope != a.Scope ||
+				(a.Scope != "" && h.inputScope(*j) != a.Scope) || (j.API != nil && h.key(j.API.Key) == nil) ||
+				(write && h.ModelFrom == senderPlan && a.Turn != h.Unsettled) {
+				return "", errLogAuthority
+			}
+			epoch, owner := j.MemberSince, firstOf(j.KeyOwner, j.Requester)
+			if j.Grant != nil {
+				epoch = j.Grant.Since
+				if write && !st.hasSenderGrant(*h, *j) {
+					return "", errLogAuthority
+				}
+			}
+			if epoch != "" && (j.Grant == nil || write) {
+				if err := verify(owner, epoch, j.OrgKey); err != nil {
+					return "", err
+				}
+			}
+			return h.scopedLog(a.Scope), nil
+		}
+	}, op)
+}
 
-// handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
-// is 0): with the commits after it, or, when its copy is not a beginning of this log, with reset, which
-// tells it to start again from nothing. A worker that asks for pages is given the commits a page at a time,
-// with more while the log has commits after the page: it asks again from the last one it was given. One
-// that does not (a worker from before pages) is given every commit after its copy, and with reset the whole log.
-func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
+func logError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errLogAuthority) || errors.Is(err, corehost.ErrHeld) || errors.Is(err, extensionapi.ErrWritten) {
+		extensionapi.WriteError(w, http.StatusConflict, "written", "the input no longer owns this journal or commit position")
 		return
 	}
+	extensionapi.WriteError(w, http.StatusInternalServerError, "failed", "could not access the conversation journal")
+}
+
+func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	var in struct {
+		logAccess
 		Seq  int64  `json:"seq"`
 		ID   string `json:"id"`
 		Page bool   `json:"page"`
@@ -69,141 +138,71 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensiona
 	if !extensionapi.Decode(w, r, &in) {
 		return
 	}
-	type opened struct {
+	out := struct {
 		Reset   bool       `json:"reset,omitempty"`
 		Entries []logEntry `json:"entries"`
 		More    bool       `json:"more,omitempty"`
-	}
-	failed := func(err error) { extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error()) }
-	if in.Page {
-		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
-		limit := logPageEntries
-		if in.Seq > 0 {
-			limit++
+	}{Entries: []logEntry{}}
+	if err := e.withLog(r, c, in.logAccess, false, func(l corehost.LockedLog) error {
+		var es []extensionapi.Entry
+		var more bool
+		var err error
+		if !in.Page {
+			es, err = l.Entries(max(in.Seq, 0))
+		} else {
+			limit := logPageEntries
+			if in.Seq > 0 {
+				limit++
+			}
+			es, more, err = l.Page(max(in.Seq, 0), logPageBytes, limit)
 		}
-		es, more, err := e.host.EntriesPage(a.logName(), c.Org, max(in.Seq, 0), logPageBytes, limit)
 		if err != nil {
-			failed(err)
-			return
+			return err
 		}
 		if in.Seq > 0 {
 			if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-				// The worker starts again from nothing and asks for the log's first page itself.
-				extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: true, Entries: []logEntry{}})
-				return
-			}
-			es = es[1:]
-			if len(es) == 0 && more {
-				// The entry checked against filled the page by itself: the page is the entries after it.
-				if es, more, err = e.host.EntriesPage(a.logName(), c.Org, in.Seq+1, logPageBytes, logPageEntries); err != nil {
-					failed(err)
-					return
+				out.Reset = true
+				if in.Page {
+					return nil
+				}
+				if es, err = l.Entries(0); err != nil {
+					return err
+				}
+			} else if es = es[1:]; in.Page && len(es) == 0 && more {
+				if es, more, err = l.Page(in.Seq+1, logPageBytes, logPageEntries); err != nil {
+					return err
 				}
 			}
 		}
-		extensionapi.WriteJSON(w, http.StatusOK, opened{Entries: logEntries(es), More: more})
-		return
-	}
-	es, err := e.host.Entries(a.logName(), c.Org, max(in.Seq, 0))
-	if err != nil {
-		failed(err)
-		return
-	}
-	reset := false
-	if in.Seq > 0 {
-		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
-			es = es[1:]
-		} else if es, err = e.host.Entries(a.logName(), c.Org, 0); err != nil {
-			failed(err)
-			return
-		} else {
-			reset = true
+		out.Entries, out.More = make([]logEntry, len(es)), more
+		for i, en := range es {
+			out.Entries[i] = logEntry{Seq: en.Seq, ID: en.ID, Data: en.Data}
 		}
-	}
-	extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: reset, Entries: logEntries(es)})
-}
-
-func logEntries(es []extensionapi.Entry) []logEntry {
-	out := make([]logEntry, len(es))
-	for i, en := range es {
-		out[i] = logEntry{Seq: en.Seq, ID: en.ID, Data: en.Data}
-	}
-	return out
-}
-
-// handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
-// means another server or worker is writing this hire's conversation and has it now.
-func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
+		return nil
+	}); err != nil {
+		logError(w, err)
 		return
 	}
+	extensionapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	var in struct {
 		logEntry
-		Turn     string `json:"turn"`
-		Retiring string `json:"retiring"`
+		logAccess
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
 		return
 	}
-	if a.ModelFrom == senderPlan {
-		// A previous runner cannot append after the next sender fences its log.
-		expected := in.Turn
-		if in.Retiring != "" {
-			expected = in.Retiring
-		}
-		if in.Turn == "" || in.Turn != a.Turn || expected != a.Unsettled {
-			extensionapi.WriteError(w, http.StatusConflict, "written", "this message no longer owns the log")
-			return
-		}
-	}
 	if in.Seq < 1 || in.ID == "" {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")
 		return
 	}
-	err := e.host.Append(a.logName(), c.Org, extensionapi.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
-	switch {
-	case errors.Is(err, extensionapi.ErrWritten):
-		extensionapi.WriteError(w, http.StatusConflict, "written", "the log already has an entry there")
-	case err != nil:
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-	default:
-		extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
-	}
-}
-
-// handleLogTrim cuts the log before the entry at seq, named id: the worker puts a snapshot of the whole conversation in
-// the log (a log from before pi-durable's writes were the log, moved to them), and the log before the snapshot's first
-// entry is no longer read. It is refused with 409 when the log has no such entry, so a worker cuts only before an entry
-// it wrote: entries are never changed, so the one there now is still there when the log is cut.
-func (e *Ext) handleLogTrim(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
-		return
-	}
-	var in struct {
-		Seq int64  `json:"seq"`
-		ID  string `json:"id"`
-	}
-	if !extensionapi.Decode(w, r, &in) {
-		return
-	}
-	if in.Seq < 1 || in.ID == "" {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a cut is before an entry: its place and its ID")
-		return
-	}
-	es, _, err := e.host.EntriesPage(a.logName(), c.Org, in.Seq, 0, 1)
-	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-		extensionapi.WriteError(w, http.StatusConflict, "written", "the log has no such entry there")
-		return
-	}
-	if err := e.host.Trim(a.logName(), c.Org, in.Seq); err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if err := e.withLog(r, c, in.logAccess, true, func(l corehost.LockedLog) error {
+		return l.Append(extensionapi.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
+	}); err != nil {
+		logError(w, err)
 		return
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})

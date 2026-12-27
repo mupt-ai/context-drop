@@ -1,0 +1,5 @@
+{
+  "extends": "../hires/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["../hires/node_modules/@types"] },
+  "include": ["*.ts", "src"]
+}

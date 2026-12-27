@@ -9,6 +9,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A personal hire's conversation is its person's to read: from the machines they added and in the
@@ -17,9 +18,7 @@ func TestAPersonalHireIsReadOnlyByItsPerson(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
 	ctx := context.Background()
 	bob, ops := hires.Machine("bob"), hires.Machine("ops")
-	if _, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: bob}, Text: "placeholder note"}); err != nil {
-		t.Fatal(err)
-	}
+	tell(t, desk.Client, bob, "placeholder note")
 	waitFor(t, "bob to take Bob's message", func() bool { return handledOnce(desk.Client, bob, "placeholder note") })
 
 	if _, err := laptop.Read(ctx, bob, pool.ReadOptions{}); code(err) != "forbidden" {
@@ -28,21 +27,14 @@ func TestAPersonalHireIsReadOnlyByItsPerson(t *testing.T) {
 	read := func(b *browser, id string) int {
 		return b.call("POST", "read?org=lab", true, map[string]string{"id": id}, nil)
 	}
-	if got := read(l.ada, bob); got != http.StatusForbidden {
-		t.Fatalf("Ada reading Bob's own agent in the console: %d, want 403", got)
-	}
-	if got := read(l.bob, bob); got != http.StatusOK {
-		t.Fatalf("Bob reading his own agent in the console: %d", got)
-	}
+	require.Equal(t, read(l.ada, bob), http.StatusForbidden)
+	require.Equal(t, read(l.bob, bob), http.StatusOK)
 	for _, c := range []pool.Client{laptop.Client, desk.Client} {
-		if _, err := c.Read(ctx, ops, pool.ReadOptions{}); err != nil {
-			t.Fatalf("reading the org's agent: %v", err)
-		}
+		_, err := c.Read(ctx, ops, pool.ReadOptions{})
+		require.NoError(t, err)
 	}
 	for _, b := range []*browser{l.ada, l.bob} {
-		if got := read(b, ops); got != http.StatusOK {
-			t.Fatalf("reading the org's agent in the console: %d", got)
-		}
+		require.Equal(t, read(b, ops), http.StatusOK)
 	}
 }
 
@@ -60,9 +52,7 @@ func TestAPersonalHireIsReadThroughToolsOnlyByItsPerson(t *testing.T) {
 	}
 
 	tell(t, o.c, ops, `call read_agent {"id":"`+ada+`"}`)
-	if got := said(t, o.c, ops, "tool read_agent:"); !strings.Contains(got, "only they read its conversation") {
-		t.Fatalf("the org's agent reading Ada's own: %q, want it refused", got)
-	}
+	require.Contains(t, said(t, o.c, ops, "tool read_agent:"), "only they read its conversation")
 	if _, _, err := o.server.CallTool(ctx, connector("u_bob", "Bob"), "read_agent", args(map[string]any{"id": ada})); err == nil || !strings.Contains(err.Error(), "only they read") {
 		t.Fatalf("Bob's connector reading Ada's own agent: %v, want it refused", err)
 	}
@@ -74,5 +64,5 @@ func TestAPersonalHireIsReadThroughToolsOnlyByItsPerson(t *testing.T) {
 	if err != nil || !strings.Contains(text, "Delivered to "+ada) || !strings.Contains(text, "not yours to read") || strings.Contains(text, "handled:") {
 		t.Fatalf("Bob's connector messaging Ada's own agent: %q, %v", text, err)
 	}
-	waitFor(t, "Ada's agent to take Bob's message", func() bool { return handledOnce(o.c, ada, "placeholder request") })
+	waitFor(t, "Ada's agent to take Bob's message", func() bool { return fixtureHandledOnce(t, o.org, "acme", ada, "placeholder request") })
 }

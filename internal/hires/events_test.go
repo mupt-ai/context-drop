@@ -6,6 +6,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // A follower goes on from the last event it has, so what comes later must come after it.
@@ -18,9 +19,7 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 	log := []agents.Message{asked, tool(2, ""), {Role: "assistant", Time: at(3), Text: "Loo"}}
 
 	running := eventsOf(log[:2], true)
-	if len(running) != 2 || running[1].State != "started" {
-		t.Fatalf("a running tool: %+v", running)
-	}
+	require.That(t, len(running) == 2 && running[1].State == "started", "a running tool: %+v", running)
 	if running[0].Text != "list it" || running[0].From != "user" {
 		t.Errorf("a person's message: %+v", running[0])
 	}
@@ -28,9 +27,7 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 	writing := eventsOf(log, true)
 	log[2].Text = "Looked."
 	done := eventsOf(log, false)
-	if len(writing) != 3 || len(done) != 4 || done[3].Text != "Looked." {
-		t.Fatalf("writing %+v, done %+v", writing, done)
-	}
+	require.That(t, len(writing) == 3 && len(done) == 4 && done[3].Text == "Looked.", "writing %+v, done %+v", writing, done)
 	for _, earlier := range [][]pool.Event{running, writing} {
 		for i, e := range earlier {
 			if done[i].Seq != e.Seq || done[i].Type != e.Type {

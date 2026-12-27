@@ -3,21 +3,26 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/require"
 )
 
-// steeringWorker is a stand-in worker that hangs on "stall once" until resumed, and lets messages join a turn.
-func steeringWorker(t *testing.T) *fakeWorker {
-	w := newFakeWorker(t)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
-	w.steers.Store(true)
-	w.tookSteer = make(chan string, 16)
-	return w
+// steeringAgents is a hire extension whose stand-in worker hangs on "stall once" until resumed, and lets messages
+// join a turn. internal/hires tests which messages may join one; these test what comes of it across the server.
+func steeringAgents(t *testing.T) (*hires.Ext, *fakeWorker) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
+	w.Steers.Store(true)
+	w.TookSteer = make(chan string, 16)
+	return ext, w
 }
 
 // stalledOn sends "stall once" with send and waits for the worker to hang on it.
@@ -25,7 +30,7 @@ func stalledOn(t *testing.T, w *fakeWorker, send func()) {
 	t.Helper()
 	send()
 	select {
-	case <-w.stalled:
+	case <-w.Stalled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the model was never asked")
 	}
@@ -35,10 +40,8 @@ func stalledOn(t *testing.T, w *fakeWorker, send func()) {
 func tookSteer(t *testing.T, w *fakeWorker, text string) {
 	t.Helper()
 	select {
-	case got := <-w.tookSteer:
-		if got != text {
-			t.Fatalf("the turn was handed %q, want %q", got, text)
-		}
+	case got := <-w.TookSteer:
+		require.Equal(t, got, text)
 	case <-time.After(10 * time.Second):
 		t.Fatalf("the turn was never handed %q", text)
 	}
@@ -48,7 +51,7 @@ func tookSteer(t *testing.T, w *fakeWorker, text string) {
 func tookNoSteer(t *testing.T, w *fakeWorker) {
 	t.Helper()
 	select {
-	case got := <-w.tookSteer:
+	case got := <-w.TookSteer:
 		t.Fatalf("the turn was handed %q", got)
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -64,232 +67,156 @@ func seenNow(t *testing.T, o *org, agent, text string, sent int64) bool {
 		t.Fatal(perr)
 	}
 	var seen pool.SeenResult
-	if err := json.Unmarshal(raw, &seen); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(raw, &seen))
 	return len(seen.At) == 1 && seen.At[0] > 0
-}
-
-// lastTurnText is the text of the last message the worker was given a turn for.
-func lastTurnText(w *fakeWorker) string {
-	given := w.given()
-	if len(given) == 0 {
-		return ""
-	}
-	return given[len(given)-1].Text
 }
 
 // A message that comes while the hire is in the middle of a long turn joins that turn: the agent takes it
 // in at once, which its receipt says, rather than leaving it behind the turn as "busy with a long task", and answers
-// it in the same turn, once.
-func TestAMessageThatComesMidTurnJoinsIt(t *testing.T) {
-	w := steeringWorker(t)
-	ext := newAgents(t, "")
-	ext.Worker = w.URL
-	o := newOrg(t, ext)
-	c := o.join(&fakeMachine{name: "laptop"})
-	agent := staff(t, c)
-	ctx := context.Background()
-	stalledOn(t, w, func() {
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
-			t.Fatal(err)
+// it in the same turn, once. When the turn ends before it can join, it has a turn of its own instead.
+func TestAMessageThatComesMidTurnIsAnsweredOnce(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		turns := 1
+		if late {
+			turns = 2
 		}
-	})
-	sent := time.Now().UnixMilli()
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "also check the build"}); err != nil {
-		t.Fatal(err)
-	}
-	tookSteer(t, w, "also check the build")
-	if !seenNow(t, o, agent, "also check the build", sent) {
-		t.Fatal("a message handed to the running turn is not taken in, so its sender would hear the agent is busy")
-	}
-	close(w.resume)
-	waitFor(t, "both messages to be answered once, in one turn", func() bool {
-		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "also check the build") && waiting(c) == 0
-	})
-	if n := len(w.given()); n != 1 {
-		t.Fatalf("the worker was given %d turns, want 1: the message that joined the turn was given one of its own too", n)
-	}
-}
-
-// A message handed to a turn that ends before it can join (the worker's steer comes too late) is not lost: it goes
-// back to waiting, and has a turn of its own, once.
-func TestAMessageATurnEndsBeforeIsAnsweredInATurnOfItsOwn(t *testing.T) {
-	w := steeringWorker(t)
-	w.refuseSteers.Store(true)
-	ext := newAgents(t, "")
-	ext.Worker = w.URL
-	o := newOrg(t, ext)
-	c := o.join(&fakeMachine{name: "laptop"})
-	agent := staff(t, c)
-	ctx := context.Background()
-	stalledOn(t, w, func() {
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "one more thing"}); err != nil {
-		t.Fatal(err)
-	}
-	tookSteer(t, w, "one more thing")
-	close(w.resume)
-	waitFor(t, "the message to be answered in a turn of its own", func() bool {
-		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "one more thing") && waiting(c) == 0
-	})
-	if n := len(w.given()); n != 2 || !strings.HasSuffix(lastTurnText(w), "\n\none more thing") {
-		t.Fatalf("the worker was given %d turns, the last %q; want the message given a turn of its own", n, lastTurnText(w))
+		ext, w := steeringAgents(t)
+		w.RefuseSteers.Store(late)
+		o := newOrg(t, ext)
+		c := o.join(&fakeMachine{name: "laptop"})
+		agent := staff(t, c)
+		stalledOn(t, w, func() { tell(t, c, agent, "stall once") })
+		sent := time.Now().UnixMilli()
+		tell(t, c, agent, "also check the build")
+		tookSteer(t, w, "also check the build")
+		require.That(t, seenNow(t, o, agent, "also check the build", sent), "a message handed to the running turn is not taken in, so its sender would hear the agent is busy")
+		close(w.Resume)
+		waitFor(t, "both messages to be answered once", func() bool {
+			return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "also check the build") && waiting(c) == 0
+		})
+		require.Equal(t, len(w.Given()), turns)
 	}
 }
 
 // A message from someone else than the one the running turn works for never joins it: the turn's tools act for its
 // requester, so the message waits, untaken, for a turn that works for its own sender.
 func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
-	w := steeringWorker(t)
-	ext := newAgents(t, "")
-	ext.Worker = w.URL
+	ext, w := steeringAgents(t)
 	o := staffedOrg(t, ext)
+	o.people(t)
 	agent := o.ops(t)
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
 	sent := time.Now().UnixMilli()
 	o.personDM(t, "u_bob", "bob's question")
 	tookNoSteer(t, w)
-	if seenNow(t, o.org, agent, "bob's question", sent) {
-		t.Fatal("another requester's message is taken in by a turn it may not join")
-	}
+	require.That(t, !seenNow(t, o.org, agent, "bob's question", sent), "another requester's message is taken in by a turn it may not join")
 	// Ada's own next message joins; Bob's, which came before it, keeps it waiting behind him, in order.
 	o.personDM(t, "u_ada", "ada again")
 	tookNoSteer(t, w)
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "each message to be answered once", func() bool {
-		return handledOnce(o.c, agent, "stall once") && handledOnce(o.c, agent, "bob's question") && handledOnce(o.c, agent, "ada again") && waiting(o.c) == 0
+		return !slices.ContainsFunc([]string{"stall once", "bob's question", "ada again"}, func(text string) bool {
+			return !fixtureHandledOnce(t, o.org, "acme", agent, text)
+		}) && waiting(o.c) == 0
 	})
-	if n := len(w.given()); n < 2 || !strings.HasSuffix(w.given()[1].Text, "\n\nbob's question") {
-		t.Fatalf("bob's message did not have a turn of its own: %d turns", n)
+	if turns := w.Given(); len(turns) < 2 || !strings.HasSuffix(turns[1].Text, "\n\nbob's question") {
+		t.Fatalf("bob's message did not have a turn of its own: %+v", turns)
 	}
 }
 
-// An app's message never joins a person's turn, nor a person's an app's: an app's turn has its key's tools and answers
-// its own conversation, and a person's has the agent's tools and no message_app.
-func TestAPersonsMessageNeverJoinsAnAppsTurn(t *testing.T) {
-	w := steeringWorker(t)
-	ext := newAgents(t, "")
-	ext.Worker, ext.TurnTimeout = w.URL, time.Hour
-	o := staffedOrg(t, ext)
-	agent := o.ops(t)
-	term := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "terminal").Key)
-	var s sent
-	stalledOn(t, w, func() { _, s = term.send("tty", "r1", "stall once") })
-	o.personDM(t, "u_ada", "a person's question")
-	tookNoSteer(t, w)
-	close(w.resume)
-	term.done("tty", s.Message)
-	waitFor(t, "the person's message to be answered in a turn of its own", func() bool {
-		return handledOnce(o.c, agent, "a person's question") && waiting(o.c) == 0
-	})
-	if n := len(w.given()); n != 2 {
-		t.Fatalf("the worker was given %d turns, want 2", n)
-	}
-}
-
-func TestAnAppsMessageNeverJoinsAPersonsTurn(t *testing.T) {
-	w := steeringWorker(t)
-	ext := newAgents(t, "")
-	ext.Worker, ext.TurnTimeout = w.URL, time.Hour
-	o := staffedOrg(t, ext)
-	o.ops(t)
-	term := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "terminal").Key)
-	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
-	_, s := term.send("tty", "r1", "an app's question")
-	tookNoSteer(t, w)
-	close(w.resume)
-	if got := replies(term.done("tty", s.Message), s.Message); len(got) != 1 || got[0] != "you said: an app's question" {
-		t.Fatalf("the app's answer: %q", got)
-	}
-	if n := len(w.given()); n != 2 {
-		t.Fatalf("the worker was given %d turns, want 2", n)
-	}
-}
-
-// A server that stops in the middle of a turn that messages had joined leaves them on the record with it: the next
-// server carries on with the turn, its worker is handed them again, and each is answered once.
+// A server that stops in the middle of a turn leaves it on the record, with the messages that joined it: the next
+// server, which has nothing of the first's, carries on with the turn, and each message is answered once.
 func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *testing.T) {
 	store := testStore(t)
-	stalling := steeringWorker(t)
-	stalling.resume = nil // it hangs until the server stops
-	one := newAgents(t, "")
-	one.Worker = stalling.URL
+	one, stalling := steeringAgents(t)
 	first := newOrgOn(t, store, one)
 	c := first.join(&fakeMachine{name: "laptop"})
-	ctx := context.Background()
 	agent := staff(t, c)
-	stalledOn(t, stalling, func() {
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "joined before the stop"}); err != nil {
-		t.Fatal(err)
-	}
+	stalledOn(t, stalling, func() { tell(t, c, agent, "stall once") })
+	tell(t, c, agent, "joined before the stop")
 	tookSteer(t, stalling, "joined before the stop")
 	first.stop()
 
 	next := newAgents(t, "")
 	nw := fakeWorkerOf(t, next)
-	nw.steers.Store(true)
+	nw.Steers.Store(true)
 	second := newOrgOn(t, store, next)
 	c.Server = second.srv.URL
 	waitFor(t, "the next server to answer both messages once", func() bool {
 		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "joined before the stop") && waiting(c) == 0
 	})
-	for _, g := range nw.given() {
-		if strings.HasSuffix(g.Text, "joined before the stop") {
-			t.Fatal("a message that joined a turn was given a turn of its own as well")
-		}
+	if slices.ContainsFunc(nw.Given(), func(g workerTurn) bool { return strings.HasSuffix(g.Text, "joined before the stop") }) {
+		t.Fatal("a message that joined a turn was given a turn of its own as well")
 	}
 	// And the next message is the next server's to steer or run as usual.
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "after the move"}); err != nil {
-		t.Fatal(err)
-	}
+	tell(t, c, agent, "after the move")
 	waitFor(t, "the next message to be answered", func() bool { return handledOnce(c, agent, "after the move") && waiting(c) == 0 })
 }
 
+// A follow-up queued by someone who has left the org and joined again since is not handed to the turn, which stops:
+// it too works for who they were before.
 func TestSteeringRechecksMembership(t *testing.T) {
-	t.Run("first handoff", func(t *testing.T) { steerAfterRejoin(t, false) })
-	t.Run("replay", func(t *testing.T) { steerAfterRejoin(t, true) })
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	makeHire(t, l.ada, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"})
+	stalledOn(t, w, func() { consoleSend(t, l.bob, "team", "stall once") })
+	rejoined(t, l, "Bob", "2099-01-01T00:00:00Z")
+	changeAgentsState(t, l, func(st map[string]any) {
+		a := st["agents"].(map[string]any)["team"].(map[string]any)
+		pending := a["pending"].([]any)
+		late := map[string]any{}
+		for k, v := range pending[0].(map[string]any) {
+			if k == "requester" || k == "member_since" || k == "at" {
+				late[k] = v
+			}
+		}
+		late["id"], late["text"] = "late-offer", "check the build"
+		a["pending"] = append(pending, late)
+	})
+	l.server.store.signals.wake("hires/lab/team")
+	waitFor(t, "the revoked turn to stop", func() bool {
+		return strings.Contains(consoleAgents(t, l.ada)["team"].Failed, "conversation is paused")
+	})
+	tookNoSteer(t, w)
+	require.Equal(t, len(w.Given()), 1)
 }
 
-func steerAfterRejoin(t *testing.T, replay bool) {
-	ext := newAgents(t, "")
-	w := fakeWorkerOf(t, ext)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
-	defer close(w.resume)
-	l := newLab(t, ext)
-	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
-		t.Fatal(got)
+// postgresServers starts servers that share one Postgres database, each with a pool of its own.
+func postgresServers(t *testing.T) func(*hires.Ext) *org {
+	t.Helper()
+	if os.Getenv("CONTEXT_DROP_TEST_POSTGRES") == "" {
+		t.Skip("set CONTEXT_DROP_TEST_POSTGRES to run tests against Postgres")
 	}
-	send := func(text string) {
-		if got := l.bob.call("POST", "agents/team/messages?org=lab", true, map[string]string{"text": text}, nil); got != 202 {
-			t.Fatal(got)
-		}
+	addr := testDatabase(t)
+	return func(ext *hires.Ext) *org {
+		st, err := OpenStore(addr)
+		require.NoError(t, err)
+		st.SetSealKey("token-key")
+		t.Cleanup(func() { st.Close() })
+		return newOrgOn(t, st, ext)
 	}
-	stalledOn(t, w, func() { send("stall once") })
-	send("check the build")
-	turn := w.given()[0]
-	log := logAt{api: l.srv.URL, org: "lab", token: turn.Token}
-	poll := func() (int, int) {
-		var out struct{ Messages []steerMessage }
-		code, _ := log.call("steer", map[string]any{"turn": turn.ID}, &out)
-		return code, len(out.Messages)
-	}
-	if replay {
-		if code, n := poll(); code != 200 || n != 1 {
-			t.Fatalf("first offer: %d, %d messages", code, n)
-		}
-	}
-	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
+}
+
+// A follow-up another server commits joins the turn on the server that runs it, which Postgres tells of it.
+// internal/hires tests the worker's connection dropping and what is replayed on the next.
+func TestAMessageCommittedOnAnotherServerJoinsTheTurn(t *testing.T) {
+	server := postgresServers(t)
+	ext, w := steeringAgents(t)
+	c := server(ext).join(&fakeMachine{name: "laptop"})
+	agent := staff(t, c)
+	stalledOn(t, w, func() { tell(t, c, agent, "stall once") })
+	b := server(newAgents(t, "")) // cannot be hosting the turn started before it existed
+	var st map[string]map[string]map[string]any
+	if err := (host{s: b.server}).UpdateAndSignal(context.Background(), hires.Name, "acme", &st, "hires/acme/ops", func() error {
+		ops := st["agents"]["ops"]
+		pending := ops["pending"].([]any)
+		ops["pending"] = append(pending, map[string]any{"id": "cross", "text": "from the other server", "at": now(), "sender": pending[0].(map[string]any)["sender"]})
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, n := poll(); code != 404 || n != 0 {
-		t.Fatalf("replayed after rejoin: %d, %d messages", code, n)
-	}
+	tookSteer(t, w, "from the other server")
+	close(w.Resume)
+	waitFor(t, "both inputs to settle", func() bool { return waiting(c) == 0 })
+	require.Equal(t, len(w.Given()), 1)
 }

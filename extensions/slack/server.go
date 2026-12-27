@@ -144,7 +144,7 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionap
 	case "bots":
 		e.handleBots(w, r, c)
 		return true
-	case "message_slack", "read_slack":
+	case "message_slack", "read_slack", reactSlack:
 		e.handleHireToolMethod(w, r, c, method)
 		return true
 	}
@@ -1371,7 +1371,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 		// A channel message no agent is waiting on, and not said to the app: pull only, unless a hire
 		// given the channel overhears it, which through the org's app is in auto mode.
 		if !threaded && modeOf(inst) == ModeAuto {
-			e.overhear(ctx, org, cl, ev, nil)
+			e.overhear(ctx, org, team, cl, ev, nil)
 		}
 		return
 	}
@@ -1431,10 +1431,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	}
 	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
 	// A question for someone else is not one for the agents' copies to answer.
-	ask := note == "" && e.asks(ctx, org, inst, ev.Text)
-	if !ask {
-		handOff(ctx)
-	}
+	ask := note == "" && slices.ContainsFunc(agents, func(id string) bool { return !hireAgent(id) }) && e.asks(ctx, org, inst, ev.Text)
+
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		member.Name, where, content(ev))
 	question = pool.WithStyle(question, style) // a copy answers in the org's style too
@@ -1452,16 +1450,23 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 			defer wg.Done()
 			// The org's front agent answers with its own tools, so it gets the message itself, as it was said,
 			// and the images of one said to it.
-			said, asked := text, ask
+			isHire := hireAgent(id)
+			said, asked := text, ask && !isHire
 			var files []pool.Attachment
 			if e.shost.AsApp(ctx, org, id) {
 				given := ev
 				if dm || mentioned {
 					files = give(&given, team, "", shared)
 				}
-				said, asked = frontText(member, opened, note, given), false
+				said, asked = frontText(member, opened, note, "org", given), false
 			}
-			queued, perr := e.reach(e.asPerson(ctx, org, ev), cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
+			handoff, watched := handOff, watch
+			if isHire {
+				handoff = nil
+				// A non-hire's envelope should not wait for an unrelated hire's receipt.
+				watched.Message = "hire/" + watched.Message
+			}
+			queued, perr := e.reach(e.asPerson(ctx, org, team, ev), cl, ev, threaded, org, id, asked, question, said, who, watched, handoff, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -1473,7 +1478,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	queued := 0
 	for i, id := range agents {
 		perr := results[i].err
-		if perr == nil && results[i].queued {
+		if perr == nil && results[i].queued && !hireAgent(id) {
 			queued++
 		}
 		switch {
@@ -1506,6 +1511,11 @@ const (
 	reactRead      = "eyes"
 )
 
+func hireAgent(id string) bool {
+	machine, _, ok := pool.SplitID(id)
+	return ok && pool.IsAgentMachine(machine)
+}
+
 // watched names a Slack message, or the conversation it is in, for a Watch: its channel and timestamp
 // (a conversation's thread, "" for none), and the app of the agent's own bot when it was said to one,
 // which is who marks it and answers there.
@@ -1523,11 +1533,9 @@ func unwatched(s string) (channel, ts, app string) {
 	return channel, ts, app
 }
 
-// Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
-// once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
-// has done one or the other, when any took it in. What was said to an agent's own bot is marked and
-// answered by that bot, under its name. A message watched with no conversation, one an agent overheard,
-// gets 👀 alone, beside the 📨 it keeps.
+// Receipts reports slow and ended deliveries in their conversation. For non-hires it also
+// marks a message when read and removes the delivery envelope when no recipients are waiting.
+// A hire reacts only if it calls the tool, never from a receipt.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receipt) {
 	// The org's app, or a bot by its app: nil where it has no token to speak with.
 	type speaker struct {
@@ -1568,7 +1576,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 	slow := map[string][]extensionapi.Receipt{}
 	var convs []string
 	for _, r := range rs {
-		channel, ts, app := unwatched(r.Message)
+		channel, ts, app := unwatched(strings.TrimPrefix(r.Message, "hire/"))
 		s := as(app)
 		if s == nil {
 			continue
@@ -1576,13 +1584,16 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 		react := func(method, name string) {
 			_, _ = s.cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
 		}
+		hire := hireAgent(r.Agent)
 		if s.name != "" {
 			// People know a bot's agent by the bot's name.
 			r.Agent = s.name
 		}
 		switch r.State {
 		case extensionapi.ReceiptRead:
-			react("add", reactRead)
+			if !hire {
+				react("add", reactRead)
+			}
 		case extensionapi.ReceiptSlow:
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
@@ -1635,9 +1646,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
-		// 📨 stays on an overheard message: it was added after the hand-over, so it may land after this,
-		// and taken off here it could stay on for good.
-		if r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
+		if !hire && r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
 			react("remove", reactDelivered)
 		}
 	}
@@ -1713,7 +1722,9 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	// A fresh deadline: a long ask must not leave the message nowhere.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	handOff(dctx)
+	if handOff != nil {
+		handOff(dctx)
+	}
 	// It may answer where it was asked. That is so before the message is handed over: a hire
 	// can be answering before the hand-over returns, and its answer must not be refused.
 	e.shost.Reached(dctx, org, id, ev.Channel)
@@ -1751,7 +1762,7 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 // own tools rather than a command, so it is given what those take: the channel, and the thread an
 // answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM. note,
 // when set, says the message is addressed to someone else.
-func frontText(m Member, opened, note string, ev event) string {
+func frontText(m Member, opened, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if ev.ChannelType != "im" {
 		where = "<#" + ev.Channel + ">"
@@ -1767,7 +1778,7 @@ func frontText(m Member, opened, note string, ev event) string {
 	if thread != "" {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}
-	fmt.Fprintf(&b, "ts: %s\n", ev.TS)
+	fmt.Fprintf(&b, "ts: %s\nslack app: %s\n", ev.TS, as)
 	if opened != "" {
 		fmt.Fprintf(&b, "Agent %s last messaged this person in this DM, and may be waiting on this answer.\n", opened)
 	}
