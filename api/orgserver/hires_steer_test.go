@@ -369,15 +369,8 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 	send("stall once")
 	c1 := <-conns
 	defer closeConn(c1)
-	avail := readWSFrame(t, ctx, c1)
-	if avail["type"] != "available" {
-		t.Fatalf("expected available frame, got %v", avail)
-	}
-	primaryID := avail["id"].(string)
-	if err := wsjson.Write(ctx, c1, map[string]string{"type": "claim", "id": primaryID}); err != nil {
-		t.Fatal(err)
-	}
 	run := readWSFrame(t, ctx, c1)
+	primaryID := run["input"].(map[string]any)["id"].(string)
 	if run["type"] != "run" {
 		t.Fatalf("expected run frame, got %v", run)
 	}
@@ -405,12 +398,6 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 		// Reconnect must not replay the offer or dispatch the revoked member's turn.
 		c2 := <-conns
 		defer closeConn(c2)
-		if f := readWSFrame(t, ctx, c2); f["type"] != "available" || f["id"] != primaryID {
-			t.Fatalf("reconnect available: %v", f)
-		}
-		if err := wsjson.Write(ctx, c2, map[string]string{"type": "claim", "id": primaryID}); err != nil {
-			t.Fatal(err)
-		}
 		var unexpected map[string]any
 		if err := wsjson.Read(ctx, c2, &unexpected); err == nil {
 			t.Fatalf("replayed revoked member after rejoin: %v", unexpected)
@@ -464,15 +451,8 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	}
 	c1 := <-conns
 	defer closeConn(c1)
-	avail := readWSFrame(t, ctx, c1)
-	if avail["type"] != "available" {
-		t.Fatalf("expected available, got %v", avail)
-	}
-	primaryID := avail["id"].(string)
-	if err := wsjson.Write(ctx, c1, map[string]string{"type": "claim", "id": primaryID}); err != nil {
-		t.Fatal(err)
-	}
 	run := readWSFrame(t, ctx, c1)
+	primaryID := run["input"].(map[string]any)["id"].(string)
 	if run["type"] != "run" {
 		t.Fatalf("expected run, got %v", run)
 	}
@@ -508,14 +488,8 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	enqueueOnB("cross-2", "committed while disconnected")
 	c2 := <-conns
 	defer closeConn(c2)
-	if f := readWSFrame(t, ctx, c2); f["type"] != "available" || f["id"] != primaryID {
-		t.Fatalf("reconnect available: %v", f)
-	}
-	if err := wsjson.Write(ctx, c2, map[string]string{"type": "claim", "id": primaryID}); err != nil {
-		t.Fatal(err)
-	}
 	run2 := readWSFrame(t, ctx, c2)
-	if run2["type"] != "run" {
+	if run2["type"] != "run" || run2["input"].(map[string]any)["id"] != primaryID {
 		t.Fatalf("reconnect run: %v", run2)
 	}
 	in2 := run2["input"].(map[string]any)

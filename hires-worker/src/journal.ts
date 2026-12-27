@@ -195,11 +195,22 @@ export class JournalStorage implements Storage {
 		if (this.#closed) throw new Error("the agent's storage is closed");
 	}
 
+	// Called under the journal's single writer lock. Advance the local cursor
+	// and intent only after the server confirms the same CAS.
+	async #append(log: Log, batches: Batch[], invocation?: Invocation | null) {
+		const data = JSON.stringify({ format: FORMAT, batches, invocation } satisfies Data);
+		const entry = { seq: this.#copy.at.seq + 1, id: randomUUID(), data };
+		await send(log, entry);
+		this.#copy.at = { seq: entry.seq, id: entry.id };
+		this.#copy.bytes += data.length;
+		if (invocation !== undefined) this.#copy.invocation = invocation ?? undefined;
+	}
+
 	async commit(batches: readonly (readonly StorageWrite[])[], receive: (index: number, seq: Seq) => void, _context: Context): Promise<CommitResult> {
 		while (this.#writing) await this.#writing;
 		this.#usable();
 		if (!this.#log) throw new Error("a reader does not write to the agent's conversation");
-		const { memory, at } = this.#copy;
+		const { memory } = this.#copy;
 		const done: Batch[] = [];
 		let refused: { error: unknown } | undefined;
 		let written = () => {};
@@ -219,12 +230,7 @@ export class JournalStorage implements Storage {
 				const invocation = this.#copy.invocation;
 				const task = invocation && this.#knownOutcome && await memory.task(invocation.task, _context);
 				const resolved = task && checkpointKey(task.state.checkpoint) !== invocation?.checkpoint;
-				const data = JSON.stringify({ format: FORMAT, batches: done, invocation: resolved ? null : undefined } satisfies Data);
-				const entry = { seq: at.seq + 1, id: randomUUID(), data };
-				await send(this.#log, entry);
-				this.#copy.at = { seq: entry.seq, id: entry.id };
-				this.#copy.bytes += data.length;
-				if (resolved) this.#copy.invocation = undefined;
+				await this.#append(this.#log, done, resolved ? null : undefined);
 			}
 		} catch (error) {
 			// The copy is ahead of the log: whatever the log has, the next open finds out from it.
@@ -255,13 +261,11 @@ export class JournalStorage implements Storage {
 				throw new Error("cannot identify the model request's durable checkpoint");
 			}
 			const invocation = { input, task: task.id, checkpoint: checkpointKey(checkpoint) };
-			const data = JSON.stringify({ format: FORMAT, batches: [], invocation } satisfies Data);
-			const entry = { seq: this.#copy.at.seq + 1, id: randomUUID(), data };
-			await send(this.#log, entry);
-			this.#copy.at = { seq: entry.seq, id: entry.id };
-			this.#copy.bytes += data.length;
-			this.#copy.invocation = invocation;
+			await this.#append(this.#log, [], invocation);
 			this.#knownOutcome = false;
+			// No SDK call is possible until this method returns. A disconnect
+			// during the CAS is the one case where we can retract the intent.
+			if (signal?.aborted) await this.#append(this.#log, [], null);
 		} catch (error) {
 			// Even a failed acknowledgement can mean the intent was kept.
 			this.#broken = error;

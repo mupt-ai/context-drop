@@ -1,33 +1,24 @@
-// One agent’s execution lifecycle. Submit input and deliver pushes; pi-durable owns the model/tool loop.
-//
-// The worker keeps nothing an agent needs. What it holds of an agent is a copy, in memory, of the log the org server
-// keeps of pi-durable's writes (journal.ts), so a message may land on any instance, and an instance that dies in the
-// middle of one leaves the log as far as it got: whoever takes the agent next carries on from there.
-import { checkSavedKey } from "./credential-keys.ts";
+// One authorized session. pi-durable schedules every model call and tool round.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
-import { fitImages } from "@earendil-works/pi-durable/images/fit";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
-import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
-import { randomUUID } from "node:crypto";
-import type { WebSocket } from "ws";
-import { createAssistantMessageEventStream, createModels } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
-import type { CheckRequest, Image, Line, ReadRequest, TurnRequest } from "./types.ts";
+import type { TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { FORMAT, drop, JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
-import { logClient, serverUrl, writtenIn } from "./store.ts";
+import { JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
+import { logClient } from "./store.ts";
+import { computerOf, failure, fencedModels, FinishAtBoundary, inputOf, keyOf, registryFor } from "./session.ts";
 
-// What a Harness is opened with, beyond its storage and models. Retries, restarts and turns are bounded so a model that
-// keeps failing, a call that keeps crashing the process, or an agent that keeps calling tools ends the run with a
-// reason the sender is told, rather than going on.
 const rootId = durable.ROOT_CONVERSATION_ID;
 const MAX_TURNS = 50;
 const options = {
 	identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
-	settings: { retry: { maxRetries: 3 }, restartLimit: 5, afterFailedRun: "withdraw" as const, steeringMode: "all" as const },
+	settings: {
+		// One journal has one provider intent. Never race a summary against generation.
+		compaction: { backgroundTokens: 0 },
+		retry: { maxRetries: 3 }, restartLimit: 5,
+		afterFailedRun: "withdraw", steeringMode: "all",
+	} as const,
 	// One line of JSON a log reader takes as an error: pi-durable reports what it could not recover from here.
 	onReport: (report: durable.Report) => {
 		const { error, ...info } = report;
@@ -35,106 +26,101 @@ const options = {
 	},
 };
 
-type Root = durable.Conversation;
-type Settled = durable.SettledSubmissionRecord;
+type Input = Pick<TurnRequest, "id" | "text" | "images">;
 
-// failure says why a run ended without an answer.
-async function failure(harness: durable.Harness, root: Root, settled: Exclude<Settled, { status: "done" }>): Promise<string> {
-	const live = await harness.snapshot(durable.LiveDoc, root.id, ctx).catch(() => undefined);
-	const detail = live?.runFailure?.detail ?? settled.detail;
-	const why = typeof detail === "string" ? detail : detail === undefined ? "" : JSON.stringify(detail);
-	return why ? `${settled.reason}: ${why}` : settled.reason;
-}
+// Socket frames can arrive while the session is opening. Serialize submissions,
+// not execution: the only barrier is the end of pi's current tool round.
+export class PushInputs {
+	handoff = false;
+	private pending = Promise.resolve();
+	private buffered: Input[] = [];
+	private submit?: (input: Input) => Promise<void>;
 
-// The tools that run on the agent's own computer are pi-durable's own, by the names the server lets them by.
-const COMPUTER_TOOLS = { bash: createBashTool(), read: createReadTool(), write: createWriteTool(), edit: createEditTool() };
-const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => name in COMPUTER_TOOLS;
-
-// callTool is one call of one of the org's tools, made to the org server as this agent, which checks it against what
-// the agent was given and runs it. It names the message it is made for, so a call that outlives that message's turn
-// (one still in flight when the server gave up on it) is refused rather than taken for the next message's.
-async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal: AbortSignal) {
-	const res = await fetch(`${serverUrl(req)}/tool`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ tool, args: args ?? {}, turn: req.id, scope: req.scope }),
-		signal,
-	});
-	const raw = await res.text();
-	let data: { text?: string; error?: { message?: string } } = {};
-	try {
-		data = JSON.parse(raw);
-	} catch {}
-	if (!res.ok) throw new Error(data.error?.message ?? `the server answered ${res.status}: ${raw.slice(0, 300)}`);
-	return { output: [{ type: "text" as const, text: data.text ?? "" }] };
-}
-
-// pi-durable owns this decision and commits it at the end of the current
-// round. In particular, no new model request is started with the old payer.
-const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { terminate: true }>({
-	name: "context-drop/handoff",
-	version: 1,
-	initial: () => ({ phase: "finish" }),
-	phases: {
-		finish: async (_task, runtime, context) => {
-			await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: { terminate: true } } }), context);
-		},
-	},
-	abort: async (_task, runtime, context) => {
-		await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
-	},
-});
-
-function registryFor(req: TurnRequest, signal: AbortSignal, afterTools: () => Promise<{ tasks: readonly durable.HookTask[] } | undefined>) {
-	const tools = req.tools ?? [];
-	const registry = durable.createRegistry();
-	registry.install(
-		durable.defineExtension({
-			name: "agent",
-			tasks: [FinishAtBoundary],
-			hooks: [durable.hook(durable.GenerationTask, { afterTools })],
-			// Its own text, not a coding agent's: it replaces any default preamble.
-			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
-			tools: tools
-				.filter((t) => !onComputer(t.name))
-				.map((t) =>
-					durable.defineTool({
-						name: t.name,
-						description: t.description,
-						parameters: t.schema ?? { type: "object" },
-						// Reading changes nothing, so a read cut off by a restart runs again. Anything else is never run
-						// twice: one cut off comes back to the model as interrupted, and the model decides.
-						...(t.safe ? { replay: "safe" } : {}),
-						execute: (params) => callTool(req, t.name, params as Record<string, unknown>, signal),
-					}),
-				),
-		}),
-	);
-	if (req.computer) {
-		const names = tools.map((t) => t.name).filter(onComputer);
-		registry.install(durable.defineExtension({ name: "computer", tools: names.map((n) => COMPUTER_TOOLS[n]) }));
+	offer(input: Input) {
+		if (!this.submit) {
+			this.buffered.push(input);
+			return;
+		}
+		this.pending = this.pending.then(() => this.submit?.(input)).catch((error) => {
+			// Stop at the first rejection. Unadmitted messages stay in the server inbox.
+			this.submit = undefined;
+			if (!(error instanceof durable.ConversationIdle)) console.warn("steering stopped:", messageOf(error));
+		});
 	}
-	return registry;
+
+	start(submit: (input: Input) => Promise<void>) {
+		this.submit = submit;
+		for (const input of this.buffered.splice(0)) this.offer(input);
+	}
+
+	async afterTools() {
+		let batch;
+		do {
+			batch = this.pending;
+			await batch;
+		} while (batch !== this.pending);
+		if (this.handoff) return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
+	}
+
+	stop() {
+		this.submit = undefined;
+		return this.pending;
+	}
 }
 
-// computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
-function computerOf(req: TurnRequest) {
-	const c = req.computer;
-	return c && { ...c, org: req.org, agent: `${req.agent}/scope/${req.scope}` };
-}
-
-/** Ran is how a message ended: why the model could not answer, when it could not, the messages that joined its turn
- *, and for a computer the org is billed for, the seconds it ran. */
 interface Ran {
 	failed: string;
 	steered: string[];
 	computer_seconds?: number;
 }
 
-const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
+async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal, storage: JournalStorage, push: PushInputs): Promise<Ran> {
+	const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
+	const computer = computerOf(req);
+	const harness = await durable.Harness.open(storage, {
+		...options, models,
+		registry: registryFor(req, signal, () => push.afterTools()),
+		env: () => computer ? sandbox.env(computer, use) : undefined,
+	}, ctx);
+	// Losing the socket pauses this lease; it is not a user cancellation.
+	const close = () => void harness.close(ctx).catch(() => {});
+	signal.addEventListener("abort", close, { once: true });
+	try {
+		signal.throwIfAborted();
+		const { requestId, joined: known } = await authorize(req, harness, storage);
+		const agent = { model: selection(req.model), maxTurns: MAX_TURNS };
+		const root = await harness.root(ctx, { agent });
+		await root.configure(agent, ctx);
+		const submit = async (input: Input, id: string) => {
+			const content = await inputOf(input, req.model, models);
+			signal.throwIfAborted();
+			return root.submit({
+				type: "input", content, requestId: id, whenBusy: "steer",
+				...(input === req ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
+			}, ctx);
+		};
+		const primary = submit(req, requestId);
+		push.start(async (input) => {
+			await primary;
+			if (known.has(input.id)) return;
+			const { requestId } = await admission(storage, input.id);
+			await submit(input, requestId);
+			known.add(input.id);
+		});
+		const first = await primary;
+		await root.waitForIdle(ctx);
+		await push.stop();
+		signal.throwIfAborted();
+		return await receipt(storage, await first.wait(ctx), known, harness);
+	} finally {
+		signal.removeEventListener("abort", close);
+		await push.stop();
+		await harness.close(ctx);
+	}
+}
 
 // turn gives an agent one message and waits for the end of it.
-async function turn(req: TurnRequest, signal: AbortSignal, push: PushInputs): Promise<Ran> {
+export async function turn(req: TurnRequest, signal: AbortSignal, push: PushInputs): Promise<Ran> {
 	const use: sandbox.Use = {};
 	const computer = computerOf(req);
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
@@ -184,234 +170,23 @@ async function recoverReceipt(storage: durable.Storage, id: string, offers: stri
 	for (const status of ["pending", "running", "waiting", "sleeping", "completing"] as const) {
 		if ((await storage.scanTasks({ conversationId: rootId, background: false, status }, 1, undefined, ctx)).items.length) return;
 	}
+	return receipt(storage, primary, offers);
+}
+
+// A lost receipt must describe the same settled submissions as the live run.
+async function receipt(storage: durable.Storage, primary: durable.SettledSubmissionRecord, offers: Iterable<string>, harness?: durable.Harness): Promise<Ran> {
 	const steered: string[] = [];
 	let last = primary;
 	for (const offer of offers) {
 		const { record } = await admission(storage, offer);
-		if (record?.type !== "input" || !record.entry || record.status === "placed") continue;
+		if (!record) continue; // Not admitted, or withdrawn before the model saw it.
+		if (record.status === "placed" || record.status === "queued") throw new Error("unsettled submission");
+		if (record.type !== "input" || !record.entry) continue;
 		steered.push(offer);
 		last = record;
 	}
 	const result = primary.status === "done" ? last : primary;
-	return { failed: result.status === "done" ? "" : result.reason, steered };
-}
-
-// Both built-in pi model tasks enter here, including compaction. SDK-internal
-// network retries remain inside one invocation; Context Drop never re-enters
-// it from an unresolved checkpoint. No model text enters the intent record.
-function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal): Models {
-	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
-		input, kind, phase, signal ? AbortSignal.any([stopped, signal]) : stopped, ctx,
-	);
-	const outcome = (message: AssistantMessage) => {
-		// Keep transport losses and ambiguous upstream errors parked. An
-		// explicit rejection (including context overflow before compaction) is
-		// a known outcome; SDK-internal retries have already happened here.
-		const refusal = /^(400|401|402|403|404|413|422|429)\b/.test(message.errorMessage ?? "");
-		if (message.stopReason === "deferred" || message.stopReason === "aborted" || (message.stopReason === "error" && !refusal)) throw new UncertainInvocation();
-		storage.confirmInvocation();
-		return message;
-	};
-	const guarded: Pick<Models, "streamSimple" | "completeSimple"> = {
-		streamSimple(model, context, options) {
-			const started = begin("pi.generation", "request", options?.signal).then(() => models.streamSimple(model, context, options));
-			return Object.assign(createAssistantMessageEventStream(), {
-				async *[Symbol.asyncIterator]() { yield* await started; },
-				async result() { return outcome(await (await started).result()); },
-			});
-		},
-		async completeSimple(model, context, options) {
-			await begin("pi.compaction", "summarize", options?.signal);
-			return outcome(await models.completeSimple(model, context, options));
-		},
-	};
-	return new Proxy(models, {
-		get(target, method) {
-			if (method === "streamSimple" || method === "completeSimple") return guarded[method];
-			const original: unknown = Reflect.get(target, method, target);
-			return typeof original === "function" ? original.bind(target) : original;
-		},
-	});
-}
-
-// converse runs one message on the agent's storage to its end.
-async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal, storage: JournalStorage, push: PushInputs): Promise<Ran> {
-	const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
-	let admitting = Promise.resolve();
-	const afterTools = async () => {
-		// Only wait for already received pushes, including any next frame
-		// that registered while the prior durable submit was committing.
-		for (let batch = admitting; ; batch = admitting) {
-			await batch;
-			if (batch === admitting) break;
-		}
-		if (push.handoff) return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
-		return undefined;
-	};
-	const harness = await durable.Harness.open(
-		storage,
-		{ ...options, models, registry: registryFor(req, signal, afterTools), env: () => { const computer = computerOf(req); return computer ? sandbox.env(computer, use) : undefined; } },
-		ctx,
-	);
-	const onAbort = () => {
-		// A transport loss is not a user cancellation. The next lease
-		// reopens the journal, including any outstanding tool round.
-		void harness.close(ctx).catch(() => {});
-	};
-	signal.addEventListener("abort", onAbort, { once: true });
-	try {
-		const agent = { model: selection(req.model), maxTurns: MAX_TURNS };
-		const { requestId, joined } = await authorize(req, harness, storage);
-		const root = await harness.root(ctx, { agent });
-		await root.configure(agent, ctx);
-		const input = (s: Pick<TurnRequest, "text" | "images">) => inputOf(s, req.model, models);
-		const content = await input(req);
-		signal.throwIfAborted();
-		// submit resumes scheduling. A replayed primary may already be done
-		// while a follow-up is still active, so wait for the whole conversation.
-		const have = new Set(joined.values());
-		let stop = () => {};
-		let primary: durable.Submission;
-		let closed = false;
-		let failed = false;
-		try {
-			const submitted = root.submit({ type: "input", content, requestId, whenBusy: "steer", onAbort: "keep" }, ctx);
-			if (!req.sender_plan) {
-				stop = push.subscribe((messages) => {
-					if (!messages.length) return;
-					admitting = admitting.then(async () => {
-						await submitted;
-						for (const s of messages) {
-							if (failed || closed || signal.aborted) return;
-							if (have.has(s.id)) continue;
-							const next = await input(s);
-							const { requestId: id } = await admission(storage, s.id);
-							if (closed || signal.aborted) return;
-							const sub = await root.submit({ type: "input", content: next, requestId: id, whenBusy: "steer", whenIdle: "reject" }, ctx);
-							joined.set(sub.id, s.id);
-							have.add(s.id);
-						}
-					}).catch((error) => {
-						failed = true;
-						if (!closed && !signal.aborted && !(error instanceof durable.ConversationIdle)) {
-							process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `steering stopped: ${messageOf(error)}`, org: req.org, agent: req.agent })}\n`);
-						}
-					});
-				});
-			}
-			primary = await submitted;
-			await root.waitForIdle(ctx);
-		} finally {
-			closed = true;
-			stop();
-			await admitting;
-		}
-		signal.throwIfAborted();
-		const steered: string[] = [];
-		const settled = await primary.wait(ctx);
-		let last = settled;
-		for (const [id, job] of joined) {
-			const record = await storage.submission(id, ctx);
-			if (!record || record.status === "queued" || record.status === "placed") throw new Error("unsettled submission");
-			if (record.entry === undefined) continue;
-			steered.push(job);
-			last = record;
-		}
-		const result = settled.status === "done" ? last : settled;
-		return { failed: result.status === "done" ? "" : await failure(harness, root, result), steered };
-	} finally {
-		signal.removeEventListener("abort", onAbort);
-		await harness.close(ctx);
-	}
-}
-
-/** A message the server hands a running turn. */
-interface Steer {
-	id: string;
-	text: string;
-	images?: Image[];
-}
-
-// Buffer pushes until the journal is opened. After that, each incoming frame
-// registers its durable admission synchronously with the tool-round hook.
-class PushInputs {
-	handoff = false;
-	private readonly buffered: Steer[] = [];
-	private deliver?: (messages: Steer[]) => void;
-
-	offer(message: Steer) {
-		if (this.deliver) this.deliver([message]);
-		else this.buffered.push(message);
-	}
-
-	subscribe(deliver: (messages: Steer[]) => void) {
-		this.deliver = deliver;
-		deliver(this.buffered.splice(0));
-		return () => { this.deliver = undefined; };
-	}
-}
-
-/** Drive one authenticated worker connection. Only pi-durable runs jobs; the
- * server supplies saved inputs, credentials, and durable ownership checks. */
-export function runConnection(socket: WebSocket) {
-	const stopped = new AbortController();
-	let claim: string | undefined;
-	let active: { request: TurnRequest; pushes: PushInputs } | undefined;
-	let identity: Pick<TurnRequest, "org" | "agent" | "token"> | undefined;
-	const reject = () => socket.close(1008, "invalid input lifecycle frame");
-	const send = (frame: object) => { if (!stopped.signal.aborted && socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame)); };
-	socket.on("close", () => stopped.abort());
-	socket.on("error", () => socket.terminate());
-	socket.on("message", (raw, binary) => {
-		if (binary) return reject();
-		try {
-			const frame = JSON.parse(raw.toString());
-			switch (frame.type) {
-				case "available":
-					if (active || claim || typeof frame.id !== "string" || !frame.id) return reject();
-					claim = frame.id;
-					send({ type: "claim", id: claim });
-					return;
-				case "skip":
-					if (active || !claim || claim !== frame.id) return reject();
-					claim = undefined;
-					return;
-				case "run": {
-					const request = frame.input as TurnRequest;
-					if (active || !claim || request.id !== claim || !request.scope || !request.org || !request.agent || !request.api || !request.token || !request.key || !request.model || !request.text) return reject();
-					if (identity && (identity.org !== request.org || identity.agent !== request.agent || identity.token !== request.token)) return reject();
-					identity ??= { org: request.org, agent: request.agent, token: request.token };
-					const pushes = new PushInputs();
-					active = { request, pushes };
-					claim = undefined;
-					void turn(request, stopped.signal, pushes).then(
-						(result) => {
-							active = undefined;
-							send({ type: "receipt", id: request.id, status: 200, result });
-						},
-						(error) => {
-							active = undefined;
-							send({ type: "receipt", id: request.id, status: error instanceof UncertainInvocation ? 423 : writtenIn(error) ? 409 : 500 });
-						},
-					);
-					return;
-				}
-				case "offer":
-					// A late frame raced a receipt. Leave it durable in the
-					// inbox; the next claim will see it without duplication.
-					if (!active || active.request.id !== frame.turn) return;
-					if (active.request.sender_plan || active.request.scope !== frame.scope || !frame.input?.id || !frame.input?.text) return reject();
-					active.pushes.offer(frame.input as Steer);
-					return;
-				case "handoff":
-					if (active && active.request.id === frame.id) active.pushes.handoff = true;
-					return;
-				default: return reject();
-			}
-		} catch {
-			reject();
-		}
-	});
+	return { failed: result.status === "done" ? "" : await failure(harness, result), steered };
 }
 
 // A request ID names one submission for good, and a submission withdrawn before the model saw it keeps its ID. So
@@ -447,7 +222,7 @@ async function authorize(req: TurnRequest, harness: durable.Harness, storage: Jo
 	if (req.sender_plan) {
 		// No suffixes, withdrawals or replay across payer boundaries.
 		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
-		return { requestId: req.id, joined };
+		return { requestId: req.id, joined: new Set<string>() };
 	}
 	const { requestId } = await admission(storage, req.id);
 	for (const id of req.steer_replay ?? []) {
@@ -455,183 +230,5 @@ async function authorize(req: TurnRequest, harness: durable.Harness, storage: Jo
 		if (record) joined.set(record.id, id);
 	}
 	if (submissions.some((s) => s.requestId !== requestId && !joined.has(s.id))) throw new Error("unexpected pending input");
-	return { requestId, joined };
-}
-
-// IMAGE_CAP bounds each image a message gives the model, whatever more the model would take: it is kept in the
-// conversation, and its log, and is sent again with later requests as the rest of the conversation is.
-const IMAGE_CAP = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1.5 * 1024 * 1024 };
-
-let processor: Promise<ImageProcessor> | undefined;
-
-// inputOf is a message as the model is given it: its text, and the images it came with, each decoded and fitted to
-// the model's limits and IMAGE_CAP. One that can't be is left out, and the model is told. A model without image input
-// is shown a placeholder for each, by pi-durable, so a vision model the agent changes to sees them.
-async function inputOf(req: Pick<TurnRequest, "text" | "images">, use: TurnRequest["model"], models: Models): Promise<string | (TextContent | ImageContent)[]> {
-	if (!req.images?.length) return req.text;
-	const model = models.getModel(use.provider, use.model);
-	const limits = imageLimits(model);
-	const capped = {
-		maxWidth: Math.min(limits.maxWidth, IMAGE_CAP.maxWidth),
-		maxHeight: Math.min(limits.maxHeight, IMAGE_CAP.maxHeight),
-		maxBytes: Math.min(limits.maxBytes, IMAGE_CAP.maxBytes),
-	};
-	const given: (TextContent | ImageContent)[] = [
-		{ type: "text", text: req.text },
-		...req.images.map((i): ImageContent => ({ type: "image", data: i.data, mimeType: i.mime_type })),
-	];
-	let images: ImageProcessor;
-	try {
-		images = await (processor ??= createNodePhotonImages());
-	} catch (err) {
-		processor = undefined;
-		return `${req.text}\n\n[The images it came with could not be prepared: ${messageOf(err)}]`;
-	}
-	const fitted = await fitImages(given, capped, images);
-	if (fitted.kind === "unchanged") return given;
-	return fitted.notes.length ? [...fitted.content, { type: "text", text: fitted.notes.join("\n") }] : fitted.content;
-}
-
-type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };
-const partText = (content: string | Part[] | undefined) =>
-	typeof content === "string"
-		? content
-		: (content ?? [])
-				.filter((p) => p.type === "text")
-				.map((p) => p.text ?? "")
-				.join("\n");
-
-// transcript turns a conversation's entries into what `context-drop read` shows.
-// What a message of an entry looks like, as far as a transcript reads it.
-interface Message {
-	role: string;
-	timestamp?: number;
-	content?: string | Part[];
-	stopReason?: string;
-	errorMessage?: string;
-	toolCallId?: string;
-	isError?: boolean;
-}
-
-async function transcript(storage: durable.Storage, limit?: number): Promise<Line[]> {
-	const conversationId = durable.ROOT_CONVERSATION_ID;
-	if (!(await storage.conversation(conversationId, ctx))) return [];
-	const page = await storage.scanEntries({ conversationId }, Math.min(limit ?? 400, 2000), undefined, ctx);
-	const out: Line[] = [];
-	const calls = new Map<string | undefined, Line>();
-	for (const e of [...page.items].reverse()) {
-		if (e.kind === "pi.reset" || e.kind === "pi.compaction") out.push({ role: "compacted", text: "" });
-		for (const m of (e.model ?? []) as Message[]) {
-			const time = m.timestamp ? new Date(m.timestamp).toISOString() : undefined;
-			if (m.role === "user") out.push({ role: "user", text: partText(m.content), time });
-			if (m.role === "assistant") {
-				const said = partText(m.content);
-				if (said) out.push({ role: "assistant", text: said, time });
-				else if (m.stopReason === "error" && m.errorMessage) out.push({ role: "error", text: m.errorMessage, time });
-				for (const part of Array.isArray(m.content) ? m.content : []) {
-					if (part.type !== "toolCall") continue;
-					const tool: Line = { role: "tool", name: part.name, input: JSON.stringify(part.arguments ?? {}), time };
-					calls.set(part.id, tool);
-					out.push(tool);
-				}
-			}
-			if (m.role === "toolResult") {
-				const tool = calls.get(m.toolCallId);
-				if (tool) Object.assign(tool, { result: partText(m.content).slice(0, 400), failed: m.isError === true });
-			}
-		}
-	}
-	return out;
-}
-
-// read returns an agent's latest entries, in the middle of a message too. It reads a copy of the log kept apart from
-// the one messages run on, and changes neither the copy nor the log.
-export function read(req: ReadRequest): Promise<Line[]> {
-	const key = `read\0${keyOf(req.org, req.agent)}\0${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}\0${req.scope ?? ""}`;
-	return exclusive(key, async () => {
-		const copy = await openCopy(logClient(req), take(key));
-		const lines = await transcript(copy.memory, req.limit);
-		keep(key, copy);
-		return lines;
-	});
-}
-
-// Once the server has abandoned a previous request, fence its last possible
-// in-flight write at the next log sequence. A competing write wins with 409;
-// the server must retry from a fresh copy. Never open a payer or install tools.
-export async function retireTurn(req: ReadRequest & { id: string; next: string }) {
-	if (req.next === req.id) throw new Error("cannot retire the current request");
-	const log = logClient(req, req.next, req.id);
-	const copy = await openCopy(log);
-	const fence = { seq: copy.at.seq + 1, id: randomUUID() };
-	await log.commit({ ...fence, data: JSON.stringify({ format: FORMAT, batches: [] }) });
-	copy.at = fence;
-	const storage = new JournalStorage(copy, log);
-	const harness = await durable.Harness.open(storage, { models: createModels(), registry: durable.createRegistry() }, ctx);
-	try {
-		const live = await harness.inspect(ctx);
-		if (live.submissions.some((s) => s.requestId !== req.id)) throw new Error("unexpected pending input");
-		for (const item of live.submissions) {
-			if (item.status === "queued") await harness.abortSubmission(item.id, ctx);
-		}
-		if (live.tasks.length || live.submissions.some((s) => s.status === "placed")) {
-			await (await harness.root(ctx)).abort(ctx, { background: true });
-		}
-		const after = await harness.inspect(ctx);
-		if (after.tasks.length || after.submissions.length) throw new Error("previous request still active");
-	} finally {
-		await harness.close(ctx);
-	}
-	if (storage.broken) throw new Error("unconfirmed retirement");
-	return { status: "retired" };
-}
-
-// Recover a lost acknowledgement without resuming work or opening a payer's account.
-export async function turnStatus(req: ReadRequest & { id: string }) {
-	const copy = await openCopy(logClient(req, req.scope ? req.id : ""));
-	if (copy.invocation) return { status: "uncertain" };
-	const item = await copy.memory.submissionByRequest(durable.ROOT_CONVERSATION_ID, req.id, ctx);
-	return { status: item?.type === "input" ? item.status : "unknown" };
-}
-
-// check tries a model with one prompt, before an agent is made with it.
-export async function check(req: CheckRequest): Promise<string> {
-	if (!req.model.model && req.model.provider === "vercel-ai-gateway") {
-		const result = await checkSavedKey(req);
-		return result.failed ?? (result.checked ? "" : "Could not verify the Vercel AI Gateway key. Try again.");
-	}
-	// These providers have no default model. Validate a reusable key without
-	// picking an arbitrary model or following a redirect with its credentials.
-	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {
-		const custom = req.model.provider === "custom";
-		const url = custom ? `${req.model.base_url}/models` : "https://openrouter.ai/api/v1/key";
-		try {
-			const res = await fetch(url, { headers: { Authorization: `Bearer ${req.key}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
-			if (!res.ok) {
-				await res.body?.cancel();
-				return `Key check failed (${res.status})`;
-			}
-			const { data } = (await res.json()) as { data?: unknown };
-			if (custom ? Array.isArray(data) : data && typeof data === "object" && !Array.isArray(data)) return "";
-		} catch {
-			// Refused redirects, network failures and malformed responses are failed
-			// checks. Never return upstream bodies or exception details with a key.
-		}
-		return "Could not verify the key. Check the endpoint and try again.";
-	}
-	const models = openModels(req.model, req.key);
-	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
-	try {
-		const root = await harness.root(ctx, { agent: { model: selection(req.model), instructions: "Reply with the single word OK." } });
-		const settled = await (await root.submit({ type: "input", content: "Say OK" }, ctx)).wait(ctx);
-		return settled.status === "done" ? "" : await failure(harness, root, settled);
-	} finally {
-		await harness.close(ctx).catch(() => {});
-	}
-}
-
-// forget drops what this instance holds of an agent, once it is removed.
-export function forget(org: string, agent: string) {
-	drop(`turn\0${keyOf(org, agent)}`);
-	drop(`read\0${keyOf(org, agent)}`);
+	return { requestId, joined: new Set(joined.values()) };
 }

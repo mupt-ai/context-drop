@@ -260,7 +260,6 @@ func (r *runner) prepareInput(ctx context.Context, j job, token string) (a input
 	st, err := r.get()
 	if err != nil {
 		return a, "", err
-
 	}
 	a.with = st.thinking()
 	if !st.hosts(token) || st.Turn != j.ID || st.turnJob() == nil || st.turnJob().Tries != try || j.Scope == "" || st.inputScope(j) != j.Scope {
@@ -276,7 +275,6 @@ func (r *runner) prepareInput(ctx context.Context, j job, token string) (a input
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
 		return a, refused, nil
-
 	}
 	var model Model
 	var key string

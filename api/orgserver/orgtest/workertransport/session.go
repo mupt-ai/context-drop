@@ -49,10 +49,6 @@ func WorkerSession(w http.ResponseWriter, r *http.Request, secret string, model 
 			return
 		}
 		switch frame.Type {
-		case "available":
-			if wsjson.Write(ctx, conn, map[string]any{"type": "claim", "id": frame.ID}) != nil {
-				return
-			}
 		case "run":
 			var in struct{ ID string }
 			if json.Unmarshal(frame.Input, &in) != nil {

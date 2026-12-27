@@ -1,7 +1,7 @@
 // The agents' worker: pi-durable behind a small HTTP/WebSocket API, for the org server to call. It serves every org's
 // agents and keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
 //
-//   GET  /v1/agent  authenticated WebSocket: available, claim, skip, run, offer, handoff, receipt
+//   GET  /v1/agent  authenticated WebSocket: run, offer, handoff, receipt
 //   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
 //   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
@@ -18,12 +18,14 @@
 // and computer_seconds is how long it ran for it, which the server bills the org for.
 import { checkSavedKey } from "./credential-keys.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, retireTurn, runConnection, turnStatus } from "./agent.ts";
+import { check, forget, read, retireTurn, turnStatus } from "./session.ts";
+import { turn, PushInputs } from "./agent.ts";
+import { UncertainInvocation } from "./journal.ts";
 import { writtenIn } from "./store.ts";
-import type { Agent, CheckRequest, ReadRequest } from "./types.ts";
+import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
 import { subscriptionRoutes } from "./subscriptions.ts";
 import { HttpError, messageOf } from "./util.ts";
 
@@ -107,10 +109,62 @@ export const server = createServer(async (req, res) => {
 	}
 });
 
+/** Drive one authenticated worker connection. Only pi-durable runs jobs; the
+ * server supplies saved inputs, credentials, and durable ownership checks. */
+function runConnection(socket: WebSocket) {
+	const stopped = new AbortController();
+	let active: { request: TurnRequest; pushes: PushInputs } | undefined;
+	let identity: Pick<TurnRequest, "org" | "agent" | "token"> | undefined;
+	const reject = () => socket.close(1008, "invalid input lifecycle frame");
+	const send = (frame: object) => {
+		active = undefined;
+		if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
+		if (draining) socket.close(1012);
+	};
+	socket.on("close", () => stopped.abort());
+	socket.on("error", () => socket.terminate());
+	socket.on("message", (raw, binary) => {
+		if (binary) return reject();
+		try {
+			const frame = JSON.parse(raw.toString());
+			switch (frame.type) {
+				case "run": {
+					if (draining) return socket.close(1012);
+					const request = need<TurnRequest>(frame.input, "id", "scope", "org", "agent", "api", "token", "key", "model", "text");
+					if (active) return reject();
+					if (identity && (identity.org !== request.org || identity.agent !== request.agent || identity.token !== request.token)) return reject();
+					identity ??= { org: request.org, agent: request.agent, token: request.token };
+					const pushes = new PushInputs();
+					active = { request, pushes };
+					void turn(request, stopped.signal, pushes).then(
+						(result) => send({ type: "receipt", id: request.id, status: 200, result }),
+						(error) => send({ type: "receipt", id: request.id, status: error instanceof UncertainInvocation ? 423 : writtenIn(error) ? 409 : 500 }),
+					);
+					return;
+				}
+				case "offer":
+					// A late frame raced a receipt. Leave it durable in the
+					// inbox; the next run will see it without duplication.
+					if (!active || active.request.id !== frame.turn) return;
+					if (active.request.sender_plan || active.request.scope !== frame.scope) return reject();
+					active.pushes.offer(need<TurnRequest>(frame.input, "id", "text"));
+					return;
+				case "handoff":
+					if (active && active.request.id === frame.id) active.pushes.handoff = true;
+					return;
+				default: return reject();
+			}
+		} catch {
+			reject();
+		}
+	});
+}
+
 // The server authenticates the bridge; agent.ts owns the input lifecycle.
+let draining = false;
 const sockets = new WebSocketServer({ noServer: true, maxPayload: maxBody });
 server.on("upgrade", (req, socket, head) => {
-	if (req.url !== "/v1/agent" || !allowed(req.headers["x-agents-token"])) {
+	if (draining || req.url !== "/v1/agent" || !allowed(req.headers["x-agents-token"])) {
 		socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
 		return;
 	}
@@ -120,5 +174,11 @@ server.on("upgrade", (req, socket, head) => {
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const port = Number(process.env.PORT ?? 8080);
 	server.listen(port, () => process.stderr.write(`agents worker listening on :${port}\n`));
-	process.on("SIGTERM", () => server.close(() => process.exit(0)));
+	process.once("SIGTERM", () => {
+		// HTTP close does not drain upgraded sockets. Finish the current
+		// receipt but never start a new provider call for another input.
+		draining = true;
+		server.close();
+		sockets.close();
+	});
 }

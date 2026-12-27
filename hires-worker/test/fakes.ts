@@ -40,8 +40,6 @@ export async function connectAgent(endpoint: string, token: string, t: TestConte
 		send,
 		next,
 		async run(input: Body) {
-			await send({ type: "available", id: input.id });
-			assert.deepEqual(await next(), { type: "claim", id: input.id });
 			await send({ type: "run", input });
 		},
 	};

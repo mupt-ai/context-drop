@@ -8,7 +8,7 @@ import { scopedOrg } from "./scope-fixture.ts";
 
 process.env.AGENTS_WORKER_TOKEN = "synthetic-bridge";
 const { server } = await import("../src/server.ts");
-const { forget } = await import("../src/agent.ts");
+const { forget } = await import("../src/session.ts");
 
 let endpoint = "";
 before(async () => {
@@ -20,7 +20,8 @@ after(() => server.close());
 const connect = (t: TestContext) => connectAgent(endpoint, "synthetic-bridge", t);
 const tools = [{ name: "held_tool", description: "Synthetic tool", safe: true }];
 
-test("the unary turn endpoint is gone", async () => {
+test("the bridge requires authentication and has no unary fallback", async (t) => {
+	await assert.rejects(connectAgent(endpoint, "wrong", t), /401/);
 	const url = endpoint.replace(/^ws/, "http").replace(/\/v1\/agent$/, "/v1/turn");
 	const response = await fetch(url, { method: "POST", headers: { "X-Agents-Token": "synthetic-bridge", "Content-Type": "application/json" }, body: "{}" });
 	assert.equal(response.status, 404);
@@ -53,103 +54,49 @@ async function waitForLog(org: Awaited<ReturnType<typeof scopedOrg>>, scope: str
 	}
 }
 
-for (const scenario of ["compatible", "different payer"] as const) {
-	test(`worker receives push during a parallel tool round: ${scenario}`, { timeout: 8000 }, async (t) => {
+for (const scenario of ["offer", "handoff", "both"]) {
+	test(`parallel tools finish before ${scenario}`, { timeout: 8000 }, async (t) => {
 		const org = await scopedOrg();
-		const model = await scriptedModel([{ calls: [["held_tool", {}], ["held_tool", {}]] }, { say: "done" }]);
-		const agent = `bridge-${scenario}`;
-		t.after(() => { org.releaseTool(); org.server.close(); model.server.close(); forget("scope-test", agent); });
+		const model = await scriptedModel([{ calls: [["held_tool", {}], ["held_tool", {}]] }, { say: "done" }, { say: "beta" }]);
+		t.after(() => { org.releaseTool(); org.server.close(); model.server.close(); forget("scope-test", scenario); });
 		const c = await connect(t);
-		assert.deepEqual(c.frames, [], "idle worker must not poll for an input");
-		const run = async (id: string, scope: string, text: string, key: string) => {
-			org.authorized.set(id, scope);
-			await c.run({ org: "scope-test", agent, id, scope, key, text, api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, tools });
+		const run = async (scope: string) => {
+			org.authorized.set(scope, scope);
+			await c.run({ org: "scope-test", agent: scenario, id: scope, scope, key: `fake-${scope}`, text: `${scope} input`,
+				api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, tools });
 		};
-		await run("a", "alpha", "alpha input", "fake-a");
+		await run("alpha");
 		await org.toolOpen;
-		if (scenario === "compatible") {
-			await c.send({ type: "offer", turn: "a", scope: "alpha", input: { id: "b", text: "same authority push" } });
-		} else {
-			await c.send({ type: "handoff", id: "a" });
-		}
+		const offer = scenario !== "handoff";
+		const handoff = scenario !== "offer";
+		if (offer) await c.send({ type: "offer", turn: "alpha", scope: "alpha", input: { id: "b", text: "same authority push" } });
+		if (handoff) await c.send({ type: "handoff", id: "alpha" });
+		// A pong proves the worker received both frames before the tools finished.
+		const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
+		c.socket.ping();
+		await pong;
+		assert.equal(model.seen.length, 1);
 		org.releaseTool();
 		const first = await c.next();
-		assert.equal(first?.status, 200, JSON.stringify(first));
-		assert.equal(first?.id, "a");
-		assert.equal(org.calls.length, 2, "parallel batch did not finish both tools");
-		if (scenario === "compatible") {
-			assert.deepEqual(first.result?.steered, ["b"]);
+		assert.equal(first?.status, 200);
+		assert.deepEqual(first.result, { failed: "", steered: offer ? ["b"] : [] });
+		assert.equal(org.calls.length, 2);
+		assert.equal(model.seen.length, offer ? 2 : 1);
+		if (offer) {
 			assert.deepEqual(model.seen[1].messages.slice(-3).map((m: { role: string }) => m.role), ["tool", "tool", "user"]);
 			assert.match(JSON.stringify(model.seen[1].messages.at(-1)), /same authority push/);
-		} else {
-			assert.equal(first.result?.failed, "", "a completed tool-boundary handoff is not a failure");
-			assert.equal(model.seen.length, 1, "old payer was billed for another model request");
-			await run("b", "beta", "beta input", "fake-b");
-			assert.equal((await c.next())?.status, 200);
-			assert.match(JSON.stringify(model.seen[1].messages), /beta input/);
-			assert.doesNotMatch(JSON.stringify(model.seen[1].messages), /alpha input|synthetic tool result/);
-			assert.deepEqual(model.headers.map((h) => h.authorization), ["Bearer fake-a", "Bearer fake-b"]);
 		}
-		assert.equal(model.seen.length, 2);
+		if (handoff) {
+			await run("beta");
+			assert.equal((await c.next())?.status, 200);
+			const beta = JSON.stringify(model.seen.at(-1)!.messages);
+			assert.match(beta, /beta input/);
+			assert.doesNotMatch(beta, /alpha input|synthetic tool result|same authority push/);
+			assert.equal(model.headers.at(-1)!.authorization, "Bearer fake-beta");
+		}
 		assert.ok(org.requests.every((r) => r.path.endsWith("/open") || r.path.endsWith("/commit")));
 	});
 }
-
-test("offer before cross-scope handoff gets the next model opportunity", { timeout: 10000 }, async (t) => {
-	const org = await scopedOrg();
-	const model = await scriptedModel([
-		{ calls: [["held_tool", {}], ["held_tool", {}]] },
-		{ say: "same scope answer" },
-		{ say: "other scope answer" },
-	]);
-	const agent = "handoff-after-offer";
-	t.after(() => {
-		org.releaseTool();
-		org.server.closeAllConnections();
-		org.server.close();
-		model.server.closeAllConnections();
-		model.server.close();
-		forget("scope-test", agent);
-	});
-	const c = await connect(t);
-	const run = async (id: string, scope: string, text: string) => {
-		org.authorized.set(id, scope);
-		await c.run({
-			org: "scope-test", agent, id, scope, text, key: `fake-${scope}`, api: org.url, token: "cdh_test",
-			model: { provider: "custom", model: "fake", base_url: model.url }, tools,
-		});
-	};
-	await run("primary", "alpha", "alpha primary");
-	await org.toolOpen;
-	// The route sends this compatible offer, then sees beta at the first
-	// unoffered position and asks for handoff while alpha's tools are held.
-	await c.send({ type: "offer", turn: "primary", scope: "alpha", input: { id: "offer", text: "durably offered alpha input" } });
-	await c.send({ type: "handoff", id: "primary" });
-	const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
-	c.socket.ping("after-handoff");
-	await pong; // Both application frames passed the worker's message handlers.
-	await waitForLog(org, "alpha", "durably offered alpha input");
-	assert.equal(model.seen.length, 1, "the primary tool round is still blocked");
-	org.releaseTool();
-
-	const alpha = await c.next();
-	assert.equal(alpha?.status, 200, JSON.stringify(alpha));
-	assert.equal(alpha?.id, "primary");
-	assert.deepEqual(alpha?.result, { steered: ["offer"], failed: "" });
-	assert.equal(model.seen.length, 2, "the adopted offer was settled without a model opportunity");
-	assert.equal(org.calls.length, 2, "handoff interrupted the active parallel tool round");
-	const afterTools = model.seen[1].messages.slice(-3) as Array<{ role: string; content: unknown }>;
-	assert.deepEqual(afterTools.map((m) => m.role), ["tool", "tool", "user"]);
-	assert.match(JSON.stringify(afterTools.at(-1)?.content), /durably offered alpha input/);
-
-	await run("beta", "beta", "unrelated beta input");
-	const beta = await c.next();
-	assert.deepEqual([beta?.id, beta?.status], ["beta", 200]);
-	assert.equal(model.seen.length, 3);
-	assert.match(JSON.stringify(model.seen[2].messages), /unrelated beta input/);
-	assert.doesNotMatch(JSON.stringify(model.seen[2].messages), /alpha primary|durably offered alpha input|synthetic tool result/);
-	assert.deepEqual(model.headers.map((h) => h.authorization), ["Bearer fake-alpha", "Bearer fake-alpha", "Bearer fake-beta"]);
-});
 
 test("lost receipt: reconnect reconciles a durably admitted offer before the next same-scope input", { timeout: 12000 }, async (t) => {
 	const org = await scopedOrg();

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import { MemoryStorage, type SubmissionId } from "@earendil-works/pi-durable";
-import { admission, forget } from "../src/agent.ts";
+import { admission } from "../src/agent.ts";
+import { forget } from "../src/session.ts";
 import { connectAgent, orgServer, runAgentTurn, scriptedModel } from "./fakes.ts";
 
 // A request or response body: whatever JSON the worker sent.

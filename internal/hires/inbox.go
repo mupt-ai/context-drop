@@ -15,9 +15,7 @@ import (
 )
 
 // The database owns the inbox and the hosting lease. This connection pushes
-// committed changes and services claims/receipts; it never calls a model or
-// waits synchronously for an individual run. The worker chooses when it is
-// safe to claim the next context. One FIFO head may be claimed at a time.
+// one authorized input, then compatible follow-ups until pi returns a receipt.
 type inputAttempt struct {
 	job     job
 	request turnRequest
@@ -91,43 +89,6 @@ func (r *runner) serveInbox(ctx context.Context, token string, wake <-chan struc
 }
 
 func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	frames := make(chan workerInputFrame)
-	failures := make(chan error, 1)
-	go func() {
-		for ctx.Err() == nil {
-			var frame workerInputFrame
-			if err := wsjson.Read(ctx, conn, &frame); err != nil {
-				failures <- err
-				return
-			}
-			select {
-			case frames <- frame:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	write := func(frame any) error {
-		until, stop := context.WithTimeout(ctx, 15*time.Second)
-		defer stop()
-		return wsjson.Write(until, conn, frame)
-	}
-	var running *inputAttempt
-	var deadline <-chan time.Time
-	var timer *time.Timer
-	var announced string
-	var sent []string
-	handoff := false
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-		if running != nil && running.hold != "" {
-			r.counted(running.hold, nil, errors.New("run receipt lost"))
-		}
-	}()
 	for {
 		st, err := r.get()
 		if err != nil {
@@ -140,132 +101,130 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 		if len(st.Pending) == 0 {
 			return nil
 		}
-		if running == nil {
-			if head := st.Pending[0].ID; announced != head {
-				if err := write(map[string]any{"type": "available", "id": head}); err != nil {
+		tries, state, err := r.started(st.Pending[0])
+		if err != nil {
+			return err
+		}
+		if tries == 0 {
+			return errNoAgent
+		}
+		j := *state.turnJob()
+
+		if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
+			continue
+		}
+		// pi owns the model retry budget. A dropped connection alone
+		// cannot prove a model call ran or failed.
+		prepare, stop := context.WithTimeout(ctx, r.e.turnTimeout())
+		attempt, refused, err := r.prepareInput(prepare, j, token)
+		stop()
+		if err != nil {
+			return err
+		}
+		if refused != "" {
+			if tries > 1 {
+				// An earlier attempt may have reached pi even if this one
+				// cannot start. Fence the old context before the next input.
+				return r.park(j)
+			}
+			r.finish(ctx, j, refused, nil, false)
+			continue
+		}
+		if err := r.deliver(ctx, token, conn, wake, attempt); err != nil {
+			return err
+		}
+	}
+}
+
+// One run, zero or more pushes, one receipt. On any transport error leave
+// the input and its offers linked in the inbox for journal recovery.
+func (r *runner) deliver(parent context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) error {
+	ctx, cancel := context.WithTimeout(parent, r.e.turnTimeout())
+	defer cancel()
+	defer func() {
+		if a.hold != "" {
+			r.counted(a.hold, nil, errors.New("run receipt lost"))
+		}
+	}()
+	write := func(frame any) error {
+		until, stop := context.WithTimeout(ctx, 15*time.Second)
+		defer stop()
+		return wsjson.Write(until, conn, frame)
+	}
+	if err := write(map[string]any{"type": "run", "input": a.request}); err != nil {
+		return err
+	}
+	var f workerInputFrame
+	read := make(chan error, 1)
+	go func() { read <- wsjson.Read(ctx, conn, &f) }()
+
+	j := a.job
+	var sent []string
+	handoff := false
+	for {
+		st, err := r.get()
+		if err != nil {
+			return err
+		}
+		if !st.hosts(token) || st.Turn != j.ID {
+			return errNoAgent
+		}
+		if j.API != nil && st.key(j.API.Key) == nil {
+			return errors.New("API key revoked while input is unresolved")
+		}
+		st.Pending = st.runnable()
+		if st.opensSteering(j.ID) {
+			offers, err := r.steerOffers(ctx, st, token, j.ID, sent)
+			if err != nil {
+				return err
+			}
+			for _, offer := range offers {
+				if err := write(map[string]any{"type": "offer", "turn": j.ID, "scope": j.Scope, "input": offer}); err != nil {
 					return err
 				}
-				announced = head
+				sent = append(sent, offer.ID)
 			}
-		} else {
-			j := running.job
-			if j.API != nil && st.key(j.API.Key) == nil {
-				cancel()
-				_ = conn.CloseNow()
-				// The worker may already have committed input or side effects. Do
-				// not retire its inbox entry without reconciling that journal.
-				return errors.New("API key revoked while input is unresolved")
+		}
+		// A different authority cannot be installed in this harness. Tell
+		// the worker now; pi ends the current run at its next tool boundary.
+		if !handoff && handoffNeeded(st, j, sent) {
+			if err := write(map[string]string{"type": "handoff", "id": j.ID}); err != nil {
+				return err
 			}
-			if st.opensSteering(j.ID) {
-				offers, err := r.steerOffers(ctx, st, token, j.ID, sent)
-				if err != nil {
-					return err
-				}
-				for _, offer := range offers {
-					if err := write(map[string]any{"type": "offer", "turn": j.ID, "scope": j.Scope, "input": offer}); err != nil {
-						return err
-					}
-					sent = append(sent, offer.ID)
-				}
-			}
-			// A different authority cannot be installed in this harness. Tell
-			// the worker now; pi ends the current run at its next tool boundary.
-			if !handoff && handoffNeeded(st, j, sent) {
-				if err := write(map[string]string{"type": "handoff", "id": j.ID}); err != nil {
-					return err
-				}
-				handoff = true
-			}
+			handoff = true
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-wake:
 			continue
-		case err := <-failures:
-			return err
-		case <-deadline:
-			_ = conn.CloseNow()
-			// A lost receipt is not evidence that the primary or its offers
-			// were not admitted. Keep their durable association for replay.
-			return fmt.Errorf("input timed out after %s; receipt unresolved", r.e.turnTimeout())
-		case f := <-frames:
-			switch f.Type {
-			case "claim":
-				if running != nil || f.ID != announced {
-					return errors.New("worker claimed an unavailable input")
-				}
-				tries, state, err := r.started(st.Pending[0])
-				if err != nil {
-					return err
-				}
-				if tries == 0 {
-					return errNoAgent
-				}
-				j := *state.turnJob()
-				announced = ""
-				if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
-					if err := write(map[string]string{"type": "skip", "id": j.ID}); err != nil {
-						return err
-					}
-					continue
-				}
-				// pi owns the model retry budget. A dropped connection alone
-				// cannot prove a model call ran or failed.
-				prepare, stop := context.WithTimeout(ctx, r.e.turnTimeout())
-				attempt, refused, err := r.prepareInput(prepare, j, token)
-				stop()
-				if err != nil {
-					return err
-				}
-				if refused != "" {
-					if tries > 1 {
-						// An earlier attempt may have reached pi even if this one
-						// cannot start. Fence the old context before another claim.
-						return r.park(j)
-					}
-					r.finish(ctx, j, refused, nil, false)
-					if err := write(map[string]string{"type": "skip", "id": j.ID}); err != nil {
-						return err
-					}
-					continue
-				}
-				// Replay IDs authorize an existing journal admission. They do
-				// not prove it happened. Re-push each marked offer after loss;
-				// pi accepts its durable input ID at most once.
-				running, handoff, sent = &attempt, false, nil
-				timer = time.NewTimer(r.e.turnTimeout())
-				deadline = timer.C
-				if err := write(map[string]any{"type": "run", "input": attempt.request}); err != nil {
-					return err
-				}
-			case "receipt":
-				if running == nil || f.ID != running.job.ID || !validReceipt(running.request.Replay, sent, f.Result.Steered) {
-					return errors.New("invalid worker receipt")
-				}
-				if f.Status == http.StatusLocked {
-					return r.park(running.job)
-				}
-				if f.Status != http.StatusOK {
-					return fmt.Errorf("worker did not confirm input (%d)", f.Status)
-				}
-				if running.hold != "" {
-					r.counted(running.hold, f.Result.ComputerSeconds, nil)
-				}
-				failed := oneLine(f.Result.Failed, 300)
-				if running.request.SenderPlan && failed != "" {
-					failed = "The subscription could not complete this input."
-				}
-				r.finish(ctx, running.job, failed, &running.with, running.request.SenderPlan, f.Result.Steered...)
-				running, deadline = nil, nil
-				timer.Stop()
-				announced = ""
-				r.busyNow(true)
-			default:
-				return errors.New("unknown worker input frame")
+		case err := <-read:
+			if err != nil {
+				return err
 			}
 		}
+		break
 	}
+	if f.Type != "receipt" || f.ID != j.ID || !validReceipt(a.request.Replay, sent, f.Result.Steered) {
+		return errors.New("invalid worker receipt")
+	}
+	if f.Status == http.StatusLocked {
+		return r.park(j)
+	}
+	if f.Status != http.StatusOK {
+		return fmt.Errorf("worker did not confirm input (%d)", f.Status)
+	}
+	if a.hold != "" {
+		r.counted(a.hold, f.Result.ComputerSeconds, nil)
+		a.hold = ""
+	}
+	failed := oneLine(f.Result.Failed, 300)
+	if a.request.SenderPlan && failed != "" {
+		failed = "The subscription could not complete this input."
+	}
+	r.finish(parent, j, failed, &a.with, a.request.SenderPlan, f.Result.Steered...)
+	r.busyNow(true)
+	return nil
 }
 
 // Only the first input not already offered can request a context switch. A

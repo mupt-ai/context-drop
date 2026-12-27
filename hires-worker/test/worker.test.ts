@@ -11,7 +11,7 @@ type Url = { url: string };
 
 process.env.AGENTS_WORKER_TOKEN = "shared";
 const { server: worker } = await import("../src/server.ts");
-const { forget } = await import("../src/agent.ts");
+const { forget } = await import("../src/session.ts");
 
 let url = "";
 let ws = "";
@@ -211,7 +211,7 @@ test("a Dari router is asked for its own model with the key, and to keep a conve
 // range before Dari refuses.
 for (const { name, prompt, compacts } of [
 	{ name: "past 272k", prompt: 260_000, compacts: true },
-	{ name: "under 272k", prompt: 190_000, compacts: false },
+	{ name: "inside the background compaction margin", prompt: 211_000, compacts: false },
 ]) {
 	test(`an agent on a Dari router compacts before Dari's context range: ${name}`, async (t) => {
 		const org = await orgServer({});
