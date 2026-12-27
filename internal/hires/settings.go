@@ -1020,11 +1020,3 @@ func (e *Ext) answer(w http.ResponseWriter, org, name string) {
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, e.status(org, cur))
 }
-
-func mapValues[K comparable, V any](m map[K]V) []V {
-	out := make([]V, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
-}

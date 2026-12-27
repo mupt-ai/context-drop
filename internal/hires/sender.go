@@ -11,23 +11,60 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// senderPlan names a policy, never a credential owner. It is fixed for the life
-// of a new hire: an existing journal may contain unfinished work.
-const senderPlan = "@sender"
+const (
+	senderPlan     = "@sender"
+	maxPaidHistory = 30
+	needConsent    = "Send this message from the hire's console and confirm use of your own subscription."
+	needPlan       = "Connect a personal subscription serving this model under Credentials, then send again."
+)
 
-// Keep a queued grant through transient infrastructure failures, but never
-// give it to a different identity while trying again.
 var errSenderUnavailable = errors.New("could not verify the sender subscription; try again")
 
-const needConsent = "Send this message from the hire's console and confirm use of your own subscription."
-const needPlan = "Connect a personal subscription serving this model under Credentials, then send again."
+type paidHistory struct {
+	Since  string   `json:"since"`
+	Scopes []string `json:"scopes"`
+}
 
-// senderGrant belongs to exactly one queued message. At changes on a new sign-in,
-// not an automatic refresh. A reconnect or rejoin cannot revive an old grant.
+func (c *hire) recordPaidHistory(input job) {
+	if input.Grant == nil || input.Grant.Since == "" || input.Requester == "" || input.Scope == "" || input.API != nil {
+		return
+	}
+	if c.PaidHistory == nil {
+		c.PaidHistory = map[string]paidHistory{}
+	}
+	h := c.PaidHistory[input.Requester]
+	if h.Since != input.Grant.Since {
+		h = paidHistory{Since: input.Grant.Since}
+	}
+	h.Scopes = append(h.Scopes, input.Scope)
+	if len(h.Scopes) > maxPaidHistory {
+		h.Scopes = h.Scopes[len(h.Scopes)-maxPaidHistory:]
+	}
+	c.PaidHistory[input.Requester] = h
+}
+
+func (c hire) paidScopes(requester, since string) []string {
+	if h := c.PaidHistory[requester]; requester != "" && since != "" && h.Since == since {
+		return h.Scopes
+	}
+	return nil
+}
+
 type senderGrant struct {
 	Choice Model     `json:"choice"`
 	Since  string    `json:"since"`
 	At     time.Time `json:"at"`
+}
+
+func validSubKey(cr *creds, choice Model) (time.Time, bool) {
+	if cr == nil {
+		return time.Time{}, false
+	}
+	k := cr.Keys[choice.slot()]
+	if k == nil || k.Provider != choice.Provider || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
+		return time.Time{}, false
+	}
+	return k.At, true
 }
 
 func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice Model) (senderGrant, error) {
@@ -49,33 +86,22 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 	if err != nil {
 		return senderGrant{}, errSenderUnavailable
 	}
-	if cr == nil || cr.Since == "" {
+	at, ok := validSubKey(cr, choice)
+	if cr == nil || cr.Since == "" || !ok {
 		return senderGrant{}, errors.New(needPlan)
 	}
-	k := cr.Keys[choice.slot()]
-	if k == nil || k.Provider != choice.Provider || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
-		return senderGrant{}, errors.New(needPlan)
-	}
-	return senderGrant{Choice: choice, Since: cr.Since, At: k.At}, nil
+	return senderGrant{Choice: choice, Since: cr.Since, At: at}, nil
 }
 
-// hasSenderGrant checks durable consent without opening/renewing a payer key.
-// The hosting journal transaction also locks and checks membership.
 func (st orgState) hasSenderGrant(a hire, j job) bool {
 	if a.ModelFrom != senderPlan || a.CreatorEdits || j.Grant == nil || j.Requester == "" || j.Requester == CredsOrg {
 		return false
 	}
 	cr := st.Creds[j.Requester]
-	if cr == nil || cr.Since != j.Grant.Since {
-		return false
-	}
-	choice := j.Grant.Choice
-	k := cr.Keys[choice.slot()]
-	return k != nil && k.Provider == choice.Provider && k.Sub != nil && !k.Sub.Ended && k.At.Equal(j.Grant.At) && slices.Contains(k.Sub.Models, choice.Model)
+	at, ok := validSubKey(cr, j.Grant.Choice)
+	return cr != nil && cr.Since == j.Grant.Since && ok && at.Equal(j.Grant.At)
 }
 
-// Only an authenticated person can authorize this one message. In particular,
-// Requester on a forwarded tool call or a notification is not consent.
 func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensionapi.WebCaller, a hire, text string, choice Model, at time.Time) {
 	grant, err := e.senderGrant(ctx, c.Org, a, c.UserID, choice)
 	if errors.Is(err, errSenderUnavailable) {
@@ -93,17 +119,16 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensi
 	now := time.Now().UTC()
 	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them"}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
-	err = e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
+	if err := e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
 		if cur.Session != a.Session || cur.thinking() != a.thinking() || !mayMessage(c, *cur) {
 			return errNoAgent
 		}
 		if len(cur.Pending) >= maxPending {
-			return errors.New("queue full")
+			return errQueueFull
 		}
 		cur.Pending = append(cur.Pending, j)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		extensionapi.WriteError(w, http.StatusConflict, "busy", "Could not queue this message. Reload the hire and try again.")
 		return
 	}
@@ -116,17 +141,12 @@ func (r *runner) checkGrant(ctx context.Context, a hire, j job) error {
 		return err
 	}
 	g, err := r.e.senderGrant(ctx, r.org, a, j.Requester, j.Grant.Choice)
-	if err != nil {
-		return err
+	if err == nil && g != *j.Grant {
+		err = errors.New(needPlan)
 	}
-	if g != *j.Grant {
-		return errors.New(needPlan)
-	}
-	return nil
+	return err
 }
 
-// Each attempt resolves the authenticated sender independently. Never mutate
-// the hire, expose the account in shared errors or consult an alternate key.
 func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string, error) {
 	if j.Grant == nil || j.API != nil {
 		return Model{}, "", errors.New(needConsent)
@@ -138,8 +158,6 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 	if err := r.checkGrant(ctx, a, j); err != nil {
 		return Model{}, "", err
 	}
-	// Resolve with the same renewal lock as a fixed subscription. The copy points at
-	// this sender only for this call, never in persistent state.
 	defer r.e.subLock(r.org, j.Requester, choice.slot())()
 	ref := a
 	ref.ModelFrom, ref.Model = j.Requester, choice
@@ -153,38 +171,32 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (Model, string
 	return Model{Provider: subWorker, Model: choice.Model}, key, nil
 }
 
-// The durable worker resumes unfinished work before accepting a new input.
-// Do not let a different message pay for such a resume, even after a timeout,
-// a server restart or the first sender disconnecting during a retry.
 func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
-	current := func(c *hire) bool {
+	same := func(c *hire) bool {
 		return c.Turn == j.ID && slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID && p.Tries == attempt })
 	}
-	fresh := false
+	var fresh bool
 	err := r.update(func(c *hire) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		fresh = c.Unsettled == ""
-		if c.ModelFrom != senderPlan || !current(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
+		if c.ModelFrom != senderPlan || !same(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled, c.UnsettledScope = j.ID, j.Scope
 		return nil
 	})
-
 	if err != nil || ctx.Err() == nil {
 		return err
 	}
-	// The deadline passed during the commit, before dispatch. Never clear a
-	// previous attempt's uncertain mark, or one inherited by a newer runner.
 	if fresh {
 		if undo := r.update(func(c *hire) error {
-			if current(c) && c.Unsettled == j.ID {
-				c.Unsettled, c.UnsettledScope = "", ""
-				return nil
+			if !same(c) || c.Unsettled != j.ID {
+				return errNoChange
 			}
-			return errNoChange
+			c.Unsettled, c.UnsettledScope = "", ""
+			return nil
 		}); undo != nil {
 			return undo
 		}
@@ -192,17 +204,14 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 	return ctx.Err()
 }
 
-// A restart can lose the worker's acknowledgement even after a durable answer.
-// Inspect only the journal, before retry limits and grant checks. Missing or
-// nonterminal evidence never authorizes another payer to resume the work.
+// reconcileSender probes only the journal to settle or clear a terminal unsettled turn.
 func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token string) bool {
 	probe, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
 	model, _ := r.e.modelOf(st)
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "scope": st.UnsettledScope, "model": workerModel(model)}
-	var res struct {
-		Status string `json:"status"`
-	}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token,
+		"id": st.Unsettled, "scope": st.UnsettledScope, "model": workerModel(model)}
+	var res struct{ Status string }
 	if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
 		return false
 	}
@@ -215,18 +224,14 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 		r.finish(ctx, j, failed, &with, true)
 		return true
 	}
-	// A terminal orphan can be forgotten. Never rewrite an older payer's journal.
 	if err := r.update(func(c *hire) error {
 		input := c.turnJob()
 		if c.Unsettled != st.Unsettled || c.UnsettledScope != st.UnsettledScope ||
 			input == nil || input.ID != j.ID || input.Tries != j.Tries || input.Scope != j.Scope {
 			return errNoAgent
 		}
-		c.Unsettled, c.UnsettledScope = "", ""
-		// No run was sent for this claim. Undo only this increment; the
-		// next claim reads current policy without losing earlier attempts.
+		c.Unsettled, c.UnsettledScope, c.Turn = "", "", ""
 		input.Tries--
-		c.Turn = ""
 		return nil
 	}); err != nil {
 		pause(ctx, r.e.retry())

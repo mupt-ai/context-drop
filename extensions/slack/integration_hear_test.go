@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/require"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -18,345 +19,195 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Agents in a thread hear each other there, as they hear the people in it, until three of their messages
-// in a row have gone by with no person speaking. Every reply in the thread reaches every agent in it, and
-// one meant for someone else says so.
-func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
-	o, _, laptop, c := slackOrg(t)
-	ctx := context.Background()
+func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
+	o, _, laptop, c, ext := slackOrgExt(t)
+	ctx := t.Context()
 	laptop.Mu.Lock()
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
-	waitFor(t, "the second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
+	waitFor(t, "second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	thread := out.Results[0].ID
-	post := func(agent, text string) {
-		t.Helper()
-		if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: agent}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	require.NoError(t, err)
+	thread, ts := out.Results[0].ID, strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
-	// Three agents' messages in a row each reach the other agent, with where to answer.
-	for i, agent := range []string{"cc-00000002", "cc-00000001", "cc-00000002"} {
+	post := func(a, text string) {
+		_, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: a})
+		require.NoError(t, err)
+	}
+
+	// Three consecutive agent posts relay; the fourth stops until a person speaks.
+	for i, a := range []string{"cc-00000002", "cc-00000001", "cc-00000002"} {
 		text := "relay " + string(rune('1'+i))
-		post(agent, text)
-		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.Heard(other[agent], text)) == 1 })
-		if got := laptop.Heard(other[agent], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop send "+thread) {
-			t.Fatalf("%s was handed %q, want who said it and how to answer in the thread", other[agent], got)
+		post(a, text)
+		waitFor(t, text, func() bool { return len(laptop.Heard(other[a], text)) == 1 })
+		if got := laptop.Heard(other[a], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop send "+thread) {
+			t.Fatalf("%s got %q", other[a], got)
 		}
 	}
-	// The fourth is not handed on: agents answering each other stop until a person speaks.
 	post("cc-00000001", "relay 4")
 	time.Sleep(300 * time.Millisecond)
-	if got := laptop.Heard("cc-00000002", "relay 4"); len(got) != 0 {
-		t.Fatalf("the fourth agent message in a row was handed on: %v", got)
-	}
+	require.Equal(t, len(laptop.Heard("cc-00000002", "relay 4")), 0)
 
-	// A person speaks, to someone else: both agents hear it, told it is not for them.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOB> can you approve?", "channel": "C0000DEP",
-		"channel_type": "channel", "ts": "1700000050.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
-	for _, agent := range []string{"cc-00000001", "cc-00000002"} {
-		waitFor(t, agent+" to hear the person", func() bool { return len(laptop.Heard(agent, "can you approve?")) == 1 })
-		if got := laptop.Heard(agent, "can you approve?")[0].Text; !strings.Contains(got, "not to you") {
-			t.Fatalf("%s was handed %q, want it told the reply is for someone else", agent, got)
-		}
+	// Person mentioning someone else reaches both agents marked "not to you" and resets the relay cap.
+	o.slackEvent(t, "E1", threadEvent("U0000ALX", "C0000DEP", ts, "<@U0000BOB> can you approve?", "1700000050.000000"))
+	for _, a := range []string{"cc-00000001", "cc-00000002"} {
+		waitFor(t, a+" hears person", func() bool { return len(laptop.Heard(a, "can you approve?")) == 1 })
+		require.Contains(t, laptop.Heard(a, "can you approve?")[0].Text, "not to you")
 	}
-	// And the agents hear each other again.
 	post("cc-00000002", "relay 5")
-	waitFor(t, "the agents to hear each other again", func() bool { return len(laptop.Heard("cc-00000001", "relay 5")) == 1 })
-}
+	waitFor(t, "relay resumed", func() bool { return len(laptop.Heard("cc-00000001", "relay 5")) == 1 })
 
-// In auto mode a copy of each agent in a thread answers a person's question there, and each agent hears
-// what the other's copy answered, as it hears anything an agent posts in the thread.
-func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
-	o, _, laptop, c, ext := slackOrgExt(t)
-	ctx := context.Background()
-	laptop.Mu.Lock()
-	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
-	laptop.Mu.Unlock()
-	waitFor(t, "the second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	thread := out.Results[0].ID
-	if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
-		t.Fatal(err)
-	}
+	// In auto mode, copies answer a question and each agent hears the other's copy without consuming relay turns.
 	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
 	slackMode(t, c, slack.ModeAuto)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel",
-		"ts": "1700000060.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
-	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
-	for agent, them := range other {
-		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.Heard(agent, "a copy of "+them+" says: ")) == 1 })
-		if got := laptop.Heard(agent, "a copy of "+them+" says: ")[0].Text; !strings.Contains(got, `answered a person's question in the thread, "which region?"`) {
-			t.Fatalf("%s was handed %q, want it told a copy answered the person's question", agent, got)
-		}
+	o.slackEvent(t, "E2", threadEvent("U0000ALX", "C0000DEP", ts, "which region?", "1700000060.000000"))
+	for a, them := range other {
+		waitFor(t, a+" hears copy", func() bool { return len(laptop.Heard(a, "a copy of "+them+" says: ")) == 1 })
+		require.Contains(t, laptop.Heard(a, "a copy of "+them+" says: ")[0].Text, `answered a person's question in the thread, "which region?"`)
 	}
-	// The copies answered the person; they are not agents talking to each other, so the agents still have
-	// their three messages in a row.
-	for i, agent := range []string{"cc-00000001", "cc-00000002", "cc-00000001"} {
+	for i, a := range []string{"cc-00000001", "cc-00000002", "cc-00000001"} {
 		text := "after " + string(rune('1'+i))
-		if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: agent}); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.Heard(other[agent], text)) == 1 })
+		post(a, text)
+		waitFor(t, text, func() bool { return len(laptop.Heard(other[a], text)) == 1 })
 	}
 }
 
-// slackTS is a Slack timestamp for now, the nth in a test, so each message is its own.
-func slackTS(n int) string { return fmt.Sprintf("%d.%06d", time.Now().Unix(), n) }
+func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
+	t.Run("org_app_own_bot_and_read_fallback", func(t *testing.T) {
+		o := staffedOrg(t)
+		var mu sync.Mutex
+		weighed := map[string][]extensionapi.Listener{}
+		o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+			mu.Lock()
+			weighed[text] = append(weighed[text], l)
+			mu.Unlock()
+			return strings.Contains(text, "deploy"), "", nil
+		}
+		prompt := "You watch deploys."
+		ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{hires.All}, Prompt: &prompt})
+		o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+		bot := o.ownBotNamed(t, "Deploy Watcher", "agent-ops")
 
-// Through the org's app, a hire overhears what nobody addressed to anyone only in auto mode,
-// only in the channels it was given, and only what the model finds is its business by its prompt. It
-// answers in a thread under it.
-func TestAHireOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {
-	o := staffedOrg(t)
-	var mu sync.Mutex
-	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+		// Send mode: console fact notes own bots hear where invited; org app does not overhear.
+		for _, f := range o.ext.Summary(t.Context(), "acme").Facts {
+			if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Heard Where Agents' Bots Are Invited; Not Through the Org's App (Auto Mode Off)" {
+				t.Fatalf("console fact = %q", f.Value)
+			}
+		}
+		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(1)))
+		time.Sleep(300 * time.Millisecond)
+		require.Equal(t, len(o.posts()), 0)
+
+		// Auto mode: org app filters wrong channel/social/mentions/stale, skips hires with own bots, and passes prompt without handle.
+		slackMode(t, o.c, slack.ModeAuto)
+		o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000DEP", "lunch?", slackTS(2)))
+		o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000OTH", "the deploy is failing", slackTS(3)))
+		o.slackEvent(t, "E4", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOB> the deploy is failing", slackTS(4)))
+		o.slackEvent(t, "E5", msgEvent("U0000ALX", "C0000DEP", "the deploy failed", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())))
+		ts := slackTS(6)
+		o.slackEvent(t, "E6", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing again", ts))
+		waitFor(t, "org app overhear", func() bool { return len(o.posts()) == 1 })
+		time.Sleep(300 * time.Millisecond)
+		if p := o.posts(); len(p) != 1 || p[0]["channel"] != "C0000DEP" || p[0]["thread_ts"] != ts || p[0]["text"] != "you said: the deploy is failing again" {
+			t.Fatalf("org app posted %v", p)
+		}
 		mu.Lock()
-		weighed = append(weighed, l.Name+": "+l.Prompt)
+		orgL := slices.Clone(weighed["the deploy is failing again"])
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), "", nil
-	}
-	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	event := func(id, channel, text, ts string) {
-		t.Helper()
-		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": channel, "channel_type": "channel", "ts": ts})
-	}
-	// In send mode, a channel the org's app is in is only read.
-	event("E1", "C0000DEP", "the deploy is failing", slackTS(1))
-	time.Sleep(300 * time.Millisecond)
-	if len(o.posts()) != 0 {
-		t.Fatalf("it answered %v in send mode", o.posts())
-	}
+		require.That(t, len(orgL) == 1 && orgL[0].Name == "watch" && orgL[0].Prompt == prompt && orgL[0].Handle == "", "org app weighed %+v", orgL)
 
-	slackMode(t, o.c, slack.ModeAuto)
-	event("E2", "C0000DEP", "lunch?", slackTS(2))                                                                         // not its business
-	event("E3", "C0000OTH", "the deploy is failing", slackTS(3))                                                          // not its channel
-	event("E4", "C0000DEP", "<@U0000BOB> the deploy is failing", slackTS(4))                                              // said to someone
-	event("E5", "C0000DEP", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())) // Slack sending it again, late
-	ts := slackTS(6)
-	event("E6", "C0000DEP", "the deploy is failing again", ts)
-	waitFor(t, "the answer to what it overheard", func() bool { return len(o.posts()) == 1 })
-	time.Sleep(300 * time.Millisecond)
-	posts := o.posts()
-	if len(posts) != 1 || posts[0]["channel"] != "C0000DEP" || posts[0]["thread_ts"] != ts || posts[0]["text"] != "you said: the deploy is failing again" {
-		t.Fatalf("it posted %v, want one answer, in a thread under the message its business", posts)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.Contains(weighed, "ops: You watch deploys.") {
-		t.Fatalf("the model weighed %q, want the message against the agent's prompt", weighed)
-	}
-}
-
-// ownBot gives a hire a bot of its own, installed in the workspace, and returns its app ID.
-func (o *staffed) ownBot(t *testing.T, agent string) string {
-	t.Helper()
-	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Agent: "agent-" + agent}).Bots[0]
-	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install %d: %s", code, page)
-	}
-	return made.AppID
-}
-
-// Inviting an agent's own bot to a channel is all it takes for the agent to hear what is its business there:
-// not the org's app installed, not auto mode, not the channel given. Slack tells a bot only what is said
-// where it was invited, so that is where it hears, and only its agent hears it, though another agent was
-// given every channel. It answers in the thread under what it overheard, and replies there reach it. The
-// invitation gives it the channel too, to post at the top of and read, through its bot; a channel the bot
-// is not in stays closed to it.
-func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
-	o := newStaffed(t, false)
-	// One timestamp per synthetic event, even when a test crosses a second boundary.
-	second := time.Now().Unix()
-	timestamp := func(n int) string { return fmt.Sprintf("%d.%06d", second, n) }
-	var mu sync.Mutex
-	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+		// Own bot passes display name as Handle and only weighs its own hire.
+		o.botEvent(t, bot.AppID, "own-signing", "E7", msgEvent("U0000ALX", "C0000DEP", "deploy watcher, is the deploy done", slackTS(7)))
+		waitFor(t, "own bot answer", func() bool { return len(o.posts()) == 2 })
 		mu.Lock()
-		weighed = append(weighed, l.Name)
+		botL := slices.Clone(weighed["deploy watcher, is the deploy done"])
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), "", nil
-	}
-	prompt := "You watch deploys."
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{hires.All}, Prompt: &prompt})
-	app := o.ownBot(t, "ops")
-	var st slack.Status
-	if err := o.c.Post(context.Background(), "slack/status", struct{}{}, &st); err != nil || st.Installed || st.Mode == slack.ModeAuto {
-		t.Fatalf("status %+v %v, want the org's app not installed, nor auto mode", st, err)
-	}
-	hear := func(id, text, ts string, env map[string]any) {
-		t.Helper()
-		ev := map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts}
-		full := map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": app, "event_id": id, "event": ev}
-		for k, v := range env {
-			full[k] = v
-		}
-		if code := o.botEventFrom(t, app, "own-signing", full); code != http.StatusOK {
-			t.Fatalf("event %s: %d", id, code)
-		}
-	}
-	hear("E1", "lunch?", timestamp(1), nil)                                                                           // not its business
-	hear("E2", "<@U0000BOB> the deploy is failing", timestamp(2), nil)                                                // said to someone
-	hear("E3", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix()), nil)     // late
-	hear("E4", "the deploy is failing in Slack Connect", timestamp(4), map[string]any{"is_ext_shared_channel": true}) // shared with another org
-	hear("E5", "the deploy is failing in their workspace", timestamp(5), map[string]any{"team_id": "T2"})             // not the bot's workspace
-	ts := timestamp(6)
-	hear("E6", "the deploy is failing", ts, nil)
-	waitFor(t, "the answer to what it overheard", func() bool { return len(o.posts()) == 1 })
-	time.Sleep(300 * time.Millisecond)
-	posts := o.posts()
-	if len(posts) != 1 || posts[0]["channel"] != "C0000DEP" || posts[0]["thread_ts"] != ts || posts[0]["text"] != "you said: the deploy is failing" {
-		t.Fatalf("it posted %v, want one answer, in a thread under the message its business", posts)
-	}
-	if a := o.slack.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-own" {
-		t.Fatalf("answered as %s, want its own bot", a[len(a)-1])
-	}
-	mu.Lock()
-	if slices.Contains(weighed, "watch") {
-		t.Fatalf("the model weighed %q, want only ops, whose bot heard it", weighed)
-	}
-	mu.Unlock()
+		require.That(t, len(botL) == 1 && botL[0].Name == "ops" && botL[0].Handle == "Deploy Watcher", "own bot weighed %+v", botL)
 
-	// A reply in the thread reaches it, and it answers there.
-	hear("E7", "is it the migration?", timestamp(7), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": "is it the migration?",
-		"channel": "C0000DEP", "channel_type": "channel", "ts": timestamp(7), "thread_ts": ts}})
-	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
-	if p := o.posts()[1]; p["thread_ts"] != ts || p["text"] != "you said: is it the migration?" {
-		t.Fatalf("it posted %v, want its answer in the thread", p)
-	}
-	// The bot is in the channel, so the agent posts at the top of it and reads it, though it was not given
-	// it and the org's app is not installed: both through its bot.
-	o.slack.mu.Lock()
-	o.slack.invited = []string{"C0000DEP"}
-	o.slack.mu.Unlock()
-	ask := func(id, text string, n int) {
-		t.Helper()
-		hear(id, text, timestamp(n), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": text,
-			"channel": "C0000DEP", "channel_type": "channel", "ts": timestamp(n), "thread_ts": ts}})
-	}
-	ask("E8", "post in C0000DEP: all clear", 8)
-	waitFor(t, "the post at the top of the channel", func() bool { return len(o.posts()) == 3 })
-	if p := o.posts()[2]; p["channel"] != "C0000DEP" || p["thread_ts"] != nil || p["text"] != "all clear" {
-		t.Fatalf("it posted %v, want all clear at the top of the channel", p)
-	}
-	if a := o.slack.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-own" {
-		t.Fatalf("posted as %s, want its own bot", a[len(a)-1])
-	}
-	ask("E9", "read C0000DEP", 9)
-	if _, got := o.slackTool(t, ops, timestamp(9), "read_slack"); !strings.Contains(got, "ship it") {
-		t.Fatalf("read the channel: %q, want ship it", got)
-	}
-	if a := o.slack.auths("conversations.history"); len(a) != 1 || a[0] != "Bearer xoxb-own" {
-		t.Fatalf("read with %v, want its own bot", a)
-	}
-	// A channel its bot is not in, it was not given: posting there and reading it are refused.
-	ask("E10", "post in C0000OTH: hello", 10)
-	if _, got := o.slackTool(t, ops, timestamp(10), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
-		t.Fatalf("posted where the bot is not: %q, want refused", got)
-	}
-	ask("E11", "read C0000OTH", 11)
-	if _, got := o.slackTool(t, ops, timestamp(11), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
-		t.Fatalf("read where the bot is not: %q, want refused", got)
-	}
-	if len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
-		t.Fatalf("it posted %v and read %d times, want nothing in C0000OTH", o.posts(), len(o.slack.called("conversations.history")))
-	}
-	// Nor does the thread get round a tool taken away.
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	ask("E12", "still failing?", 12)
-	o.slackJournalEntry(t, ops, timestamp(12), "the thread refused once message_slack is taken away", func(e slackJournalEntry) bool {
-		return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
-			e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
+		// Invited channels (including private by name) read via own bot; uninvited falls back to org app.
+		o.setInvited("C0000DEP", "G0000WAR")
+		for i, target := range []string{"C0000DEP", "#war-room"} {
+			o.sendTo(t, ops, "read "+target)
+			waitFor(t, "reading "+target, func() bool { return len(o.slack.called("conversations.history")) == i+1 })
+			if a := o.slack.auths("conversations.history"); a[i] != "Bearer xoxb-own" {
+				t.Fatalf("read %s auth = %s, want own bot", target, a[i])
+			}
+		}
+		if c := o.slack.called("conversations.history"); c[1]["channel"] != "G0000WAR" {
+			t.Fatalf("read %v, want G0000WAR", c[1])
+		}
+		o.setInvited()
+		o.sendTo(t, ops, "read C0000DEP")
+		waitFor(t, "fallback read", func() bool { return len(o.slack.called("conversations.history")) == 3 })
+		if a := o.slack.auths("conversations.history"); a[2] != "Bearer xoxb-secret" {
+			t.Fatalf("fallback read auth = %s, want org app", a[2])
+		}
 	})
-	if len(o.posts()) != 3 {
-		t.Fatalf("it posted %v, want nothing once message_slack is taken away", o.posts())
-	}
-}
 
-// Who may reach an agent holds for what its bot overhears: in an org open only to linked people, someone
-// not linked is not heard. The org's app does
-// not hear for an agent with a bot of its own, though it was given the channel, and an archived bot hears
-// nothing.
-func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
-	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
-	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	app := o.ownBot(t, "ops")
-	event := func(id, user, text, ts string) {
-		t.Helper()
-		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "message", "user": user, "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts})
-	}
-	// The console says the org's app hears nothing in send mode, but agents' own bots hear where invited.
-	for _, f := range o.ext.Summary(context.Background(), "acme").Facts {
-		if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Heard Where Agents' Bots Are Invited; Not Through the Org's App (Auto Mode Off)" {
-			t.Fatalf("console says channels are %q, want only agents' bots heard", f.Value)
+	t.Run("own_bot_without_org_app_and_permissions", func(t *testing.T) {
+		o := newStaffed(t, false)
+		o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
+			return strings.Contains(text, "deploy"), "", nil
 		}
-	}
-	restrict(t, o.c)
-	event("E1", "U0000EVE", "the deploy is failing, says someone not linked", slackTS(1))
-	slackMode(t, o.c, slack.ModeAuto)
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "the deploy is failing, to the org's app", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(2)})
-	time.Sleep(300 * time.Millisecond)
-	if len(o.posts()) != 0 {
-		t.Fatalf("it answered %v, want nothing from someone not linked, nor through the org's app", o.posts())
-	}
-	if err := o.c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	event("E3", "U0000ALX", "the deploy is failing, says someone linked", slackTS(3))
-	waitFor(t, "the answer to someone linked", func() bool { return len(o.posts()) == 1 })
+		prompt := "You watch deploys."
+		ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+		app := o.ownBot(t, "ops")
 
-	bots(t, o.c, slack.BotsRequest{Op: "archive", Name: "Ops"})
-	event("E4", "U0000ALX", "the deploy is failing, to an archived bot", slackTS(4))
-	time.Sleep(300 * time.Millisecond)
-	if len(o.posts()) != 1 {
-		t.Fatalf("it answered %v, want nothing through an archived bot", o.posts())
-	}
-}
-
-// A bot of an agent that is not a hire overhears nothing, so the org's Slack facts don't say bots
-// hear channels when only such bots are in.
-func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
-	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
-	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install %d: %s", code, page)
-	}
-	var got string
-	for _, f := range ext.Summary(context.Background(), "acme").Facts {
-		if f.Label == "Channel Messages Nobody Tagged" {
-			got = f.Value
+		var st slack.Status
+		o.post(t, "slack/status", struct{}{}, &st)
+		require.That(t, !st.Installed && st.Mode != slack.ModeAuto, "status %+v, want org app uninstalled and auto mode off", st)
+		ts := slackTS(1)
+		o.botEvent(t, app, "own-signing", "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts))
+		waitFor(t, "own bot overhear", func() bool { return len(o.posts()) == 1 })
+		if p := o.posts()[0]; p["channel"] != "C0000DEP" || p["thread_ts"] != ts || p["text"] != "you said: the deploy is failing" || o.slack.auths("chat.postMessage")[0] != "Bearer xoxb-own" {
+			t.Fatalf("posted %v", p)
 		}
-	}
-	if got != "Not Heard (Auto Mode Off)" {
-		t.Fatalf("console says channels are %q, want nothing heard: a session's bot overhears nothing", got)
-	}
+
+		ask := func(id, text string, n int) string {
+			t.Helper()
+			mts := slackTS(n)
+			o.botEvent(t, app, "own-signing", id, threadEvent("U0000ALX", "C0000DEP", ts, text, mts))
+			return mts
+		}
+		ask("E2", "is it the migration?", 2)
+		waitFor(t, "thread answer", func() bool { return len(o.posts()) == 2 })
+		if p := o.posts()[1]; p["thread_ts"] != ts || p["text"] != "you said: is it the migration?" {
+			t.Fatalf("thread answer: %v", p)
+		}
+		o.setInvited("C0000DEP")
+		ask("E3", "post in C0000DEP: all clear", 3)
+		waitFor(t, "top-level post", func() bool { return len(o.posts()) == 3 })
+		if p := o.posts()[2]; p["channel"] != "C0000DEP" || p["thread_ts"] != nil || p["text"] != "all clear" || o.slack.auths("chat.postMessage")[2] != "Bearer xoxb-own" {
+			t.Fatalf("top-level post: %v", p)
+		}
+		if _, got := o.slackTool(t, ops, ask("E4", "read C0000DEP", 4), "read_slack"); !strings.Contains(got, "ship it") || !slices.Equal(o.slack.auths("conversations.history"), []string{"Bearer xoxb-own"}) {
+			t.Fatalf("invited read: %q auths=%v", got, o.slack.auths("conversations.history"))
+		}
+		if _, got := o.slackTool(t, ops, ask("E5", "post in C0000OTH: hello", 5), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+			t.Fatalf("uninvited post: %q", got)
+		}
+		if _, got := o.slackTool(t, ops, ask("E6", "read C0000OTH", 6), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") || len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
+			t.Fatalf("uninvited read: %q posts=%d reads=%d", got, len(o.posts()), len(o.slack.called("conversations.history")))
+		}
+		o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil)
+		o.slackJournalEntry(t, ops, ask("E7", "still failing?", 7), "message_slack denied", func(e slackJournalEntry) bool {
+			return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
+				e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
+		})
+		require.Equal(t, len(o.posts()), 3)
+	})
+
+	t.Run("session_bot_does_not_overhear", func(t *testing.T) {
+		o, _, _, c, ext := slackOrgExt(t)
+		ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
+		require.NoError(t, c.Post(t.Context(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
+		o.installOAuth(t, bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0].InstallURL)
+		for _, f := range ext.Summary(t.Context(), "acme").Facts {
+			require.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Auto Mode Off)"), "session bot console fact = %q", f.Value)
+		}
+	})
 }
 
-// heardLog keeps what the server logs of the channel messages agents heard and did not.
 type heardLog struct {
 	mu    sync.Mutex
 	lines []string
@@ -370,25 +221,20 @@ func (h *heardLog) Handle(_ context.Context, r slog.Record) error {
 		return nil
 	}
 	line := r.Message
-	r.Attrs(func(a slog.Attr) bool {
-		line += " " + a.Key + "=" + a.Value.String()
-		return true
-	})
+	r.Attrs(func(a slog.Attr) bool { line += " " + a.Key + "=" + a.Value.String(); return true })
 	h.mu.Lock()
 	h.lines = append(h.lines, line)
 	h.mu.Unlock()
 	return nil
 }
 
-// reasons are the reasons logged so far, each once.
 func (h *heardLog) reasons() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
 	for _, l := range h.lines {
 		for _, f := range strings.Fields(l) {
-			k, _, ok := strings.Cut(f, "=")
-			if ok && k != "org" && !slices.Contains(out, k) {
+			if k, _, ok := strings.Cut(f, "="); ok && k != "org" && !slices.Contains(out, k) {
 				out = append(out, k)
 			}
 		}
@@ -397,22 +243,19 @@ func (h *heardLog) reasons() []string {
 	return out
 }
 
-// Every gate between a person's channel message and an agent's own bot drops what it drops without a word
-// in Slack, as it should; the server counts why, by reason alone, so that an agent that never heard a
-// message can be told apart from one that heard it and did not answer. The counts say nothing of the
-// message, who sent it, where, or to which agent.
-func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
-	log := &heardLog{}
-	was := slog.Default()
+func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
+	log, was := &heardLog{}, slog.Default()
 	slog.SetDefault(slog.New(log))
 	t.Cleanup(func() { slog.SetDefault(was) })
-	o := newStaffed(t, true)
-	o.ext.HeardEvery = time.Nanosecond // every count logged as it comes
+
+	o := staffedOrg(t)
 	o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
-		if strings.Contains(text, "boom") {
-			return false, "", fmt.Errorf("the model is down")
-		}
-		if !strings.Contains(text, "deploy") {
+		switch {
+		case text == "quiet":
+			return false, "", nil
+		case strings.Contains(text, "boom"):
+			return false, "", fmt.Errorf("model down")
+		case !strings.Contains(text, "deploy"):
 			return false, "social", nil
 		}
 		return true, "", nil
@@ -420,185 +263,68 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 	prompt := "You watch deploys."
 	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
-	hear := func(id string, ev, env map[string]any) {
+
+	// With default 1-minute HeardEvery, 5 dropped messages emit only the first line.
+	for i := 1; i <= 5; i++ {
+		o.botEvent(t, app, "own-signing", fmt.Sprintf("Q%d", i), msgEvent("U0000ALX", "C0000DEP", "quiet", slackTS(i)))
+	}
+	waitFor(t, "first count logged", func() bool { return len(log.reasons()) == 1 })
+	time.Sleep(300 * time.Millisecond)
+	log.mu.Lock()
+	require.That(t, len(log.lines) == 1 && strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1"), "rate-limited log: %q", log.lines)
+	log.mu.Unlock()
+
+	// With HeardEvery unthrottled, every gate logs its reason alone with no message/ID/agent leaks.
+	o.ext.HeardEvery = time.Nanosecond
+	want := []string{"bot.below_threshold"}
+	check := func(id, reason string, ev, env map[string]any) {
 		t.Helper()
 		full := map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": app, "event_id": id, "event": ev}
 		for k, v := range env {
 			full[k] = v
 		}
-		if code := o.botEventFrom(t, app, "own-signing", full); code != http.StatusOK {
-			t.Fatalf("event %s: %d", id, code)
-		}
-	}
-	msg := func(user, text, ts string) map[string]any {
-		return map[string]any{"type": "message", "user": user, "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts}
-	}
-	want := []string{}
-	expect := func(reason string) {
-		t.Helper()
+		require.Equal(t, o.botEventFrom(t, app, "own-signing", full), http.StatusOK)
 		want = append(want, "bot."+reason)
 		slices.Sort(want)
-		for end := time.Now().Add(5 * time.Second); !slices.Equal(log.reasons(), want); time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("counted %v, want %v", log.reasons(), want)
-			}
-		}
+		waitFor(t, "reason "+reason, func() bool { return slices.Equal(log.reasons(), want) })
 	}
-	hear("E1", msg("U0000ALX", "lunch?", slackTS(1)), nil)
-	expect("social")
-	hear("E1b", msg("U0000ALX", "&gt; the deploy is failing", slackTS(13)), nil)
-	expect("quoted")
-	hear("E2", msg("U0000ALX", "<@U0000BOB> the deploy is failing", slackTS(2)), nil)
-	expect("mentions_someone")
-	hear("E3", msg("U0000ALX", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())), nil)
-	expect("stale")
-	hear("E4", msg("U0000ALX", "the deploy is failing in Slack Connect", slackTS(4)), map[string]any{"is_ext_shared_channel": true})
-	expect("slack_connect")
-	hear("E5", msg("U0000ALX", "the deploy is failing in their workspace", slackTS(5)), map[string]any{"team_id": "T2"})
-	expect("other_workspace")
-	reply := msg("U0000ALX", "the deploy is failing, in a thread", slackTS(6))
-	reply["thread_ts"] = slackTS(99)
-	hear("E6", reply, nil)
-	expect("thread_not_followed")
-	joined := msg("U0000ALX", "<@U0000ALX> has joined the channel", slackTS(7))
-	joined["subtype"] = "channel_join"
-	hear("E7", joined, nil)
-	expect("subtype")
-	hear("E8", msg("U0000ALX", "boom, the deploy", slackTS(8)), nil)
-	expect("relevance_error")
-	hear("E9", msg("U0000ALX", "the deploy is failing", slackTS(9)), nil)
-	expect("heard")
-	waitFor(t, "the answer to what it heard", func() bool { return len(o.posts()) == 1 })
 
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil); err != nil {
-		t.Fatal(err)
+	joined := msgEvent("U0000ALX", "C0000DEP", "<@U0000ALX> joined", slackTS(17))
+	joined["subtype"] = "channel_join"
+	for i, c := range []struct {
+		reason  string
+		ev, env map[string]any
+	}{
+		{"social", msgEvent("U0000ALX", "C0000DEP", "lunch?", slackTS(11)), nil},
+		{"quoted", msgEvent("U0000ALX", "C0000DEP", "&gt; the deploy is failing", slackTS(12)), nil},
+		{"mentions_someone", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOB> the deploy is failing", slackTS(13)), nil},
+		{"stale", msgEvent("U0000ALX", "C0000DEP", "the deploy failed", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())), nil},
+		{"slack_connect", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(14)), map[string]any{"is_ext_shared_channel": true}},
+		{"other_workspace", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(15)), map[string]any{"team_id": "T2"}},
+		{"thread_not_followed", threadEvent("U0000ALX", "C0000DEP", slackTS(99), "the deploy is failing", slackTS(16)), nil},
+		{"subtype", joined, nil},
+		{"relevance_error", msgEvent("U0000ALX", "C0000DEP", "boom, the deploy", slackTS(18)), nil},
+		{"heard", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(19)), nil},
+	} {
+		check(fmt.Sprintf("E%d", i+1), c.reason, c.ev, c.env)
 	}
-	hear("E10", msg("U0000ALX", "the deploy is failing still", slackTS(10)), nil)
-	expect("no_listener")
-	if err := o.c.Post(context.Background(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil); err != nil {
-		t.Fatal(err)
-	}
+	waitFor(t, "heard answer", func() bool { return len(o.posts()) == 1 })
+
+	o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil)
+	check("E11", "no_listener", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(20)), nil)
+	o.post(t, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil)
 	restrict(t, o.c)
-	hear("E11", msg("U0000EVE", "the deploy is failing, says someone not linked", slackTS(11)), nil)
-	expect("sender_not_linked")
+	check("E12", "sender_not_linked", msgEvent("U0000EVE", "C0000DEP", "the deploy is failing", slackTS(21)), nil)
+	o.post(t, "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil)
 	bots(t, o.c, slack.BotsRequest{Op: "archive", Name: "Ops"})
-	hear("E12", msg("U0000ALX", "the deploy is failing, to an archived bot", slackTS(12)), nil)
-	expect("bot_archived")
+	check("E13", "bot_archived", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(22)), nil)
+	require.Equal(t, len(o.posts()), 1)
 
 	log.mu.Lock()
 	defer log.mu.Unlock()
 	for _, l := range log.lines {
-		for _, leak := range []string{"deploy", "lunch", "U0000", "C0000", app, "ops", "Ops", "You watch", "agent="} {
-			if strings.Contains(l, leak) {
-				t.Fatalf("logged %q, which holds %q: want reasons and counts alone", l, leak)
-			}
+		for _, leak := range []string{"deploy", "lunch", "quiet", "U0000", "C0000", app, "ops", "Ops", "You watch", "agent="} {
+			require.That(t, !strings.Contains(l, leak), "logged %q containing %q", l, leak)
 		}
-	}
-}
-
-// The counts are logged at most once a minute for each org, the first message after a quiet spell at once,
-// so a busy channel does not log a line for every message.
-func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
-	log := &heardLog{}
-	was := slog.Default()
-	slog.SetDefault(slog.New(log))
-	t.Cleanup(func() { slog.SetDefault(was) })
-	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return false, "", nil }
-	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
-	app := o.ownBot(t, "ops")
-	for i := 1; i <= 5; i++ {
-		o.botEvent(t, app, "own-signing", fmt.Sprintf("E%d", i), map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(i)})
-	}
-	waitFor(t, "the first count logged", func() bool { return len(log.reasons()) == 1 })
-	time.Sleep(300 * time.Millisecond)
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	if len(log.lines) != 1 || !strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1") {
-		t.Fatalf("logged %q, want one line, for the first message; the rest wait their minute", log.lines)
-	}
-}
-
-// The model is told what people call an agent where it heard: its bot's name, when that is not the
-// agent's own, so a message to the bot by name is not taken for one to someone else. Through the org's
-// app there is no other name.
-func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
-	o := newStaffed(t, true)
-	var mu sync.Mutex
-	weighed := map[string]extensionapi.Listener{}
-	o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
-		mu.Lock()
-		weighed[text] = l
-		mu.Unlock()
-		return false, "", nil
-	}
-	heard := func(text string) (extensionapi.Listener, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		l, ok := weighed[text]
-		return l, ok
-	}
-	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
-	o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
-	slackMode(t, o.c, slack.ModeAuto)
-	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Agent: "agent-ops"}).Bots[0]
-	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install %d: %s", code, page)
-	}
-	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "deploy watcher, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "is the deploy done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(2)})
-	waitFor(t, "both messages weighed", func() bool {
-		_, a := heard("deploy watcher, is the rollout done")
-		_, b := heard("is the deploy done")
-		return a && b
-	})
-	if l, _ := heard("deploy watcher, is the rollout done"); l.Name != "ops" || l.Handle != "Deploy Watcher" {
-		t.Fatalf("weighed for %+v, want ops, called Deploy Watcher by its bot", l)
-	}
-	if l, _ := heard("is the deploy done"); l.Name != "watch" || l.Handle != "" {
-		t.Fatalf("weighed for %+v through the org's app, want watch, with no other name", l)
-	}
-}
-
-// Beside the org's app, an agent reads a channel its bot is in through the bot, which is the one in it:
-// one it was given as well as one it was not, and a private one only the bot can find by name.
-func TestAnAgentReadsWhereItsBotWasInvitedThroughTheBot(t *testing.T) {
-	o := newStaffed(t, true)
-	ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{hires.All}})
-	o.ownBot(t, "ops")
-	o.slack.mu.Lock()
-	o.slack.invited = []string{"C0000DEP", "G0000WAR"}
-	o.slack.mu.Unlock()
-	read := func(target string, n int) {
-		t.Helper()
-		if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read " + target}); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "reading "+target, func() bool { return len(o.slack.called("conversations.history")) == n })
-		if a := o.slack.auths("conversations.history"); a[n-1] != "Bearer xoxb-own" {
-			t.Fatalf("read %s with %s, want its own bot", target, a[n-1])
-		}
-	}
-	read("C0000DEP", 1)
-	read("#war-room", 2)
-	if c := o.slack.called("conversations.history"); c[1]["channel"] != "G0000WAR" {
-		t.Fatalf("read %v, want the private channel", c[1])
-	}
-	// A channel the bot is not in, it reads through the org's app, as it was given every channel.
-	o.slack.mu.Lock()
-	o.slack.invited = nil
-	o.slack.mu.Unlock()
-	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read C0000DEP"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "reading C0000DEP again", func() bool { return len(o.slack.called("conversations.history")) == 3 })
-	if a := o.slack.auths("conversations.history"); a[2] != "Bearer xoxb-secret" {
-		t.Fatalf("read with %s, want the org's app", a[2])
 	}
 }

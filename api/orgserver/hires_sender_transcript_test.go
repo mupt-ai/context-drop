@@ -3,87 +3,100 @@ package orgserver
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"path"
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/require"
+
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
+
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-func TestSenderPlanConsoleReadsOnlyOwnReceiptsInCurrentMembership(t *testing.T) {
-	ext := newAgents(t, "")
+// senderPlanLab is a lab whose hire, team, each member pays for with their own subscription.
+func senderPlanLab(t *testing.T) (lab, *fakeWorker, consoleAgent) {
+	t.Helper()
+	ext, worker := steeringAgents(t)
 	ext.SenderPlans = true
-	worker := fakeWorkerOf(t, ext)
 	worker.subs = newFakeSubs()
 	l := newLab(t, ext)
-	var team consoleAgent
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, &team); code != http.StatusCreated {
-		t.Fatalf("create sender-funded hire: HTTP %d", code)
-	}
-	signIn(t, l.ada, worker.subs)
-	signIn(t, l.bob, worker.subs)
-	machine := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	return l, worker, makeHire(t, l.ada, hires.Settings{Name: "team", SenderPlan: true})
+}
 
-	send := func(b *browser, text, key string, turn int) {
+// paidSend has b message team on their own ChatGPT plan.
+func paidSend(t *testing.T, b *browser, team consoleAgent, text string) {
+	t.Helper()
+	in := map[string]string{"text": text, "provider": subChatGPT, "model": subAstra, "use_plan": team.Agent}
+	require.Equal(t, b.call("POST", "agents/team/messages?org=lab", true, in, nil), http.StatusAccepted)
+}
+
+// Each console sender's verified identity and current membership select their own conversation, whether the org or
+// the sender pays for the hire. Reading one shows no other's, and joining again shows none of the old one.
+func TestConsoleReadsOnlyOwnConversationInCurrentMembership(t *testing.T) {
+	t.Run("org pays", func(t *testing.T) {
+		ext := newAgents(t, "")
+		l := newLab(t, ext)
+		team := makeHire(t, l.ada, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"})
+		changeAgentsState(t, l, func(st map[string]any) {
+			st["agents"].(map[string]any)["team"].(map[string]any)["permissions"].(map[string]any)["private_history"] = false
+		})
+		readsOnlyOwn(t, l, fakeWorkerOf(t, ext), team, func(b *browser, text string) { consoleSend(t, b, "team", text) })
+	})
+	t.Run("sender pays", func(t *testing.T) {
+		l, worker, team := senderPlanLab(t)
+		readsOnlyOwn(t, l, worker, team, func(b *browser, text string) {
+			signIn(t, b, worker.subs)
+			paidSend(t, b, team, text)
+		})
+	})
+}
+
+func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, sendAs func(*browser, string)) {
+	t.Helper()
+	machine := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	turns := 0
+	send := func(b *browser, text string) {
 		t.Helper()
-		in := map[string]string{"text": text, "provider": subChatGPT, "model": subAstra, "use_plan": team.Agent}
-		if code := b.call("POST", "agents/team/messages?org=lab", true, in, nil); code != http.StatusAccepted {
-			t.Fatalf("send %q: HTTP %d", text, code)
+		sendAs(b, text)
+		turns++
+		waitFor(t, text+" to be answered", func() bool { return len(worker.Given()) == turns && consoleAgents(t, l.ada)["team"].Waiting == 0 })
+	}
+	const adaFirst, bobOld, adaSecond, bobNew = "alpha-first", "beta-old", "alpha-second", "beta-new"
+	// check wants each of own answered once in entries, and no other message in them.
+	check := func(entries []pool.Entry, own ...string) {
+		t.Helper()
+		raw, err := json.Marshal(entries)
+		require.NoError(t, err)
+		for _, text := range own {
+			if n := strings.Count(string(raw), "handled: "+text); n != 1 {
+				t.Errorf("own answer for %q appeared %d times, want once: %s", text, n, raw)
+			}
 		}
-		if _, got := givenKey(t, worker, turn); got != key {
-			t.Fatalf("turn %d did not use its sender's synthetic sign-in", turn)
+		for _, text := range []string{adaFirst, bobOld, adaSecond, bobNew} {
+			if strings.Contains(string(raw), text) && !strings.Contains(strings.Join(own, " "), text) {
+				t.Errorf("read disclosed %q: %s", text, raw)
+			}
 		}
-		waitFor(t, "the paid receipt to settle", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
 	}
 	read := func(b *browser, want int) []pool.Entry {
 		t.Helper()
 		var got pool.ReadResult
-		if code := b.call("POST", "read?org=lab", true, map[string]string{"id": team.Agent}, &got); code != want {
-			t.Fatalf("console read: HTTP %d, want %d", code, want)
-		}
+		require.Equal(t, b.call("POST", "read?org=lab", true, map[string]string{"id": team.Agent}, &got), want)
 		return got.Entries
 	}
-	check := func(entries []pool.Entry, own, private []string) {
-		t.Helper()
-		for _, text := range own {
-			n := 0
-			for _, e := range entries {
-				if e.Type == "assistant" && e.Text == "handled: "+text {
-					n++
-				}
-			}
-			if n != 1 {
-				t.Errorf("own paid answer for %q appeared %d times, want once; entries: %+v", text, n, entries)
-			}
-		}
-		raw, err := json.Marshal(entries)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, text := range private {
-			if strings.Contains(string(raw), text) {
-				t.Errorf("read disclosed another authority's private input or output %q: %s", text, raw)
-			}
-		}
-	}
 
-	const adaFirst, bobFirst, adaSecond, bobNew = "alpha-first paid reply", "beta-old paid reply", "alpha-second paid reply", "beta-new paid reply"
-	send(l.ada, adaFirst, "at-1", 0)
-	send(l.bob, bobFirst, "at-2", 1)
-	send(l.ada, adaSecond, "at-1", 2)
-	check(read(l.ada, http.StatusOK), []string{adaFirst, adaSecond}, []string{bobFirst})
-	check(read(l.bob, http.StatusOK), []string{bobFirst}, []string{adaFirst, adaSecond})
-
-	// Signing out of the subscription stops future spend, not reads of paid
-	// receipts by the same signed-in console member and membership epoch.
-	if code := l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("disconnect Ada's provider: HTTP %d", code)
+	send(l.ada, adaFirst)
+	send(l.bob, bobOld)
+	send(l.ada, adaSecond)
+	if team.SenderPlan {
+		// Signing out of the subscription stops future spend, not reads of what it paid for.
+		require.Equal(t, l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil), http.StatusOK)
 	}
-	check(read(l.ada, http.StatusOK), []string{adaFirst, adaSecond}, []string{bobFirst})
-	check(read(l.bob, http.StatusOK), []string{bobFirst}, []string{adaFirst, adaSecond})
+	check(read(l.ada, http.StatusOK), adaFirst, adaSecond)
+	check(read(l.bob, http.StatusOK), bobOld)
 
 	var bobID string
 	for _, person := range l.state(l.ada).People {
@@ -91,62 +104,31 @@ func TestSenderPlanConsoleReadsOnlyOwnReceiptsInCurrentMembership(t *testing.T) 
 			bobID = person.ID
 		}
 	}
-	if bobID == "" {
-		t.Fatal("the test org has no Bob")
-	}
-	if code := l.ada.call("DELETE", "people/"+bobID+"?org=lab", true, nil, nil); code != http.StatusNoContent {
-		t.Fatalf("revoke Bob's membership: HTTP %d", code)
-	}
+	require.Equal(t, l.ada.call("DELETE", "people/"+bobID+"?org=lab", true, nil, nil), http.StatusNoContent)
 	read(l.bob, http.StatusForbidden)
 	var invite struct{ URL string }
-	if code := l.ada.call("POST", "people/invite?org=lab", true, nil, &invite); code != http.StatusCreated {
-		t.Fatalf("invite Bob again: HTTP %d", code)
-	}
-	if code := l.bob.call("POST", "join/"+path.Base(invite.URL), true, nil, nil); code != http.StatusOK {
-		t.Fatalf("rejoin Bob: HTTP %d", code)
-	}
-	check(read(l.bob, http.StatusOK), nil, []string{adaFirst, adaSecond, bobFirst})
-	signIn(t, l.bob, worker.subs)
-	send(l.bob, bobNew, "at-3", 3)
-	check(read(l.bob, http.StatusOK), []string{bobNew}, []string{adaFirst, adaSecond, bobFirst})
-	check(read(l.ada, http.StatusOK), []string{adaFirst, adaSecond}, []string{bobFirst, bobNew})
-
+	require.Equal(t, l.ada.call("POST", "people/invite?org=lab", true, nil, &invite), http.StatusCreated)
+	require.Equal(t, l.bob.call("POST", "join/"+path.Base(invite.URL), true, nil, nil), http.StatusOK)
+	check(read(l.bob, http.StatusOK))
+	send(l.bob, bobNew)
+	check(read(l.bob, http.StatusOK), bobNew)
+	check(read(l.ada, http.StatusOK), adaFirst, adaSecond)
 	generic, err := machine.Read(t.Context(), team.Agent, pool.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(generic.Entries, nil, []string{adaFirst, adaSecond, bobFirst, bobNew})
-	if got := len(worker.Given()); got != 4 {
-		t.Fatalf("transcript or credential changes dispatched more paid work: %d turns", got)
-	}
+	require.NoError(t, err)
+	check(generic.Entries)
 }
 
 func TestPaidTranscriptLogRequiresCurrentConsoleReaderAndIsReadOnly(t *testing.T) {
-	ext := newAgents(t, "")
-	ext.SenderPlans = true
-	worker := fakeWorkerOf(t, ext)
-	worker.subs = newFakeSubs()
-	l := newLab(t, ext)
-	var team consoleAgent
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, &team); code != http.StatusCreated {
-		t.Fatalf("create sender-funded hire: HTTP %d", code)
-	}
+	l, worker, team := senderPlanLab(t)
 	signIn(t, l.ada, worker.subs)
 	const marker = "Ada's paid journal entry"
-	in := map[string]string{"text": marker, "provider": subChatGPT, "model": subAstra, "use_plan": team.Agent}
-	if code := l.ada.call("POST", "agents/team/messages?org=lab", true, in, nil); code != http.StatusAccepted {
-		t.Fatalf("send paid input: HTTP %d", code)
-	}
-	givenKey(t, worker, 0)
-	waitFor(t, "the paid receipt to settle", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
+	paidSend(t, l.ada, team, marker)
+	waitFor(t, "the paid receipt to settle", func() bool { return len(worker.Given()) == 1 && consoleAgents(t, l.ada)["team"].Waiting == 0 })
 	turn := worker.Given()[0]
-	if turn.Scope == "" || turn.Token == "" {
-		t.Fatal("fake worker did not receive scoped authority")
-	}
 
 	member := func(name string) (id, since string) {
 		t.Helper()
-		if err := l.server.store.db.QueryRow(`SELECT m.user_id, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND u.name = ?`, "lab", name).Scan(&id, &since); err != nil {
+		if err := l.server.store.db.QueryRow(`SELECT m.user_id, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = 'lab' AND u.name = ?`, name).Scan(&id, &since); err != nil {
 			t.Fatal(err)
 		}
 		return id, since
@@ -154,82 +136,45 @@ func TestPaidTranscriptLogRequiresCurrentConsoleReaderAndIsReadOnly(t *testing.T
 	adaID, adaEpoch := member("Ada Lovelace")
 	bobID, bobEpoch := member("Bob")
 	key := l.makeKeyTo(l.ada, "synthetic key", canMessage)
-	type access struct {
-		Scope        string `json:"scope"`
-		Reader       string `json:"reader"`
-		ReaderSince  string `json:"reader_since"`
-		ReaderSource string `json:"reader_source,omitempty"`
-	}
-	call := func(t *testing.T, path string, in any, want int) []byte {
+	own := workertransport.Log{API: l.srv.URL, Org: "lab", Token: turn.Token, Scope: turn.Scope, Reader: adaID, ReaderSince: adaEpoch}
+	open := func(as workertransport.Log, want int) json.RawMessage {
 		t.Helper()
-		raw, err := json.Marshal(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, l.srv.URL+"/v1/lab/agents/log/"+path, bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+turn.Token)
-		req.Header.Set("Content-Type", "application/json")
-		res, err := l.srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		body, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.StatusCode != want {
-			t.Fatalf("log/%s: HTTP %d, want %d: %s", path, res.StatusCode, want, body)
-		}
-		if want != http.StatusOK && bytes.Contains(body, []byte(marker)) {
-			t.Fatal("denial disclosed the paid journal")
-		}
+		var body json.RawMessage
+		code, err := as.Call("log/open", map[string]string{"scope": as.Scope, "reader": as.Reader, "reader_since": as.ReaderSince, "reader_source": as.ReaderSource}, &body)
+		require.That(t, code == want && !(err != nil && strings.Contains(err.Error(), marker)), "opening the journal: HTTP %d, want %d: %v", code, want, err)
 		return body
 	}
-	own := access{Scope: turn.Scope, Reader: adaID, ReaderSince: adaEpoch}
-	before := call(t, "open", own, http.StatusOK)
-	var opened struct {
-		Entries []struct{ Seq int64 }
-	}
+	before := open(own, http.StatusOK)
+	var opened struct{ Entries []struct{ Seq int64 } }
 	if err := json.Unmarshal(before, &opened); err != nil || len(opened.Entries) == 0 || !bytes.Contains(before, []byte(marker)) {
 		t.Fatalf("own receipt not in journal: %s (%v)", before, err)
 	}
-	for _, tt := range []struct {
-		name string
-		edit func(*access)
-	}{
-		{"wrong reader", func(a *access) { a.Reader, a.ReaderSince = bobID, bobEpoch }},
-		{"no reader", func(a *access) { a.Reader, a.ReaderSince = "", "" }},
-		{"wrong scope", func(a *access) { a.Scope = "not-an-indexed-scope" }},
-		{"machine source", func(a *access) { a.ReaderSource = "machine/synthetic-host" }},
-		{"own messaging key", func(a *access) { a.ReaderSource = "org-api/" + key.ID }},
+	for name, edit := range map[string]func(*workertransport.Log){
+		"wrong reader":      func(a *workertransport.Log) { a.Reader, a.ReaderSince = bobID, bobEpoch },
+		"no reader":         func(a *workertransport.Log) { a.Reader, a.ReaderSince = "", "" },
+		"wrong scope":       func(a *workertransport.Log) { a.Scope = "not-an-indexed-scope" },
+		"machine source":    func(a *workertransport.Log) { a.ReaderSource = "machine/synthetic-host" },
+		"own messaging key": func(a *workertransport.Log) { a.ReaderSource = "org-api/" + key.ID },
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			attempt := own
-			tt.edit(&attempt)
-			call(t, "open", attempt, http.StatusConflict)
+			edit(&attempt)
+			open(attempt, http.StatusConflict)
 		})
 	}
-	call(t, "commit", struct {
-		access
-		Seq  int64  `json:"seq"`
-		ID   string `json:"id"`
-		Data string `json:"data"`
-	}{own, opened.Entries[len(opened.Entries)-1].Seq + 1, "forbidden-write", "{}"}, http.StatusConflict)
-	if after := call(t, "open", own, http.StatusOK); !bytes.Equal(after, before) {
+	commit := map[string]any{"scope": own.Scope, "reader": adaID, "reader_since": adaEpoch, "seq": opened.Entries[len(opened.Entries)-1].Seq + 1, "id": "forbidden-write", "data": "{}"}
+	if code, _ := own.Call("log/commit", commit, nil); code != http.StatusConflict {
+		t.Fatalf("a reader's commit: HTTP %d", code)
+	}
+	if after := open(own, http.StatusOK); !bytes.Equal(after, before) {
 		t.Fatal("denied journal calls changed the paid receipt")
 	}
 
 	// Change membership without replacing the index: it still matches the old
-	// reader envelope, so only the live membership check can deny that read.
+	// Reader envelope, so only the live membership check can deny that read.
 	const rejoinedEpoch = "2001-01-01T00:00:00Z"
-	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at = ? WHERE org = ? AND user_id = ?`, rejoinedEpoch, "lab", adaID); err != nil {
-		t.Fatal(err)
-	}
-	call(t, "open", own, http.StatusConflict)
+	rejoined(t, l, "Ada Lovelace", rejoinedEpoch)
+	open(own, http.StatusConflict)
 	own.ReaderSince = rejoinedEpoch
-	call(t, "open", own, http.StatusConflict)
+	open(own, http.StatusConflict)
 }

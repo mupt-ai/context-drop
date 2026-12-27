@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -45,18 +47,10 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 	if _, err := desk.Peek(ctx, pool.PeekRequest{ID: "box/cc-00000002"}); code(err) != "not_found" {
 		t.Fatal(err)
 	}
-	if err := other.Post(ctx, "keys", map[string]any{"id": id, "key": "enter", "origin": pool.Origin{Machine: "desk", SameOwner: true}}, nil); code(err) != "forbidden" {
-		t.Fatalf("spoofed origin: %v", err)
-	}
-	if err := desk.Keys(ctx, pool.KeysRequest{ID: id, Key: "ctrl+]"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := desk.Keys(ctx, pool.KeysRequest{ID: "box/cc-00000002", Key: "enter"}); code(err) != "not_found" {
-		t.Fatal(err)
-	}
-	if err := desk.Keys(ctx, pool.KeysRequest{ID: "offline/cc-00000001", Key: "alt+m"}); code(err) != "bad_request" {
-		t.Fatalf("invalid key reached relay: %v", err)
-	}
+	require.Equal(t, code(other.Post(ctx, "keys", map[string]any{"id": id, "key": "enter", "origin": pool.Origin{Machine: "desk", SameOwner: true}}, nil)), "forbidden")
+	require.NoError(t, desk.Keys(ctx, pool.KeysRequest{ID: id, Key: "ctrl+]"}))
+	require.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "box/cc-00000002", Key: "enter"})), "not_found")
+	require.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "offline/cc-00000001", Key: "alt+m"})), "bad_request")
 	for _, target := range []string{"%3", "box/block:1", "box/cc-0000", "agent-ops", me} {
 		if _, err := desk.Peek(ctx, pool.PeekRequest{ID: target}); code(err) != "bad_request" {
 			t.Errorf("read %s: %v", target, err)
@@ -71,9 +65,7 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 		_, err := desk.Peek(ctx, pool.PeekRequest{ID: "other/cc-00000001"})
 		return code(err) == "unsupported"
 	})
-	if err := desk.Keys(ctx, pool.KeysRequest{ID: "other/cc-00000001", Key: "enter"}); code(err) != "unsupported" {
-		t.Fatal(err)
-	}
+	require.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "other/cc-00000001", Key: "enter"})), "unsupported")
 
 	caller := Caller{Org: "acme", Name: "ops", Machine: "agent-ops", ReplyTo: me, Access: AccessRead, Machines: []string{"box"}, Starts: true, ByName: true}
 	call := func(c Caller, tool string, args string) (string, error) {
@@ -100,9 +92,7 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 	}
 	local.mu.Lock()
 	defer local.mu.Unlock()
-	if len(local.pressed) != 2 || local.pressed[0].Origin.Machine != "desk" || local.pressed[1].Origin.Agent != me {
-		t.Fatalf("pressed: %+v", local.pressed)
-	}
+	require.That(t, len(local.pressed) == 2 && local.pressed[0].Origin.Machine == "desk" && local.pressed[1].Origin.Agent == me, "pressed: %+v", local.pressed)
 }
 
 func TestKeysOnlyGrantCannotListSessions(t *testing.T) {

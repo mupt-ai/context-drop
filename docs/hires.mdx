@@ -285,16 +285,16 @@ An owner's upload also updates the hire's own installed Slack bots (never the or
 
 ## What It Keeps
 
-Hires run on pi-durable, Pi's durable agent harness. The server stores one log per hire (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
+Hires run on pi-durable, Pi's durable agent harness. The server stores separate logs for each hire and authorization scope (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
-- **Interrupted work** resumes from the last commit. Model requests and reads are redone. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
+- **Interrupted work** resumes from the last commit. A model call with an unknown outcome parks that conversation instead of spending again. Other scopes can continue. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 - **Upgrading from before v0.69.0:** old SQLite-format logs are no longer read. Run v0.69.0 first and send each hire a message.
 
 ## The Worker
 
-pi-durable runs in a separate Node service, `hires`. The server sends it one message at a time with the model, key, instructions and tools. It calls back to the server, as the hire, for the log and all non-computer tools, which the server checks. It reaches the E2B sandbox directly. It holds model keys, E2B keys and subscription sign-ins only for the running message.
+The server pushes inputs to `hires`, a Node service running pi-durable, over an authenticated WebSocket. Compatible messages join the current conversation after the active tool batch. A different requester, app or payer gets a separate conversation and sandbox. The server authorizes tool calls and stores the journal. The worker uses an optional adapter for computer tools.
 
 Run as many workers as you like. Only the server may call them.
 

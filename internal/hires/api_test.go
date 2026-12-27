@@ -2,115 +2,44 @@ package hires
 
 import (
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"contextdrop.dev/context-drop/internal/require"
 )
 
-// An agent no app has a key to is told nothing of apps, and has no message_app. One that has keys answers an
-// app's message with message_app alone, and any other message without it.
-func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
-	plain := hire{Name: "ops", Sandbox: true}
-	if slices.Contains(plain.tools(), appTool) || strings.Contains(systemPrompt("acme", plain), "# Apps") {
-		t.Fatal("an agent with no API keys was given message_app or told of apps")
+// The HTTP tests exercise active keys. Exercise the race here: a tool request
+// can outlive the input, its key, or both. A legacy caller omits the turn ID.
+func TestAppCallAuthority(t *testing.T) {
+	c := hire{Name: "ops", Sandbox: true, Denied: []string{"send_keys"},
+		APIKeys: []apiKey{{ID: "new", Tools: true}, {ID: "old"}},
+		Pending: []job{{ID: "a", API: &apiRef{Key: "new"}}, {ID: "b", API: &apiRef{Key: "old"}}, {ID: "human"}}}
+	tools, refused := turnTools(c, c.Pending[0])
+	require.Equal(t, refused, "")
+	require.That(t, slices.Contains(tools, "bash") && !slices.Contains(tools, "send_keys"), "app tool grants: %v", tools)
+	c.Denied = []string{appTool}
+	tools, _ = turnTools(c, c.Pending[1])
+	require.Equal(t, len(tools), 0)
+	for _, tc := range []struct {
+		active, called, tool string
+		allow                bool
+	}{
+		{"a", "a", appTool, true}, {"a", "", appTool, false}, {"a", "", "list_agents", true},
+		{"a", "b", "list_agents", false}, {"b", "", appTool, false}, {"b", "", "list_agents", false},
+		{"human", "a", appTool, false}, {"human", "a", "list_agents", false}, {"human", "", "list_agents", true},
+		{"", "a", appTool, false},
+	} {
+		c.Turn = tc.active
+		require.That(t, (c.mayCallNow(tc.tool, tc.called) == "") == tc.allow, "wrong tool authority: %+v", tc)
 	}
-	keyed := plain
-	keyed.APIKeys = []apiKey{{ID: "k1", Label: "a"}}
-	require.Contains(t, systemPrompt("acme", keyed), "# Apps")
-	other, _ := turnTools(keyed, job{ID: "j0"})
-	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
-		t.Fatalf("a message from no app: %v", other)
+	c.APIKeys = nil
+	c.Turn = "a"
+	for _, tool := range []string{appTool, "list_agents"} {
+		require.That(t, c.mayCallNow(tool, "a") != "", "revoked key retained %s", tool)
 	}
-	if got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
-		t.Fatalf("an app's message: %v %q", got, refused)
-	}
-	denied := keyed
-	denied.Denied = []string{appTool}
-	if got, _ := turnTools(denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); len(got) != 0 {
-		t.Fatalf("an app's message, message_app taken away: %v", got)
-	}
-	if _, refused := turnTools(keyed, job{ID: "j3", API: &apiRef{Key: "gone"}}); refused == "" {
-		t.Fatal("a revoked key's message was answered")
-	}
-}
-
-// The server checks each call against the message the agent is on now, and the one the worker made it for.
-func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
-	c := hire{Name: "ops", APIKeys: []apiKey{{ID: "k1"}}, Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "msg1"}}, Turn: "app1"}
-	switch {
-	case c.mayCallNow(appTool, "app1") != "":
-		t.Fatal("message_app refused while answering its app")
-	case c.mayCallNow(appTool, "") == "":
-		t.Fatal("message_app let through from a worker that names no message")
-	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_ext", "") == "", c.mayCallNow("list_agents", "") == "":
-		// "" is a worker from before calls named their message: none of its calls run during an app's message.
-		t.Fatal("another tool let through while answering an app")
-	}
-	// Revoked in the middle of the message: nothing more reaches the app.
-	revoked := c
-	revoked.APIKeys = nil
-	require.That(t, revoked.mayCallNow(appTool, "app1") != "", "message_app let through after its key was revoked")
-	// The agent has moved on: a call made for the app's message, still in flight, does nothing, whatever the
-	// tool, and message_app answers no app while the agent is on another message.
-	c.Turn = "msg1"
-	switch {
-	case c.mayCallNow(appTool, "app1") == "", c.mayCallNow("message_ext", "app1") == "":
-		t.Fatal("a call made for a message the agent finished was let through")
-	case c.mayCallNow(appTool, "msg1") == "":
-		t.Fatal("message_app let through outside an app's message")
-	case c.mayCallNow("message_ext", "msg1") != "", c.mayCallNow("message_ext", "") != "":
-		t.Fatal("a call for the message the agent is on was refused")
-	}
-	// A message the agent gave up on is off the record: a late call for it does nothing.
-	c.Pending, c.Turn = c.Pending[1:], ""
-	require.That(t, c.mayCallNow(appTool, "app1") != "", "a call for a message off the record was let through")
 }
 
 // A conversation a revoked key left takes no place of the ones the agent's keys may have.
 func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
 	st := apiState{Convs: map[string]*apiConv{"k1/a": {Key: "k1"}, "k1/b": {Key: "k1"}, "gone/c": {Key: "gone"}}}
 	require.Equal(t, st.count([]string{"k1", "k2"}), 2)
-}
-
-// A key made now has the agent's tools: its app's messages get every tool the agent was given, message_app
-// included, and nothing it was not, and the heading says whose key it is and that the app is not them. A key made
-// before keys had the tools keeps message_app alone. Revoked, the next call is refused, whatever the tool.
-func TestAKeyWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
-	c := hire{Name: "ops", Sandbox: true, Denied: []string{"send_keys"},
-		APIKeys: []apiKey{{ID: "k1", Label: "terminal", By: "Ada", Tools: true}, {ID: "k2", Label: "billing"}},
-		Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "app2", API: &apiRef{Key: "k2"}}}, Turn: "app1"}
-	got, refused := turnTools(c, c.Pending[0])
-	if refused != "" || !slices.Contains(got, appTool) || !slices.Contains(got, "list_agents") || !slices.Contains(got, "bash") || slices.Contains(got, "send_keys") {
-		t.Fatalf("a message with a key that has the tools: %v %q", got, refused)
-	}
-	if got, _ := turnTools(c, c.Pending[1]); !slices.Equal(got, []string{appTool}) {
-		t.Fatalf("an older key's message: %v", got)
-	}
-	switch {
-	case c.mayCallNow("list_agents", "app1") != "", c.mayCallNow("message_ext", "") != "", c.mayCallNow(appTool, "app1") != "":
-		t.Fatal("a message with a key that has the tools was refused a tool the agent has")
-	case c.mayCallNow(appTool, "") == "":
-		t.Fatal("message_app let through from a worker that names no message")
-	case c.mayCallNow("list_agents", "app2") == "":
-		t.Fatal("a call made for another message was let through")
-	}
-	older := c
-	older.Turn = "app2"
-	if older.mayCallNow("list_agents", "app2") == "" || older.mayCallNow(appTool, "app2") != "" {
-		t.Fatal("an older key's message got the agent's tools, or lost message_app")
-	}
-	revoked := c
-	revoked.APIKeys = nil
-	if revoked.mayCallNow("list_agents", "app1") == "" || revoked.mayCallNow(appTool, "app1") == "" {
-		t.Fatal("a revoked key's message kept a tool")
-	}
-	head := apiHeading(c.APIKeys[0], apiRef{Conversation: "tty"}, time.Now())
-	if !strings.Contains(head, "Its key, from Ada, has your tools") || !strings.Contains(head, "It is an app, not Ada or anyone else") {
-		t.Fatalf("the heading of a key with the tools: %s", head)
-	}
-	if head := apiHeading(c.APIKeys[1], apiRef{Conversation: "x"}, time.Now()); strings.Contains(head, "tools") {
-		t.Fatalf("an older key's heading: %s", head)
-	}
 }

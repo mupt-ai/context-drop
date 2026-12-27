@@ -81,9 +81,7 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	}
 	specs := e.toolsFor(context.Background(), "org", avail)
 	for _, s := range specs {
-		if s.Name == "git_list" && (!s.Safe || s.Schema == nil) {
-			t.Fatalf("git_list spec = %+v", s)
-		}
+		require.That(t, !(s.Name == "git_list" && (!s.Safe || s.Schema == nil)), "git_list spec = %+v", s)
 	}
 	if err := e.apply("org", &c, Settings{}, false); err != nil || len(c.Repos) != 1 {
 		t.Fatal(c.Repos)
@@ -111,18 +109,14 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 			t.Fatal(fresh, tool)
 		}
 		require.NoError(t, e.apply("org", &c, Settings{Allow: []string{tool}}, fresh))
-		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
-			t.Fatal("not enabled", tool)
-		}
+		require.That(t, e.agentHas(ctx, "org", c, tool) && !slices.Contains(e.catalog(ctx, "org").denied(c), tool), "not enabled: %s", tool)
 		if err := e.apply("org", &c, Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("unrelated edit lost grant")
 		}
 		if err := e.apply("org", &c, Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("deny must win")
 		}
-		if !slices.Contains(e.catalog(ctx, "org").denied(c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
-			t.Fatal("existing tool settings changed")
-		}
+		require.That(t, slices.Contains(e.catalog(ctx, "org").denied(c), "bash") && e.agentHas(ctx, "org", c, "git_read_pr"), "existing tool settings changed")
 	}
 }
 

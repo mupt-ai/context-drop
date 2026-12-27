@@ -11,6 +11,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -32,7 +34,9 @@ func workerOf(t *testing.T, o *org) *fakeWorker {
 	return nil
 }
 
-func TestAHiresConversationIsReadFromTheWorkerOnlyOnceItMovesOn(t *testing.T) {
+// Reading a conversation that has not changed asks the worker nothing. After each message the server reads it ahead,
+// while the worker has it open, and the readers who come meanwhile wait for that read rather than each asking.
+func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	w := workerOf(t, o.org)
@@ -43,36 +47,13 @@ func TestAHiresConversationIsReadFromTheWorkerOnlyOnceItMovesOn(t *testing.T) {
 
 	before := w.Reads.Load()
 	for range 5 {
-		if !handledOnce(o.c, ops, "first") {
-			t.Fatal("a read of ops lost its answer")
-		}
+		require.That(t, handledOnce(o.c, ops, "first"), "a read of ops lost its answer")
 	}
-	if got := w.Reads.Load(); got != before {
-		t.Fatalf("five reads of a conversation that did not change asked the worker %d times, want none", got-before)
-	}
+	require.Equal(t, w.Reads.Load(), before)
 
-	tell(t, o.c, ops, "second")
-	waitFor(t, "ops to answer again", func() bool { return handledOnce(o.c, ops, "second") })
-	if w.Reads.Load() == before {
-		t.Fatal("the conversation moved on and its worker was not asked for it")
-	}
-}
-
-// After each message the server reads the conversation ahead, while the worker has it open, and the readers who
-// come meanwhile wait for that read rather than each asking the worker.
-func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
-	o := staffedOrg(t)
-	ops := o.ops(t)
-	w := workerOf(t, o.org)
-	tell(t, o.c, ops, "first")
-	waitFor(t, "ops to answer", func() bool { return handledOnce(o.c, ops, "first") })
-	handledOnce(o.c, ops, "first")
-
-	before := w.Reads.Load()
 	release := w.Hold()
 	tell(t, o.c, ops, "second")
 	waitFor(t, "the server to read ops's conversation after its message", func() bool { return w.Reads.Load() == before+1 })
-
 	var wg sync.WaitGroup
 	answered := make([]bool, 6)
 	for i := range answered {
@@ -80,14 +61,8 @@ func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
 	}
 	release()
 	wg.Wait()
-	for i, ok := range answered {
-		if !ok {
-			t.Fatalf("reader %d did not see the answer", i)
-		}
-	}
-	if got := w.Reads.Load() - before; got != 1 {
-		t.Fatalf("six readers and the read ahead asked the worker %d times, want once", got)
-	}
+	require.That(t, !slices.Contains(answered, false), "which readers saw the answer: %v, want all", answered)
+	require.Equal(t, w.Reads.Load()-before, 1)
 }
 
 // However long its conversation, the console is sent the latest of it, cut to what it shows: the last 50
@@ -99,9 +74,7 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	tell(t, laptop.Client, ops, "first")
 	waitFor(t, "ops to answer", func() bool { return handledOnce(laptop.Client, ops, "first") })
 	res, err := laptop.Read(ctx, ops, pool.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_, session, _ := pool.SplitID(res.Agent.ID)
 	logName := "agents-log/ops/" + session
 	var seq int64 // seed a pre-isolation journal without mixing current scopes
@@ -112,9 +85,7 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	add := func(e entry) {
 		seq++
 		data, _ := json.Marshal(e)
-		if err := l.server.store.AppendLog(logName, "lab", extensionapi.Entry{Seq: seq, ID: fmt.Sprintf("big%d", seq), Data: string(data)}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, l.server.store.AppendLog(logName, "lab", extensionapi.Entry{Seq: seq, ID: fmt.Sprintf("big%d", seq), Data: string(data)}))
 	}
 	for i := range 300 {
 		add(entry{Role: "user", Text: fmt.Sprintf("ask %d", i)})
@@ -127,13 +98,9 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	w := workerOf(t, l.org)
 	read := func() (raw json.RawMessage, entries []pool.Entry) {
 		t.Helper()
-		if code := l.ada.call("POST", "read?org=lab", true, map[string]any{"id": ops, "last": 50}, &raw); code != http.StatusOK {
-			t.Fatalf("reading ops in the console: %d", code)
-		}
+		require.Equal(t, l.ada.call("POST", "read?org=lab", true, map[string]any{"id": ops, "last": 50}, &raw), http.StatusOK)
 		var out pool.ReadResult
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal(raw, &out))
 		return raw, out.Entries
 	}
 	raw, entries := read()
@@ -152,19 +119,13 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 		if run++; run > pool.ToolsShown {
 			t.Fatalf("the console was sent a run of more than %d tool calls", pool.ToolsShown)
 		}
-		if utf8.RuneCountInString(e.Input) != toolShown+1 || !strings.HasSuffix(e.Input, "…") {
-			t.Fatalf("a tool call's input of %d characters was sent whole", len(e.Input))
-		}
+		require.That(t, utf8.RuneCountInString(e.Input) == toolShown+1 && strings.HasSuffix(e.Input, "…"), "a tool call's input of %d characters was sent whole", len(e.Input))
 	}
-	if messages != 50 {
-		t.Fatalf("the console was sent %d messages, want the last 50", messages)
-	}
+	require.Equal(t, messages, 50)
 
 	before := w.Reads.Load()
 	if _, again := read(); !slices.Equal(again, entries) {
 		t.Fatal("reading it again changed the conversation the console was sent")
 	}
-	if got := w.Reads.Load(); got != before {
-		t.Fatalf("reading an unchanged conversation again asked the worker %d times", got-before)
-	}
+	require.Equal(t, w.Reads.Load(), before)
 }

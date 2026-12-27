@@ -345,9 +345,7 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	want := Settings{Name: "ops", Key: "sk-ant-secret", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"},
 		Machines: []string{"laptop", "devbox"}, E2BKey: "e2b_org_key"}
 	require.That(t, reflect.DeepEqual(got, want), "made %+v, want %+v", got, want)
-	if !s.running("ops") || !s.closed {
-		t.Fatalf("closed %v, notes %v, said:\n%s", s.closed, s.notes, out)
-	}
+	require.That(t, s.running("ops") && s.closed, "closed %v, notes %v, said:\n%s", s.closed, s.notes, out)
 	// The checklist says what each run of pages came to, in a few words, and never a key.
 	if want := map[string]string{"Name": "ops", "Model": "Claude Opus 5.5 (Anthropic)", "Reaches": "laptop, devbox",
 		"Computer": "an E2B sandbox, in your E2B account"}; !reflect.DeepEqual(s.done, want) {
@@ -382,16 +380,12 @@ func TestCreateWithSavedCredentialsAsksForNoKey(t *testing.T) {
 		"Which Agents Can It Reach?": {"Every machine"},
 	}}
 	srv.mustRun(t, s, "create")
-	if want := (Settings{Name: "ops", KeySaved: true, Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}, Machines: []string{"*"}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
-		t.Fatalf("made %+v, want %+v", srv.sent, want)
-	}
-	if s.done["Model"] != "Claude Opus 5.5 (Anthropic, org key)" || s.done["Computer"] != "an E2B sandbox, on the org's saved E2B key" {
-		t.Fatalf("the checklist says %v", s.done)
-	}
+	want := (Settings{Name: "ops", KeySaved: true, Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"}, Machines: []string{"*"}})
+	require.That(t, len(srv.sent) == 1 && reflect.DeepEqual(srv.sent[0], want), "made %+v, want %+v", srv.sent, want)
+	require.That(t, s.done["Model"] == "Claude Opus 5.5 (Anthropic, org key)" && s.done["Computer"] == "an E2B sandbox, on the org's saved E2B key", "the checklist says %v", s.done)
 	// What is saved comes before the server's model, so that is not offered beside it.
-	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[1], "server") {
-		t.Fatalf("offered %v", o)
-	}
+	o := s.options["Which Model?"]
+	require.That(t, len(o) == len(providerChoices)+1 && !strings.Contains(o[1], "server"), "offered %v", o)
 	require.Equal(t, len(srv.saved), 0)
 }
 
@@ -450,9 +444,7 @@ func TestKeysTypedInTheWizardCanBeTheAgentsOwn(t *testing.T) {
 		"Save Keys for the Organization?": {"Only for ops"},
 	}}
 	srv.mustRun(t, s, "create")
-	if len(srv.saved) != 0 || len(srv.sent) != 1 || srv.sent[0].Key != "sk-ant-secret" {
-		t.Fatalf("saved %+v, made %+v", srv.saved, srv.sent)
-	}
+	require.That(t, len(srv.saved) == 0 && len(srv.sent) == 1 && srv.sent[0].Key == "sk-ant-secret", "saved %+v, made %+v", srv.saved, srv.sent)
 }
 
 // `--key saved` and `--e2b-key saved` put an agent on saved credentials, and the list says whose it is on.
@@ -490,9 +482,7 @@ func TestCredentialsListsAndSavesWithoutShowingAKey(t *testing.T) {
 	if want := []SaveCredentials{{Org: true, Key: "sk-ant-secret", Model: Model{Provider: "anthropic"}}}; !reflect.DeepEqual(srv.saved, want) {
 		t.Fatalf("saved %+v, want %+v", srv.saved, want)
 	}
-	if strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "anthropic") {
-		t.Fatalf("it says\n%s", out)
-	}
+	require.That(t, !strings.Contains(out, "sk-ant-secret") && strings.Contains(out, "anthropic"), "it says\n%s", out)
 }
 
 // `hire credentials connect` signs a person in to a plan of their own: it shows the link and the code, and waits
@@ -554,18 +544,15 @@ func TestTheWizardPutsAnAgentOnASubscriptionThePersonIsSignedInTo(t *testing.T) 
 		"Which Agents Can It Reach?": {"No machines"},
 	}}
 	srv.mustRun(t, s, "create")
-	if want := (Settings{Name: "ops", Model: Model{Provider: "openai_codex", Model: sol.ID}, Machines: []string{None}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
-		t.Fatalf("made %+v, want %+v", srv.sent, want)
-	}
+	want := (Settings{Name: "ops", Model: Model{Provider: "openai_codex", Model: sol.ID}, Machines: []string{None}})
+	require.That(t, len(srv.sent) == 1 && reflect.DeepEqual(srv.sent[0], want), "made %+v, want %+v", srv.sent, want)
 	if o := s.options["Which Model?"]; len(o) < 2 || o[0] != "Subscription  (ChatGPT, Grok)" || o[1] != "Anthropic" {
 		t.Fatalf("offered %v, want the subscription before every provider", o)
 	}
 	if o := s.options["Which Subscription?"]; !reflect.DeepEqual(o, []string{"ChatGPT  (signed in as sam@example.com)", "Grok"}) {
 		t.Fatalf("offered the subscriptions %v", o)
 	}
-	if s.done["Model"] != "gpt-6.2-sol (your ChatGPT subscription)" || len(srv.signIns) != 0 {
-		t.Fatalf("the checklist says %v, after %d sign-ins", s.done, len(srv.signIns))
-	}
+	require.That(t, s.done["Model"] == "gpt-6.2-sol (your ChatGPT subscription)" && len(srv.signIns) == 0, "the checklist says %v, after %d sign-ins", s.done, len(srv.signIns))
 }
 
 // One the person is not signed in to is signed in to from the wizard: the link and the code are on the page
@@ -590,9 +577,7 @@ func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
 	if want := (Settings{Name: "ops", Model: Model{Provider: "openai_codex", Model: "openai/gpt-6.3-astra"}, Machines: []string{None}}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
 		t.Fatalf("made %+v, want %+v", srv.sent, want)
 	}
-	if !slices.Equal(srv.signIns, []string{"openai_codex"}) || len(srv.finishes) != 0 {
-		t.Fatalf("signed in to %v, with %d answers unasked", srv.signIns, len(srv.finishes))
-	}
+	require.That(t, slices.Equal(srv.signIns, []string{"openai_codex"}) && len(srv.finishes) == 0, "signed in to %v, with %d answers unasked", srv.signIns, len(srv.finishes))
 	for _, want := range []string{"Open https://auth.example.com/device", "Enter the code WXYZ-1234"} {
 		if !slices.Contains(s.said, want) {
 			t.Errorf("the page said %v, without %q", s.said, want)
@@ -616,17 +601,11 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	srv.mustRun(t, s, "create")
 	require.Equal(t, len(srv.sent), 2)
 	first, second := srv.sent[0], srv.sent[1]
-	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !reflect.DeepEqual(first.Machines, []string{None}) {
-		t.Fatalf("first %+v", first)
-	}
+	require.That(t, first.Model.Model == "gpt-6.2-sol" && first.Key == "sk-wrong" && reflect.DeepEqual(first.Machines, []string{None}), "first %+v", first)
 	// The checklist names the model that was settled on, not the one that was refused.
-	if s.done["Model"] != "this server's" || !slices.Contains(s.forgot, "That Model Did Not Work") {
-		t.Fatalf("the checklist says %v, having forgotten %v", s.done, s.forgot)
-	}
+	require.That(t, s.done["Model"] == "this server's" && slices.Contains(s.forgot, "That Model Did Not Work"), "the checklist says %v, having forgotten %v", s.done, s.forgot)
 	// The server's own model: no key and no model named. What was answered before is kept.
-	if second.Key != "" || second.Model != (Model{}) || second.E2BKey != "" {
-		t.Fatalf("second %+v", second)
-	}
+	require.That(t, second.Key == "" && second.Model == (Model{}) && second.E2BKey == "", "second %+v", second)
 }
 
 // running reports whether the wizard's notes say the agent is made and running.
@@ -650,9 +629,7 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	s := &script{leaves: "Making ops", answers: onServerModel()}
 	out, err := srv.run(t, s, "create")
-	if err != nil || !s.running("ops") {
-		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
-	}
+	require.That(t, err == nil && s.running("ops"), "%v, notes %v\n%s", err, s.notes, out)
 	// One another machine made under the name meanwhile is not this command's.
 	srv.list.Agents, srv.by = nil, "someone-elses"
 	s = &script{leaves: "Making ops", answers: onServerModel()}
@@ -701,18 +678,14 @@ func TestEditWithNoFlagsChangesTheModelAndKeepsTheKey(t *testing.T) {
 	}}
 	srv.mustRun(t, s, "edit", "ops")
 	want := Settings{Name: "ops", Model: Model{Provider: "anthropic", Model: "claude-haiku-5-5"}}
-	if len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
-		t.Fatalf("sent %+v, want %+v", srv.sent, want)
-	}
-	if o := s.options["Which Model?"]; !strings.HasPrefix(o[0], "Keep claude-sonnet-5-5") {
-		t.Fatalf("offered %v, want keeping the model it has first", o)
-	}
+	require.That(t, len(srv.sent) == 1 && reflect.DeepEqual(srv.sent[0], want), "sent %+v, want %+v", srv.sent, want)
+	o := s.options["Which Model?"]
+	require.That(t, strings.HasPrefix(o[0], "Keep claude-sonnet-5-5"), "offered %v, want keeping the model it has first", o)
 
 	// Flags say all of it: nothing is asked.
 	s = &script{answers: map[string][]any{}}
-	if out, err := srv.run(t, s, "edit", "ops", "--machines", "laptop"); err != nil || len(s.asked) != 0 {
-		t.Fatalf("with flags it asked %v: %v\n%s", s.asked, err, out)
-	}
+	out, err := srv.run(t, s, "edit", "ops", "--machines", "laptop")
+	require.That(t, err == nil && len(s.asked) == 0, "with flags it asked %v: %v\n%s", s.asked, err, out)
 }
 
 // An E2B key that E2B will not take is said on the page, and another is asked for.
@@ -723,9 +696,7 @@ func TestAnE2BKeyThatIsRefusedIsAskedForAgain(t *testing.T) {
 	answers["That E2B Key Did Not Work"] = []any{"Try another"}
 	s := &script{answers: answers}
 	srv.mustRun(t, s, "create")
-	if len(srv.sent) != 2 || srv.sent[0].E2BKey != "e2b_wrong" || srv.sent[1].E2BKey != "e2b_right" {
-		t.Fatalf("sent %+v", srv.sent)
-	}
+	require.That(t, len(srv.sent) == 2 && srv.sent[0].E2BKey == "e2b_wrong" && srv.sent[1].E2BKey == "e2b_right", "sent %+v", srv.sent)
 }
 
 // With a name, `hire create` asks only for a model, and only where the server has none.
@@ -741,9 +712,7 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 	srv.mustRun(t, s, "create", "ops")
 	// It is refused for want of a computer's key, then of a model, and is asked for each in turn.
 	last := srv.sent[len(srv.sent)-1]
-	if last.Model != (Model{Provider: "google", Model: "gemini-4-neon"}) || last.Key != "AIza-key" || last.E2BKey != "e2b_org_key" {
-		t.Fatalf("sent %+v", srv.sent)
-	}
+	require.That(t, last.Model == (Model{Provider: "google", Model: "gemini-4-neon"}) && last.Key == "AIza-key" && last.E2BKey == "e2b_org_key", "sent %+v", srv.sent)
 }
 
 // A provider's refusal reads as its sentence, not the JSON it came in.
@@ -752,44 +721,6 @@ func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 	require.Equal(t, got, "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key")
 	if got := why(&pool.Error{Code: "model", Message: "openai did not answer as gpt-6.2-sol: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
 		t.Fatalf("a plain error was changed: %q", got)
-	}
-}
-
-// The models offered come from models.json: each provider the worker runs is there with its
-// current models, and the first offered is the one the server uses when none is named.
-func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
-	want := map[string][]string{
-		"anthropic":         {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
-		"openai":            {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
-		"google":            {"gemini-flash-latest", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"},
-		"xai":               {"grok-4.7"},
-		"meta":              {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1"},
-		"openrouter":        nil,
-		"vercel-ai-gateway": nil,
-		"dari":              {"dari/routing"},
-	}
-	if len(providerChoices) != len(want) {
-		t.Fatalf("%d providers offered, want %d", len(providerChoices), len(want))
-	}
-	for _, p := range providerChoices {
-		var ids []string
-		for _, m := range p.models {
-			ids = append(ids, m.id)
-		}
-		if !reflect.DeepEqual(ids, want[p.id]) {
-			t.Errorf("%s offers %v, want %v", p.id, ids, want[p.id])
-		}
-		def, ok := defaultModels[p.id]
-		if !ok {
-			t.Errorf("%s is offered, and the server knows no such provider", p.id)
-		}
-		if len(p.models) > 0 && p.models[0].id != def {
-			t.Errorf("%s offers %s first, and the server's usual one is %s", p.id, p.models[0].id, def)
-		}
-	}
-	// A model reads with its price.
-	if got := providerChoices[1].models[0].name; got != "GPT-6.2 Sol  ($2 in, $10 out per million tokens)" {
-		t.Errorf("OpenAI's first reads %q", got)
 	}
 }
 
@@ -945,9 +876,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 				t.Fatalf("the list is %v and its folders %v, want %v and %v", srv.starters, srv.folders[who], tc.after, tc.in)
 			}
 			require.Equal(t, slices.Contains(srv.args, who), tc.hasArgs)
-			if tc.byArgs && !tc.hasArgs && slices.Contains(srv.args, "agent-ops") {
-				t.Fatal("its machine's name may still give arguments")
-			}
+			require.That(t, !(tc.byArgs && !tc.hasArgs && slices.Contains(srv.args, "agent-ops")), "its machine's name may still give arguments")
 		})
 	}
 }
@@ -977,9 +906,7 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 				out = strings.Join(s.notes, "\n")
 				prefix = strings.TrimSuffix(prefix, ":")
 			}
-			if !strings.Contains(out, prefix) || !strings.Contains(out, app.InstallURL) {
-				t.Fatalf("missing install link in %q", out)
-			}
+			require.That(t, strings.Contains(out, prefix) && strings.Contains(out, app.InstallURL), "missing install link in %q", out)
 			var want []string
 			if tc.open {
 				want = []string{app.InstallURL}

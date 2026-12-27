@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -28,24 +30,18 @@ func newAccessFixture(t *testing.T) accessFixture {
 	t.Helper()
 	l := newLab(t, newAgents(t, ""))
 	folder, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	m := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []pool.Agent{
 		agent("fixture-desk", "cc-00000001", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
 	}}}
 	member, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), m.name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
 	go (pool.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: pool.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
 	var st hires.Status
-	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right", People: hires.PeopleOrg}, &st); code != 201 {
-		t.Fatal(code)
-	}
+	require.Equal(t, l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right", People: hires.PeopleOrg}, &st), 201)
 	waitFor(t, "fixture hire and machine", func() bool {
 		a := l.server.agents("lab")
 		return slices.ContainsFunc(a, func(a pool.Agent) bool { return a.ID == st.Agent }) && slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == m.name })
@@ -130,9 +126,7 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.ada, `call request_machine_access {}`, "request_machine_access", 1); !strings.Contains(got, "which joined machine") || machineRequestLink.MatchString(got) {
 		t.Fatal(got)
 	}
-	if got := f.chat(f.bob, command, "request_machine_access", 2); !strings.Contains(got, "only a hire editor") {
-		t.Fatal(got)
-	}
+	require.Contains(t, f.chat(f.bob, command, "request_machine_access", 2), "only a hire editor")
 	got := f.chat(f.ada, command, "request_machine_access", 3)
 	match := machineRequestLink.FindStringSubmatch(got)
 	if len(match) != 2 || !strings.Contains(got, "Nothing has changed yet") {
@@ -154,18 +148,14 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if status, _ := f.decide(f.bob, match[1], true); status != 410 {
 		t.Fatal(status)
 	}
-	if got := f.chat(f.bob, `call list_agents {"machine":"fixture-desk"}`, "list_agents", 1); !strings.Contains(got, "fixture-desk/cc-00000001") {
-		t.Fatal(got)
-	}
+	require.Contains(t, f.chat(f.bob, `call list_agents {"machine":"fixture-desk"}`, "list_agents", 1), "fixture-desk/cc-00000001")
 	if got := f.chat(f.bob, start, "start_agent", 2); !strings.Contains(got, "Started fixture-desk/cc-0000000a") || !strings.Contains(got, "Ask the machine owner to stop") || strings.Contains(got, "stop_agent") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
 	if got := f.chat(f.bob, strings.TrimSuffix(start, "}")+`,"cwd":"/"}`, "start_agent", 3); !strings.Contains(got, "outside the approved hire scope") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
-	if status := f.bob.call("DELETE", accessCollection+"/"+row.ID+"?org=lab", true, nil, nil); status != 204 {
-		t.Fatal(status)
-	}
+	require.Equal(t, f.bob.call("DELETE", accessCollection+"/"+row.ID+"?org=lab", true, nil, nil), 204)
 	if got := f.chat(f.bob, start, "start_agent", 4); !strings.Contains(got, "does not have approved start access") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
@@ -181,13 +171,10 @@ func TestHireMachineAccessRequestsAreBoundToCurrentPeopleAndInstances(t *testing
 	f := newAccessFixture(t)
 	read := map[string]bool{"read": true}
 	_ = f.stage(f.bob, 403, read)
-	if st := f.ada.call("POST", accessCollection+"?org=lab&agent=old", true, nil, nil); st != 409 {
-		t.Fatal(st)
-	}
+	require.Equal(t, f.ada.call("POST", accessCollection+"?org=lab&agent=old", true, nil, nil), 409)
 	first := f.stage(f.ada, 201, read)
-	if same := f.stage(f.ada, 201, read); same.ID != first.ID {
-		t.Fatalf("retry reopened request: %+v", same)
-	}
+	same := f.stage(f.ada, 201, read)
+	require.Equal(t, same.ID, first.ID)
 	newer := f.stage(f.ada, 201, map[string]bool{"start": true, "all_folders": true})
 	if status, _ := f.decide(f.bob, first.ID, true); status != 404 {
 		t.Fatal(status)
@@ -221,9 +208,7 @@ func TestHireMachineAccessRequestsAreBoundToCurrentPeopleAndInstances(t *testing
 		t.Fatal(status)
 	}
 	fresh := f.stage(f.ada, 201, read)
-	if st := f.ada.call("DELETE", accessCollection+"/"+fresh.Machine+"?org=lab", true, nil, nil); st != 204 {
-		t.Fatal(st)
-	}
+	require.Equal(t, f.ada.call("DELETE", accessCollection+"/"+fresh.Machine+"?org=lab", true, nil, nil), 204)
 	if status, _ := f.decide(f.bob, fresh.ID, true); status != 404 {
 		t.Fatal(status)
 	}

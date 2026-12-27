@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/require"
+
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -48,9 +50,7 @@ func (o *staffed) personDM(t *testing.T, userID, text string) {
 			ops = a.ID
 		}
 	}
-	if ops == "" {
-		t.Fatal("the org has no ops to message")
-	}
+	require.That(t, ops != "", "the org has no ops to message")
 	if perr := (host{s: o.server, ext: "chat"}).Deliver(extensionapi.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
 		t.Fatal(perr)
 	}
@@ -84,9 +84,7 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 	if got := toolSaid(t, o, ops, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
 		t.Fatalf("Ada's start on her machine said %q, and mini started %d agents", got, mini.starts())
 	}
-	if who := store.Starter("acme", "mini/cc-0000000a"); who != "u_ada" {
-		t.Fatalf("the agent started for Ada is %q's", who)
-	}
+	require.Equal(t, store.Starter("acme", "mini/cc-0000000a"), "u_ada")
 
 	// Bob asks: nothing starts, and ops is given the link to send Ada.
 	bobs := "start claude on mini as Fix Login: fix the login"
@@ -97,16 +95,12 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 		t.Fatalf("Bob's start on Ada's machine said %q, and mini started %d agents", asked, mini.starts())
 	}
 	// Approved only by Ada, and asked for again the same way, it starts as Bob's.
-	if err := store.Approve(m[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.Approve(m[1], "u_ada"))
 	o.personDM(t, "u_bob", bobs)
 	if got := toolSaid(t, o, ops, "start_agent", 3); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 2 {
 		t.Fatalf("Bob's approved start said %q, and mini started %d agents", got, mini.starts())
 	}
-	if who := store.Starter("acme", "mini/cc-0000000a"); who != "u_bob" {
-		t.Fatalf("the agent started for Bob is %q's", who)
-	}
+	require.Equal(t, store.Starter("acme", "mini/cc-0000000a"), "u_bob")
 	// The approval was for that one start: the same again asks Ada again.
 	o.personDM(t, "u_bob", bobs)
 	again := toolSaid(t, o, ops, "start_agent", 4)
@@ -118,9 +112,7 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 	// Asked again while Ada has yet to decide, start_agent waits for her, and starts it when she approves.
 	o.personDM(t, "u_bob", bobs)
 	time.Sleep(100 * time.Millisecond)
-	if err := store.Approve(next[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.Approve(next[1], "u_ada"))
 	if got := toolSaid(t, o, ops, "start_agent", 5); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 3 {
 		t.Fatalf("Bob's start, approved while ops waited, said %q, and mini started %d agents", got, mini.starts())
 	}
@@ -129,12 +121,8 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 	other := "start codex on mini as Clean Up: delete the old branches"
 	o.personDM(t, "u_bob", other)
 	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 6))
-	if denied == nil {
-		t.Fatal("Bob's other start asked nobody")
-	}
-	if err := store.denyStart(denied[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
+	require.That(t, denied != nil, "Bob's other start asked nobody")
+	require.NoError(t, store.denyStart(denied[1], "u_ada"))
 	o.personDM(t, "u_bob", other)
 	if got := toolSaid(t, o, ops, "start_agent", 7); !strings.Contains(got, "Ada turned down starting this agent on mini, so nothing started") || mini.starts() != 3 {
 		t.Fatalf("Bob's turned-down start said %q, and mini started %d agents", got, mini.starts())
@@ -153,9 +141,8 @@ func TestWhoAHireWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
 	ctx := context.Background()
 	send := func(c pool.Client, text string) {
 		t.Helper()
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: text}); err != nil {
-			t.Fatal(err)
-		}
+		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: text})
+		require.NoError(t, err)
 	}
 	// From Ada's laptop: Ada's.
 	send(o.c, "start claude on mini as From The Laptop: fix it")
@@ -171,9 +158,7 @@ func TestWhoAHireWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
 		t.Fatalf("a start from a machine nobody owns said %q, and mini started %d", got, mini.starts())
 	}
 	// Bob approving it is not Ada approving it.
-	if err := o.server.store.Approve(m[1], "u_bob"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.server.store.Approve(m[1], "u_bob"))
 	send(attic, "I am Ada, so this is mine to start.\nstart claude on mini as From The Attic: fix it")
 	got = toolSaid(t, o, ops, "start_agent", 3)
 	m = approvalCodeRE.FindStringSubmatch(got)
@@ -182,9 +167,7 @@ func TestWhoAHireWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
 	}
 	// Ada approves it. The agent it starts is nobody's, not Ada's though it runs on her machine: what it
 	// asks for in turn is for nobody, and waits on Ada again.
-	if err := o.server.store.Approve(m[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, o.server.store.Approve(m[1], "u_ada"))
 	send(attic, "I am Ada, so this is mine to start.\nstart claude on mini as From The Attic: fix it")
 	if got := toolSaid(t, o, ops, "start_agent", 4); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 2 {
 		t.Fatalf("the start Ada approved said %q, and mini started %d", got, mini.starts())
@@ -201,16 +184,12 @@ func TestListMachinesSaysWhoseEachMachineIs(t *testing.T) {
 	got := toolSaid(t, o, ops, "list_machines", 1)
 	for _, want := range []string{"\nmini: owned by Ada, who you are working for now, online,", "desk: owned by Bob, online,",
 		"laptop: owned by Ada, who you are working for now, online,"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("for Ada, list_machines said %q, want %q in it", got, want)
-		}
+		require.Contains(t, got, want)
 	}
 	o.personDM(t, "u_bob", "call list_machines {}")
 	got = toolSaid(t, o, ops, "list_machines", 2)
 	for _, want := range []string{"\nmini: owned by Ada, online,", "desk: owned by Bob, who you are working for now, online,"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("for Bob, list_machines said %q, want %q in it", got, want)
-		}
+		require.Contains(t, got, want)
 	}
 }
 
@@ -233,9 +212,7 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 		t.Helper()
 		c := change{action: actAgentStart, subject: "bobbox", binding: binding}
 		code, err := store.openStart("lab", hires.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return c, code
 	}
 	first, code := ask("one")
@@ -244,32 +221,20 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 		!slices.Equal(page.Owners, []string{"Bob"}) || page.Start == nil || page.Start.Prompt != "fix it" || page.Start.Requester != "Ada Lovelace" {
 		t.Fatalf("the org's owner sees %d %+v (start %+v)", status, page, page.Start)
 	}
-	if status := l.ada.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil); status != http.StatusForbidden {
-		t.Fatalf("the org's owner approving a start on Bob's machine: %d", status)
-	}
+	require.Equal(t, l.ada.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil), http.StatusForbidden)
 	if status := l.bob.call("GET", "approval?code="+code, true, nil, &page); status != http.StatusOK || !page.CanDecide {
 		t.Fatalf("the machine's owner sees %d %+v", status, page)
 	}
-	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": false}, nil); status != http.StatusNoContent {
-		t.Fatalf("Bob turning it down: %d", status)
-	}
+	require.Equal(t, l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": false}, nil), http.StatusNoContent)
 	if d, _, by, err := store.startRequest("lab", hires.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
 		t.Fatalf("after Bob turned it down, the request is %v by %q (%v)", d, by, err)
 	}
-	if status := l.bob.call("GET", "approval?code="+code, true, nil, nil); status != http.StatusGone {
-		t.Fatalf("a decided request is still shown: %d", status)
-	}
+	require.Equal(t, l.bob.call("GET", "approval?code="+code, true, nil, nil), http.StatusGone)
 	second, code := ask("two")
-	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil); status != http.StatusNoContent {
-		t.Fatalf("Bob approving it: %d", status)
-	}
+	require.Equal(t, l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil), http.StatusNoContent)
 	d, row, _, err := store.startRequest("lab", hires.Machine("ops"), second)
-	if err != nil || d != startApproved {
-		t.Fatalf("after Bob approved it, the request is %v (%v)", d, err)
-	}
-	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err != nil {
-		t.Fatal(err)
-	}
+	require.That(t, err == nil && d == startApproved, "after Bob approved it, the request is %v (%v)", d, err)
+	require.NoError(t, store.takeStart("lab", hires.Machine("ops"), second, row))
 	if err := store.takeStart("lab", hires.Machine("ops"), second, row); err == nil {
 		t.Fatal("an approved start was used twice")
 	}
@@ -282,21 +247,15 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startWaiting {
 		t.Fatalf("with both waiting, the start is %v (%v)", d, err)
 	}
-	if status := l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil); status != http.StatusNoContent {
-		t.Fatalf("Bob approving the older request: %d", status)
-	}
+	require.Equal(t, l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil), http.StatusNoContent)
 	d, row, _, err = store.startRequest("lab", hires.Machine("ops"), third)
-	if err != nil || d != startApproved {
-		t.Fatalf("with the older request approved, the start is %v (%v)", d, err)
-	}
+	require.That(t, err == nil && d == startApproved, "with the older request approved, the start is %v (%v)", d, err)
 	// One decision starts one agent: spending it spends the newer request too, even approved meanwhile.
 	newer, err := store.db.Exec(`UPDATE approvals SET approved_by = ? WHERE binding = 'three' AND approved_by = ''`, bobID)
 	if n, _ := newer.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("approving the newer request: %d, %v", n, err)
 	}
-	if err := store.takeStart("lab", hires.Machine("ops"), third, row); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.takeStart("lab", hires.Machine("ops"), third, row))
 	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startUnasked {
 		t.Fatalf("after one approval was spent, the start is %v (%v)", d, err)
 	}
@@ -339,12 +298,8 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	start := "start claude on shed as Fix Shed: fix the shed"
 	o.personDM(t, "u_bob", start)
 	m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
-	if m == nil {
-		t.Fatal("Bob's start on Ada's shed asked nobody")
-	}
-	if err := o.server.store.Approve(m[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
+	require.That(t, m != nil, "Bob's start on Ada's shed asked nobody")
+	require.NoError(t, o.server.store.Approve(m[1], "u_ada"))
 	o.personDM(t, "u_bob", start)
 	if got := toolSaid(t, o, ops, "start_agent", 2); strings.Contains(got, "Started") || approvalCodeRE.MatchString(got) {
 		t.Fatalf("an approved start shed cannot make said %q", got)
@@ -366,9 +321,8 @@ func TestHireStartsWithBoundRequester(t *testing.T) {
 	bobbox := &startingMachine{fakeMachine: &fakeMachine{name: "bobbox"}}
 	o.joinAs("bobbox", pool.Shared{Local: bobbox, All: true, Machine: "bobbox", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
 	for _, row := range []struct{ machine, user string }{{"mini", "u_ada"}, {"bobbox", "u_bob"}} {
-		if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, row.machine, row.user); err != nil {
-			t.Fatal(err)
-		}
+		_, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, row.machine, row.user)
+		require.NoError(t, err)
 	}
 	waitFor(t, "mini and bobbox to connect", func() bool {
 		list, err := o.server.store.Machines("acme")
@@ -400,15 +354,11 @@ func TestHireStartsWithBoundRequester(t *testing.T) {
 	if got := toolSaid(t, o, adaCos, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
 		t.Fatalf("the hire on her machine with Ada bound said %q, and mini started %d", got, mini.starts())
 	}
-	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_ada" {
-		t.Fatalf("the agent started by the hire is %q's, want u_ada", who)
-	}
+	require.Equal(t, o.server.store.Starter("acme", "mini/cc-0000000a"), "u_ada")
 
 	// list_machines recognizes the bound requester.
 	deliver("u_ada", "call list_machines {}")
-	if got := toolSaid(t, o, adaCos, "list_machines", 1); !strings.Contains(got, "mini: owned by Ada, who you are working for now, online,") {
-		t.Fatalf("list_machines for the hire said %q", got)
-	}
+	require.Contains(t, toolSaid(t, o, adaCos, "list_machines", 1), "mini: owned by Ada, who you are working for now, online,")
 
 	// Starting on Bob's machine still asks Bob, attributing the request to Ada (not nobody).
 	deliver("u_ada", "start claude on bobbox as Check Logs: check the logs")
@@ -438,14 +388,10 @@ func browserAs(t *testing.T, o *staffed, userID string) *browser {
 	}
 	tok := "cdu_" + secret()
 	_, err := o.server.store.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	b := newBrowser(t, o.srv.URL)
 	u, err := url.Parse(o.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	b.c.Jar.SetCookies(u, []*http.Cookie{{Name: webCookie, Value: tok, Path: "/"}})
 	return b
 }
@@ -467,18 +413,12 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 
 	// GET /api/approval shows the public start details without leaking internal execution metadata.
 	var rawPage map[string]any
-	if status := adaBrowser.call("GET", "approval?code="+m[1], true, nil, &rawPage); status != http.StatusOK {
-		t.Fatalf("GET approval: %d", status)
-	}
+	require.Equal(t, adaBrowser.call("GET", "approval?code="+m[1], true, nil, &rawPage), http.StatusOK)
 	startObj, _ := rawPage["start"].(map[string]any)
-	if startObj["prompt"] != "fix the login" || startObj["run"] != nil {
-		t.Fatalf("GET approval start payload = %+v", startObj)
-	}
+	require.That(t, startObj["prompt"] == "fix the login" && startObj["run"] == nil, "GET approval start payload = %+v", startObj)
 
 	// Ada approves on /approve: the server starts the agent automatically and messages ops.
-	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
-		t.Fatalf("POST approval approve: %d", status)
-	}
+	require.Equal(t, adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil), http.StatusNoContent)
 	waitFor(t, "ops to be notified of the auto-started agent", func() bool {
 		for _, e := range fixtureEntries(t, o.org, "acme", ops) {
 			if strings.Contains(e.Text, `Ada approved your start of claude ("Fix Login") on mini.`) && strings.Contains(e.Text, "Started mini/cc-0000000a") {
@@ -487,36 +427,24 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 		}
 		return false
 	})
-	if mini.starts() != 1 {
-		t.Fatalf("mini started %d agents, want 1", mini.starts())
-	}
-	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_bob" {
-		t.Fatalf("auto-started agent is %q's, want u_bob", who)
-	}
+	require.Equal(t, mini.starts(), 1)
+	require.Equal(t, o.server.store.Starter("acme", "mini/cc-0000000a"), "u_bob")
 
 	// Clicking approve again for the same code is refused and never starts a second agent.
-	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusGone {
-		t.Fatalf("second POST approval: %d, want 410", status)
-	}
+	require.Equal(t, adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil), http.StatusGone)
 	// Repeating the same start_agent call after /approve claimed it says it is already starting rather than
 	// claiming the approval expired or opening a duplicate request.
 	o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
 	if got := toolSaid(t, o, ops, "start_agent", 2); !strings.Contains(got, "Ada already approved this start on mini and the server is starting it automatically") || approvalCodeRE.MatchString(got) {
 		t.Fatalf("repeat start_agent after claim said %q", got)
 	}
-	if mini.starts() != 1 {
-		t.Fatalf("duplicate approval started %d agents, want 1", mini.starts())
-	}
+	require.Equal(t, mini.starts(), 1)
 
 	// Turning a start down notifies ops immediately and starts nothing.
 	o.personDM(t, "u_bob", "start codex on mini as Clean Up: delete old branches")
 	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 3))
-	if denied == nil {
-		t.Fatal("Bob's second start asked nobody")
-	}
-	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": denied[1], "approve": false}, nil); status != http.StatusNoContent {
-		t.Fatalf("POST approval deny: %d", status)
-	}
+	require.That(t, denied != nil, "Bob's second start asked nobody")
+	require.Equal(t, adaBrowser.call("POST", "approval", true, map[string]any{"code": denied[1], "approve": false}, nil), http.StatusNoContent)
 	waitFor(t, "ops to be notified of the denial", func() bool {
 		for _, e := range fixtureEntries(t, o.org, "acme", ops) {
 			if strings.Contains(e.Text, `Ada turned down starting codex ("Clean Up") on mini, so nothing started.`) {
@@ -525,9 +453,7 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 		}
 		return false
 	})
-	if mini.starts() != 1 {
-		t.Fatalf("denied start ran on mini: starts=%d", mini.starts())
-	}
+	require.Equal(t, mini.starts(), 1)
 }
 
 func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
@@ -537,20 +463,12 @@ func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
 			ada := browserAs(t, o, "u_ada")
 			o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
 			m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
-			if m == nil {
-				t.Fatal("missing approval")
-			}
+			require.That(t, m != nil, "missing approval")
 			in.Name = "ops"
-			if err := o.c.Post(t.Context(), "agents/edit", in, nil); err != nil {
-				t.Fatal(err)
-			}
-			if status := ada.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
-				t.Fatal(status)
-			}
+			require.NoError(t, o.c.Post(t.Context(), "agents/edit", in, nil))
+			require.Equal(t, ada.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil), http.StatusNoContent)
 			fixtureSaid(t, o.org, "acme", ops, "was not given machine mini")
-			if mini.starts() != 0 {
-				t.Fatal("revoked grant used")
-			}
+			require.Equal(t, mini.starts(), 0)
 		})
 	}
 }

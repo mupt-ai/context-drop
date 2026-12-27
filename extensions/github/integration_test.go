@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/require"
+
+	"contextdrop.dev/context-drop/api/orgserver"
+	"contextdrop.dev/context-drop/api/orgserver/orgtest"
 	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/mods"
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -36,9 +38,8 @@ export default mod({name:"reader",description:"Read a PR",can:["github:read"],as
 	outer := `import {mod} from "@contextdrop/mod"
 export default mod({name:"delegate",description:"Call reader",can:["call"],async run(_,cd){return cd.call("reader",{})}})`
 	for _, src := range []string{inner, outer} {
-		if _, err := orgtest.Deploy(t, machine, src); err != nil {
-			t.Fatal(err)
-		}
+		_, err := orgtest.Deploy(t, machine, src)
+		require.NoError(t, err)
 	}
 	// Older installed source still has the original capability in its stored metadata.
 	old := strings.Replace(inner, `name:"reader"`, `name:"legacy"`, 1)
@@ -55,9 +56,7 @@ export default mod({name:"delegate",description:"Call reader",can:["call"],async
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	hosting, err := o.Server.HostMachine(ctx, "acme", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	agent := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: "agent-ops", Credential: hosting.Credential}}
 	// The machine gets as far as checking the connection. The hire's
 	// repo scope refuses the operation first, even when a second mod makes it.
@@ -87,31 +86,23 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	for _, src := range []string{writer, delegate, strings.NewReplacer(`name:"delegate"`, `name:"chain"`, `"github:read"`, `"github:write"`).Replace(delegate)} {
 		ask, done := orgtest.Asking(t, laptop, func(c pool.Client) error { _, err := orgtest.Deploy(t, c, src); return err })
 		orgtest.Decide(l.Ada, ask, true)
-		if err := orgtest.Finished(t, "deploy", done); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, orgtest.Finished(t, "deploy", done))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	hosting, err := l.Server.HostMachine(ctx, "lab", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	agent := pool.Client{Membership: pool.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
 	config := func(repo string, enabled []string) {
 		row := map[string]any{"name": "ops", "host": orgtest.Hash(hosting.Credential), "repos": []string{repo}, "enabled_writes": enabled}
-		if err := l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}))
 	}
 	direct := func(c pool.Client) error {
 		return c.Post(ctx, "github/comment", map[string]any{"repo": "octo/docs", "number": 1, "body": "hi"}, nil)
 	}
 	check := func(err error, want string) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("want %q, got %v", want, err)
-		}
+		require.That(t, err != nil && strings.Contains(err.Error(), want), "want %q, got %v", want, err)
 	}
 	config("octo/docs", nil)
 	check(direct(laptop), "require a hire")
@@ -148,18 +139,12 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 	const sealKey = "prod-token-key-fixture"
 
 	store, err := orgserver.OpenStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	store.SetSealKey(sealKey)
 	token, err := store.CreateOrg("acme")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sealedPAT, err := store.Seal("github_pat_pre_move")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	fixtureJSON := map[string]any{
 		"pat_sealed": sealedPAT,
 		"Account":    "octocat",
@@ -183,9 +168,7 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	reopened, err := orgserver.OpenStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	reopened.SetSealKey(sealKey)
 
@@ -198,28 +181,20 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	m, err := pool.Join(context.Background(), nil, srv.URL, token, "laptop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c := pool.Client{Membership: m}
 	var st struct {
 		Connected bool   `json:"connected"`
 		Detail    string `json:"detail"`
 	}
-	if err := c.Post(context.Background(), "github/status", struct{}{}, &st); err != nil {
-		t.Fatal(err)
-	}
-	if !st.Connected || !strings.Contains(st.Detail, "octocat") {
-		t.Fatalf("status from pre-move state = %+v, want Connected=true Detail containing octocat", st)
-	}
+	require.NoError(t, c.Post(context.Background(), "github/status", struct{}{}, &st))
+	require.That(t, st.Connected && strings.Contains(st.Detail, "octocat"), "status from pre-move state = %+v, want Connected=true Detail containing octocat", st)
 	var res map[string]any
 	if err := c.Post(context.Background(), "github/list", map[string]any{"repo": "octocat/demo"}, &res); err != nil {
 		// Even if /repos/octocat/demo returns 404 from our minimal fake, catalog check ran with our PAT.
 		_ = err
 	}
-	if gotAuth != "Bearer github_pat_pre_move" {
-		t.Fatalf("GitHub API auth = %q, want Bearer github_pat_pre_move", gotAuth)
-	}
+	require.Equal(t, gotAuth, "Bearer github_pat_pre_move")
 }
 
 func TestNewHireGitHubGrants(t *testing.T) {
@@ -227,9 +202,7 @@ func TestNewHireGitHubGrants(t *testing.T) {
 	o := orgtest.NewOrg(t, p, &github.Ext{})
 	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
 	var st hires.Status
-	if err := c.Post(t.Context(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(t.Context(), "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st))
 	var state struct {
 		Agents map[string]struct{ Host string }
 	}
@@ -252,9 +225,7 @@ func TestNewHireGitHubGrants(t *testing.T) {
 			check(tool.Name, false)
 		}
 	}
-	if err := c.Post(t.Context(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Post(t.Context(), "agents/edit", hires.Settings{Name: "ops", Allow: []string{"github_read_file", "github_comment"}, Deny: []string{"github_read_pr"}}, nil))
 	check("github_read_file", true)
 	check("github_comment", true)
 	check("github_read_pr", false)

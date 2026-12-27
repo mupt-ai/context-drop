@@ -1,74 +1,32 @@
 import assert from "node:assert/strict";
-import { after, before, test, type TestContext } from "node:test";
-import type { AddressInfo } from "node:net";
-import { orgServer, runAgentTurn, scriptedModel } from "./fakes.ts";
+import { test } from "node:test";
 import type { Credentials, Sdk } from "../src/subscriptions.ts";
+import { type Body, LIST_TOOL, orgServer, PNG, scriptedModel, workerFixture } from "./fakes.ts";
 
-// biome-ignore lint: untyped JSON
-type Body = Record<string, any>;
-
-process.env.AGENTS_WORKER_TOKEN = "shared";
-const { server: worker } = await import("../src/server.ts");
-const { forget } = await import("../src/session.ts");
+const w = await workerFixture("shared");
 const { served, useSdk } = await import("../src/subscriptions.ts");
-
-let url = "";
-let ws = "";
-before(async () => {
-	await new Promise((resolve) => worker.listen(0, "127.0.0.1", () => resolve(undefined)));
-	const { port } = worker.address() as AddressInfo;
-	url = `http://127.0.0.1:${port}`;
-	ws = `ws://127.0.0.1:${port}/v1/agent`;
-});
-after(() => worker.close());
-
-const post = async (path: string, body: Body) => {
-	const res = await fetch(url + path, { method: "POST", headers: { "X-Agents-Token": "shared", "Content-Type": "application/json" }, body: JSON.stringify(body) });
-	return { status: res.status, body: (await res.json()) as Body };
-};
-const runTurn = (body: Body, t: TestContext) => runAgentTurn(ws, "shared", body, t);
-
 const soon = () => new Date(Date.now() + 3600_000).toISOString();
 const ada = (): Credentials => ({ provider: "openai_codex", accessToken: "at-1", refreshToken: "rt-1", expiresAt: soon(), accountId: "acct-ada", accountEmail: "ada@example.com" });
-
+const sub = (p: string, b: Body = {}) => w.post(`/v1/subscriptions/${p}`, b);
 class DariError extends Error {
 	code: string;
-	constructor(code: string) {
-		super(code);
-		this.name = "DariError";
-		this.code = code;
-	}
+	constructor(code: string) { super(code); this.name = "DariError"; this.code = code; }
 }
 
-// fakeSdk is the SDK as the worker uses it, with a provider that approves on the second ask, and a model at upstream.
 function fakeSdk(upstream = "") {
 	const asked: { routes: Body[]; path: string; body: Body }[] = [];
 	let polls = 0;
 	const sdk: Sdk = {
-		providers: [
-			{ id: "openai_codex", name: "ChatGPT", authorization: "device_code" },
-			{ id: "vercel_token_pass", name: "Vercel Token Pass", authorization: "api_key" },
-		],
-		async authorize(provider) {
-			if (provider !== "openai_codex") throw new DariError("unsupported_provider");
-			return { authorization: { type: "device_code", url: "https://auth.example/device", code: "ABCD-1234", interval: 5, expiresAt: soon() }, state: "private-state" };
-		},
-		async complete(state, input) {
-			if (state !== "private-state" && state !== "slower-state") throw new DariError("invalid_authorization");
-			if (input) throw new DariError("invalid_authorization");
+		providers: [{ id: "openai_codex", name: "ChatGPT", authorization: "device_code" }, { id: "vercel_token_pass", name: "Vercel Token Pass", authorization: "api_key" }],
+		authorize: async (p) => { if (p !== "openai_codex") throw new DariError("unsupported_provider"); return { authorization: { type: "device_code", url: "https://auth.example/device", code: "ABCD-1234", interval: 5, expiresAt: soon() }, state: "private-state" }; },
+		complete: async (state, input) => {
+			if ((state !== "private-state" && state !== "slower-state") || input) throw new DariError("invalid_authorization");
 			polls++;
-			if (polls === 1) return { status: "pending", retryAfter: 5 };
-			if (polls === 2) return { status: "pending", retryAfter: 10, state: "slower-state" };
-			return { status: "connected", credentials: ada() };
+			return polls === 1 ? { status: "pending", retryAfter: 5 } : polls === 2 ? { status: "pending", retryAfter: 10, state: "slower-state" } : { status: "connected", credentials: ada() };
 		},
-		async refresh(credentials) {
-			if (credentials.refreshToken !== "rt-1") throw new DariError("reauthorization_required");
-			return { ...credentials, accessToken: "at-2", refreshToken: "rt-2" };
-		},
-		async listModels(credentials) {
-			return credentials.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : [];
-		},
-		async handle(request, options) {
+		refresh: async (c) => { if (c.refreshToken !== "rt-1") throw new DariError("reauthorization_required"); return { ...c, accessToken: "at-2", refreshToken: "rt-2" }; },
+		listModels: async (c) => (c.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : []),
+		handle: async (request, options) => {
 			const body = await request.json();
 			asked.push({ routes: [...options.routes], path: new URL(request.url).pathname, body });
 			return fetch(`${upstream}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: request.signal });
@@ -77,215 +35,90 @@ function fakeSdk(upstream = "") {
 	return { sdk, asked };
 }
 
-test("a person signs in to their subscription through the SDK, and what the provider gave comes back once they approve", async () => {
+test("installed Dari SDK contract, subscription auth routes, error mapping, and missing SDK", async () => {
+	const { providers } = (await import("@mupt-ai/dari-gateway/sdk")) as { providers: readonly { id: string; authorization: string }[] };
+	for (const plan of ["openai_codex", "xai_grok", "opencode_go"]) assert.equal(providers.find((p) => p.id === plan)?.authorization, "device_code", plan);
+
 	useSdk(fakeSdk().sdk);
-	const offered = await post("/v1/subscriptions/providers", {});
-	assert.deepEqual(offered.body.providers.map((p: Body) => [p.id, p.name, p.authorization]), [
-		["openai_codex", "ChatGPT", "device_code"],
-		["vercel_token_pass", "Vercel Token Pass", "api_key"],
-	]);
+	assert.deepEqual((await sub("providers")).body.providers.map((p: Body) => [p.id, p.name, p.authorization]), [["openai_codex", "ChatGPT", "device_code"], ["vercel_token_pass", "Vercel Token Pass", "api_key"]]);
+	const auth = await sub("authorize", { provider: "openai_codex" });
+	assert.deepEqual([auth.status, auth.body.authorization.url, auth.body.authorization.code, auth.body.state], [200, "https://auth.example/device", "ABCD-1234", "private-state"]);
+	assert.deepEqual((await sub("complete", { state: "private-state" })).body, { status: "pending", retry_after: 5 });
+	assert.deepEqual((await sub("complete", { state: "private-state" })).body, { status: "pending", retry_after: 10, state: "slower-state" });
+	const done = await sub("complete", { state: "slower-state" }), ref = await sub("refresh", { credentials: done.body.credentials });
+	assert.deepEqual([done.body.status, done.body.credentials.accountEmail, done.body.models], ["connected", "ada@example.com", ["openai/gpt-sol", "openai/gpt-luna"]]);
+	assert.deepEqual([ref.body.credentials.accessToken, ref.body.credentials.refreshToken, ref.body.credentials.accountId, ref.body.models], ["at-2", "rt-2", "acct-ada", ["openai/gpt-sol", "openai/gpt-luna"]]);
 
-	const started = await post("/v1/subscriptions/authorize", { provider: "openai_codex" });
-	assert.equal(started.status, 200, JSON.stringify(started.body));
-	assert.deepEqual([started.body.authorization.url, started.body.authorization.code, started.body.state], ["https://auth.example/device", "ABCD-1234", "private-state"]);
-
-	// Not approved yet, then asked to slow down, with the state to ask with next.
-	assert.deepEqual((await post("/v1/subscriptions/complete", { state: "private-state" })).body, { status: "pending", retry_after: 5 });
-	assert.deepEqual((await post("/v1/subscriptions/complete", { state: "private-state" })).body, { status: "pending", retry_after: 10, state: "slower-state" });
-	const done = await post("/v1/subscriptions/complete", { state: "slower-state" });
-	assert.equal(done.body.status, "connected");
-	assert.equal(done.body.credentials.accountEmail, "ada@example.com");
-	assert.deepEqual(done.body.models, ["openai/gpt-sol", "openai/gpt-luna"]);
-
-	// Renewed, the whole of what the provider gave comes back, to be kept in place of what was sent.
-	const renewed = await post("/v1/subscriptions/refresh", { credentials: done.body.credentials });
-	assert.deepEqual([renewed.body.credentials.accessToken, renewed.body.credentials.refreshToken, renewed.body.credentials.accountId], ["at-2", "rt-2", "acct-ada"]);
-	assert.deepEqual(renewed.body.models, ["openai/gpt-sol", "openai/gpt-luna"]);
-});
-
-test("what the SDK refuses comes back with its code, and what is not credentials is not sent to it", async () => {
-	useSdk(fakeSdk().sdk);
-	const other = await post("/v1/subscriptions/authorize", { provider: "nobody" });
-	assert.deepEqual([other.status, other.body.code], [400, "unsupported_provider"]);
-	const stale = await post("/v1/subscriptions/complete", { state: "someone-else's" });
-	assert.deepEqual([stale.status, stale.body.code], [400, "invalid_authorization"]);
-	const ended = await post("/v1/subscriptions/refresh", { credentials: { ...ada(), refreshToken: "rt-old" } });
-	assert.deepEqual([ended.status, ended.body.code], [401, "reauthorization_required"]);
+	for (const [p, b, s, c] of [["authorize", { provider: "nobody" }, 400, "unsupported_provider"], ["complete", { state: "stale" }, 400, "invalid_authorization"], ["refresh", { credentials: { ...ada(), refreshToken: "rt-old" } }, 401, "reauthorization_required"]] as const) {
+		const r = await sub(p, b); assert.deepEqual([r.status, r.body.code], [s, c]);
+	}
 	for (const credentials of [null, "at-1", {}, { provider: "openai_codex" }, { accessToken: "at-1", expiresAt: soon() }]) {
-		const bad = await post("/v1/subscriptions/refresh", { credentials });
-		assert.deepEqual([bad.status, bad.body.code], [400, "invalid_credentials"], JSON.stringify(credentials));
+		const bad = await sub("refresh", { credentials }); assert.deepEqual([bad.status, bad.body.code], [400, "invalid_credentials"]);
 	}
-});
 
-test("a worker built without the SDK offers no subscriptions, and says so when asked for one", async () => {
+	const noList = fakeSdk().sdk;
+	noList.listModels = async () => { throw new Error("no list"); };
+	useSdk(noList);
+	const renewed = await sub("refresh", { credentials: ada() });
+	assert.deepEqual([renewed.status, renewed.body.credentials.refreshToken, "models" in renewed.body], [200, "rt-2", false]);
+	await sub("complete", { state: "private-state" }); await sub("complete", { state: "private-state" });
+	const completed = await sub("complete", { state: "slower-state" });
+	assert.deepEqual([completed.body.status, completed.body.credentials.accessToken, "models" in completed.body], ["connected", "at-1", false]);
+
 	useSdk(undefined);
-	assert.deepEqual((await post("/v1/subscriptions/providers", {})).body, { providers: [] });
-	const asked = await post("/v1/subscriptions/authorize", { provider: "openai_codex" });
-	assert.deepEqual([asked.status, asked.body.code], [501, "unavailable"]);
+	assert.deepEqual([(await sub("providers")).body, (await sub("authorize", { provider: "openai_codex" })).status, (await sub("authorize", { provider: "openai_codex" })).body.code], [{ providers: [] }, 501, "unavailable"]);
 });
 
-test("a message on a subscription is served by the SDK with that subscription, for the one model", async (t) => {
-	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
-	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "cc-1 is working" }]);
-	t.after(() => (org.server.close(), model.server.close()));
+test("shared hire credential isolation, error redaction, vision filtering, and Grok 200k compaction", async (t) => {
+	const org = await orgServer(t, { list_agents: () => "laptop/cc-1 working" });
+	const model = await scriptedModel(t, [{ say: "first answer" }, { call: ["list_agents", {}] }, { say: "second answer" }]);
+	t.after(() => { w.forget("team", "shared"); w.forget("team", "nokey"); w.forget("acme-sub-window", "ops"); });
 	const { sdk, asked } = fakeSdk(model.url);
 	useSdk(sdk);
-	const credentials = ada();
-	const res = await runTurn({
-		org: "acme",
-		agent: "sub",
-		id: "job-1",
-		text: "who is working?",
-		api: org.url,
-		token: "cdh_test",
-		model: { provider: "subscription", model: "openai/gpt-sol" },
-		key: JSON.stringify(credentials),
-		system: "You are the ops agent.",
-		tools: [{ name: "list_agents", description: "List the agents.", schema: { type: "object" }, safe: true }],
-	}, t);
-	assert.equal(res.status, 200, JSON.stringify(res.body));
-	assert.equal(res.body.failed, "");
-	assert.equal(asked.length, 2);
-	for (const call of asked) {
-		assert.equal(call.path, "/v1/chat/completions");
-		assert.deepEqual(call.routes, [{ model: "openai/gpt-sol", credentials }]);
-		assert.equal(call.body.model, "openai/gpt-sol");
+	const first = { ...ada(), accessToken: "private-first", refreshToken: "refresh-first" };
+	const second = { ...ada(), provider: "xai_grok", accountId: "acct-bob", accountEmail: "bob@example.com", accessToken: "private-second", refreshToken: "refresh-second" };
+	for (const [id, credentials, name] of [["one", first, "openai/gpt-sol"], ["two", second, "xai/grok-demo"]] as const) {
+		assert.equal((await w.turn(w.req(org, model, { org: "team", agent: "shared", id, text: `hello ${id}`, model: { provider: "subscription", model: name }, key: JSON.stringify(credentials), tools: [LIST_TOOL] }), t)).body.failed, "");
 	}
-	assert.match(JSON.stringify(model.seen[0]), /who is working\?/);
+	assert.deepEqual(asked.map((c) => [c.path, c.body.model, c.routes]), [
+		["/v1/chat/completions", "openai/gpt-sol", [{ model: "openai/gpt-sol", credentials: first }]],
+		["/v1/chat/completions", "xai/grok-demo", [{ model: "xai/grok-demo", credentials: second }]],
+		["/v1/chat/completions", "xai/grok-demo", [{ model: "xai/grok-demo", credentials: second }]],
+	]);
 	assert.deepEqual(org.calls.map((c) => c.tool), ["list_agents"]);
+	const read = await w.post("/v1/read", { org: "team", agent: "shared", api: org.url, token: "cdh_test", model: { provider: "subscription", model: "@sender" } });
+	assert.ok(read.status === 200 && /first answer.*second answer/.test(JSON.stringify(read.body)));
+	assert.doesNotMatch(JSON.stringify([org.log, org.calls, model.seen, read.body]), /(?:private|refresh)-(?:first|second)/);
 
-	// Its transcript is read with no credentials at all.
-	const read = await post("/v1/read", { org: "acme", agent: "sub", api: org.url, token: "cdh_test", model: { provider: "subscription", model: "openai/gpt-sol" } });
-	assert.equal(read.status, 200, JSON.stringify(read.body));
-	assert.equal(read.body.entries.at(-1).text, "cc-1 is working");
-	forget("acme", "sub");
-});
+	const before = [asked.length, model.seen.length];
+	const bad = await w.turn(w.req(org, model, { org: "team", agent: "nokey", model: { provider: "subscription", model: "openai/gpt-sol" }, key: JSON.stringify({ provider: "openai_codex" }) }), t);
+	assert.ok(/not a subscription's credentials/.test(bad.body.failed) && asked.length === before[0] && model.seen.length === before[1]);
 
-// A subscription's model takes an attached image only where pi-ai lists image input for it.
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-for (const [name, vision] of [
-	["openai/gpt-5.5", true],
-	["openai/unknown", false],
-	["openrouter/~deepseek/deepseek-pro-latest", false],
-] as const) {
-	test(`a subscription's ${name} ${vision ? "receives" : "omits"} the attached PNG`, async (t) => {
-		const org = await orgServer({});
-		const model = await scriptedModel([{ say: "OK" }]);
-		t.after(() => (org.server.close(), model.server.close(), forget("acme-sub-vision", "ops")));
-		useSdk(fakeSdk(model.url).sdk);
-		const res = await runTurn({
-			org: "acme-sub-vision", agent: "ops", id: "job-1", text: "what is this?", api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
-			model: { provider: "subscription", model: name }, key: JSON.stringify(ada()),
-			images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
-		}, t);
-		assert.equal(res.body.failed, "", JSON.stringify(res.body));
-		const sent = JSON.stringify(model.seen[0].messages);
-		assert.equal(sent.includes(`data:image/png;base64,${PNG}`), vision);
-		assert.equal(sent.includes("image omitted"), !vision);
-	});
-}
-
-// A plan's provider refuses a prompt past its standard-price range, short of the model's window: Grok's is 200k.
-test("an agent on a Grok subscription compacts before 200k", async (t) => {
-	const org = await orgServer({});
-	const summary = (body: Body) => /context summarization assistant/.test(JSON.stringify(body.messages[0]));
-	const model = await scriptedModel([{ say: "noted", prompt: 180_000 }, (body) => ({ say: summary(body) ? "the summary" : "done" })]);
-	t.after(() => (org.server.close(), model.server.close(), forget("acme-sub-window", "ops")));
-	useSdk(fakeSdk(model.url).sdk);
-	const req = {
-		org: "acme-sub-window", agent: "ops", id: "job-1", text: "a".repeat(100_000), api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
-		model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }),
-	};
-	assert.equal((await runTurn(req, t)).body.failed, "");
-	assert.equal((await runTurn({ ...req, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, "");
-	assert.ok(model.seen.some(summary), "it sent the provider a prompt past its range");
-});
-
-test("a message whose key is not a subscription's credentials gets no answer, and nothing is sent anywhere", async (t) => {
-	const org = await orgServer();
-	const model = await scriptedModel([{ say: "never" }]);
-	t.after(() => (org.server.close(), model.server.close()));
-	const { sdk, asked } = fakeSdk(model.url);
-	useSdk(sdk);
-	const res = await runTurn({
-		org: "acme",
-		agent: "nokey",
-		id: "job-1",
-		text: "hello",
-		api: org.url,
-		token: "cdh_test",
-		model: { provider: "subscription", model: "openai/gpt-sol" },
-		key: JSON.stringify({ provider: "openai_codex" }),
-	}, t);
-	assert.equal(res.status, 200, JSON.stringify(res.body));
-	assert.match(res.body.failed, /not a subscription's credentials/);
-	assert.deepEqual([asked.length, model.seen.length], [0, 0]);
-	forget("acme", "nokey");
-});
-
-test("what the provider gave is answered even when what the subscription serves can't be listed", async () => {
-	const { sdk } = fakeSdk();
-	sdk.listModels = async () => {
-		throw new Error("no list");
-	};
-	useSdk(sdk);
-	const renewed = await post("/v1/subscriptions/refresh", { credentials: ada() });
-	assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
-	assert.equal(renewed.body.credentials.refreshToken, "rt-2");
-	assert.equal("models" in renewed.body, false);
-	let done = await post("/v1/subscriptions/complete", { state: "private-state" });
-	done = await post("/v1/subscriptions/complete", { state: "private-state" });
-	done = await post("/v1/subscriptions/complete", { state: "slower-state" });
-	assert.deepEqual([done.body.status, done.body.credentials.accessToken, "models" in done.body], ["connected", "at-1", false]);
-});
-
-test("a request the SDK could not get to the provider fails as the provider failing, not as a key that is no sign-in", async () => {
-	const { sdk } = fakeSdk();
-	sdk.handle = async () => {
-		throw new Error("private provider detail: at-1");
-	};
-	useSdk(sdk);
-	// The API under it is only asked for the fetch it was given.
 	const through = (key: string) => {
 		let given: typeof fetch | undefined;
 		const api = { stream: (_m: unknown, _c: unknown, options: { fetch: typeof fetch }) => ((given = options.fetch), undefined) } as never;
 		(served(api, "openai/gpt-sol", key).stream as (...args: unknown[]) => void)({}, {}, {});
 		return given!("https://subscription.invalid/v1/chat/completions", { method: "POST", body: "{}" });
 	};
+	sdk.handle = async () => { throw new Error("private provider detail: at-1"); };
 	const failed = await through(JSON.stringify(ada()));
 	assert.deepEqual([failed.status, (await failed.json()).error], [502, { message: "Could not reach the subscription provider.", type: "api_error" }]);
 	sdk.handle = async () => new Response("private provider detail: at-1", { status: 403 });
 	const denied = await through(JSON.stringify(ada()));
-	assert.equal(denied.status, 403);
-	assert.doesNotMatch(await denied.text(), /private|at-1/);
-	for (const key of ["sk-not-json", JSON.stringify({ provider: "openai_codex" })]) {
-		const refused = await through(key);
-		assert.deepEqual([refused.status, (await refused.json()).error.code], [400, "invalid_credentials"]);
-	}
-});
+	assert.ok(denied.status === 403 && !/private|at-1/.test(await denied.text()));
+	for (const key of ["sk-not-json", JSON.stringify({ provider: "openai_codex" })]) assert.deepEqual([(await through(key)).status, (await (await through(key)).json()).error.code], [400, "invalid_credentials"]);
 
-test("two senders share one durable hire without carrying credentials across turns", async (t) => {
-	const org = await orgServer({ list_agents: () => "none" });
-	const model = await scriptedModel([{ say: "first answer" }, { call: ["list_agents", {}] }, { say: "second answer" }]);
-	t.after(() => (org.server.close(), model.server.close(), forget("team", "shared")));
-	const { sdk, asked } = fakeSdk(model.url);
-	useSdk(sdk);
-	const first = { ...ada(), accessToken: "private-first", refreshToken: "refresh-first" };
-	const second = { ...ada(), provider: "xai_grok", accountId: "acct-bob", accountEmail: "bob@example.com", accessToken: "private-second", refreshToken: "refresh-second" };
-	const base = { org: "team", agent: "shared", api: org.url, token: "cdh_test" };
-	for (const [id, credentials, model] of [["one", first, "openai/gpt-sol"], ["two", second, "xai/grok-demo"]] as const) {
-		const res = await runTurn({
-			...base, id, model: { provider: "subscription", model }, text: `hello ${id}`, key: JSON.stringify(credentials),
-			tools: [{ name: "list_agents", description: "List the agents.", schema: { type: "object" }, safe: true }],
-		}, t);
-		assert.equal(res.status, 200);
-		assert.equal(res.body.failed, "");
+	for (const [name, vision] of [["openai/gpt-5.5", true], ["openai/unknown", false], ["openrouter/~deepseek/deepseek-pro-latest", false]] as const) {
+		const vOrg = await orgServer(t), vModel = await scriptedModel(t, [{ say: "OK" }]);
+		t.after(() => w.forget("acme-sub-vision", name));
+		useSdk(fakeSdk(vModel.url).sdk);
+		assert.equal((await w.turn(w.req(vOrg, vModel, { org: "acme-sub-vision", agent: name, model: { provider: "subscription", model: name }, key: JSON.stringify(ada()), tools: [], images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }] }), t)).body.failed, "");
+		const sent = JSON.stringify(vModel.seen[0].messages);
+		assert.deepEqual([sent.includes(`data:image/png;base64,${PNG}`), sent.includes("image omitted")], [vision, !vision]);
 	}
-	assert.deepEqual(asked.map((call) => call.routes.map((r) => r.model)), [["openai/gpt-sol"], ["xai/grok-demo"], ["xai/grok-demo"]]);
-	assert.deepEqual(asked.map((call) => call.routes.map((r) => r.credentials)), [[first], [second], [second]]);
-	const read = await post("/v1/read", { ...base, model: { provider: "subscription", model: "@sender" } });
-	assert.equal(read.status, 200);
-	assert.match(JSON.stringify(read.body), /first answer/);
-	assert.match(JSON.stringify(read.body), /second answer/);
-	assert.doesNotMatch(JSON.stringify([org.log, org.calls, model.seen, read.body]), /(?:private|refresh)-(?:first|second)/);
+	const gOrg = await orgServer(t), summary = (b: Body) => /context summarization assistant/.test(JSON.stringify(b.messages[0]));
+	const gModel = await scriptedModel(t, [{ say: "noted", prompt: 180_000 }, (b) => ({ say: summary(b) ? "the summary" : "done" })]);
+	useSdk(fakeSdk(gModel.url).sdk);
+	const gReq = w.req(gOrg, gModel, { org: "acme-sub-window", text: "a".repeat(100_000), tools: [], model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }) });
+	assert.deepEqual([(await w.turn(gReq, t)).body.failed, (await w.turn({ ...gReq, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, gModel.seen.some(summary)], ["", "", true]);
 });

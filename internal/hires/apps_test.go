@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/internal/require"
 )
 
 // `hire app` says what each place did with the hire's app, and opens only the links that still need a person.
@@ -24,12 +26,8 @@ func TestAppSaysWhatEachPlaceDidAndOpensWhatNeedsApproving(t *testing.T) {
 		{Kind: "mail", Title: "Mail", Failed: "Mail made no app: its token expired"},
 	}
 	out, err := srv.run(t, &script{}, "app", "ops", "--on", "chat")
-	if err != nil {
-		t.Fatalf("app ops: %v\n%s", err, out)
-	}
-	if !slices.Equal(srv.appAsked, []appRequest{{Name: "ops", On: "chat"}}) {
-		t.Fatalf("asked %+v", srv.appAsked)
-	}
+	require.NoError(t, err)
+	require.That(t, slices.Equal(srv.appAsked, []appRequest{{Name: "ops", On: "chat"}}), "asked %+v", srv.appAsked)
 	for _, want := range []string{
 		"Made ops on TeamChat.", "Approve ops on TeamChat:\nhttps://chat.example/approve/ops",
 		"ops is installed on HelpDesk.",

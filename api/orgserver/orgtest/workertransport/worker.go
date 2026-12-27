@@ -137,16 +137,16 @@ func NewFakeWorker(t *testing.T, post, read string) *FakeWorker {
 	return f
 }
 
-type logAt struct {
-	api, org, token, turn, scope, reader, readerSince, readerSource string
+type Log struct {
+	API, Org, Token, Turn, Scope, Reader, ReaderSince, ReaderSource string
 	last                                                            int64
 	entries                                                         []Entry
 }
 
-func (l *logAt) call(path string, in, out any) (int, error) {
+func (l *Log) Call(path string, in, out any) (int, error) {
 	raw, _ := json.Marshal(in)
-	req, _ := http.NewRequest(http.MethodPost, l.api+"/v1/"+l.org+"/agents/"+path, bytes.NewReader(raw))
-	req.Header.Set("Authorization", "Bearer "+l.token)
+	req, _ := http.NewRequest(http.MethodPost, l.API+"/v1/"+l.Org+"/agents/"+path, bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+l.Token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -163,7 +163,7 @@ func (l *logAt) call(path string, in, out any) (int, error) {
 	return res.StatusCode, nil
 }
 
-func (l *logAt) load() error {
+func (l *Log) load() error {
 	l.last, l.entries = 0, nil
 	id := ""
 	for {
@@ -176,7 +176,7 @@ func (l *logAt) load() error {
 				Data string `json:"data"`
 			} `json:"entries"`
 		}
-		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id, "page": true, "turn": l.turn, "scope": l.scope, "reader": l.reader, "reader_since": l.readerSince, "reader_source": l.readerSource}, &opened); err != nil {
+		if _, err := l.Call("log/open", map[string]any{"seq": l.last, "id": id, "page": true, "turn": l.Turn, "scope": l.Scope, "reader": l.Reader, "reader_since": l.ReaderSince, "reader_source": l.ReaderSource}, &opened); err != nil {
 			return err
 		}
 		if opened.Reset {
@@ -195,10 +195,10 @@ func (l *logAt) load() error {
 	}
 }
 
-func (l *logAt) add(en Entry) (int, error) {
+func (l *Log) add(en Entry) (int, error) {
 	en.At = time.Now()
 	data, _ := json.Marshal(en)
-	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "scope": l.scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	code, err := l.Call("log/commit", map[string]any{"turn": l.Turn, "scope": l.Scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
 	if err == nil {
 		l.last++
 		l.entries = append(l.entries, en)
@@ -225,7 +225,7 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
+	log := &Log{Turn: in.ID, Scope: in.Scope, API: in.API, Org: in.Org, Token: in.Token}
 	if what, ok := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); ok {
 		if f.Subscriptions == nil {
 			send(501, nil)
@@ -266,7 +266,7 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
-		log.reader, log.readerSince, log.readerSource = in.Reader, in.ReaderSince, in.ReaderSource
+		log.Reader, log.ReaderSince, log.ReaderSource = in.Reader, in.ReaderSince, in.ReaderSource
 		f.Reads.Add(1)
 		f.Mu.Lock()
 		gate := f.held
@@ -309,7 +309,7 @@ type workerInput struct {
 }
 
 func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan Offer) (int, any) {
-	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
+	log := &Log{Turn: in.ID, Scope: in.Scope, API: in.API, Org: in.Org, Token: in.Token}
 
 	if f.Down.Add(-1) >= 0 {
 		return http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"}
@@ -403,7 +403,7 @@ func (f *FakeWorker) steer(ctx context.Context, offers <-chan Offer, replay int)
 func (s *steering) halt() { s.cancel(); <-s.done }
 
 // Wait for replay before closing admission, even when the primary already finished.
-func (s *steering) finish(log *logAt) ([]string, int, error) {
+func (s *steering) finish(log *Log) ([]string, int, error) {
 
 	<-s.snapshot
 	s.halt()
@@ -430,7 +430,7 @@ func (s *steering) finish(log *logAt) ([]string, int, error) {
 }
 
 // "force" bypasses the offered tool list to exercise server-side denial.
-func (f *FakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }, box *computer, images []WorkerImage) (failed string, code int, err error) {
+func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools []struct{ Name string }, box *computer, images []WorkerImage) (failed string, code int, err error) {
 	if err := log.load(); err != nil {
 		return "", 0, err
 	}
@@ -541,9 +541,9 @@ func (f *FakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	} else {
 		raw, _ := json.Marshal(args)
 		result = Entry{Role: "tool", Name: name, Input: string(raw)}
-		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id, "scope": log.scope})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/tool", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+log.token)
+		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id, "scope": log.Scope})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.API+"/v1/"+log.Org+"/agents/tool", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+log.Token)
 		req.Header.Set("Content-Type", "application/json")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

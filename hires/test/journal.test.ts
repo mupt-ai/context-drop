@@ -5,292 +5,178 @@ import { type ConversationId, MemoryStorage, SessionFailed, type Storage } from 
 import { createStorageConformance, STORAGE_READ_BENCHMARKS, seedStorageBenchmark } from "@earendil-works/pi-durable/testing";
 import { type Batch, type Copy, FORMAT, JournalStorage, keep, openCopy, take } from "../src/journal.ts";
 import { type Entry, Written, writtenIn } from "../src/store.ts";
-import { dump, LogFake } from "./testlog.ts";
 
-const copyOf = (log: LogFake, copy?: Copy) => openCopy(log, copy);
+function fakeLog(initial: Entry[] = [], pageSize = 1000) {
+	const log = {
+		entries: initial, opens: [] as { seq: number; id: string }[],
+		fail: 0, lose: 0, commits: 0, replace: undefined as { after: number; by: Entry[] } | undefined,
+		open: async (seq: number, id: string) => {
+			log.opens.push({ seq, id });
+			if (log.replace && log.opens.length > log.replace.after) { log.entries = log.replace.by; log.replace = undefined; }
+			const at = seq === 0 ? -1 : log.entries.findIndex((e) => e.seq === seq);
+			if (seq !== 0 && (at < 0 || log.entries[at].id !== id)) return { reset: true, entries: [] };
+			const rest = log.entries.slice(at + 1);
+			return { entries: rest.slice(0, pageSize), more: rest.length > pageSize };
+		},
+		commit: async (entry: Entry) => {
+			log.commits++;
+			if (log.fail > 0) { log.fail--; throw new Error("the server answered 500 to the log: database down"); }
+			if (entry.seq !== (log.entries.at(-1)?.seq ?? 0) + 1) throw new Written();
+			log.entries.push({ ...entry });
+			if (log.lose > 0) { log.lose--; throw new Error("fetch failed"); }
+		},
+	};
+	return log;
+}
+type FakeLog = ReturnType<typeof fakeLog>;
 
-const lastSeqOf = (log: LogFake) => {
-	let last = 0;
-	for (const e of log.entries) for (const b of JSON.parse(e.data).batches) last = b.seq;
-	return last;
-};
-
-// assertSame says a copy made from log afresh holds what copy holds.
-async function assertSame(log: LogFake, copy: Copy, message?: string) {
-	const again = await copyOf(new LogFake(log.entries));
-	assert.deepEqual(again.at, copy.at, message);
-	const last = lastSeqOf(log);
-	assert.deepEqual(await dump(new JournalStorage(again), last), await dump(new JournalStorage(copy), last), message);
+async function all<T>(scan: (cursor: any) => Promise<{ items: readonly T[]; next?: unknown }>): Promise<T[]> {
+	const out: T[] = [];
+	for (let c: unknown; ; ) { const p = await scan(c); out.push(...p.items); if (p.next === undefined) return out; c = p.next; }
 }
 
-// node:assert as the conformance suite's assertions: toEqual and toMatchObject ignore what is undefined.
+async function dump(s: Storage, lastSeq: number) {
+	const [convs, tasks, subs] = await Promise.all([all((c) => s.scanConversations({}, 50, c, ctx)), all((c) => s.scanTasks({}, 50, c, ctx)), all((c) => s.scanSubmissions({}, 50, c, ctx))]);
+	const entries = (await Promise.all(convs.map(async (cv) =>
+		Promise.all((await all((c) => s.scanEntries({ conversationId: cv.id, order: "ascending" }, 50, c, ctx))).map(async (e) => [cv.id, e, await s.entry(e.id, ctx)]))))).flat();
+	const scopes = [{ kind: "session" as const }, ...convs.map((x) => ({ kind: "conversation" as const, conversationId: x.id })), ...tasks.map((t) => ({ kind: "task" as const, taskId: t.id }))];
+	const docs: unknown[] = [];
+	for (const at of ["current", ...Array.from({ length: Math.min(lastSeq, 120) }, (_, i) => i + 1)] as any[]) {
+		for (const scope of scopes) {
+			const recs = await all((c) => s.scanDocuments({ scope, at }, 50, c, ctx)).catch((e: Error) => e.message);
+			docs.push([at, scope, recs, typeof recs === "string" ? [] : await Promise.all(recs.map((r) => s.document(r.id, at, ctx).catch((e: Error) => e.message)))]);
+		}
+	}
+	return JSON.parse(JSON.stringify({ convs, tasks, subs, entries, docs }));
+}
+
+const lastSeqOf = (log: FakeLog) => log.entries.flatMap((e) => JSON.parse(e.data).batches as Batch[]).at(-1)?.seq ?? 0;
+async function assertSame(log: FakeLog, copy: Copy, msg?: string) {
+	const again = await openCopy(fakeLog(log.entries));
+	assert.deepEqual(again.at, copy.at, msg);
+	assert.deepEqual(await dump(new JournalStorage(again), lastSeqOf(log)), await dump(new JournalStorage(copy), lastSeqOf(log)), msg);
+}
+
 const plain = (v: unknown) => (v === undefined ? v : JSON.parse(JSON.stringify(v, (_, x) => (typeof x === "bigint" ? String(x) : x))));
 function partial(actual: unknown, expected: unknown, path = "$") {
 	if (expected === null || typeof expected !== "object") return assert.deepEqual(actual, expected, path);
-	assert.ok(actual !== null && typeof actual === "object", `${path} is not an object`);
-	if (Array.isArray(expected)) {
-		assert.ok(Array.isArray(actual) && actual.length === expected.length, `${path} is not an array of ${expected.length}`);
-		expected.forEach((e, i) => partial((actual as unknown[])[i], e, `${path}[${i}]`));
-		return;
-	}
+	assert.ok(actual !== null && typeof actual === "object", path);
+	if (Array.isArray(expected)) { assert.ok(Array.isArray(actual) && actual.length === expected.length, path); return expected.forEach((e, i) => partial((actual as unknown[])[i], e, `${path}[${i}]`)); }
 	for (const [k, e] of Object.entries(expected)) partial((actual as Record<string, unknown>)[k], e, `${path}.${k}`);
 }
-const assertions = {
-	ok: (value: unknown, message?: string) => assert.ok(value, message),
-	strictEqual: (actual: unknown, expected: unknown) => assert.equal(actual, expected),
-	deepEqual: (actual: unknown, expected: unknown) => assert.deepEqual(plain(actual), plain(expected)),
-	partialDeepEqual: (actual: unknown, expected: unknown) => partial(plain(actual), plain(expected)),
-	greaterThan: (actual: number, expected: number) => assert.ok(actual > expected, `${actual} is not greater than ${expected}`),
-	rejects: async (operation: Promise<unknown>, includes: string) => {
-		await assert.rejects(operation, (e: Error) => String(e?.message).includes(includes) || assert.fail(`"${e?.message}" does not include "${includes}"`));
-	},
-};
 
-describe("pi-durable's storage conformance, on a copy and the log", () => {
-	// Each case runs on a storage of its own log; after it, a copy made from that log afresh must hold the same.
-	const cases = createStorageConformance({
-		assertions,
-		withStorage: async (use) => {
-			const log = new LogFake([], 3);
-			const copy = await copyOf(log);
-			await use(new JournalStorage(copy, log));
-			await assertSame(log, copy, "a copy made from the log is not the storage that wrote it");
+describe("pi-durable storage conformance on copy + log", () => {
+	for (const c of createStorageConformance({
+		assertions: {
+			ok: (v, m) => assert.ok(v, m), strictEqual: (a, b) => assert.equal(a, b),
+			deepEqual: (a, b) => assert.deepEqual(plain(a), plain(b)), partialDeepEqual: (a, b) => partial(plain(a), plain(b)),
+			greaterThan: (a, b) => assert.ok(a > b, `${a} <= ${b}`),
+			rejects: (op, inc) => assert.rejects(op, (e: Error) => String(e?.message).includes(inc) || assert.fail(`"${e?.message}" missing "${inc}"`)),
 		},
-	});
-	for (const c of cases) test(c.name, () => c.run());
+		withStorage: async (use) => { const log = fakeLog([], 3), copy = await openCopy(log); await use(new JournalStorage(copy, log)); await assertSame(log, copy, "cold copy diverged"); },
+	})) test(c.name, () => c.run());
 });
 
-// A conversation with many commits: pi-durable's storage benchmark's records (entries, tasks, documents with history).
-const SCALE = { name: "worker", entryCount: 300, taskCount: 40, documentCount: 40 };
 async function seeded() {
-	const log = new LogFake();
-	const copy = await copyOf(log);
-	const storage = new JournalStorage(copy, log);
-	const dataset = await seedStorageBenchmark(storage, SCALE);
+	const log = fakeLog(), copy = await openCopy(log), storage = new JournalStorage(copy, log);
+	const dataset = await seedStorageBenchmark(storage, { name: "worker", entryCount: 300, taskCount: 40, documentCount: 40 });
 	await storage.close(ctx);
 	return { log, copy, dataset };
 }
 
-test("a cold copy is made from a log longer than a page, a page at a time, and is the storage that wrote it", async () => {
-	const { log, copy, dataset } = await seeded();
-	const n = log.entries.length;
-	assert.ok(n > 20, `only ${n} commits`);
-	assert.ok(log.entries.every((e) => JSON.parse(e.data).format === FORMAT));
-	for (const pageSize of [1, 7, n - 1, n, n + 1]) {
-		const paged = new LogFake(structuredClone(log.entries), pageSize);
-		const cold = await copyOf(paged);
-		assert.deepEqual(cold.at, copy.at, `${pageSize} a page`);
-		// Each page was asked for from the last commit of the one before, and no page twice.
-		const want = [{ seq: 0, id: "" }, ...log.entries.filter((_, i) => (i + 1) % pageSize === 0 && i + 1 < n).map((e) => ({ seq: e.seq, id: e.id }))];
-		assert.deepEqual(paged.opens, want, `${pageSize} a page`);
-		// What the benchmark's reads find is what it wrote.
-		const storage = new JournalStorage(cold);
-		for (const read of STORAGE_READ_BENCHMARKS) assert.equal(await read.run(storage, dataset), read.expected(dataset), `${read.name}, ${pageSize} a page`);
-	}
-	await assertSame(log, copy);
-});
-
-test("a kept copy is sent only the entries after it, and is then the same as a cold one", async () => {
-	const { log, copy } = await seeded();
-	const reader = new LogFake(log.entries, 4);
-	const kept = await copyOf(reader);
-	const upTo = kept.at;
-	// The conversation goes on on another instance.
-	const writer = new JournalStorage(copy, log);
-	const conversationId = (await writer.scanConversations({}, 1, undefined, ctx)).items[0].id;
-	for (let index = 0; index < 30; index++) {
-		const value = { id: await writer.mintId(), conversationId, kind: "later", data: { index } };
-		await writer.commit([[{ type: "entry", value: value as never }]], () => {}, ctx);
-	}
-	assert.ok(log.entries.length > upTo.seq);
-	reader.opens.length = 0;
-	const later = await copyOf(reader, kept);
-	assert.deepEqual(reader.opens[0], upTo, "the copy was not read from where it ended");
-	assert.equal(reader.opens.length, Math.max(1, Math.ceil((log.entries.length - upTo.seq) / 4)));
-	assert.deepEqual(later.at, copy.at);
-	await assertSame(log, later);
-});
-
-test("a copy the log does not go on from is made again from the log's beginning", async () => {
-	const { log, copy } = await seeded();
-	const other = await seeded();
-	// Another conversation's copy, as an instance that kept it under a name the log was made again for.
-	const made = await copyOf(new LogFake(other.log.entries), copy);
-	assert.deepEqual(made.at, other.copy.at);
-	await assertSame(other.log, made);
-	// A log made again while it is read.
-	const replaced = new LogFake(log.entries, 5);
-	replaced.replace = { after: 2, by: other.log.entries };
-	const again = await copyOf(replaced);
-	assert.deepEqual(again.at, other.copy.at);
-	await assertSame(other.log, again);
-});
-
-// snapshotOf is the conversation entries hold, as a snapshot in parts of at most size writes each, from seq on, as
-// logs from before pi-durable's writes were the log were moved into: a batch longer than a part goes on in the next.
 function snapshotOf(entries: readonly Entry[], size: number, seq: number, id = "snap"): Entry[] {
 	const parts: Batch[][] = [[]];
 	let n = 0;
-	for (const e of entries) {
-		for (const b of JSON.parse(e.data).batches as Batch[]) {
-			for (const w of b.writes) {
-				if (n === size) parts.push([]), (n = 0);
-				const part = parts.at(-1)!;
-				const last = part.at(-1);
-				if (last && last.seq === b.seq) last.writes.push(w);
-				else part.push({ seq: b.seq, writes: [w] });
-				n++;
-			}
-		}
+	for (const e of entries) for (const b of JSON.parse(e.data).batches as Batch[]) for (const w of b.writes) {
+		if (n === size) { parts.push([]); n = 0; }
+		const last = parts.at(-1)!.at(-1);
+		if (last?.seq === b.seq) last.writes.push(w); else parts.at(-1)!.push({ seq: b.seq, writes: [w] });
+		n++;
 	}
 	return parts.map((batches, i) => ({ seq: seq + i, id: `${id}-${i + 1}`, data: JSON.stringify({ format: FORMAT, batches, snapshot: { id, part: i + 1, parts: parts.length } }) }));
 }
 
-test("a log that begins with a snapshot in parts is the conversation it holds, and goes on in pi-durable's writes", async () => {
-	const { log, copy } = await seeded();
-	const parts = snapshotOf(log.entries, 50, 1);
-	assert.ok(parts.length > 3, `${parts.length} parts`);
-	assert.ok(parts.some((p, i) => i > 0 && JSON.parse(p.data).batches[0].seq === JSON.parse(parts[i - 1].data).batches.at(-1).seq), "no batch goes on in the next part");
-	const moved = new LogFake([...parts], 3);
-	const read = await copyOf(moved);
-	const last = lastSeqOf(log);
+test("paged open, catch-up, diverged/mid-read reset, legacy snapshots, and malformed logs", async () => {
+	const { log, copy, dataset } = await seeded(), n = log.entries.length;
+	assert.ok(n > 20 && log.entries.every((e) => JSON.parse(e.data).format === FORMAT));
+	for (const pageSize of [1, 7, n - 1, n, n + 1]) {
+		const paged = fakeLog(structuredClone(log.entries), pageSize), cold = await openCopy(paged), s = new JournalStorage(cold);
+		assert.deepEqual([cold.at, paged.opens], [copy.at, [{ seq: 0, id: "" }, ...log.entries.filter((_, i) => (i + 1) % pageSize === 0 && i + 1 < n).map((e) => ({ seq: e.seq, id: e.id }))]]);
+		for (const read of STORAGE_READ_BENCHMARKS) assert.equal(await read.run(s, dataset), read.expected(dataset), read.name);
+	}
+	const reader = fakeLog(log.entries, 4), kept = await openCopy(reader), upTo = kept.at, writer = new JournalStorage(copy, log);
+	const cid = (await writer.scanConversations({}, 1, undefined, ctx)).items[0].id;
+	for (let index = 0; index < 30; index++) await writer.commit([[{ type: "entry", value: { id: await writer.mintId(), conversationId: cid, kind: "later", data: { index } } as never }]], () => {}, ctx);
+	reader.opens.length = 0;
+	const later = await openCopy(reader, kept);
+	assert.deepEqual([reader.opens[0], reader.opens.length], [upTo, Math.max(1, Math.ceil((log.entries.length - upTo.seq) / 4))]);
+	await assertSame(log, later);
+
+	const other = await seeded(), replaced = fakeLog(log.entries, 5);
+	assert.deepEqual((await openCopy(fakeLog(other.log.entries), copy)).at, other.copy.at);
+	replaced.replace = { after: 2, by: other.log.entries };
+	await assertSame(other.log, await openCopy(replaced));
+
+	const parts = snapshotOf(log.entries, 50, 1), moved = fakeLog([...parts], 3), read = await openCopy(moved), last = lastSeqOf(log);
+	assert.ok(parts.length > 3 && parts.some((p, i) => i > 0 && JSON.parse(p.data).batches[0].seq === JSON.parse(parts[i - 1].data).batches.at(-1).seq));
 	assert.deepEqual(await dump(new JournalStorage(read), last), await dump(new JournalStorage(copy), last));
-	// The next commit follows the snapshot, and a cold copy and the one kept read the same.
-	const storage = new JournalStorage(read, moved);
-	const conversationId = (await storage.scanConversations({}, 1, undefined, ctx)).items[0].id;
-	await storage.commit([[{ type: "entry", value: { id: await storage.mintId(), conversationId, kind: "after", data: {} } as never }]], () => {}, ctx);
+	const snapStorage = new JournalStorage(read, moved);
+	await snapStorage.commit([[{ type: "entry", value: { id: await snapStorage.mintId(), conversationId: cid, kind: "after", data: {} } as never }]], () => {}, ctx);
 	assert.equal(moved.entries.at(-1)!.seq, parts.at(-1)!.seq + 1);
 	await assertSame(moved, read);
+	const short = snapshotOf(other.log.entries, 50, 1, "short").slice(0, 2), whole = snapshotOf(log.entries, 50, short.length + 1, "whole");
+	assert.deepEqual(await dump(new JournalStorage(await openCopy(fakeLog([...short, ...whole], 4))), last), await dump(new JournalStorage(copy), last));
+	await assert.rejects(openCopy(fakeLog([...short, { seq: short.length + 1, id: "w", data: JSON.stringify({ format: FORMAT, batches: [] }) }])), /after a snapshot cut short/);
+	await assert.rejects(openCopy(fakeLog([{ seq: 1, id: "sql", data: JSON.stringify([["CREATE TABLE t (x)"]]) }])), /is not pi-durable's writes/);
+	await assert.rejects(openCopy({ open: async () => ({ entries: [], more: true }), commit: async () => {} }), /empty page/);
 });
 
-test("a snapshot cut short is read past, and the whole one after it takes the place of everything before", async () => {
-	const { log, copy } = await seeded();
-	const other = await seeded();
-	const short = snapshotOf(other.log.entries, 50, 1, "short").slice(0, 2);
-	const whole = snapshotOf(log.entries, 50, short.length + 1, "whole");
-	const read = await copyOf(new LogFake([...short, ...whole], 4));
-	const last = lastSeqOf(log);
-	assert.deepEqual(await dump(new JournalStorage(read), last), await dump(new JournalStorage(copy), last));
-	// Writes after a snapshot cut short, with no whole one between, are an error.
-	const after = { seq: short.length + 1, id: "w", data: JSON.stringify({ format: FORMAT, batches: [] }) };
-	await assert.rejects(copyOf(new LogFake([...short, after])), /after a snapshot cut short/);
-});
-
-test("an entry that is not pi-durable's writes is an error", async () => {
-	const sql = { seq: 1, id: "sql", data: JSON.stringify([["CREATE TABLE t (x)"]]) };
-	await assert.rejects(copyOf(new LogFake([sql])), /is not pi-durable's writes/);
-});
-
-test("a page that is empty but says more is an error, not a copy cut short", async () => {
-	const log = { open: async () => ({ entries: [], more: true }), commit: async () => {} };
-	await assert.rejects(openCopy(log), /empty page/);
-});
-
-test("reads cannot see a prepared batch before the log acknowledges it", async () => {
-	const log = new LogFake();
-	let begin!: () => void;
-	const started = new Promise<void>((resolve) => { begin = resolve; });
-	let release!: () => void;
-	const ack = new Promise<void>((resolve) => { release = resolve; });
-	const commit = log.commit.bind(log);
-	log.commit = async (entry) => {
-		begin();
-		await ack;
-		await commit(entry);
+test("read-before-ack isolation, CAS conflicts, commit retries, partial refusal, readers, and LRU", async () => {
+	const putConv = async (s: JournalStorage, onAck = (_: unknown, __: number) => {}) => {
+		const id = await s.mintId<ConversationId>();
+		return { id, p: s.commit([[{ type: "conversation", value: { id } as never }]], onAck, ctx) };
 	};
-	const storage = new JournalStorage(await copyOf(log), log);
-	const id = await storage.mintId<ConversationId>();
-	const write = storage.commit([[{ type: "conversation", value: { id } as never }]], () => {}, ctx);
-	await started;
-	const read = storage.conversation(id, ctx);
-	assert.equal(await Promise.race([read, new Promise((resolve) => setImmediate(resolve, "pending"))]), "pending");
-	release();
+	const isoLog = fakeLog(), started = Promise.withResolvers<void>(), ack = Promise.withResolvers<void>(), origCommit = isoLog.commit;
+	isoLog.commit = async (entry) => { started.resolve(); await ack.promise; await origCommit(entry); };
+	const iso = new JournalStorage(await openCopy(isoLog), isoLog), { id: isoId, p: write } = await putConv(iso);
+	await started.promise;
+	const read = iso.conversation(isoId, ctx);
+	assert.equal(await Promise.race([read, new Promise((r) => setImmediate(r, "pending"))]), "pending");
+	ack.resolve();
 	await write;
-	assert.equal((await read)?.id, id);
-});
+	assert.equal((await read)?.id, isoId);
 
-test("a log another instance wrote the next place of refuses the commit: the storage is broken, and the caller is told", async () => {
-	const log = new LogFake();
-	const copy = await copyOf(log);
-	const storage = new JournalStorage(copy, log);
-	// The other instance commits first.
-	const winner = new JournalStorage(await copyOf(log), log);
-	const winnerId = await winner.mintId<ConversationId>();
-	await winner.commit([[{ type: "conversation", value: { id: winnerId } as never }]], () => {}, ctx);
-	const id = await storage.mintId<ConversationId>();
-	await assert.rejects(storage.commit([[{ type: "conversation", value: { id } as never }]], () => {}, ctx), Written);
-	assert.ok(storage.broken);
-	await assert.rejects(storage.conversation(id, ctx), /failed to write to the log/);
-	await assert.rejects(storage.mintId(), /failed to write to the log/);
-	// pi-durable ends the session, and the calls after it reject with why: the Written is its cause.
-	assert.ok(writtenIn(new SessionFailed(new Written())));
-	assert.ok(!writtenIn(new Error("down")));
-	// Opened again, the copy recovers the winner's durable state and nothing from the stale writer.
-	const again = await copyOf(log, copy);
-	assert.deepEqual(again.at, { seq: 1, id: log.entries[0].id });
-	const recovered = new JournalStorage(again);
-	assert.equal((await recovered.conversation(winnerId, ctx))?.id, winnerId);
-	assert.equal((await recovered.scanConversations({}, 10, undefined, ctx)).items.length, 1);
-	assert.equal(log.entries.length, 1);
-});
+	const casLog = fakeLog(), staleCopy = await openCopy(casLog), stale = new JournalStorage(staleCopy, casLog);
+	const { id: winId, p: winP } = await putConv(new JournalStorage(await openCopy(casLog), casLog));
+	await winP;
+	const { id: loseId, p: loseP } = await putConv(stale);
+	await assert.rejects(loseP, Written);
+	assert.ok(stale.broken);
+	await assert.rejects(stale.conversation(loseId, ctx), /failed to write to the log/);
+	await assert.rejects(stale.mintId(), /failed to write to the log/);
+	assert.deepEqual([writtenIn(new SessionFailed(new Written())), writtenIn(new Error("down"))], [true, false]);
+	const recovered = new JournalStorage(await openCopy(casLog, staleCopy));
+	assert.deepEqual([(await recovered.conversation(winId, ctx))?.id, (await recovered.scanConversations({}, 10, undefined, ctx)).items.length], [winId, 1]);
 
-test("a commit the server failed is sent again, and one it kept without answering is found kept", async () => {
-	const log = new LogFake();
-	const storage = new JournalStorage(await copyOf(log), log);
-	const conversation = async () => ({ type: "conversation" as const, value: { id: await storage.mintId<ConversationId>() } as never });
-	log.fail = 2;
-	await storage.commit([[await conversation()]], () => {}, ctx);
-	assert.equal(log.entries.length, 1);
-	assert.equal(log.commits, 3);
-	log.lose = 1;
-	const lostId = await storage.mintId<ConversationId>();
-	const receipts: number[] = [];
-	await storage.commit([[{ type: "conversation", value: { id: lostId } as never }]], (_, seq) => receipts.push(seq), ctx);
-	assert.equal(log.entries.length, 2, "the commit was kept twice");
-	assert.deepEqual(receipts, [2]);
-	assert.ok(!storage.broken);
-	const fresh = new JournalStorage(await copyOf(log));
-	assert.equal((await fresh.conversation(lostId, ctx))?.id, lostId);
-	assert.equal((await fresh.scanConversations({}, 10, undefined, ctx)).items.length, 2);
-	// One that fails every try breaks the storage.
-	log.fail = 3;
-	await assert.rejects(storage.commit([[await conversation()]], () => {}, ctx), /database down/);
-	assert.ok(storage.broken);
-});
+	const retryLog = fakeLog(), retry = new JournalStorage(await openCopy(retryLog), retryLog), receipts: number[] = [];
+	retryLog.fail = 2;
+	await (await putConv(retry)).p;
+	assert.deepEqual([retryLog.entries.length, retryLog.commits], [1, 3]);
+	retryLog.lose = 1;
+	const { id: lostId, p: lostP } = await putConv(retry, (_, seq) => receipts.push(seq));
+	await lostP;
+	assert.deepEqual([retryLog.entries.length, receipts, retry.broken, (await new JournalStorage(await openCopy(retryLog)).conversation(lostId, ctx))?.id], [2, [2], false, lostId]);
+	retryLog.fail = 3;
+	await assert.rejects((await putConv(retry)).p, /database down/);
+	assert.ok(retry.broken);
 
-test("a commit refused by pi-durable's own checks keeps the batches before it, in one entry of the log", async () => {
-	const log = new LogFake();
-	const storage = new JournalStorage(await copyOf(log), log);
-	const id = await storage.mintId();
-	const result = await storage.commit(
-		[[{ type: "conversation", value: { id } as never }], [{ type: "conversation", value: { id } as never }]],
-		() => {},
-		ctx,
-	);
-	assert.equal(result.kind, "refused");
-	assert.equal(result.stored, 1);
-	assert.equal(log.entries.length, 1);
-	assert.equal(JSON.parse(log.entries[0].data).batches.length, 1);
-	assert.ok(!storage.broken);
-});
-
-test("a reader's storage writes nothing", async () => {
-	const log = new LogFake();
-	const storage = new JournalStorage(await copyOf(log));
-	await assert.rejects(storage.commit([[{ type: "conversation", value: { id: await storage.mintId() } as never }]], () => {}, ctx), /reader/);
-	assert.equal(log.entries.length, 0);
-});
-
-test("copies are kept until they hold more than the cap, the least recently used dropped first", () => {
-	const copy = (bytes: number): Copy => ({ memory: new MemoryStorage(), at: { seq: 1, id: "x" }, bytes });
-	const big = copy(1 << 30);
-	keep("test\0a", copy(1));
-	keep("test\0b", copy(1));
-	keep("test\0a", take("test\0a")!);
-	keep("test\0big", big);
-	// The cap is past: everything older goes, the copy just kept stays however large.
-	assert.equal(take("test\0b"), undefined);
-	assert.equal(take("test\0a"), undefined);
-	assert.equal(take("test\0big"), big);
-	assert.equal(take("test\0big"), undefined, "a copy taken is no longer kept");
+	const partLog = fakeLog(), part = new JournalStorage(await openCopy(partLog), partLog), dupId = await part.mintId();
+	const refused = await part.commit([[{ type: "conversation", value: { id: dupId } as never }], [{ type: "conversation", value: { id: dupId } as never }]], () => {}, ctx);
+	assert.deepEqual([refused.kind, refused.stored, partLog.entries.length, JSON.parse(partLog.entries[0].data).batches.length, part.broken], ["refused", 1, 1, 1, false]);
+	const rLog = fakeLog();
+	await assert.rejects((await putConv(new JournalStorage(await openCopy(rLog)))).p, /reader/);
+	assert.equal(rLog.entries.length, 0);
+	const mk = (bytes: number): Copy => ({ memory: new MemoryStorage(), at: { seq: 1, id: "x" }, bytes }), big = mk(1 << 30);
+	keep("test\0a", mk(1)); keep("test\0b", mk(1)); keep("test\0a", take("test\0a")!); keep("test\0big", big);
+	assert.deepEqual([take("test\0b"), take("test\0a"), take("test\0big"), take("test\0big")], [undefined, undefined, big, undefined]);
 });

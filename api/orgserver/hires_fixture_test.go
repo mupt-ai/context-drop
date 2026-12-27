@@ -1,45 +1,145 @@
 package orgserver
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/require"
 
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// fixtureEntries observes only fake-worker writes to test storage, not a
+// must calls an org endpoint as c, and fails the test when it is refused.
+func must(t *testing.T, c pool.Client, route string, in, out any) {
+	t.Helper()
+	require.NoError(t, c.Post(context.Background(), route, in, out))
+}
+
+// tell hands a hire a message from c's machine.
+func tell(t *testing.T, c pool.Client, agent, text string) {
+	t.Helper()
+	_, err := c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text})
+	require.NoError(t, err)
+}
+
+// makeHire has b make a hire in the lab's console.
+func makeHire(t *testing.T, b *browser, in hires.Settings) (made consoleAgent) {
+	t.Helper()
+	require.Equal(t, b.call("POST", "agents?org=lab", true, in, &made), http.StatusCreated)
+	return made
+}
+
+// consoleSend has b message the lab's hire of that name in the console.
+func consoleSend(t *testing.T, b *browser, name, text string) {
+	t.Helper()
+	require.Equal(t, b.call("POST", "agents/"+name+"/messages?org=lab", true, map[string]string{"text": text}, nil), http.StatusAccepted)
+}
+
+// rejoined gives a member of the lab another membership epoch, as when they are removed and join again.
+func rejoined(t *testing.T, l lab, name, epoch string) {
+	t.Helper()
+	_, err := l.server.store.db.Exec(`UPDATE org_members SET added_at = ? WHERE org = 'lab' AND user_id IN (SELECT id FROM users WHERE name = ?)`, epoch, name)
+	require.NoError(t, err)
+}
+
+// asHire is the client a worker calls the server with while it runs a turn of the org's hire, ops.
+func asHire(o *org, turn workerTurn) pool.Client {
+	return pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turn.Token}}
+}
+
+// said returns the hire's transcript entry that holds text, once there is one.
+func said(t *testing.T, c pool.Client, agent, text string) string {
+	t.Helper()
+	var got string
+	waitFor(t, "the hire's "+text, func() bool {
+		res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+		if err != nil {
+			return false
+		}
+		for _, e := range res.Entries {
+			if strings.Contains(e.Text, text) && !strings.HasPrefix(e.Text, "handled: ") {
+				got = e.Text
+			}
+		}
+		return got != ""
+	})
+	return got
+}
+
+// holds reports whether an agent's transcript holds text, after its queue has had a moment to empty.
+func holds(t *testing.T, c pool.Client, agent, text string) bool {
+	t.Helper()
+	time.Sleep(200 * time.Millisecond)
+	res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+	require.NoError(t, err)
+	return slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, text) })
+}
+
+// handledOnce reports whether the hire's transcript holds a message once, and its answer.
+func handledOnce(c pool.Client, agent, text string) bool {
+	res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+	if err != nil {
+		return false
+	}
+	asked, answered := 0, false
+	for _, e := range res.Entries {
+		if e.Type == "user" && strings.HasSuffix(e.Text, "\n\n"+text) {
+			asked++
+		}
+		answered = answered || e.Text == "handled: "+text
+	}
+	return asked == 1 && answered
+}
+
+// waiting is how many messages the org's hire has not finished with.
+func waiting(c pool.Client) int {
+	var l hires.List
+	if c.Post(context.Background(), "agents/list", struct{}{}, &l) != nil || len(l.Agents) == 0 {
+		return -1
+	}
+	return l.Agents[0].Waiting
+}
+
+type scopedEntry struct {
+	entry
+	Scope string
+}
+
+// scopedEntries observes only fake-worker writes to test storage, not a
 // transcript grant. Delivery/tool tests use it where the machine reader must
 // not receive messages sent by another person or through another channel.
-func fixtureEntries(t *testing.T, o *org, orgName, agent string) []entry {
+func scopedEntries(t *testing.T, o *org, orgName, agent string) []scopedEntry {
 	t.Helper()
 	machine, session, ok := pool.SplitID(agent)
 	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
-	if !ok || !managed || session == "" {
-		t.Fatalf("not a hire session: %q", agent)
-	}
-	name = hires.Name + "-log/" + name + "/" + session
-	rows, err := o.server.store.db.Query(`SELECT data FROM extension_log WHERE org = ? AND name LIKE ? ORDER BY name, seq`, orgName, name+"/scope/%")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.That(t, ok && managed && session != "", "not a hire session: %q", agent)
+	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
+	rows, err := o.server.store.db.Query(`SELECT name, data FROM extension_log WHERE org = ? AND name LIKE ? ORDER BY name, seq`, orgName, prefix+"%")
+	require.NoError(t, err)
 	defer rows.Close()
-	var entries []entry
+	var entries []scopedEntry
 	for rows.Next() {
-		var data string
-		var e entry
-		if err := rows.Scan(&data); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal([]byte(data), &e); err != nil {
-			t.Fatal(err)
-		}
+		var log, data string
+		require.NoError(t, rows.Scan(&log, &data))
+		e := scopedEntry{Scope: strings.TrimPrefix(log, prefix)}
+		require.NoError(t, json.Unmarshal([]byte(data), &e.entry))
 		entries = append(entries, e)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+	require.NoError(t, rows.Err())
+	return entries
+}
+
+func fixtureEntries(t *testing.T, o *org, orgName, agent string) []entry {
+	t.Helper()
+	var entries []entry
+	for _, e := range scopedEntries(t, o, orgName, agent) {
+		entries = append(entries, e.entry)
 	}
 	slices.SortStableFunc(entries, func(a, b entry) int { return a.At.Compare(b.At) })
 	return entries
