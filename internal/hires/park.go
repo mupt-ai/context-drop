@@ -57,16 +57,11 @@ func (r *runner) park(j job) error {
 // assert that anything was or was not paid or completed. Later inputs use a
 // fresh journal and sandbox; the archived inputs are never sent again.
 func (c *hire) archiveParked(id string) error {
-	var parked *job
-	for i := range c.Pending {
-		if p := &c.Pending[i]; p.ID == id && p.Parked {
-			parked = p
-			break
-		}
-	}
-	if parked == nil || c.Turn == id {
+	i := slices.IndexFunc(c.Pending, func(p job) bool { return p.ID == id && p.Parked })
+	if i < 0 || c.Turn == id {
 		return errNotParked
 	}
+	parked := c.Pending[i]
 	if active := c.turnJob(); active != nil && active.Scope == parked.Scope {
 		return errNotParked
 	}

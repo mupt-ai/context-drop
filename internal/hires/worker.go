@@ -110,6 +110,19 @@ func (e *Ext) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
+func (e *Ext) workerHeaders(ctx context.Context, u *url.URL) (http.Header, error) {
+	h := http.Header{"X-Agents-Token": {e.WorkerToken}}
+	// A worker on Cloud Run takes only calls from a service account allowed to invoke it.
+	if strings.HasSuffix(u.Hostname(), ".run.app") {
+		tok, err := e.identity(ctx, u.Scheme+"://"+u.Host)
+		if err != nil {
+			return nil, fmt.Errorf("signing in to the hires' worker: %w", err)
+		}
+		h.Set("Authorization", "Bearer "+tok)
+	}
+	return h, nil
+}
+
 // worker calls one of the worker's endpoints.
 func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if e.off() {
@@ -123,16 +136,12 @@ func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Agents-Token", e.WorkerToken)
-	// A worker on Cloud Run takes only calls from a service account allowed to invoke it.
-	if u, err := url.Parse(e.Worker); err == nil && strings.HasSuffix(u.Hostname(), ".run.app") {
-		tok, err := e.identity(ctx, u.Scheme+"://"+u.Host)
-		if err != nil {
-			return fmt.Errorf("signing in to the hires' worker: %w", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+	headers, err := e.workerHeaders(ctx, req.URL)
+	if err != nil {
+		return err
 	}
+	headers.Set("Content-Type", "application/json")
+	req.Header = headers
 	res, err := e.httpClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("the hires' worker did not answer: %w", err)
@@ -312,7 +321,7 @@ func (r *runner) prepareInput(ctx context.Context, j job, token string) (a input
 			req.Computer = &computerSpec{Error: err.Error()}
 		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
 			timed, cancel := context.WithTimeout(ctx, 15*time.Second)
-			clone, err := r.e.host.RepoClone(timed, r.org, st.scopedWorkerKey(j.Scope), st.Repos)
+			clone, err := r.e.host.RepoClone(timed, r.org, st.workerKey()+"/scope/"+j.Scope, st.Repos)
 			cancel()
 			if err == nil && clone != nil {
 				req.Computer.Repos = clone
@@ -390,7 +399,11 @@ func holdID(org, agent, job string, try int) string {
 // Read only this console member or this authenticated machine enrollment's
 // current scope. Do not grant private reads based on a delegated Requester.
 func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.Origin) ([]agents.Message, error) {
-	legacy, err := r.transcript(ctx, token)
+	st, err := r.get()
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := r.transcriptOf(ctx, st, token, job{}, "")
 	if err != nil || origin == nil {
 		return legacy, err
 	}
@@ -423,10 +436,6 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 	if reader.Sender == "" && reader.Requester == "" && reader.OrgKey == "" {
 		return legacy, nil
 	}
-	st, err := r.get()
-	if err != nil || !st.ScopedWorker {
-		return legacy, err
-	}
 	out := slices.Clone(legacy)
 	if scope := st.inputScope(reader); slices.Contains(st.Scopes, scope) {
 		own, err := r.transcriptOf(ctx, st, token, reader, scope)
@@ -456,14 +465,6 @@ type heard struct {
 	name string
 	seq  int64
 	msgs []agents.Message
-}
-
-func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
-	st, err := r.get()
-	if err != nil {
-		return nil, err
-	}
-	return r.transcriptOf(ctx, st, token, job{}, "")
 }
 
 // Reuse only a copy of the exact same authorized journal and head at most
@@ -502,9 +503,10 @@ func (r *runner) warm(ctx context.Context, st hire, reader job) {
 	token := r.token
 	r.mu.Unlock()
 	var err error
-	if reader.Scope == "" {
-		_, err = r.transcript(ctx, token)
-	} else {
+	if st.Name == "" {
+		st, err = r.get()
+	}
+	if err == nil {
 		_, err = r.transcriptOf(ctx, st, token, reader, reader.Scope)
 	}
 	if err != nil && ctx.Err() == nil {

@@ -2,42 +2,25 @@ package hires
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
-	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/corehost"
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A message that comes while the hire works on another may join that turn rather than wait for it to
-// end: pi-durable steers it into the running work after the current tool round. The worker running the turn subscribes
-// this server to such messages while the turn runs, since only it holds the conversation open, and
-// any server answers it from the hire's record.
-//
-// A message joins a turn only when the turn would give it exactly what its own turn would: the same requester, so
-// the tools act for the same person (toolCaller), and no app on either side, so an app's message keeps its key's
-// tools and its own conversation, and a person's never reaches message_app. Messages join in the order they came:
-// the first one that may not stops the rest behind it, which wait for turns of their own.
-//
-// Nothing is lost or answered twice when the turn and a steer race. A message handed to a turn is marked with it
-// (job.Steer) and stays on the record until the worker's answer for the turn says the conversation took it; one it
-// did not take goes back to waiting when the turn is finished, for a turn of its own. The worker submits a message
-// under its ID whether it is steered or has a turn of its own, and pi-durable takes a request ID once: a message the
-// conversation took before a worker or server stopped is found again, not given to the model twice, and one it took
-// back before the model saw it is submitted again under the next ID after it (the worker's admission).
+// A message arriving while a hire works on another may join that turn over the
+// worker WebSocket when it shares the exact same authority (requester, membership,
+// source, and no app or sender grant). Messages join in FIFO order: the first
+// incompatible input blocks later ones behind it. Offered inputs keep job.Steer
+// until a worker receipt confirms admission; unconfirmed offers return to waiting.
 
-// steerable reports whether waiting may join the turn the hire is on: no app or sender grant, the same
-// requester and membership, and never started on its own.
+// steerable reports whether waiting may join the turn the hire is on.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
 		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
 		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Sender == turn.Sender && waiting.Tries == 0 &&
-		(turn.OrgKey != "" || turn.Requester != "" || (turn.Sender != "" && turn.Sender == waiting.Sender))
+		(turn.OrgKey != "" || turn.Requester != "" || turn.Sender != "")
 }
 
 // steered reports whether j was handed to the turn the hire is on now.
@@ -49,7 +32,7 @@ func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
 func (c *hire) opensSteering(turn string) bool {
 	t := c.turnJob()
-	return t != nil && (t.Scope == "" || c.inputScope(*t) == t.Scope) && turn != "" && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+	return t != nil && (t.Scope == "" || c.inputScope(*t) == t.Scope) && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
 }
 
 // steer hands the turn the messages that may join it, marking them, and returns those handed to it that the worker
@@ -105,89 +88,23 @@ type steerSpec struct {
 
 func steerTopic(org, name string) string { return "hires/" + org + "/" + name }
 
-type steerSubscription struct {
-	Turn string   `json:"turn"`
-	Have []string `json:"have"`
-}
-
-// handleSteer streams offers after the queue transaction commits. Subscribe before reading
-// the queue so a message committed during connection setup or reconnect cannot be missed.
-func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !pool.IsAgentMachine(c.Machine) {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "only a hire takes messages into its turn")
-		return
-	}
-	var in steerSubscription
-	if !extensionapi.Decode(w, r, &in) {
-		return
-	}
-	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	wake, stop := e.host.WatchSignal(steerTopic(c.Org, name))
-	defer stop()
-	ctx, cancel := context.WithTimeout(r.Context(), e.steerWindow())
-	defer cancel()
-	ctrl := http.NewResponseController(w)
-	// The ordinary HTTP write timeout is shorter than an eligible turn may run.
-	_ = ctrl.SetWriteDeadline(time.Time{})
-	first := true
-	for {
-		messages, err := e.steerOffers(ctx, c.Org, name, r.Header.Get("Authorization"), in)
-		if err != nil {
-			if first {
-				if errors.Is(err, errNoAgent) {
-					extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-				} else {
-					extensionapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", "could not read steering offers")
-				}
-			}
-			return
-		}
-		if first || len(messages) > 0 {
-			if first {
-				w.Header().Set("Content-Type", "application/x-ndjson")
-				w.Header().Set("Cache-Control", "no-store, no-transform")
-				w.Header().Set("X-Accel-Buffering", "no")
-				first = false
-			}
-			_ = ctrl.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			if json.NewEncoder(w).Encode(messages) != nil || ctrl.Flush() != nil {
-				return
-			}
-			_ = ctrl.SetWriteDeadline(time.Time{})
-			for _, m := range messages {
-				in.Have = append(in.Have, m.ID)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-wake:
-		}
-	}
-}
-
-func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerSubscription) ([]steerSpec, error) {
-	// Mark offers before publishing, so reconnects and turn retries can recover them.
-	ch, err := e.get(org, name)
-	if err == nil && (!ch.hosts(auth) || !ch.opensSteering(in.Turn)) {
-		err = errNoAgent
-	}
-	if err != nil {
-		return nil, err
-	}
-	if offered, changed := ch.steer(in.Turn, in.Have); len(offered) == 0 && !changed {
-		return nil, nil // no payload to publish
+func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, have []string) ([]steerSpec, error) {
+	// Fast check on the already-fetched snapshot before opening a write transaction.
+	preview := ch
+	preview.Pending = slices.Clone(ch.Pending)
+	if offered, changed := preview.steer(turn, have); len(offered) == 0 && !changed {
+		return nil, nil
 	}
 	var given []job
 	fenced := func(mark bool) error {
 		var st orgState
-		err := e.host.UpdateAsHostWithMembership(ctx, Name, org, Machine(name), strings.TrimPrefix(auth, "Bearer "), &st, func(check corehost.CheckMembership) error {
-			p := st.Agents[name]
-			if p == nil || !p.hosts(auth) {
+		err := r.e.host.UpdateAsHostWithMembership(ctx, Name, r.org, Machine(r.name), token, &st, func(check corehost.CheckMembership) error {
+			p := st.Agents[r.name]
+			if p == nil || !p.hosts(token) {
 				return errNoAgent
 			}
-			e.bindPolicy(st, p)
-			if !p.opensSteering(in.Turn) {
+			r.e.bindPolicy(st, p)
+			if !p.opensSteering(turn) {
 				return errNoAgent
 			}
 			t := p.turnJob() // all eligible offers share this authority
@@ -200,7 +117,7 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 			}
 			if mark {
 				var changed bool
-				if given, changed = p.steer(in.Turn, in.Have); changed {
+				if given, changed = p.steer(turn, have); changed {
 					return nil
 				}
 			}
@@ -221,7 +138,7 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 		if len(j.Files) > 0 {
 			fetched = true
 			var notes []string
-			s.Images, notes = e.attached(ctx, org, ch.id(org), j)
+			s.Images, notes = r.e.attached(ctx, r.org, ch.id(r.org), j)
 			if len(notes) > 0 {
 				s.Text += "\n\n" + strings.Join(notes, "\n")
 			}
@@ -235,7 +152,3 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 	}
 	return out, nil
 }
-
-// steerWindow is how much of a turn's time messages may join it in: a turn that took them in later could run out of
-// time on them, and be stopped with them.
-func (e *Ext) steerWindow() time.Duration { return e.turnTimeout() / 2 }

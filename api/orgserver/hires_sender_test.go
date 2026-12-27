@@ -58,6 +58,8 @@ func TestSenderPlans(t *testing.T) {
 	send(l.bob, "borrow owner's", made.Agent, 400)
 	send(l.bob, "wrong target", "other", 400)
 	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	w.steers.Store(true)
+	w.tookSteer = make(chan string, 4)
 	defer func() {
 		if w.resume != nil {
 			select {
@@ -69,14 +71,12 @@ func TestSenderPlans(t *testing.T) {
 	}()
 	send(l.ada, "stall once", made.Agent, 202)
 	<-w.stalled
-	if w.given()[0].SteerUntil != 0 {
-		t.Fatal("sender-paid turn was opened to steering")
-	}
 	if m, key := givenKey(t, w, 0); m.Model != subAstra || key != "at-1" {
 		t.Fatal("not Ada's plan")
 	}
 	send(l.bob, "second", made.Agent, 202)
 	send(l.ada, "third", made.Agent, 202)
+	tookNoSteer(t, w)
 	if code := l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil); code != 200 {
 		t.Fatal(code)
 	}

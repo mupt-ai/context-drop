@@ -61,7 +61,8 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 			return "", errLogAuthority
 		}
 		e.bindPolicy(st, h)
-		if a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "" {
+		switch {
+		case a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "":
 			if write || a.Turn != "" || a.Retiring != "" || (a.Reader == "") != (a.ReaderSince == "") ||
 				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/") && !strings.HasPrefix(a.ReaderSource, "org-api/")) {
 				return "", errLogAuthority
@@ -91,19 +92,29 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 				reader = job{OrgKey: key, KeyOwner: a.Reader, MemberSince: a.ReaderSince}
 			}
 			return h.scopedLog(h.inputScope(reader)), nil
-		}
-		if write && h.ScopedWorker && a.Scope == "" && a.Retiring == "" {
-			return "", errLogAuthority
-		}
-		if a.Turn != "" && a.Retiring == "" {
-			j := h.turnJob()
-			if j == nil || j.ID != a.Turn || (j.API != nil && h.key(j.API.Key) == nil) {
+		case a.Retiring != "":
+			if a.Retiring != h.Unsettled || a.Turn == "" || h.Turn != a.Turn || a.Scope != h.UnsettledScope {
 				return "", errLogAuthority
 			}
-			epoch, owner := j.MemberSince, j.Requester
-			if j.OrgKey != "" {
-				owner = j.KeyOwner
+			return h.scopedLog(a.Scope), nil
+		case a.Scope == "" && a.Turn == "":
+			// Legacy administrative reads can still access the old journal; writes never can.
+			if write {
+				return "", errLogAuthority
 			}
+			return h.logName(), nil
+		default:
+			if write && a.Scope == "" {
+				return "", errLogAuthority
+			}
+			j := h.turnJob()
+			if j == nil || j.ID != a.Turn || j.Scope != a.Scope || (a.Scope != "" && h.inputScope(*j) != a.Scope) || (j.API != nil && h.key(j.API.Key) == nil) {
+				return "", errLogAuthority
+			}
+			if write && h.ModelFrom == senderPlan && a.Turn != h.Unsettled {
+				return "", errLogAuthority
+			}
+			epoch, owner := j.MemberSince, firstOf(j.KeyOwner, j.Requester)
 			if j.Grant != nil {
 				epoch = j.Grant.Since
 				if write && !st.hasSenderGrant(*h, *j) {
@@ -119,14 +130,8 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 					return "", errLogAuthority
 				}
 			}
+			return h.scopedLog(a.Scope), nil
 		}
-		if write && h.ModelFrom == senderPlan {
-			expected := firstOf(a.Retiring, a.Turn)
-			if a.Turn == "" || a.Turn != h.Turn || expected != h.Unsettled {
-				return "", errLogAuthority
-			}
-		}
-		return h.journalFor(a.Turn, a.Scope, a.Retiring)
 	}, op)
 }
 
@@ -158,43 +163,36 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensiona
 	}
 	out := opened{Entries: []logEntry{}}
 	err := e.withLog(r, c, in.logAccess, false, func(l corehost.LockedLog) error {
+		var es []extensionapi.Entry
+		var more bool
+		var err error
 		if !in.Page {
-			es, err := l.Entries(max(in.Seq, 0))
-			if err != nil {
-				return err
-			}
+			es, err = l.Entries(max(in.Seq, 0))
+		} else {
+			limit := logPageEntries
 			if in.Seq > 0 {
-				if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
-					es = es[1:]
-				} else {
-					out.Reset = true
-					es, err = l.Entries(0)
-					if err != nil {
-						return err
-					}
-				}
+				limit++
 			}
-			out.Entries = logEntries(es)
-			return nil
+			es, more, err = l.Page(max(in.Seq, 0), logPageBytes, limit)
 		}
-		limit := logPageEntries
-		if in.Seq > 0 {
-			limit++
-		}
-		es, more, err := l.Page(max(in.Seq, 0), logPageBytes, limit)
 		if err != nil {
 			return err
 		}
 		if in.Seq > 0 {
 			if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
 				out.Reset = true
-				return nil
-			}
-			es = es[1:]
-			if len(es) == 0 && more {
-				es, more, err = l.Page(in.Seq+1, logPageBytes, logPageEntries)
-				if err != nil {
+				if in.Page {
+					return nil
+				}
+				if es, err = l.Entries(0); err != nil {
 					return err
+				}
+			} else {
+				es = es[1:]
+				if in.Page && len(es) == 0 && more {
+					if es, more, err = l.Page(in.Seq+1, logPageBytes, logPageEntries); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -238,10 +236,4 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
-}
-
-// The current worker never trims a legacy shared log. Keep the old endpoint
-// only to give incompatible workers a clear, non-mutating error.
-func (e *Ext) handleLogTrim(w http.ResponseWriter, _ *http.Request, _ extensionapi.Caller) {
-	extensionapi.WriteError(w, http.StatusGone, "unsupported", "legacy journal trimming is disabled")
 }

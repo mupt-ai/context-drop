@@ -55,10 +55,16 @@ func (journalTakeoverLog) Page(int64, int, int) ([]extensionapi.Entry, bool, err
 }
 
 func TestLogCommitHandlerFencesLeaseAtAppend(t *testing.T) {
-	h := &journalTakeoverHost{agent: hire{Name: "team", Session: "same", Host: hostOf("old")}, entered: make(chan struct{}), release: make(chan struct{})}
+	j := job{ID: "turn-1", Sender: "synthetic"}
+	agent := hire{Name: "team", Session: "same", Host: hostOf("old"), Turn: j.ID}
+	h := &journalTakeoverHost{entered: make(chan struct{}), release: make(chan struct{})}
 	ext := &Ext{host: h}
+	ext.bindPolicy(orgState{}, &agent)
+	j.Scope = agent.inputScope(j)
+	agent.Pending = []job{j}
+	h.agent = agent
 	commit := func(token, id string) int {
-		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"seq":1,"id":"`+id+`","data":"{}"}`))
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"turn":"`+j.ID+`","scope":"`+j.Scope+`","seq":1,"id":"`+id+`","data":"{}"}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		res := httptest.NewRecorder()
 		ext.handleLogCommit(res, req, extensionapi.Caller{Org: "test", Machine: Machine("team")})

@@ -136,7 +136,7 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	}()
 	// Its worker acts as this hire with this hosting's credential, and no earlier one.
 	err := r.updateHosted(ctx, h.Credential, true, func(c *hire) error {
-		c.Host, c.ScopedWorker = hostOf(h.Credential), true
+		c.Host = hostOf(h.Credential)
 		return nil
 	})
 	if err != nil {
@@ -259,8 +259,6 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 			if failed == "" || with == nil || c.thinking() == *with {
 				c.Failed = failed
 			}
-			// Only its own message's: a server that finished one late, after another server started the
-			// next, leaves the next its turn. Workers' calls never change it.
 			if c.Turn == j.ID {
 				c.Turn = ""
 			}

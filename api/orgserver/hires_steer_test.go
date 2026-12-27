@@ -1,10 +1,13 @@
 package orgserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +15,8 @@ import (
 
 	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 // steeringWorker is a stand-in worker that hangs on "stall once" until resumed, and lets messages join a turn.
@@ -259,6 +264,87 @@ func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *test
 	waitFor(t, "the next message to be answered", func() bool { return handledOnce(c, agent, "after the move") && waiting(c) == 0 })
 }
 
+// wsTestWorker accepts /v1/agent WebSocket connections for direct frame assertions
+// and delegates non-WebSocket worker endpoints (such as /v1/check) to fallback.
+func wsTestWorker(t *testing.T, fallback http.Handler) (string, <-chan *websocket.Conn, func(*websocket.Conn)) {
+	t.Helper()
+	conns := make(chan *websocket.Conn, 8)
+	var mu sync.Mutex
+	release := map[*websocket.Conn]chan struct{}{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agent" {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("X-Agents-Token") != workerSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		done := make(chan struct{})
+		mu.Lock()
+		release[c] = done
+		mu.Unlock()
+		conns <- c
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+		_ = c.CloseNow()
+	}))
+	closeConn := func(c *websocket.Conn) {
+		mu.Lock()
+		done := release[c]
+		delete(release, c)
+		mu.Unlock()
+		_ = c.CloseNow()
+		if done != nil {
+			close(done)
+		}
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		for c, done := range release {
+			delete(release, c)
+			_ = c.CloseNow()
+			close(done)
+		}
+		mu.Unlock()
+		srv.Close()
+	})
+	return srv.URL, conns, closeConn
+}
+
+func readWSFrame(t *testing.T, ctx context.Context, c *websocket.Conn) map[string]any {
+	t.Helper()
+	var f map[string]any
+	if err := wsjson.Read(ctx, c, &f); err != nil {
+		t.Fatalf("read ws frame: %v", err)
+	}
+	return f
+}
+
+func assertNoSteerStreamRoute(t *testing.T, apiURL, org, token string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, apiURL+"/v1/"+org+"/agents/steer/stream", bytes.NewReader([]byte(`{"turn":"t1"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("old /agents/steer/stream returned HTTP %d, want 404", res.StatusCode)
+	}
+}
+
 func TestSteeringRechecksMembership(t *testing.T) {
 	t.Run("first handoff", func(t *testing.T) { steerAfterRejoin(t, false) })
 	t.Run("replay", func(t *testing.T) { steerAfterRejoin(t, true) })
@@ -267,8 +353,8 @@ func TestSteeringRechecksMembership(t *testing.T) {
 func steerAfterRejoin(t *testing.T, replay bool) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
-	defer close(w.resume)
+	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.serve))
+	ext.Worker = wsURL
 	l := newLab(t, ext)
 	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
 		t.Fatal(got)
@@ -278,36 +364,75 @@ func steerAfterRejoin(t *testing.T, replay bool) {
 			t.Fatal(got)
 		}
 	}
-	stalledOn(t, w, func() { send("stall once") })
-	send("check the build")
-	turn := w.given()[0]
-	log := logAt{api: l.srv.URL, org: "lab", token: turn.Token}
-	catchUp := func() (int, int) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		res, err := steerStream(ctx, log, turn.ID, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		var messages []steerMessage
-		if res.StatusCode == 200 {
-			if err := json.NewDecoder(res.Body).Decode(&messages); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return res.StatusCode, len(messages)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	send("stall once")
+	c1 := <-conns
+	defer closeConn(c1)
+	avail := readWSFrame(t, ctx, c1)
+	if avail["type"] != "available" {
+		t.Fatalf("expected available frame, got %v", avail)
 	}
-	if replay {
-		if code, n := catchUp(); code != 200 || n != 1 {
-			t.Fatalf("first offer: %d, %d messages", code, n)
-		}
-	}
-	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
+	primaryID := avail["id"].(string)
+	if err := wsjson.Write(ctx, c1, map[string]string{"type": "claim", "id": primaryID}); err != nil {
 		t.Fatal(err)
 	}
-	if code, n := catchUp(); code != 404 || n != 0 {
-		t.Fatalf("replayed after rejoin: %d, %d messages", code, n)
+	run := readWSFrame(t, ctx, c1)
+	if run["type"] != "run" {
+		t.Fatalf("expected run frame, got %v", run)
+	}
+	in := run["input"].(map[string]any)
+	assertNoSteerStreamRoute(t, l.srv.URL, "lab", in["token"].(string))
+
+	var bobID, oldEpoch string
+	if err := l.server.store.db.QueryRow(`SELECT m.user_id, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org='lab' AND u.name='Bob'`).Scan(&bobID, &oldEpoch); err != nil {
+		t.Fatal(err)
+	}
+	rejoinBob := func() {
+		if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id=?`, "2099-01-01T00:00:00Z", bobID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if replay {
+		send("check the build")
+		offer := readWSFrame(t, ctx, c1)
+		if offer["type"] != "offer" || offer["turn"] != primaryID {
+			t.Fatalf("expected initial WS offer, got %v", offer)
+		}
+		rejoinBob()
+		closeConn(c1)
+		// Reconnect must not replay the offer or dispatch the revoked member's turn.
+		c2 := <-conns
+		defer closeConn(c2)
+		if f := readWSFrame(t, ctx, c2); f["type"] != "available" || f["id"] != primaryID {
+			t.Fatalf("reconnect available: %v", f)
+		}
+		if err := wsjson.Write(ctx, c2, map[string]string{"type": "claim", "id": primaryID}); err != nil {
+			t.Fatal(err)
+		}
+		var unexpected map[string]any
+		if err := wsjson.Read(ctx, c2, &unexpected); err == nil {
+			t.Fatalf("replayed revoked member after rejoin: %v", unexpected)
+		}
+		return
+	}
+
+	// First handoff: Bob's membership epoch changes before a queued follow-up
+	// from the old epoch can be offered over WebSocket.
+	rejoinBob()
+	changeAgentsState(t, l, func(st map[string]any) {
+		a := st["agents"].(map[string]any)["team"].(map[string]any)
+		pending := a["pending"].([]any)
+		a["pending"] = append(pending, map[string]any{
+			"id": "late-offer", "text": "check the build", "at": now(),
+			"requester": bobID, "member_since": oldEpoch,
+		})
+	})
+	l.server.store.signals.wake("hires/lab/team")
+	var unexpected map[string]any
+	if err := wsjson.Read(ctx, c1, &unexpected); err == nil {
+		t.Fatalf("offered revoked member's follow-up over WS: %v", unexpected)
 	}
 }
 
@@ -316,8 +441,8 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 		t.Skip("set CONTEXT_DROP_TEST_POSTGRES to test cross-instance steering")
 	}
 	addr := testDatabase(t)
-	w := steeringWorker(t)
-	w.steers.Store(false) // this test opens the worker's subscription itself
+	w := newFakeWorker(t)
+	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.serve))
 	server := func() *org {
 		st, err := OpenStore(addr)
 		if err != nil {
@@ -326,7 +451,7 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 		st.SetSealKey("token-key")
 		t.Cleanup(func() { st.Close() })
 		ext := newAgents(t, "")
-		ext.Worker = w.URL
+		ext.Worker = wsURL
 		return newOrgOn(t, st, ext)
 	}
 	a := server()
@@ -334,57 +459,83 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	agent := staff(t, c)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var once sync.Once
-	resume := func() { once.Do(func() { close(w.resume) }) }
-	t.Cleanup(resume)
-	send := func(c pool.Client, text string) {
-		t.Helper()
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text}); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
+		t.Fatal(err)
 	}
-	stalledOn(t, w, func() { send(c, "stall once") })
-	primary := w.given()[0]
+	c1 := <-conns
+	defer closeConn(c1)
+	avail := readWSFrame(t, ctx, c1)
+	if avail["type"] != "available" {
+		t.Fatalf("expected available, got %v", avail)
+	}
+	primaryID := avail["id"].(string)
+	if err := wsjson.Write(ctx, c1, map[string]string{"type": "claim", "id": primaryID}); err != nil {
+		t.Fatal(err)
+	}
+	run := readWSFrame(t, ctx, c1)
+	if run["type"] != "run" {
+		t.Fatalf("expected run, got %v", run)
+	}
 	b := server() // cannot be hosting the turn started before it existed
-	open := func(s *org, have []string) (*json.Decoder, func()) {
-		t.Helper()
-		streamCtx, stop := context.WithCancel(ctx)
-		res, err := steerStream(streamCtx, logAt{api: s.srv.URL, org: "acme", token: primary.Token}, primary.ID, have)
+	assertNoSteerStreamRoute(t, b.srv.URL, "acme", run["input"].(map[string]any)["token"].(string))
+
+	// Commit a compatible follow-up on server b; Postgres NOTIFY wakes server a
+	// and pushes the offer over its active worker WebSocket.
+	enqueueOnB := func(id, text string) {
+		var st map[string]any
+		err := (host{s: b.server}).UpdateAndSignal(ctx, hires.Name, "acme", &st, "hires/acme/ops", func() error {
+			ops := st["agents"].(map[string]any)["ops"].(map[string]any)
+			pending := ops["pending"].([]any)
+			first := pending[0].(map[string]any)
+			ops["pending"] = append(pending, map[string]any{
+				"id": id, "text": text, "at": now(), "sender": first["sender"],
+			})
+			return nil
+		})
 		if err != nil {
-			stop()
 			t.Fatal(err)
 		}
-		if res.StatusCode != http.StatusOK {
-			stop()
-			res.Body.Close()
-			t.Fatalf("steering stream HTTP %d", res.StatusCode)
+	}
+	enqueueOnB("cross-1", "committed on the other server")
+	offer1 := readWSFrame(t, ctx, c1)
+	if offer1["type"] != "offer" || offer1["input"].(map[string]any)["id"] != "cross-1" {
+		t.Fatalf("wrong cross-instance WS offer: %v", offer1)
+	}
+
+	// Disconnect the WebSocket, commit another follow-up while disconnected,
+	// and verify durable reconnect carries steer_replay and resends both offers.
+	closeConn(c1)
+	enqueueOnB("cross-2", "committed while disconnected")
+	c2 := <-conns
+	defer closeConn(c2)
+	if f := readWSFrame(t, ctx, c2); f["type"] != "available" || f["id"] != primaryID {
+		t.Fatalf("reconnect available: %v", f)
+	}
+	if err := wsjson.Write(ctx, c2, map[string]string{"type": "claim", "id": primaryID}); err != nil {
+		t.Fatal(err)
+	}
+	run2 := readWSFrame(t, ctx, c2)
+	if run2["type"] != "run" {
+		t.Fatalf("reconnect run: %v", run2)
+	}
+	in2 := run2["input"].(map[string]any)
+	replayRaw, _ := in2["steer_replay"].([]any)
+	if len(replayRaw) != 1 || replayRaw[0] != "cross-1" {
+		t.Fatalf("reconnect steer_replay = %v, want [cross-1]", in2["steer_replay"])
+	}
+	var gotOffers []string
+	for range 2 {
+		f := readWSFrame(t, ctx, c2)
+		if f["type"] != "offer" {
+			t.Fatalf("expected resent offer, got %v", f)
 		}
-		return json.NewDecoder(res.Body), func() { stop(); res.Body.Close() }
+		gotOffers = append(gotOffers, f["input"].(map[string]any)["id"].(string))
 	}
-	frame := func(d *json.Decoder) []steerMessage {
-		t.Helper()
-		var got []steerMessage
-		if err := d.Decode(&got); err != nil {
-			t.Fatal(err)
-		}
-		return got
+	if !slices.Equal(gotOffers, []string{"cross-1", "cross-2"}) {
+		t.Fatalf("reconnect offers = %v, want [cross-1 cross-2]", gotOffers)
 	}
-	d, stop := open(b, nil)
-	defer stop()
-	if got := frame(d); len(got) != 0 {
-		t.Fatal("expected empty initial snapshot")
+	if err := wsjson.Write(ctx, c2, map[string]any{"type": "receipt", "id": primaryID, "status": 200, "result": map[string]any{"steered": gotOffers}}); err != nil {
+		t.Fatal(err)
 	}
-	send(c, "committed on the other server")
-	first := frame(d)
-	if len(first) != 1 || !strings.HasSuffix(first[0].Text, "committed on the other server") {
-		t.Fatalf("wrong cross-instance frame: %+v", first)
-	}
-	stop()
-	send(c, "committed while disconnected")
-	d, stop = open(a, []string{first[0].ID})
-	defer stop()
-	if got := frame(d); len(got) != 1 || !strings.HasSuffix(got[0].Text, "committed while disconnected") {
-		t.Fatalf("reconnect did not recover exactly the missing job: %+v", got)
-	}
-	resume()
+	waitFor(t, "reconnected receipt to settle all inputs", func() bool { return waiting(c) == 0 })
 }

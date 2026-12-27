@@ -59,13 +59,6 @@ func (c hire) baseInputScope(j job) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (c hire) scopedWorkerKey(scope string) string {
-	if scope == "" {
-		return c.workerKey()
-	}
-	return c.workerKey() + "/scope/" + scope
-}
-
 func (c hire) scopedLog(scope string) string {
 	if scope == "" {
 		return c.logName()
@@ -74,31 +67,6 @@ func (c hire) scopedLog(scope string) string {
 }
 
 var errLogAuthority = errors.New("the input no longer owns this journal")
-
-// journalFor derives the log from durable authority, never directly from an
-// untrusted route parameter. Retirement can only touch the unresolved input's
-// journal, and must be fenced by its successor's active input.
-func (c hire) journalFor(turn, scope, retiring string) (string, error) {
-	if retiring != "" {
-		if retiring != c.Unsettled || turn == "" || c.Turn != turn || scope != c.UnsettledScope {
-			return "", errLogAuthority
-		}
-		return c.scopedLog(scope), nil
-	}
-	j := c.turnJob()
-	if scope != "" {
-		if j == nil || j.ID != turn || scope != j.Scope || c.inputScope(*j) != scope {
-			return "", errLogAuthority
-		}
-		return c.scopedLog(scope), nil
-	}
-	// Legacy administrative reads can still access the old journal. A scoped
-	// execution must never fall back to it for reads or writes.
-	if turn != "" && (j == nil || turn != j.ID || j.Scope != "") {
-		return "", errLogAuthority
-	}
-	return c.logName(), nil
-}
 
 // bindPolicy ties scope to the specific saved credential generation, not just
 // a slot name that could be replaced by another account. Subscription refresh

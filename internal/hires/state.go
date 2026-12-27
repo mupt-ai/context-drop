@@ -76,9 +76,8 @@ type hire struct {
 	// Host is a hash of the credential the server running it now gave its worker: the worker's calls act as this
 	// hire only with that credential, so a worker still finishing a turn for one removed since never
 	// acts as one made again under the name.
-	Host         string `json:"host,omitempty"`
-	ScopedWorker bool   `json:"scoped_worker,omitempty"`
-	Permissions  `json:"permissions"`
+	Host        string `json:"host,omitempty"`
+	Permissions `json:"permissions"`
 	Owner        string `json:"owner,omitempty"`
 	OwnerName    string `json:"owner_name,omitempty"`
 	Model

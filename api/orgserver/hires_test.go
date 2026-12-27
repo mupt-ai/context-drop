@@ -86,7 +86,6 @@ func (f *fakeWorker) hold() (release func()) {
 type workerTurn struct {
 	ID               string
 	Scope            string
-	SteerUntil       int64
 	Computer         *computer
 	Agent, Text, Key string
 	Model            workerModel
@@ -258,7 +257,6 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Tools           []struct{ Name string }
 		Computer        *computer
 		Images          []workerImage
-		SteerUntil      int64    `json:"steer_until"`
 		Replay          []string `json:"steer_replay"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -328,7 +326,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{ID: in.ID, Scope: in.Scope, SteerUntil: in.SteerUntil, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		f.turns = append(f.turns, workerTurn{ID: in.ID, Scope: in.Scope, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
 		f.mu.Unlock()
 		var steering *steering
 		if offers := workertransport.Offers(r.Context()); offers != nil && f.steers.Load() {
@@ -400,17 +398,6 @@ func (f *fakeWorker) steer(ctx context.Context, offers <-chan workertransport.Of
 		}
 	}()
 	return s
-}
-
-func steerStream(ctx context.Context, log logAt, turn string, have []string) (*http.Response, error) {
-	body, _ := json.Marshal(map[string]any{"turn": turn, "have": have})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/steer/stream", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+log.token)
-	req.Header.Set("Content-Type", "application/json")
-	return http.DefaultClient.Do(req)
 }
 
 func (s *steering) halt() { s.cancel(); <-s.done }

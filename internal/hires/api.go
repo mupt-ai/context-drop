@@ -594,7 +594,7 @@ func (e *Ext) writeAppEvent(ctx context.Context, auth, org, name, session string
 		}
 		if ev.Type == "reply" {
 			e.bindPolicy(st, c)
-			if c.ScopedWorker && (p.Scope == "" || c.inputScope(*p) != p.Scope) {
+			if p.Scope == "" || c.inputScope(*p) != p.Scope {
 				return "", errNoAgent
 			}
 		}

@@ -41,13 +41,9 @@ func (r *runner) connectInbox(ctx context.Context) (*websocket.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	headers := http.Header{"X-Agents-Token": {r.e.WorkerToken}}
-	if strings.HasSuffix(u.Hostname(), ".run.app") {
-		token, err := r.e.identity(ctx, u.Scheme+"://"+u.Host)
-		if err != nil {
-			return nil, err
-		}
-		headers.Set("Authorization", "Bearer "+token)
+	headers, err := r.e.workerHeaders(ctx, u)
+	if err != nil {
+		return nil, err
 	}
 	want, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
@@ -161,7 +157,7 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 				return errors.New("API key revoked while input is unresolved")
 			}
 			if st.opensSteering(j.ID) {
-				offers, err := r.e.steerOffers(ctx, r.org, r.name, "Bearer "+token, steerSubscription{Turn: j.ID, Have: sent})
+				offers, err := r.steerOffers(ctx, st, token, j.ID, sent)
 				if err != nil {
 					return err
 				}
@@ -214,19 +210,13 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 					}
 					continue
 				}
-				var refused string
-				var attempt inputAttempt
 				// pi owns the model retry budget. A dropped connection alone
 				// cannot prove a model call ran or failed.
-				if j.Scope == "" {
-					refused = "this message started before conversation isolation; please send it again"
-				} else {
-					prepare, stop := context.WithTimeout(ctx, r.e.turnTimeout())
-					attempt, refused, err = r.prepareInput(prepare, j, token)
-					stop()
-					if err != nil {
-						return err
-					}
+				prepare, stop := context.WithTimeout(ctx, r.e.turnTimeout())
+				attempt, refused, err := r.prepareInput(prepare, j, token)
+				stop()
+				if err != nil {
+					return err
 				}
 				if refused != "" {
 					if tries > 1 {
