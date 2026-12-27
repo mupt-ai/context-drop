@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,7 +26,7 @@ func checkStatuses(statuses []string) error {
 
 // ownerID is the ID of the person --owner names: an ID, a name, an email, or me.
 func ownerID(ctx context.Context, m pool.Membership, person string) (string, error) {
-	people, err := orgPeople(ctx, m, pool.PeopleRequest{Person: person})
+	people, err := (pool.Client{Membership: m}).People(ctx, pool.PeopleRequest{Person: person})
 	if err != nil {
 		return "", err
 	}
@@ -48,11 +47,7 @@ func listConversations(cmd *cobra.Command, search []string, since time.Duration,
 		in.Since = time.Now().Add(-since).UnixMilli()
 	}
 	var res pool.ConversationsResult
-	err = (pool.Client{Membership: m}).Post(cmd.Context(), "conversations", in, &res)
-	if errors.Is(err, pool.ErrUnsupported) {
-		return errors.New("the org's server is too old for --conversations: update it")
-	}
-	if err != nil {
+	if err := (pool.Client{Membership: m}).Post(cmd.Context(), "conversations", in, &res); err != nil {
 		return err
 	}
 	// Every word is in one of the two agents' IDs.
@@ -61,10 +56,7 @@ func listConversations(cmd *cobra.Command, search []string, since time.Duration,
 		return slices.ContainsFunc(search, func(word string) bool { return !strings.Contains(ids, strings.ToLower(word)) })
 	})
 	if asJSON {
-		if list == nil {
-			list = []pool.Conversation{}
-		}
-		return writeJSON(cmd.OutOrStdout(), list)
+		return writeJSONList(cmd.OutOrStdout(), list)
 	}
 	if len(list) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No agents have written to each other.")

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/client/update"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
@@ -64,33 +63,20 @@ func (r *removals) mcp(kind, file, outer string, args ...string) {
 	})
 }
 
+// rules lists the permission rules setup added to a settings file.
+func (r *removals) rules(kind, settings string, rules []string) {
+	r.add(kind, "permission to use Context Drop without asking in "+shortPath(settings), allowsAny(settings, rules), func() error { return disallowAll(settings, rules) })
+}
+
 // hook lists the briefing's session-start hook in a settings or hooks file.
 func (r *removals) hook(kind, file string) {
-	r.add(kind, "session-start hook in "+shortPath(file), runsBriefing(file), func() error { return removeBriefingHook(file) })
+	r.add(kind, "session-start hook in "+shortPath(file), hasSessionStartHook(file, isBriefingHook), func() error { return removeBriefingHook(file) })
 }
 
 // file lists a file setup wrote whole.
 func (r *removals) file(kind, what, path string) {
 	_, err := os.Lstat(path)
 	r.add(kind, what+" in "+shortPath(path), err == nil, func() error { return os.Remove(path) })
-}
-
-// plugin lists the plugin a harness installed from Context Drop's copy, installed where the harness
-// keeps it ("" when it has none). The harness's CLI removes it, then Context Drop's copy goes too.
-func (r *removals) plugin(kind, installed string, args ...string) {
-	r.add(kind, "plugin with a session-start hook", installed != "", func() error {
-		bin, err := harnessBin(kind)
-		if err != nil {
-			return fmt.Errorf("%s is not on PATH to remove it; run `%s %s` once it is", kind, kind, strings.Join(args, " "))
-		}
-		if err := runTool(bin, args...); err != nil {
-			return err
-		}
-		if src := pluginSource(kind); src != "" {
-			_ = os.RemoveAll(filepath.Dir(src))
-		}
-		return nil
-	})
 }
 
 func newUninstallCommand() *cobra.Command {
@@ -148,9 +134,7 @@ func newUninstallCommand() *cobra.Command {
 				if !isInteractive(cmd) {
 					return errors.New("nothing was removed: pass --yes to remove these without being asked")
 				}
-				fmt.Fprint(out, "Remove all of it? [y/N] ")
-				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+				if !saysYes(cmd, "Remove all of it?") {
 					fmt.Fprintln(out, "Nothing was removed.")
 					return nil
 				}
@@ -178,6 +162,14 @@ func newUninstallCommand() *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "remove without asking")
 	cmd.Flags().BoolVar(&agentsOnly, "agents-only", false, "only undo what setup changed in the agent harnesses; keep the CLI, the org, and the daemon")
 	return cmd
+}
+
+// saysYes asks a question at the terminal and reports whether the answer was yes; anything else is no.
+func saysYes(cmd *cobra.Command, question string) bool {
+	fmt.Fprint(cmd.OutOrStdout(), question+" [y/N] ")
+	answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
 }
 
 // machineRemovals lists what Context Drop keeps on this machine outside the harnesses, in the order it
@@ -234,7 +226,7 @@ func machineRemovals(cmd *cobra.Command) (todo []removal, notes []string, err er
 }
 
 // ownBinaries are the files that are this binary: the one running, what it links to when it is a link,
-// and `cdrop` on PATH when that is a link to it, and the old `context-drop` link beside it. A `go run` build is nobody's to delete.
+// and `cdrop` on PATH when that is a link to it. A `go run` build is nobody's to delete.
 func ownBinaries() []string {
 	exe, err := selfExe()
 	if err != nil || strings.Contains(exe, string(filepath.Separator)+"go-build") {
@@ -256,21 +248,6 @@ func ownBinaries() []string {
 	}
 	if onPath, err := lookPath("cdrop"); err == nil && !slices.Contains(bins, onPath) && real(onPath) == real(exe) {
 		bins = append(bins, onPath)
-	}
-	// A context-drop link beside it, left from before the CLI was named cdrop, would be left pointing at
-	// nothing. One that is some other program stays.
-	// in names a file by its folder's real path, so one link reached by two spellings of its folder
-	// (/var and /private/var) is listed once.
-	in := func(p string) string { return filepath.Join(real(filepath.Dir(p)), filepath.Base(p)) }
-	for _, bin := range slices.Clone(bins) {
-		short := filepath.Join(filepath.Dir(bin), update.LegacyName)
-		info, err := os.Lstat(short)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 || real(short) != real(exe) {
-			continue
-		}
-		if !slices.ContainsFunc(bins, func(have string) bool { return in(have) == in(short) }) {
-			bins = append(bins, short)
-		}
 	}
 	return bins
 }

@@ -115,11 +115,6 @@ func updateAdded(home string, fn func(f *addedFile) bool) error {
 	})
 }
 
-// SaveAdded adds sessions to the added ones, as SaveShared does for a change that only adds.
-func SaveAdded(home string, list []AddedAgent, live func(id string) bool, now time.Time) error {
-	return SaveShared(home, live, now, SharedChange{Add: list})
-}
-
 // SharedChange is what a `share` or `unshare` changes in shared.json.
 type SharedChange struct {
 	// Add are sessions to add. One that is already added stays as it is.

@@ -46,7 +46,7 @@ func isMessage(got, want string) bool {
 // senderEnd matches a prompt, without spaces, that ends with a sender line (SenderLine): an agent's,
 // which ends `cdrop send ID "..."`, or anyone else's, `From NAME.` (a name with a dot in it
 // never matches, and its short messages are never confirmed, which is the safe way to be wrong).
-var senderEnd = regexp.MustCompile(`\[context-drop\](Agent[^\[]*(?:context-drop|cdrop)send[^"\s]+"\.\.\."|From[^.\[]*\.)$`)
+var senderEnd = regexp.MustCompile(`\[context-drop\](Agent[^\[]*cdropsend[^"\s]+"\.\.\."|From[^.\[]*\.)$`)
 
 // seenSlack allows for transcripts that record a prompt a little before Send returned, or to the second.
 const seenSlack = 2 * time.Second

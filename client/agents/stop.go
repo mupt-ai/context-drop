@@ -40,11 +40,6 @@ const maxLaunchRecords = 500
 
 func (e *Env) launchesPath() string { return filepath.Join(e.ContextDropHome(), "launched.json") }
 
-// recordLaunch notes that the session runs in a pane `start` opened.
-func (e *Env) recordLaunch(s Session, at Location) error {
-	return e.saveLaunch(e.launchIdentity(s, at))
-}
-
 func (e *Env) launchIdentity(s Session, at Location) launchRecord {
 	r := launchRecord{Session: s.ID, Agent: s.Agent, PID: s.PID, Mux: at.Mux, Pane: at.Pane, Scope: at.scope, At: time.Now()}
 	if s.PID > 0 {
@@ -168,7 +163,7 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 			if r.Pane == "" {
 				return false, nil // Ownership remains; retry cleanup without rewriting its identity.
 			}
-			// Clear Mux as well, so even an older cdrop cannot target this pane.
+			// The pane is about to be closed: what is left is the checkout alone.
 			claim.cleanup.Mux, claim.cleanup.Pane, claim.cleanup.Scope = "", "", ""
 			if alive {
 				claim.cleanup.Session, claim.cleanup.PID = s.ID, s.PID

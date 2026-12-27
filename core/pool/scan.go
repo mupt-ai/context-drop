@@ -94,8 +94,8 @@ func saveScan(home string, idx agents.Index, failed []string, began time.Time) e
 }
 
 // LoadScan returns the sessions of kind the daemon found on its last scan, when that scan is no older
-// than maxAge and read that kind's sessions. ok is false otherwise (no daemon, one that is not
-// scanning, or one from before it wrote the file): then the caller scans for itself.
+// than maxAge and read that kind's sessions. ok is false otherwise (no daemon, or one that is not
+// scanning): then the caller scans for itself.
 func LoadScan(home, kind string, maxAge time.Duration, now time.Time) (idx agents.Index, ok bool) {
 	data, err := os.ReadFile(ScanPath(home))
 	if err != nil {

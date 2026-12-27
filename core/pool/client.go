@@ -191,9 +191,6 @@ type Approval = sdk.Approval
 // approvalWait is how long the server lets a request for approval stand.
 const approvalWait = 10 * time.Minute
 
-// ErrUnsupported is a call the org's server does not have: one older than the call.
-var ErrUnsupported = errors.New("the org's server does not have this call")
-
 // do calls an org endpoint. A change an owner has to approve is asked for, waited on, and then made.
 func (c Client) do(ctx context.Context, client *http.Client, path string, in, out any) error {
 	url := c.Server + "/v1/" + c.Org + "/"
@@ -237,14 +234,10 @@ func (c Client) List(ctx context.Context, sel Selector) ([]Listed, error) {
 }
 
 // ListView returns the agents `cdrop list` shows, picked on the server so a large org sends only
-// those. A server older than the call answers ErrUnsupported; List has every agent.
+// those.
 func (c Client) ListView(ctx context.Context, q ListQuery) (ListPage, error) {
 	var out ListPage
-	err := c.call(ctx, "list/view", q, &out)
-	if q.StartedBy != "" && (errors.Is(err, ErrUnsupported) || err == nil && out.StartedBy != q.StartedBy) {
-		return ListPage{}, errors.New("update the org server to use --started-by")
-	}
-	return out, err
+	return out, c.call(ctx, "list/view", q, &out)
 }
 
 // Read returns an agent's transcript.
@@ -259,15 +252,7 @@ func (c Client) Read(ctx context.Context, id string, opts ReadOptions) (ReadResu
 // Send delivers a message to the selected agents.
 func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error) {
 	var out SendResponse
-	err := c.call(ctx, "send", req, &out)
-	// A server from before people takes only a place an extension knows, and says no extension sends to the
-	// person's ID itself. A newer one looks the ID up first, so it names the place it found, if any.
-	var perr *Error
-	if errors.As(err, &perr) && perr.Code == "unsupported" && req.To != "" && !IsPeopleTarget(req.To) &&
-		strings.Contains(perr.Message, fmt.Sprintf("%q", req.To)) {
-		return out, &Error{Code: "unsupported", Message: fmt.Sprintf("the org's server is too old to send to a person (%q): update it, or send to a place its extensions know, such as @their-handle", req.To)}
-	}
-	return out, err
+	return out, c.call(ctx, "send", req, &out)
 }
 
 // Peek reads the screen of an agent on a joined machine.
@@ -314,30 +299,20 @@ func (c Client) Name(ctx context.Context, prompt string) (string, error) {
 // Start starts an agent on another machine, if that machine lets the org start agents.
 func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error) {
 	var out StartResult
-	path := "start"
-	if req.Worktree != nil {
-		path = "start/worktree"
-	}
-	return out, c.Post(ctx, path, req, &out)
+	return out, c.Post(ctx, "start", req, &out)
 }
 
 // Sessions lists the sessions of the multiplexer another machine starts agents in, if it lets the caller
-// start agents there. A server from before the call answers ErrUnsupported.
+// start agents there.
 func (c Client) Sessions(ctx context.Context, req SessionsRequest) (SessionsResult, error) {
 	var out SessionsResult
 	return out, c.Post(ctx, "start/sessions", req, &out)
 }
 
-// Stop stops agents on other machines, each if its machine lets the caller start agents there. A
-// server from before the call answers ErrUnsupported, and a machine from before it an "unsupported"
-// Error in its agent's result.
+// Stop stops agents on other machines, each if its machine lets the caller start agents there.
 func (c Client) Stop(ctx context.Context, req StopRequest) (StopResponse, error) {
 	var out StopResponse
-	path := "stop"
-	if req.RemoveWorktree {
-		path = "stop/worktree"
-	}
-	return out, c.Post(ctx, path, req, &out)
+	return out, c.Post(ctx, "stop", req, &out)
 }
 
 // Post calls any org endpoint by path, such as "mods/deploy" or "call/standup". Mods can run for up
@@ -374,8 +349,7 @@ type MachineInfo struct {
 	// Node is the tailnet device the machine is bound to, on a server inside a tailnet.
 	Node string `json:"node,omitempty"`
 	// Startable is set when the machine that asked for the list may start agents on this one: it is this
-	// one, or this one's daemon said so when it connected (AllowStartHeader). A daemon from before it
-	// said leaves it unset.
+	// one, or this one's daemon said so when it connected (AllowStartHeader).
 	Startable bool `json:"startable,omitempty"`
 	// AllowStart is the list that daemon gave, which the server reads Startable from.
 	AllowStart []string `json:"-"`
@@ -438,9 +412,6 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != nil {
 			return e.Error
-		}
-		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("%w: %s", ErrUnsupported, strings.TrimSpace(string(raw)))
 		}
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(raw)))
 	}

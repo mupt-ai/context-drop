@@ -391,7 +391,7 @@ func removeCheckout(ctx context.Context, e *Env, root, path string, force bool) 
 		args = append(args, "--force")
 	}
 	if _, err := gitAt(ctx, e, root, append(args, "--", path)...); err != nil {
-		return "", fmt.Errorf("worktree %s kept: %w; to discard its changes manually: %s", path, err, shellJoin([]string{"git", "-C", root, "worktree", "remove", "--force", path}))
+		return "", fmt.Errorf("worktree %s kept: %w; to discard its changes manually: %s", path, err, ShellJoin([]string{"git", "-C", root, "worktree", "remove", "--force", path}))
 	}
 	return path, nil
 }

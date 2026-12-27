@@ -45,7 +45,7 @@ func e2eEnv(home string, extra ...string) []string {
 func pinned(t *testing.T, dir, name, real string, env []string, args ...string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
-	line := "exec env -i " + shellJoin(env) + " " + shellJoin(append([]string{real}, args...)) + ` "$@"`
+	line := "exec env -i " + ShellJoin(env) + " " + ShellJoin(append([]string{real}, args...)) + ` "$@"`
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+line+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			// multiplexer does to get the command into its pane.
 			said := filepath.Join(dir, "launcher-args")
 			vars["CONTEXT_DROP_DARI_BIN"] = filepath.Join(dir, "dari")
-			if err := os.WriteFile(vars["CONTEXT_DROP_DARI_BIN"], []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > "+shellJoin([]string{said})+"\nexec sleep 60\n"), 0o755); err != nil {
+			if err := os.WriteFile(vars["CONTEXT_DROP_DARI_BIN"], []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > "+ShellJoin([]string{said})+"\nexec sleep 60\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			words := []string{"--private", "inkling-2-mini", "--name", `it's "$HOME"; echo pwned`, "two  spaces", "*"}
@@ -300,7 +300,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			// in the message ends the paste early. This agent keeps every byte it reads.
 			record := filepath.Join(dir, "pasted")
 			pasting := filepath.Join(dir, "pasting-agent")
-			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho pasting\nexec cat > "+shellJoin([]string{record})+"\n"), 0o755); err != nil {
+			if err := os.WriteFile(pasting, []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004h'\necho pasting\nexec cat > "+ShellJoin([]string{record})+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			vars["CONTEXT_DROP_CLAUDE_BIN"] = pasting

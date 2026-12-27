@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -54,7 +55,7 @@ func findOnTailnet(ctx context.Context) (pool.TailnetWho, bool) {
 			continue
 		}
 		if who, ok, err := pool.TailnetWhoami(ctx, nil, "https://"+name); err == nil && ok {
-			who.Server = firstNonEmptyString(who.Server, "https://"+name)
+			who.Server = cmp.Or(who.Server, "https://"+name)
 			return who, true
 		}
 	}
@@ -88,13 +89,13 @@ func (p *setupPlan) askTailnet(ctx context.Context) {
 	p.tailnet = nil
 	if who, ok, err := pool.TailnetWhoami(ctx, nil, p.server); err == nil && ok {
 		p.tailnet = &who
-		p.server = strings.TrimRight(firstNonEmptyString(who.Server, p.server), "/")
+		p.server = strings.TrimRight(cmp.Or(who.Server, p.server), "/")
 	}
 }
 
 // tailnetWho is how the tailnet knows this device: its person's login, or for a tagged device its name.
 func (p *setupPlan) tailnetWho() string {
-	return firstNonEmptyString(p.tailnet.Login, p.tailnet.Node)
+	return cmp.Or(p.tailnet.Login, p.tailnet.Node)
 }
 
 // foundLine says where setup found a server, for a run that named none.

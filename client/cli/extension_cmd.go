@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -718,7 +719,7 @@ func coerceFlagValue(typ, val string) (any, error) {
 
 func printExtensionCommandsHelp(w io.Writer, ext orgserver.ExtensionInfo) {
 	p := paintFor(w)
-	about := firstNonEmptyString(ext.Description, ext.Title)
+	about := cmp.Or(ext.Description, ext.Title)
 	if p {
 		fmt.Fprintf(w, "%s %s  %s\n", p.accent("◆"), p.bold(ext.Name), p.dim(about))
 	} else {
@@ -755,7 +756,7 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec sdk.C
 			}
 		}
 	}
-	fmt.Fprintf(w, "%s\n\n%s\n  cdrop %s %s\n", p.prose(firstNonEmptyString(spec.Long, spec.Short)), p.title("Usage"), extName, use)
+	fmt.Fprintf(w, "%s\n\n%s\n  cdrop %s %s\n", p.prose(cmp.Or(spec.Long, spec.Short)), p.title("Usage"), extName, use)
 	if len(spec.Subcommands) > 0 {
 		fmt.Fprintf(w, "\n%s\n", p.title("Subcommands"))
 		writeSpecCommands(w, spec.Subcommands)
@@ -772,7 +773,7 @@ func printCommandSpecHelp(w io.Writer, extName string, path []string, spec sdk.C
 			if f.Default != "" {
 				desc += fmt.Sprintf(" (default %s)", f.Default)
 			}
-			rows = append(rows, [2]string{label + " " + firstNonEmptyString(f.Type, "string"), desc})
+			rows = append(rows, [2]string{label + " " + cmp.Or(f.Type, "string"), desc})
 		}
 		for _, line := range p.pairs(rows, p.cyan) {
 			fmt.Fprintln(w, line)

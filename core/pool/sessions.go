@@ -9,7 +9,7 @@ import (
 )
 
 // CallSessions is the call that lists the sessions a daemon's multiplexer has, for whoever starts an agent
-// there to name one (StartOptions.Session). A daemon from before it answers unsupported.
+// there to name one (StartOptions.Session).
 const CallSessions = "sessions"
 
 // SessionsRequest is the input of `start/sessions`: the machine whose sessions to list.
@@ -45,7 +45,7 @@ type SessionLister interface {
 // Sessions lists this machine's sessions for whoever it lets start agents here, and nobody else: they are
 // the places a start can name.
 func (s Shared) Sessions(ctx context.Context, in LocalSessions) (SessionsResult, error) {
-	if err := s.starts(in.Origin, "start"); err != nil {
+	if err := s.authorizeStart(in.Origin, "start"); err != nil {
 		return SessionsResult{}, err
 	}
 	return s.sessions(ctx, in)
@@ -61,10 +61,7 @@ func (s Shared) sessions(ctx context.Context, in LocalSessions) (SessionsResult,
 
 // Sessions lists the sessions of the multiplexer this machine starts agents in, or of the one named.
 func (m Machine) Sessions(ctx context.Context, in LocalSessions) (SessionsResult, error) {
-	newEnv := m.NewEnv
-	if newEnv == nil {
-		newEnv = agents.NewEnv
-	}
+	newEnv, _ := m.sources()
 	env, err := newEnv()
 	if err != nil {
 		return SessionsResult{}, err

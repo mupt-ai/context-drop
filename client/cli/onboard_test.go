@@ -402,31 +402,27 @@ func TestNoDeliverLeavesClaudeCodesSettingForMessagesAsItIs(t *testing.T) {
 }
 
 func TestSetupLeavesMessagesWithoutAskingOutOnAMachineThatTakesNoMessages(t *testing.T) {
-	for name, flags := range map[string][]string{"--accept none": {"--accept", "none"}, "--read-only": {"--read-only"}} {
-		t.Run(name, func(t *testing.T) {
-			f := newFakeMachine(t, "darwin", "claude")
-			server, token := orgToJoin(t)
-			out, stderr, err := executeRoot(t, append([]string{"setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"}, flags...)...)
-			if err != nil || strings.Contains(out, "crossSessionInbound") {
-				t.Fatalf("setup: %v\n%s%s", err, out, stderr)
-			}
-			if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
-				t.Errorf("the settings:\n%s", got)
-			}
-			// `setup agents` goes by what the installed daemon takes.
-			if out, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
-				t.Errorf("setup agents on a machine that takes no messages: %v\n%s", err, out)
-			}
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--accept", "none")
+	if err != nil || strings.Contains(out, "crossSessionInbound") {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
+		t.Errorf("the settings:\n%s", got)
+	}
+	// `setup agents` goes by what the installed daemon takes.
+	if out, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+		t.Errorf("setup agents on a machine that takes no messages: %v\n%s", err, out)
+	}
 
-			// Once the machine takes messages, setup offers it like any part that is missing.
-			out, _, err = executeRoot(t, "setup", "--accept", "mine", "--no-mcp", "--yes")
-			if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
-				t.Fatalf("setup --accept mine: %v\n%s", err, out)
-			}
-			if got := claudeInbound(f.path(".claude/settings.json")); got != "accept" {
-				t.Errorf("crossSessionInbound = %q", got)
-			}
-		})
+	// Once the machine takes messages, setup offers it like any part that is missing.
+	out, _, err = executeRoot(t, "setup", "--accept", "mine", "--no-mcp", "--yes")
+	if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
+		t.Fatalf("setup --accept mine: %v\n%s", err, out)
+	}
+	if got := claudeInbound(f.path(".claude/settings.json")); got != "accept" {
+		t.Errorf("crossSessionInbound = %q", got)
 	}
 }
 

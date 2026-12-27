@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -541,9 +542,9 @@ func (t *tui) dress(page []string) []string {
 	if len(page) == 0 {
 		return nil
 	}
-	tint, mark := ansiMint, firstNonEmptyString(t.frame, "◆")
+	tint, mark := ansiMint, cmp.Or(t.frame, "◆")
 	if slices.ContainsFunc(page, func(l string) bool { return strings.Contains(l, problemMark) }) {
-		tint, mark = ansiYellow, firstNonEmptyString(t.frame, "▲")
+		tint, mark = ansiYellow, cmp.Or(t.frame, "▲")
 	}
 	lines := []string{flowEdge, tint + mark + ansiReset + "  " + page[0]}
 	for _, l := range page[1:] {
@@ -786,7 +787,7 @@ func (p *infoPage) lines(width int) []string {
 	if p.body != nil {
 		lines = append(lines, p.body(width)...)
 	}
-	return withHint(lines, "", "enter "+strings.ToLower(p.button), "esc "+firstNonEmptyString(p.esc, "back"))
+	return withHint(lines, "", "enter "+strings.ToLower(p.button), "esc "+cmp.Or(p.esc, "back"))
 }
 
 func (p *infoPage) key(k keyPress) nav {
@@ -838,7 +839,7 @@ func (p *choicePage) lines(width int) []string {
 	if p.across {
 		row, move = []string{strings.Join(row, ansiGray+" / "+ansiReset)}, "←→ move"
 	}
-	return withHint(append(lines, row...), p.problem, move, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
+	return withHint(append(lines, row...), p.problem, move, "enter confirm", "esc "+cmp.Or(p.esc, "back"))
 }
 
 func (p *choicePage) key(k keyPress) nav {
@@ -889,7 +890,7 @@ func (p *inputPage) lines(width int) []string {
 		r := []rune(p.placeholder)
 		field = "\x1b[7m" + string(r[:1]) + "\x1b[27m" + ansiGray + string(r[1:]) + ansiReset
 	}
-	return withHint(append(lines, focused(field, true)), p.problem, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
+	return withHint(append(lines, focused(field, true)), p.problem, "enter confirm", "esc "+cmp.Or(p.esc, "back"))
 }
 
 func (p *inputPage) key(k keyPress) nav {
@@ -1002,11 +1003,11 @@ func (p *checkPage) lines(width int) []string {
 	} else if it := p.items[p.cursor]; it.action {
 		hints = []string{"↑↓ move", "enter " + strings.ToLower(strings.TrimSuffix(it.label, "…")), "tab " + strings.ToLower(p.submitLabel())}
 	}
-	return withHint(lines, p.problem, append(hints, "esc "+firstNonEmptyString(p.leaves, "back"))...)
+	return withHint(lines, p.problem, append(hints, "esc "+cmp.Or(p.leaves, "back"))...)
 }
 
 // verb is what enter does on the page: "submit", or the page's own word for it.
-func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submit") }
+func (p *checkPage) verb() string { return cmp.Or(p.confirm, "submit") }
 
 // submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
 // its items are checked, or on a page that counts changes how many are not as it opened. Uncounted

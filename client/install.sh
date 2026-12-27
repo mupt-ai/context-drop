@@ -98,13 +98,6 @@ mv "$new_bin" "${install_dir}/cdrop"
 
 echo "cdrop ${version} installed at ${install_dir}/cdrop"
 
-# The CLI was called context-drop before it was cdrop. An old install's agent configs and daemon still run
-# that name, so leave a link there until `cdrop setup` points them at cdrop.
-old="${install_dir}/context-drop"
-if [[ -e "$old" || -L "$old" ]]; then
-  ln -sfn cdrop "$old"
-  echo "context-drop is now a link to cdrop. Run 'cdrop setup' to update this machine's agents to the new name."
-fi
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "$install_dir" >> "$GITHUB_PATH"
 fi

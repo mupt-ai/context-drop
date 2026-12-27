@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,16 +10,11 @@ import (
 )
 
 // claudeRules let Claude Code use Context Drop's tools and commands without asking (see partReply).
-// oldClaudeRules are what earlier versions of setup added, which allowed `reply` alone, or the command under its old name;
-// uninstall still takes them out.
-var (
-	claudeRules    = []string{"mcp__context-drop__*", "Bash(cdrop:*)"}
-	oldClaudeRules = []string{"Bash(context-drop:*)", "Bash(context-drop reply:*)", "Bash(cdrop reply:*)"}
-)
+var claudeRules = []string{"mcp__context-drop__*", "Bash(cdrop:*)"}
 
 // claudeSettings is Claude Code's user settings file, which holds its permission rules and hooks.
 func claudeSettings(home string) string {
-	return filepath.Join(firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json")
+	return filepath.Join(cmp.Or(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json")
 }
 
 func claudeSteps(claude, home, exe string) []harnessStep {
@@ -44,13 +40,12 @@ func claudeSteps(claude, home, exe string) []harnessStep {
 func claudeRemovals(r *removals, home string) {
 	settings := claudeSettings(home)
 	r.mcp("claude", mcpFile("claude", home), "mcpServers", "mcp", "remove", "--scope", "user", "context-drop")
-	all := append(append([]string{}, claudeRules...), oldClaudeRules...)
-	r.add("claude", "permission to use Context Drop without asking in "+shortPath(settings), anyAllowed(settings, all), func() error { return disallowAll(settings, all) })
+	r.rules("claude", settings, claudeRules)
 	r.hook("claude", settings)
 	// Setup does not record what the setting said before it, so the key goes and Claude Code decides as
 	// it does with none set. One that says anything but accept is the person's, and stays.
 	r.add("claude", "messages taken without asking (`"+inboundKey+"`) in "+shortPath(settings), claudeInbound(settings) == inboundAccept, func() error {
-		return trimJSON(settings, func(root *jsonObject) error {
+		return editJSON(settings, func(root *jsonObject) error {
 			root.del(inboundKey)
 			return nil
 		})

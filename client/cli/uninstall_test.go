@@ -47,7 +47,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				".claude/settings.json": `{"model":"opus","permissions":{"allow":["Read"],"deny":["Bash(rm:*)"]},` +
 					`"hooks":{"Stop":[` + mine + `],"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"~/notes.sh"}]}]}}`,
 				// A briefing hook from an earlier binary, which the person moved in beside their own.
-				".codex/hooks.json":                     `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
+				".codex/hooks.json":                     `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/cdrop briefing --hook"}]}]}}`,
 				".config/opencode/opencode.json":        `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
 				".config/opencode/AGENTS.md":            "Use tabs.\n\nNever force-push.\n",
 				".gemini/antigravity-cli/settings.json": `{"colorScheme":"dark","permissions":{"allow":["command(git)"]},"trustedWorkspaces":["/work"]}`,

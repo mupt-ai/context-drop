@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"path/filepath"
 )
 
@@ -14,14 +15,14 @@ func addOpenCodeMCP(cfg, exe string) error {
 			return err
 		}
 		mcp.set("context-drop", mustJSON(map[string]any{"type": "local", "command": []string{exe, "mcp"}, "enabled": true}))
-		root.set("mcp", mcp.encode())
+		root.setObject("mcp", mcp)
 		return nil
 	})
 }
 
 // openCodeRules is OpenCode's global rules file, which every session reads.
 func openCodeRules(home string) string {
-	return filepath.Join(firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "opencode", "AGENTS.md")
+	return filepath.Join(cmp.Or(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "opencode", "AGENTS.md")
 }
 
 // openCodeSteps: OpenCode asks before nothing, so it needs no permission.
@@ -33,7 +34,7 @@ func openCodeSteps(_, home, exe string) []harnessStep {
 	}, {
 		// OpenCode runs nothing as a session starts, and does not show its model an MCP server's
 		// instructions; its global rules file is what every session reads.
-		Kind: "opencode", Part: partBriefing, What: "note in " + shortPath(rules) + " (no list of sessions: OpenCode has no session-start hook)", Done: fileHasBlock(rules, briefingAbout),
+		Kind: "opencode", Part: partBriefing, What: "note in " + shortPath(rules) + " (no list of sessions: OpenCode has no session-start hook)", Done: fileMentions(rules, block(briefingAbout)),
 		apply: func() error { return writeBlock(rules, briefingAbout) },
 	}}
 }

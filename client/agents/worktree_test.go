@@ -86,7 +86,7 @@ func TestWorktreeLocalModesAndRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := removeCheckout(t.Context(), f.env(), w.root, w.Worktree, false)
-	if err == nil || !strings.Contains(err.Error(), shellJoin([]string{"git", "-C", w.root, "worktree", "remove", "--force", w.Worktree})) {
+	if err == nil || !strings.Contains(err.Error(), ShellJoin([]string{"git", "-C", w.root, "worktree", "remove", "--force", w.Worktree})) {
 		t.Fatalf("missing recovery instructions: %v", err)
 	}
 	f.remove(t, w, true)

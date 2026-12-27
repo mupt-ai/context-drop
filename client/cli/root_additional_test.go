@@ -76,14 +76,8 @@ func TestRunUploadErrorAndClipboardBranches(t *testing.T) {
 	cmd.SetContext(context.Background())
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	if err := runUpload(context.Background(), cmd, &options{clipboard: true, noClipboard: true}, nil); err == nil || !strings.Contains(err.Error(), "--clipboard") {
+	if _, _, err := executeRoot(t, "upload", "--clipboard", "--no-clipboard"); err == nil || !strings.Contains(err.Error(), "clipboard") {
 		t.Fatalf("conflict error = %v", err)
-	}
-	if got, err := effectiveClipboard(nil, config.CLIConfig{Clipboard: true}); err != nil || !got {
-		t.Fatalf("effective clipboard = %v %v", got, err)
-	}
-	if got, err := effectiveClipboard(&options{noCopy: true}, config.CLIConfig{Clipboard: true}); err != nil || got {
-		t.Fatalf("no copy = %v %v", got, err)
 	}
 	copyURLToClipboardIfRequested(cmd, false, "https://example.test")
 }

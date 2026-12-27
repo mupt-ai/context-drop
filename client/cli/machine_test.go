@@ -409,13 +409,6 @@ func TestDaemonInstallOnLinuxIsASystemdUserService(t *testing.T) {
 	}
 }
 
-func TestReplyIsOnlyForPeople(t *testing.T) {
-	_, _, err := executeRoot(t, "reply", "devbox/cc-1234", "hi")
-	if err == nil || !strings.Contains(err.Error(), "reply is for people") {
-		t.Fatalf("reply to an agent: %v", err)
-	}
-}
-
 func TestInitThenInviteAnotherMachine(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))

@@ -12,8 +12,8 @@ const maxTitle = 40
 
 // Title is what the tab, window, or block a new agent opens in is called, so that a person coming back to
 // a row of them can tell which is which: the name it was started with. `cdrop start` and the start tools
-// require one for a multiplexer (see Named); with none, as from a cdrop too old to require it or for an
-// app thread, it is the harness and the folder it starts in, like "claude-fix-login" (a worktree's folder,
+// require one for a multiplexer (see Named); with none, as an app thread may have, it is the harness and
+// the folder it starts in, like "claude-fix-login" (a worktree's folder,
 // which is named for its work). It is never made from the prompt, which may hold anything, nor from more
 // of the path than the folder's own name.
 func Title(kind, dir, name string) string {

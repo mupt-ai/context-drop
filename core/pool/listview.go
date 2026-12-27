@@ -143,7 +143,7 @@ type Listed struct {
 	HereOnly bool `json:"here_only,omitempty"`
 	// StartedBy is the direct starter recorded by the org: a full agent ID or a machine.
 	StartedBy string `json:"started_by,omitempty"`
-	// Owner is the person the agent belongs to; nil when it is nobody's, or the server is too old to say.
+	// Owner is the person the agent belongs to; nil when it is nobody's.
 	Owner *Owner `json:"owner,omitempty"`
 }
 
@@ -192,7 +192,7 @@ func Listing(agents []Agent) []Listed {
 }
 
 // ListQuery asks for the agents `cdrop list` shows. The server answers it so that a large org sends
-// only those. For a query without StartedBy, the CLI can also build the page from an older server's list.
+// only those.
 type ListQuery struct {
 	Selector  Selector `json:"selector"`
 	StartedBy string   `json:"started_by,omitempty"`
@@ -215,7 +215,7 @@ func (q ListQuery) Keeps(a Listed) bool {
 // ListPage is the answer to a ListQuery: the agents to list, in order.
 type ListPage struct {
 	Agents []Listed `json:"agents"`
-	// StartedBy echoes the filter applied by the server. Older servers ignore it.
+	// StartedBy echoes the filter applied by the server.
 	StartedBy string `json:"started_by,omitempty"`
 	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
 	Matched int `json:"matched"`

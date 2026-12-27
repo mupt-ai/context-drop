@@ -201,10 +201,8 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
 		t.Fatalf("send to an ID with no way to find agents: %v", err)
 	}
-	for _, args := range [][]string{{"send", "Avyay", "the plan is ready"}, {"reply", "Avyay", "the plan is ready"}} {
-		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "never by their name") {
-			t.Fatalf("%s to a name: %v", args[0], err)
-		}
+	if _, _, err := executeRoot(t, "send", "Avyay", "the plan is ready"); err == nil || !strings.Contains(err.Error(), "never by their name") {
+		t.Fatalf("send to a name: %v", err)
 	}
 	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by their ID") {
 		t.Fatalf("ask a name: %v", err)
@@ -222,25 +220,9 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	// A server without people's API keys says it is too old for them; a key is made with a label only.
-	if _, _, err := executeRoot(t, "people", "key", "list"); err == nil || !strings.Contains(err.Error(), "too old for people's API keys") {
-		t.Fatalf("people key list on a server without them: %v", err)
-	}
 	if _, _, err := executeRoot(t, "people", "key", "create"); err == nil || !strings.Contains(err.Error(), "label") {
 		t.Fatalf("people key create without a label: %v", err)
 	}
-	// send --ask is its older spelling: it still works, and help no longer shows it.
-	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
-	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {
-		t.Fatalf("send --ask: %q, %v", out, err)
-	}
-	if out, _, _ := executeRoot(t, "send", "--help"); strings.Contains(out, "--ask") {
-		t.Fatalf("send --help still shows --ask:\n%s", out)
-	}
-	if _, _, err := executeRoot(t, "send", "--ask", "--wait", "devbox/cx-00000003", "q"); err == nil {
-		t.Fatal("--ask with --wait was accepted")
-	}
-
 	out, _, err = executeRoot(t, "leave")
 	if err != nil || !strings.Contains(out, "Left org acme") {
 		t.Fatalf("leave: %q, %v", out, err)

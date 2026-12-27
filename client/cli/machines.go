@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"bufio"
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -38,9 +37,6 @@ func newMachinesCommand() *cobra.Command {
 				return err
 			}
 			if asJSON {
-				if list == nil {
-					list = []pool.MachineInfo{}
-				}
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			t := newTable(cmd.OutOrStdout(), "MACHINE", "STATUS", "AGENTS", "ACCEPTS", "STARTS", "ADDED BY", "JOINED", "LAST SEEN")
@@ -59,8 +55,8 @@ func newMachinesCommand() *cobra.Command {
 				if mc.Startable {
 					starts = "yes"
 				}
-				t.row(name, status, strconv.Itoa(mc.Agents), firstNonEmptyString(mc.Accept, "-"), starts,
-					firstNonEmptyString(mc.AddedBy, mc.AddedByMachine, "-"), joinedOn(mc.JoinedAt), seen)
+				t.row(name, status, strconv.Itoa(mc.Agents), cmp.Or(mc.Accept, "-"), starts,
+					cmp.Or(mc.AddedBy, mc.AddedByMachine, "-"), joinedOn(mc.JoinedAt), seen)
 			}
 			return t.flush()
 		},
@@ -122,7 +118,7 @@ func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error
 		fmt.Fprintf(out, "%s. Its %ss:\n", head, word)
 		t := newTable(out)
 		for _, s := range res.Sessions {
-			t.row("  "+firstNonEmptyString(s.Name, "-"), s.ID)
+			t.row("  "+cmp.Or(s.Name, "-"), s.ID)
 		}
 		if err := t.flush(); err != nil {
 			return err
@@ -141,9 +137,6 @@ func machineSessions(ctx context.Context, args []string, in string) (pool.Sessio
 		local.Name = m.Machine
 		if len(args) == 1 && args[0] != m.Machine {
 			res, err := (pool.Client{Membership: m}).Sessions(ctx, pool.SessionsRequest{Machine: args[0], In: in})
-			if errors.Is(err, pool.ErrUnsupported) {
-				return res, args[0], fmt.Errorf("the org's server runs a cdrop that cannot list a machine's sessions: update it")
-			}
 			return res, args[0], err
 		}
 	} else if len(args) == 1 {
@@ -222,9 +215,7 @@ func newMachinesRemoveCommand() *cobra.Command {
 				if len(names) > 1 {
 					what = "Their daemons disconnect and they have to join again."
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Remove %s from %s? %s [y/N] ", series(names, "and"), m.Org, what)
-				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+				if !saysYes(cmd, fmt.Sprintf("Remove %s from %s? %s", series(names, "and"), m.Org, what)) {
 					fmt.Fprintln(cmd.OutOrStdout(), "Nothing was removed.")
 					return nil
 				}

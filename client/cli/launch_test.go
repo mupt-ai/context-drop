@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -122,10 +123,9 @@ func TestStartFailsWhenTheAppTakesThePromptButNoSessionAppears(t *testing.T) {
 }
 
 // startingRemote is a daemon that starts agents, whose new agent answers its first prompt a moment after it
-// starts. ignores makes it start them its own way, as a machine behind an older server does.
+// starts.
 type startingRemote struct {
 	remoteMachine
-	ignores bool
 	// unknown has it say it cannot tell what a resumed session held.
 	unknown bool
 	started []pool.LocalStart
@@ -147,13 +147,10 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
 			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
-	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown}
-	if !r.ignores {
-		res.Applied = in.Names()
+	return pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
+		Applied: in.Names(),
 		// With none named, the machine picks the session and says which.
-		res.Session = firstNonEmptyString(in.Session, "context-drop")
-	}
-	return res, nil
+		Session: cmp.Or(in.Session, "context-drop")}, nil
 }
 
 func (r *startingRemote) Sessions(_ context.Context, in pool.LocalSessions) (pool.SessionsResult, error) {
@@ -179,7 +176,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// devbox starts agents; mini runs a daemon from before StartOptions, which cannot start them so.
+	// devbox starts agents; mini cannot.
 	// devbox's agent resumes a session that was already asked the same thing and answered it.
 	earlier := time.Now().UTC()
 	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []pool.Entry{
@@ -259,8 +256,8 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	if err != nil || !strings.Contains(other, "devbox starts agents in tmux; with --in rex they open in rex") || !strings.Contains(other, "`cdrop start --in rex --session NAME`") {
 		t.Fatalf("machines sessions devbox --in rex = %q, %v, want it to say a start needs --in rex to open there", other, err)
 	}
-	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), "cannot list its sessions") {
-		t.Fatalf("machines for a machine from before the call: %v", err)
+	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), `cannot answer "sessions"`) {
+		t.Fatalf("machines for a machine that has none: %v", err)
 	}
 	out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "name": "Run Evals", "machine": "devbox", "session": "evals", "cwd": "/work"}))
 	devbox.mu.Lock()
@@ -291,27 +288,6 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	_, _, err = executeRoot(t, "start", "codex", "--name", "Again", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
 	if err == nil || !strings.Contains(err.Error(), "one its arguments resumed") {
 		t.Fatalf("start --wait on a session that may be resumed: %v", err)
-	}
-	devbox.mu.Lock()
-	devbox.unknown = false
-	devbox.mu.Unlock()
-
-	// Options that did not get there make no false success, whichever side is old.
-	devbox.mu.Lock()
-	devbox.ignores = true
-	devbox.mu.Unlock()
-	id, _, err = executeRoot(t, "start", "claude", "--name", "Dari Claude", "--machine", "devbox", "--command", "dari claude")
-	if err == nil || !strings.Contains(err.Error(), "without --command") || !strings.Contains(err.Error(), "update cdrop on devbox") || strings.TrimSpace(id) != "devbox/cx-00000003" {
-		t.Fatalf("start where --command was dropped = %q, %v", id, err)
-	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		_, _, err = executeRoot(t, "start", "claude", "--name", "Dari Claude", "--machine", "mini", "--command", "dari claude")
-		if err == nil || !strings.Contains(err.Error(), "not connected") || time.Now().After(deadline) {
-			break
-		}
-	}
-	if err == nil || !strings.Contains(err.Error(), "update cdrop on mini") {
-		t.Fatalf("start on an old daemon: %v", err)
 	}
 }
 

@@ -9,12 +9,14 @@ import (
 )
 
 // CodeUncommitted is the code of an Error for an agent not stopped, since its worktree has work that is not
-// committed. A daemon from before it says stop_failed.
+// committed.
 const CodeUncommitted = "uncommitted"
 
-// CallStop is the call that stops an agent on a daemon. A daemon from before it answers unsupported.
-const CallStop = "stop"
-const CallStopWorktree = "stop_worktree"
+// The calls that stop an agent on a daemon, and with CallStopWorktree remove its managed worktree.
+const (
+	CallStop         = "stop"
+	CallStopWorktree = "stop_worktree"
+)
 
 func StopCall(remove bool) string {
 	if remove {
@@ -80,6 +82,8 @@ func (r *StopResult) FinishWorktree(ctx context.Context, e *agents.Env, action a
 		r.WorktreeError = err.Error()
 	}
 }
+
+// CleanupText says what became of the agent's worktree, to follow what was said of the stop; "" for none.
 func (r StopResult) CleanupText() string {
 	if r.WorktreeRemoved != "" {
 		text := " Removed worktree " + r.WorktreeRemoved + "."
@@ -117,7 +121,7 @@ type Stopper interface {
 // Stop stops a shared agent here, if the machine that asks is one this machine lets start agents: whoever
 // may start an agent may end one, and nobody else.
 func (s Shared) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
-	if err := s.starts(in.Origin, "stop"); err != nil {
+	if err := s.authorizeStart(in.Origin, "stop"); err != nil {
 		return StopResult{}, err
 	}
 	if err := s.admit(ctx, in.ID); err != nil {

@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"context"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +35,7 @@ func newPeopleCommand() *cobra.Command {
 			if len(args) == 1 {
 				req.Person = args[0]
 			}
-			people, err := orgPeople(cmd.Context(), m, req)
+			people, err := (pool.Client{Membership: m}).People(cmd.Context(), req)
 			if err != nil {
 				return err
 			}
@@ -68,12 +68,6 @@ func newPeopleKeyCommand() *cobra.Command {
 		m, err := orgMembership()
 		return pool.Client{Membership: m}, err
 	}
-	tooOld := func(err error) error {
-		if errors.Is(err, pool.ErrUnsupported) {
-			return errors.New("the org's server is too old for people's API keys: update it")
-		}
-		return err
-	}
 	var label string
 	create := &cobra.Command{
 		Use:   "create --label LABEL",
@@ -86,7 +80,7 @@ func newPeopleKeyCommand() *cobra.Command {
 			}
 			k, err := c.CreatePersonKey(cmd.Context(), label)
 			if err != nil {
-				return tooOld(err)
+				return err
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintln(out, k.Key)
@@ -110,12 +104,9 @@ func newPeopleKeyCommand() *cobra.Command {
 			}
 			keys, err := c.PersonKeys(cmd.Context())
 			if err != nil {
-				return tooOld(err)
+				return err
 			}
 			if asJSON {
-				if keys == nil {
-					keys = []pool.PersonKey{}
-				}
 				return writeJSON(cmd.OutOrStdout(), keys)
 			}
 			if len(keys) == 0 {
@@ -141,7 +132,7 @@ func newPeopleKeyCommand() *cobra.Command {
 			}
 			k, err := c.RevokePersonKey(cmd.Context(), args[0])
 			if err != nil {
-				return tooOld(err)
+				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Revoked API key %s (%s).\n", k.Label, k.ID)
 			return nil
@@ -175,9 +166,6 @@ func newPeoplePreferCommand() *cobra.Command {
 				return err
 			}
 			p, err := (pool.Client{Membership: m}).Prefer(cmd.Context(), req)
-			if errors.Is(err, pool.ErrUnsupported) {
-				return errors.New("the org's server is too old to let people choose how they are reached: update it")
-			}
 			if err != nil {
 				return err
 			}
@@ -197,18 +185,6 @@ func newPeoplePreferCommand() *cobra.Command {
 	return cmd
 }
 
-// orgPeople asks the org's server for its people, or the one req names.
-func orgPeople(ctx context.Context, m pool.Membership, req pool.PeopleRequest) ([]pool.Person, error) {
-	people, err := (pool.Client{Membership: m}).People(ctx, req)
-	if errors.Is(err, pool.ErrUnsupported) {
-		return nil, errors.New("the org's server is too old to know its people: update it")
-	}
-	if people == nil {
-		people = []pool.Person{}
-	}
-	return people, err
-}
-
 func printPeople(w io.Writer, org string, people []pool.Person) error {
 	if len(people) == 0 {
 		fmt.Fprintf(w, "Nobody in org %s has an account on its server, so it has machines and their agents only.\n", org)
@@ -220,7 +196,7 @@ func printPeople(w io.Writer, org string, people []pool.Person) error {
 		if p.You {
 			name += " (you)"
 		}
-		t.row(p.ID, truncateRunes(name, 40), firstNonEmptyString(p.Email, "-"), firstNonEmptyString(p.Role, "-"), reachText(p.Reach, 1), strconv.Itoa(len(p.Agents)))
+		t.row(p.ID, truncateRunes(name, 40), cmp.Or(p.Email, "-"), cmp.Or(p.Role, "-"), reachText(p.Reach, 1), strconv.Itoa(len(p.Agents)))
 	}
 	return t.flush()
 }
@@ -239,7 +215,7 @@ func printPerson(w io.Writer, p pool.Person) error {
 	if p.Email != "" {
 		fmt.Fprintln(w, paint.dim("Email:")+"    "+p.Email)
 	}
-	fmt.Fprintln(w, paint.dim("Machines:")+" "+firstNonEmptyString(strings.Join(p.Machines, ", "), "none"))
+	fmt.Fprintln(w, paint.dim("Machines:")+" "+cmp.Or(strings.Join(p.Machines, ", "), "none"))
 	if len(p.Reach) == 0 {
 		fmt.Fprintln(w, paint.dim("Reach:")+"    nothing connected to the org reaches them yet")
 	} else {
@@ -259,7 +235,7 @@ func printPerson(w io.Writer, p pool.Person) error {
 	fmt.Fprintln(w)
 	t := newTable(w, "ID", "AGENT", "STATUS", "NAME")
 	for _, a := range p.Agents {
-		t.row(a.ID, firstNonEmptyString(a.Kind, "-"), a.Status, truncateRunes(firstNonEmptyString(a.Name, "-"), 70))
+		t.row(a.ID, cmp.Or(a.Kind, "-"), a.Status, truncateRunes(cmp.Or(a.Name, "-"), 70))
 	}
 	return t.flush()
 }
@@ -275,7 +251,7 @@ func reachText(reach []pool.Reach, most int) string {
 			ways = append(ways, fmt.Sprintf("+%d", len(reach)-most))
 			break
 		}
-		way := firstNonEmptyString(r.Title, r.Via)
+		way := cmp.Or(r.Title, r.Via)
 		if r.Handle != "" {
 			way += " " + r.Handle
 		}

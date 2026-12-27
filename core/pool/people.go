@@ -23,7 +23,7 @@ func MayBePerson(t string) bool {
 
 // Person is someone in the org, as `cdrop people` shows them.
 type Person struct {
-	// ID is who they are, for good: what send and reply take to reach them.
+	// ID is who they are, for good: what send takes to reach them.
 	ID string `json:"id"`
 	// Name is what they are called now, which `cdrop people` also finds them by.
 	Name  string `json:"name"`
@@ -83,14 +83,13 @@ type PreferRequest struct {
 	Via    string `json:"via"`
 }
 
-// Prefer chooses how a message to a person goes first, and returns them as people now shows them. A server
-// older than preferences answers ErrUnsupported.
+// Prefer chooses how a message to a person goes first, and returns them as people now shows them.
 func (c Client) Prefer(ctx context.Context, req PreferRequest) (Person, error) {
 	var out Person
 	return out, c.call(ctx, "people/prefer", req, &out)
 }
 
-// People returns the org's people, or the one req names. A server older than people answers ErrUnsupported.
+// People returns the org's people, or the one req names.
 func (c Client) People(ctx context.Context, req PeopleRequest) ([]Person, error) {
 	var out []Person
 	return out, c.call(ctx, "people", req, &out)
@@ -105,8 +104,7 @@ type PersonKey struct {
 	Key   string    `json:"key,omitempty"`
 }
 
-// CreatePersonKey makes an API key for whoever added this machine. A server older than people's keys answers
-// ErrUnsupported.
+// CreatePersonKey makes an API key for whoever added this machine.
 func (c Client) CreatePersonKey(ctx context.Context, label string) (PersonKey, error) {
 	var out PersonKey
 	return out, c.call(ctx, "api/keys/create", map[string]string{"label": label}, &out)

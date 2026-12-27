@@ -51,7 +51,7 @@ type LocalKeys struct {
 	Origin *Origin `json:"origin,omitempty"`
 }
 
-// PaneControl is optional. Older machines and server-hosted agents may have no terminal tools.
+// PaneControl is optional: server-hosted agents have no terminal.
 type PaneControl interface {
 	Peek(context.Context, PeekRequest) (PeekResult, error)
 	Keys(context.Context, LocalKeys) error
@@ -72,7 +72,7 @@ func (s Shared) Keys(ctx context.Context, in LocalKeys) error {
 	if err := agents.ValidatePaneKey(in.Key); err != nil {
 		return Errorf("bad_request", "%v", err)
 	}
-	if err := s.starts(in.Origin, "send keys to"); err != nil {
+	if err := s.authorizeStart(in.Origin, "send keys to"); err != nil {
 		return err
 	}
 	if err := s.admit(ctx, in.ID); err != nil {

@@ -19,7 +19,7 @@ func TestBriefingSaysWhatContextDropIsForAndNamesNoSession(t *testing.T) {
 	others := []string{f.agent(12, "/work/other"), f.agent(13, "/work/app")}
 	f.inside(11)
 
-	out, _, err := executeRoot(t, "briefing", "--cwd", "/work/app")
+	out, _, err := executeRoot(t, "briefing")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 	os.MkdirAll(f.path(".claude"), 0o755)
 	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}], `+
 		`"SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "~/notes.sh"}]}, `+
-		`{"hooks": [{"type": "command", "command": "/old/place/context-drop briefing --hook", "timeout": 10}]}]}}`), 0o600)
+		`{"hooks": [{"type": "command", "command": "/old/place/cdrop briefing --hook", "timeout": 10}]}]}}`), 0o600)
 	// A person's own rules for OpenCode stay too, around a note from an earlier version.
 	os.MkdirAll(f.path(".config/opencode"), 0o755)
 	os.WriteFile(f.path(".config/opencode/AGENTS.md"), []byte("Use tabs.\n\n"+block("An older note.")+"\nNever force-push.\n"), 0o600)
@@ -199,7 +199,7 @@ func TestTheNoteInARulesFileStartsAFileThatIsNotThereAndEndsOneThatIs(t *testing
 	if err := writeBlock(f.path("AGENTS.md"), "A note."); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.read(t, "AGENTS.md"); got != "Use tabs.\n\n"+block("A note.") || !fileHasBlock(f.path("AGENTS.md"), "A note.") {
+	if got := f.read(t, "AGENTS.md"); got != "Use tabs.\n\n"+block("A note.") || !fileMentions(f.path("AGENTS.md"), block("A note.")) {
 		t.Errorf("a rules file with rules in it:\n%s", got)
 	}
 }
@@ -274,8 +274,7 @@ func TestSetupAllowsContextDropInAntigravity(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "agy")
 	path := ".gemini/antigravity-cli/settings.json"
 	os.MkdirAll(f.path(".gemini/antigravity-cli"), 0o755)
-	// A rule from an earlier setup, which allowed only `context-drop reply`, stays where it is.
-	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)","command(context-drop reply)"],"deny":["command(rm)"]}}`), 0o600)
+	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)"],"deny":["command(rm)"]}}`), 0o600)
 
 	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
@@ -287,12 +286,12 @@ func TestSetupAllowsContextDropInAntigravity(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := append([]string{"command(git)", "command(context-drop reply)"}, agyRules...)
+	want := append([]string{"command(git)"}, agyRules...)
 	if !slices.Equal(got.Permissions.Allow, want) || !slices.Equal(got.Permissions.Deny, []string{"command(rm)"}) || got.ColorScheme != "dark" {
 		t.Fatalf("settings = %+v, want allow %v and the rest as it was", got, want)
 	}
 	if !slices.Contains(agyRules, "mcp(context-drop/*)") || !slices.Contains(agyRules, "command(cdrop)") {
-		t.Fatalf("agyRules = %v: every tool, and the command under both names", agyRules)
+		t.Fatalf("agyRules = %v: every tool, and the command", agyRules)
 	}
 
 	// Run again, nothing is added twice.
@@ -331,8 +330,8 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	if got := f.read(t, config); got != want {
 		t.Fatalf("config.toml:\n%s\nwant:\n%s", got, want)
 	}
-	if !codexApprovesTools(f.path(config)) {
-		t.Fatal("codexApprovesTools after setup = false")
+	if !readCodexConfig(f.path(config)).approvesTools() {
+		t.Fatal("approvesTools after setup = false")
 	}
 	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `pattern = ["cdrop"]`) {
 		t.Fatalf("rules:\n%s", rules)
@@ -359,12 +358,12 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	if err := approveCodexTools(f.path(config)); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.read(t, config); got != "[mcp_servers.context-drop]\n"+codexApprove+"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n" || !codexApprovesTools(f.path(config)) {
+	if got := f.read(t, config); got != "[mcp_servers.context-drop]\n"+codexApprove+"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n" || !readCodexConfig(f.path(config)).approvesTools() {
 		t.Fatalf("with another server's mode after it:\n%s", got)
 	}
 	// With no table for the server there is nothing to approve: it says so, and nothing is written.
 	os.WriteFile(f.path(config), []byte("model = \"gpt-5\"\n"), 0o600)
-	if err := approveCodexTools(f.path(config)); err == nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {
+	if err := approveCodexTools(f.path(config)); err == nil || f.read(t, config) != "model = \"gpt-5\"\n" || readCodexConfig(f.path(config)).approvesTools() {
 		t.Fatalf("with no server table: %v\n%s", err, f.read(t, config))
 	}
 
@@ -388,7 +387,7 @@ func TestBriefingNamesTheToolsForASessionWhoseHarnessRunsTheMCPServer(t *testing
 	os.WriteFile(f.path(".gemini/config/mcp_config.json"), []byte(`{"mcpServers":{"context-drop":{"command":"/opt/bin/cdrop","args":["mcp"]}}}`), 0o600)
 	run := func() string {
 		t.Helper()
-		out, _, err := executeRoot(t, "briefing", "--as", "antigravity", "--cwd", "/work/app")
+		out, _, err := executeRoot(t, "briefing", "--as", "antigravity")
 		if err != nil {
 			t.Fatal(err)
 		}

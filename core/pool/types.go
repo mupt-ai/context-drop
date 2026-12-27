@@ -163,8 +163,7 @@ type SendResult = sdk.SendResult
 // SendResponse is what `send` returns.
 type SendResponse struct {
 	Results []SendResult `json:"results"`
-	// Idempotent says the server heeded the request's IdempotencyKey; an older one ignores it. Duplicate
-	// is set when the message had arrived already, so nothing was sent.
+	// Idempotent says the request had an IdempotencyKey. Duplicate is set when the message had arrived already, so nothing was sent.
 	Idempotent bool `json:"idempotent,omitempty"`
 	Duplicate  bool `json:"duplicate,omitempty"`
 }
@@ -195,7 +194,7 @@ func Errorf(code, format string, args ...any) *Error {
 // Frame is one message on a daemon's connection to the server.
 //
 //	daemon → server: {"type":"agents","agents":[…]}, {"type":"result","id":…,"output"|"error":…}
-//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start"|"start_with"|"stop","input":…}
+//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start"|"stop","input":…}
 type Frame struct {
 	Type   string          `json:"type"`
 	Agents []Agent         `json:"agents,omitempty"`
@@ -221,7 +220,7 @@ type LocalSend struct {
 	Text    string `json:"text"`
 	From    string `json:"from,omitempty"`
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
-	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
+	// Origin is who sent it, which the daemon accepts or refuses.
 	Origin *Origin `json:"origin,omitempty"`
 	// AsPerson is set when the text is a person's own words for their own machine's agent.
 	AsPerson bool `json:"as_person,omitempty"`

@@ -611,18 +611,17 @@ func TestAHiresLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 	}
 }
 
-// A start that names a launcher, or that a hire gives arguments, goes in a call a machine
-// from before launchers does not know, so it refuses it rather than start the agent its own way.
-func TestAStartAMachineCouldNotHoldToGoesInANewCall(t *testing.T) {
+// A start that names a launcher, or that a hire gives arguments, goes in a call of its own.
+func TestAStartThroughALauncherGoesInItsOwnCall(t *testing.T) {
 	for _, tc := range []struct {
 		asker string
 		opts  StartOptions
 		want  string
 	}{
 		{"desk", StartOptions{}, CallStart},
-		{"desk", StartOptions{Session: "work"}, CallStartWith},
-		{"desk", StartOptions{Args: []string{"--x"}}, CallStartWith},
-		{"agent-ops", StartOptions{Session: "work"}, CallStartWith},
+		{"desk", StartOptions{Session: "work"}, CallStart},
+		{"desk", StartOptions{Args: []string{"--x"}}, CallStart},
+		{"agent-ops", StartOptions{Session: "work"}, CallStart},
 		{"agent-ops", StartOptions{Args: []string{"--x"}}, CallStartLaunch},
 		{"desk", StartOptions{Launcher: "dari"}, CallStartLaunch},
 		{"desk", StartOptions{LauncherArgs: []string{"--local"}}, CallStartLaunch},

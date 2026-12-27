@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -167,7 +168,7 @@ func writeHelp(w io.Writer, cmd *cobra.Command) {
 	if !cmd.HasParent() {
 		parts = append(parts, p.accent("◆")+" "+p.bold(cmd.Name())+"  "+p.dim(cmd.Short))
 	}
-	if long := strings.TrimSpace(firstNonEmptyString(cmd.Long, cmd.Short)); long != "" {
+	if long := strings.TrimSpace(cmp.Or(cmd.Long, cmd.Short)); long != "" {
 		parts = append(parts, p.prose(long))
 	}
 

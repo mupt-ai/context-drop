@@ -237,7 +237,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	}
 	launchedAt := time.Now()
 
-	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
+	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: ShellJoin(argv), Status: LaunchStarted}
 	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
 	// A startup error may disappear with the pane before the first registration poll.
@@ -451,8 +451,8 @@ func shellSplit(line string) ([]string, error) {
 	return words, nil
 }
 
-// shellJoin quotes argv for a POSIX shell.
-func shellJoin(argv []string) string {
+// ShellJoin quotes argv for a POSIX shell.
+func ShellJoin(argv []string) string {
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
 		if a != "" && strings.IndexFunc(a, func(r rune) bool {

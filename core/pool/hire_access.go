@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// Dedicated RPCs: an older daemon must not ignore an owner-approved scope and fall back to a
-// broader legacy allowlist. Only the organization server relays these methods.
+// The calls that carry an owner-approved scope: the daemon takes them by that scope, not by the machine's
+// own list of who may start agents. Only the org's server relays them.
 const (
 	CallHireStart    = "hire_start"
 	CallHireStartsIn = "hire_starts_in"

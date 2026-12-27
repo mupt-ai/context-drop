@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,9 +25,8 @@ var (
 	isInteractive = func(cmd *cobra.Command) bool {
 		return isTerminal(cmd.InOrStdin()) && isTerminal(cmd.OutOrStdout())
 	}
-	lookPath  = exec.LookPath
-	getenv    = os.Getenv
-	runOutput = func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).Output() }
+	lookPath = exec.LookPath
+	getenv   = os.Getenv
 )
 
 func isTerminal(v any) bool {
@@ -241,7 +242,7 @@ func launchChoices() (labels, values []string, hint string) {
 
 func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 	options, values, hint := launchChoices()
-	i, err := ui.choose("Open new agents in", hint, options, max(indexOf(values, curIn), 0))
+	i, err := ui.choose("Open new agents in", hint, options, max(slices.Index(values, curIn), 0))
 	if err != nil {
 		return curIn, curCmd, err
 	}
@@ -259,7 +260,7 @@ func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 	}
 	labels = append(labels, "A custom command")
 	cmds = append(cmds, "custom")
-	def := indexOf(cmds, curCmd)
+	def := max(slices.Index(cmds, curCmd), 0)
 	if curCmd != "" && cmds[def] != curCmd {
 		def = len(cmds) - 1
 	}
@@ -292,7 +293,7 @@ var launchApps = []struct {
 			return anyInstalled(bin)
 		}
 		home, _ := userHome()
-		return anyInstalled(filepath.Join(firstNonEmptyString(getenv("T3CODE_HOME"), filepath.Join(home, ".t3")), "bin", "t3"), "t3")
+		return anyInstalled(filepath.Join(cmp.Or(getenv("T3CODE_HOME"), filepath.Join(home, ".t3")), "bin", "t3"), "t3")
 	}},
 	{agents.AppConductor, "Conductor workspace", func() bool {
 		return anyInstalled("/Applications/Conductor.app/Contents/MacOS/Conductor")
@@ -328,16 +329,6 @@ func muxInstalled(m string) bool {
 		_, err := lookPath(m)
 		return err == nil
 	}
-}
-
-// indexOf returns v's position in list, or 0.
-func indexOf(list []string, v string) int {
-	for i, x := range list {
-		if x == v {
-			return i
-		}
-	}
-	return 0
 }
 
 func gray(s string) string { return ansiGray + s + ansiReset }

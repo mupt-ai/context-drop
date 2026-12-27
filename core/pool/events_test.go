@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,7 +28,7 @@ func claudeLine(n int, typ string, content any) string {
 func kinds(events []Event) string {
 	var out []string
 	for _, e := range events {
-		out = append(out, strings.TrimSuffix(e.Type+":"+firstNonEmpty(e.State, e.Text), ":"))
+		out = append(out, strings.TrimSuffix(e.Type+":"+cmp.Or(e.State, e.Text), ":"))
 	}
 	return strings.Join(out, " ")
 }

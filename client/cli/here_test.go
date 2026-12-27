@@ -151,7 +151,7 @@ func serverHeld(t *testing.T, dir string, clients ...agents.Process) (*launch, *
 	selfPID = func() int { return 900 }
 	t.Cleanup(func() { selfPID = old })
 	procs := map[int]agents.Process{
-		900: {PID: 900, PPID: 1, Command: "context-drop codex"},
+		900: {PID: 900, PPID: 1, Command: "cdrop codex"},
 		901: {PID: 901, PPID: 900, TTY: "/dev/ttys001", Command: "codex"},
 		50:  {PID: 50, PPID: 1, Command: "codex app-server --listen unix://x"},
 	}
@@ -631,9 +631,6 @@ func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
 	if !strings.Contains(errOut, "This session will be shared with acme as laptop.") || !strings.Contains(errOut, "Shared as laptop/"+session) {
 		t.Fatalf("stderr = %q, want %s shared and named", errOut, session)
 	}
-	if !isLauncher("cdrop dari claude --continue") || !isLauncher("/opt/bin/cdrop dari codex") || isLauncher("cdrop send claude hello") || isLauncher("cdrop dari status") {
-		t.Fatal("isLauncher does not tell a launch through a program from another command")
-	}
 }
 
 // An agent's entry in [launch_commands] is the command line for it, before the one for every kind.
@@ -751,7 +748,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var first, next string
 	agentRuns(t, 0, func() {
@@ -809,7 +806,7 @@ func launchedClaude(t *testing.T, gap time.Duration) (f *fakeMachine, home strin
 	t.Cleanup(func() { hereFollowSoon, hereFollowLater = oldSoon, oldLater })
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	return f, home, func(native string) string {
 		return f.claudeUnder(t, 51, 900, native, "/work/app")
@@ -899,7 +896,7 @@ func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
@@ -1079,7 +1076,7 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	waitAdded := func(id string) {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -1137,7 +1134,7 @@ func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop pi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop pi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	placeholder := f.agent(51, "/work/app")
 	f.mu.Lock()
@@ -1230,7 +1227,7 @@ func TestAHarnessStartedHereNamesNothingWithoutASession(t *testing.T) {
 	}
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	agentRuns(t, 0, nil)
 	_, stderr, err := executeRoot(t, "claude")
@@ -1272,22 +1269,6 @@ func TestUnshareStopsFollowingTheCommandThatStartedTheAgent(t *testing.T) {
 	slices.Sort(pids)
 	if !slices.Equal(pids, []int{51, 900}) {
 		t.Fatalf("stopped %v, want the agent and the launcher", pids)
-	}
-}
-
-func TestALauncherIsKnownByItsCommand(t *testing.T) {
-	for command, want := range map[string]bool{
-		"context-drop claude --resume x":       true,
-		"/Users/me/.local/bin/cdrop agy":       true,
-		"/opt/bin/context-drop codex":          true,
-		"context-drop list":                    false,
-		"cdrop":                                false,
-		"/bin/zsh -l":                          false,
-		"/Applications/Rex.app/Contents/MacOS": false,
-	} {
-		if got := isLauncher(command); got != want {
-			t.Errorf("isLauncher(%q) = %v, want %v", command, got, want)
-		}
 	}
 }
 

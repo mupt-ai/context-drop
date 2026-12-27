@@ -18,7 +18,7 @@ func TestAddedAgentsAreForgottenAMonthAfterTheyEnd(t *testing.T) {
 		{ID: "cc-0000000c", Added: days(90)}, // ended long ago
 	}
 	live := func(id string) bool { return id == "cc-0000000a" }
-	if err := SaveAdded(home, list, live, now); err != nil {
+	if err := SaveShared(home, live, now, SharedChange{Add: list}); err != nil {
 		t.Fatal(err)
 	}
 	got := AddedIDs(home)()
@@ -37,7 +37,7 @@ func TestSharedFoldersAreKeptBesideTheAddedAgents(t *testing.T) {
 	home := t.TempDir()
 	day := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	live := func(string) bool { return true }
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-00000001", Added: day}}, live, day); err != nil {
+	if err := SaveShared(home, live, day, SharedChange{Add: []AddedAgent{{ID: "cc-00000001", Added: day}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetFolders(home, []string{"/work/app/", "/work/app", "/srv/notes"}, day); err != nil {
@@ -48,7 +48,7 @@ func TestSharedFoldersAreKeptBesideTheAddedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The agents are written again, by a command that knows nothing of folders.
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-00000002", Added: later}}, live, later); err != nil {
+	if err := SaveShared(home, live, later, SharedChange{Add: []AddedAgent{{ID: "cc-00000002", Added: later}}}); err != nil {
 		t.Fatal(err)
 	}
 	folders, err := LoadFolders(home)

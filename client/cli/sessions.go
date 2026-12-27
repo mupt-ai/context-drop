@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,10 +159,7 @@ func newListCommand() *cobra.Command {
 			if asJSON {
 				sayHidden(cmd.ErrOrStderr(), hidden, "idle")
 				if net == nil {
-					if sessions == nil {
-						sessions = []agents.Session{}
-					}
-					return writeJSON(cmd.OutOrStdout(), sessions)
+					return writeJSONList(cmd.OutOrStdout(), sessions)
 				}
 				// Network is why the org can reach the session: "added", "folder", or "all"; "" when it cannot.
 				type listed struct {
@@ -195,7 +193,7 @@ func newListCommand() *cobra.Command {
 				}
 				row := []string{id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s)}
 				if net != nil {
-					row = append(row, firstNonEmptyString(net.by(s), "-"))
+					row = append(row, cmp.Or(net.by(s), "-"))
 				}
 				t.row(row...)
 			}
@@ -317,10 +315,7 @@ func newReadCommand() *cobra.Command {
 			}
 			msgs = agents.KeepLast(msgs, count, agents.IsMessage)
 			if asJSON {
-				if msgs == nil {
-					msgs = []agents.Message{}
-				}
-				return writeJSON(cmd.OutOrStdout(), msgs)
+				return writeJSONList(cmd.OutOrStdout(), msgs)
 			}
 			printReadHeader(cmd.OutOrStdout(), s.ID, s.Agent, s.Status, s.Cwd)
 			printEntries(cmd.OutOrStdout(), pool.FromMessages(msgs))
@@ -342,43 +337,13 @@ func newReadCommand() *cobra.Command {
 	return cmd
 }
 
-func newReplyCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "reply TARGET MESSAGE...",
-		Short: "Answer a person through an org extension",
-		Long: "Post MESSAGE to a person, by their ID from `cdrop people` (like u_1a2b3c), or to people via an extension\n" +
-			"target (such as #channel, @person, or scheme:target).\n" +
-			"Use - as MESSAGE to read it from stdin. It is `send` for people only, never for agents; `send` does\n" +
-			"all it does.",
-		Args: cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !pool.IsPeopleTarget(args[0]) && !pool.IsPersonID(args[0]) {
-				if pool.MayBePerson(args[0]) {
-					return fmt.Errorf("reply reaches a person by their ID, like u_1a2b3c, never by their name: `cdrop people` lists them")
-				}
-				return fmt.Errorf("reply is for people (a person's ID, #channel, @person, or scheme:target); use `cdrop send` for %s", args[0])
-			}
-			text := strings.Join(args[1:], " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
-			}
-			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "")
-		},
-	}
-	return cmd
-}
-
 // wholePersonID is a person's ID as the server makes it. A shorter one is looked for among agents first.
 var wholePersonID = regexp.MustCompile(`^u_[0-9a-f]{24}$`)
 
 func newSendCommand() *cobra.Command {
 	var from string
 	var files []string
-	var wait, all, ask bool
+	var wait, all bool
 	var timeout time.Duration
 	var key string
 	var filter sessionFilter
@@ -410,33 +375,22 @@ func newSendCommand() *cobra.Command {
 			if !all {
 				words = args[1:]
 			}
-			text := strings.Join(words, " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
+			text, err := messageText(cmd, words)
+			if err != nil {
+				return err
 			}
-			text = strings.TrimSpace(text)
 			if key != "" {
-				if all || wait || ask || len(files) > 0 || filter.set() || org.set() {
+				if all || wait || len(files) > 0 || filter.set() || org.set() {
 					return fmt.Errorf("--idempotency-key takes one TARGET and a message, without --all, --wait, --file, or filters")
 				}
 				return sendOnce(cmd, args[0], text, from, key)
 			}
 			// A person's whole ID goes to the org as it is, so answering one never depends on finding agents here.
 			if !all && (pool.IsPeopleTarget(args[0]) || wholePersonID.MatchString(args[0])) {
-				if wait || ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person takes a message only, not --wait, --ask, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
+				if wait || len(files) > 0 || filter.set() || org.set() {
+					return fmt.Errorf("a person takes a message only, not --wait, --file, or filters (replies come back to the sending agent; use `cdrop upload` for a link)")
 				}
 				return sendToPeople(cmd, args[0], text, from)
-			}
-			if ask {
-				if all || wait || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("--ask takes one TARGET and a question, without --all, --wait, --file, or filters")
-				}
-				return runAsk(cmd, args[0], text, from, false)
 			}
 			if !all || !org.local {
 				// An org target, or --all across a joined org, goes through the server.
@@ -482,7 +436,7 @@ func newSendCommand() *cobra.Command {
 			if org.set() {
 				return fmt.Errorf("--machine and --cwd work with --all across an org")
 			}
-			text, err := withFiles(text, files)
+			text, err = withFiles(text, files)
 			if err != nil {
 				return err
 			}
@@ -605,12 +559,22 @@ func newSendCommand() *cobra.Command {
 	cmd.Flags().StringVar(&key, "idempotency-key", "", "to an org agent ID: send once however often you retry with this value, within a day")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	cmd.Flags().BoolVar(&all, "all", false, "send to every live top-level session that matches the filters, except your own")
-	// `cdrop ask` is the name for this. The flag stays, out of the help, for the scripts that use it.
-	cmd.Flags().BoolVar(&ask, "ask", false, "have a copy of the agent answer the question, without interrupting it")
-	_ = cmd.Flags().MarkHidden("ask")
 	filter.register(cmd, "with --all, only send to")
 	org.register(cmd, "with --all, only send to")
 	return cmd
+}
+
+// messageText is the words of a message as they were typed, or, for a "-" alone, what is on standard input.
+func messageText(cmd *cobra.Command, words []string) (string, error) {
+	text := strings.Join(words, " ")
+	if text == "-" {
+		data, err := io.ReadAll(cmd.InOrStdin())
+		if err != nil {
+			return "", err
+		}
+		text = string(data)
+	}
+	return strings.TrimSpace(text), nil
 }
 
 // priorMatches counts messages in the receiving transcript that already look
@@ -632,6 +596,14 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// writeJSONList is writeJSON for a list, which is [] and not null when it holds nothing.
+func writeJSONList[T any](w io.Writer, list []T) error {
+	if list == nil {
+		list = []T{}
+	}
+	return writeJSON(w, list)
 }
 
 // where is the WHERE column: the pane a session runs in, or the app hosting it.
@@ -732,15 +704,11 @@ func newAskCommand() *cobra.Command {
 			if pool.IsPeopleTarget(args[0]) {
 				return fmt.Errorf("ask is for agents; `cdrop send PERSON-ID QUESTION` asks a person, and their answer comes back to the agent that sent it")
 			}
-			text := strings.Join(args[1:], " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
+			text, err := messageText(cmd, args[1:])
+			if err != nil {
+				return err
 			}
-			return runAsk(cmd, args[0], strings.TrimSpace(text), from, asJSON)
+			return runAsk(cmd, args[0], text, from, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&from, "from", "", "name the asker when it is not an agent (an agent asking is named by its ID)")

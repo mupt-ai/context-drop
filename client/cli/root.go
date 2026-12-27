@@ -33,7 +33,6 @@ type options struct {
 	contentType string
 	clipboard   bool
 	noClipboard bool
-	noCopy      bool
 	json        bool
 }
 
@@ -98,17 +97,14 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	cmd.SetHelpCommandGroupID("more")
 	// Cobra's usage template lists a command named help whatever it is told; `--help` is enough.
 	cmd.SetUsageTemplate(strings.ReplaceAll(cmd.UsageTemplate(), `(or .IsAvailableCommand (eq .Name "help"))`, `.IsAvailableCommand`))
-	// Earlier names, and second ways to do what a listed command does. They still run, for the scripts,
-	// permission rules, and messages from the server that name them.
+	// Second ways to do what a listed command does, for the scripts, the console, and the messages from the
+	// server that name them.
 	for _, c := range []*cobra.Command{
-		newReplyCommand(),        // send
-		newPeekCommand(),         // read --screen
 		newKeysCommand(),         // rarely typed
 		newJoinCommand(),         // setup --join
 		newLeaveCommand(),        // uninstall leaves the org too
 		newInviteCommand(),       // machines invite
 		newDeployCommand(),       // mods deploy
-		newStyleCommand(),        // people style
 		newVersionCommand(build), // --version
 	} {
 		c.Hidden = true
@@ -118,15 +114,6 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	cmd.AddCommand(newHereCommands()...)
 	styleHelp(cmd)
 	return cmd
-}
-
-func Execute(build BuildInfo) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	cmd := NewRootCommand(build)
-	cmd.SetContext(ctx)
-	cmd.SetArgs(CommandArgs(cmd, os.Args[1:]))
-	return WithAliasHint(cmd, os.Args[1:], cmd.Execute())
 }
 
 func newUploadCommand() *cobra.Command {
@@ -152,8 +139,6 @@ func addUploadFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().StringVar(&opts.contentType, "content-type", "", "override content type")
 	cmd.Flags().BoolVar(&opts.clipboard, "clipboard", false, "enable clipboard integration (copy output URL; with no path, upload current clipboard image)")
 	cmd.Flags().BoolVar(&opts.noClipboard, "no-clipboard", false, "disable clipboard integration for this run, overriding config")
-	cmd.Flags().BoolVar(&opts.noCopy, "no-copy", false, "deprecated alias for --no-clipboard")
-	_ = cmd.Flags().MarkHidden("no-copy")
 	cmd.MarkFlagsMutuallyExclusive("clipboard", "no-clipboard")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "print JSON response")
 }
@@ -198,10 +183,7 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	if opts.ttl > 0 {
 		cfg.DefaultTTL = opts.ttl
 	}
-	clipboardEnabled, err := effectiveClipboard(opts, cfg)
-	if err != nil {
-		return err
-	}
+	clipboardEnabled := (cfg.Clipboard || opts.clipboard) && !opts.noClipboard
 	if !hasOrg && cfg.Endpoint == "" {
 		return fmt.Errorf("endpoint is required; run cdrop setup to join an org")
 	}
@@ -232,23 +214,6 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	}
 	copyURLToClipboardIfRequested(cmd, clipboardEnabled, resp.URL)
 	return nil
-}
-
-func effectiveClipboard(opts *options, cfg config.CLIConfig) (bool, error) {
-	if opts != nil && opts.clipboard && (opts.noClipboard || opts.noCopy) {
-		return false, fmt.Errorf("--clipboard cannot be used with --no-clipboard")
-	}
-	enabled := cfg.Clipboard
-	if opts == nil {
-		return enabled, nil
-	}
-	if opts.clipboard {
-		enabled = true
-	}
-	if opts.noClipboard || opts.noCopy {
-		enabled = false
-	}
-	return enabled, nil
 }
 
 func copyURLToClipboardIfRequested(cmd *cobra.Command, enabled bool, link string) {
