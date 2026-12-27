@@ -55,7 +55,7 @@ test("offer before cross-scope handoff gets the next model opportunity", { timeo
 		await send({ type: "run", input: {
 			org: "scope-test", agent, id, scope, text, key: `fake-${scope}`, api: org.url, token: "cdh_test",
 			model: { provider: "custom", model: "fake", base_url: model.url },
-			tools: [{ name: "held_tool", description: "synthetic", safe: true }], steer_until: Date.now() + 8000,
+			tools: [{ name: "held_tool", description: "synthetic", safe: true }],
 		} });
 	}
 	await run("primary", "alpha", "alpha primary");

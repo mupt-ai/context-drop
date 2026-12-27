@@ -48,6 +48,9 @@ test("lost receipt: reconnect reconciles a durably admitted offer before the nex
  org.releaseTool();
  const second = await connect();
  await run(second, "primary", "first primary", { steer_replay: ["offered"] });
+ // The server knows the ID was offered but not whether it reached pi. Re-send
+ // it on this connection too; the journal already contains its admission.
+ await second.send({ type: "offer", turn: "primary", scope: "alpha", input: { id: "offered", text: "distinct offered input" } });
  const receipt = await second.next();
  assert.ok(receipt);
  assert.ok(receipt.result);
