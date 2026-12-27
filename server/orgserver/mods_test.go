@@ -66,6 +66,7 @@ func (o *org) runMods() {
 	})
 	o.server.ModsSecret = secret
 	o.server.Mods = client
+	o.server.wireModTypes()
 }
 
 func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
@@ -437,7 +438,7 @@ func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 		t.Skip("deno is not installed")
 	}
 	l.runMods()
-	meta, err := l.server.Mods.Describe(context.Background(), stuckMod, l.server.modCapabilities())
+	meta, err := l.server.Mods.Describe(context.Background(), stuckMod, l.server.modCapabilitiesFor(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,7 +870,7 @@ export default mod({
 	// Redeploy holder directly on the mods service (without invalidating this org-server's cache),
 	// dropping echo:run and kv while keeping list and gate.
 	reduced := strings.Replace(holder, `["list", "kv", "echo:run", "gate"]`, `["list", "gate"]`, 1)
-	reducedMeta, err := o.server.Mods.Describe(t.Context(), reduced, o.server.modCapabilities())
+	reducedMeta, err := o.server.Mods.Describe(t.Context(), reduced, o.server.modCapabilitiesFor(""))
 	if err != nil {
 		t.Fatalf("describe reduced holder: %v", err)
 	}

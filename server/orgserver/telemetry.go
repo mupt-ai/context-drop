@@ -11,7 +11,7 @@ import (
 )
 
 // Telemetry is where a hosted server sends product events and the console's errors (see
-// internal/telemetry, which servermain gives it). Nil, the default and a self-hosted server's, sends
+// server/telemetry). Nil, the default and a self-hosted server's, sends
 // nothing. It is an interface so that the cdrop CLI, which links this package, never links that one.
 type Telemetry interface {
 	Analytics() bool
@@ -163,7 +163,7 @@ const (
 const (
 	viaCdrop     = "cdrop"     // an agent's or a machine's send through the server
 	viaLocal     = "local"     // between two agents on one machine, which reported it
-	viaTools     = "tools"     // a hire's, or a personal agent's, through the org's tools
+	viaTools     = "tools"     // a hire's, through the org's tools
 	viaExtension = "extension" // an extension an org added
 )
 

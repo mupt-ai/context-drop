@@ -212,7 +212,7 @@ func TestTheCLIDoesNotLinkTelemetry(t *testing.T) {
 		t.Fatalf("go list: %v\n%s", err, out)
 	}
 	if slices.Contains(strings.Fields(string(out)), "contextdrop.dev/context-drop/server/telemetry") {
-		t.Fatal("cmd/cdrop links internal/telemetry")
+		t.Fatal("cmd/cdrop links server/telemetry")
 	}
 }
 

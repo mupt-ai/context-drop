@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -172,7 +173,7 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 		owned, err := s.store.HasOwner(org)
 		switch {
 		case !askOwner:
-			writeError(w, statusFor(perr), perr.Code, perr.Message)
+			fail(w, perr)
 			return false
 		case err != nil:
 			storeError(w, err)
@@ -186,7 +187,7 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 			if s.accounts() {
 				how += ", or open the console (`cdrop web`): the first person in becomes the org's owner, and can remove it there"
 			}
-			writeError(w, statusFor(perr), perr.Code, perr.Message+how)
+			writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message+how)
 			return false
 		}
 	}

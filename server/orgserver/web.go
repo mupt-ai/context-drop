@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -108,22 +109,12 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+path, s.console(s.webFile("index.html", "text/html; charset=utf-8")))
 	}
 	// The files the pages use, on every host: the home page shares the dashboard's look.
-	mux.HandleFunc("GET /app.js", s.webFile("app.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /mod-highlight.js", s.webFile("mod-highlight.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /app.css", s.webFile("app.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /chat.js", s.webFile("chat.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /chat.css", s.webFile("chat.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /select.js", s.webFile("select.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /select.css", s.webFile("select.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /avatar.js", s.webFile("avatar.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /avatar.css", s.webFile("avatar.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /hires.js", s.webFile("hires.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /hires.css", s.webFile("hires.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /billing.js", s.webFile("billing.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /keys.js", s.webFile("keys.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /billing.css", s.webFile("billing.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /home.js", s.webFile("home.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /home.css", s.webFile("home.css", "text/css; charset=utf-8"))
+	for _, name := range []string{"app", "mod-highlight", "chat", "select", "avatar", "hires", "billing", "keys", "home"} {
+		mux.HandleFunc("GET /"+name+".js", s.webFile(name+".js", "text/javascript; charset=utf-8"))
+	}
+	for _, name := range []string{"app", "chat", "select", "avatar", "hires", "billing", "home"} {
+		mux.HandleFunc("GET /"+name+".css", s.webFile(name+".css", "text/css; charset=utf-8"))
+	}
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("mark.svg", "image/svg+xml"))
 	mux.HandleFunc("GET /logos/{name}", handleWebLogo)
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
@@ -161,15 +152,10 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	s.registerPhotos(mux)
 }
 
-// onConsole reports whether a request is for a host the dashboard is on: its own host when it has
-// one (and the one it had before, on a server that moved it), else any host.
+// onConsole reports whether a request is for a host the dashboard is on: its own host when it has one,
+// else any host.
 func (s *Server) onConsole(r *http.Request) bool {
-	return s.ConsoleURL == "" || sameHost(r, s.ConsoleURL) || s.onOldConsole(r)
-}
-
-// onOldConsole reports whether a request is for the host the dashboard was on before it moved.
-func (s *Server) onOldConsole(r *http.Request) bool {
-	return s.ConsoleURL != "" && s.OldConsoleURL != "" && sameHost(r, s.OldConsoleURL)
+	return s.ConsoleURL == "" || sameHost(r, s.ConsoleURL)
 }
 
 // sameHost reports whether a request came to origin's host.
@@ -189,12 +175,14 @@ func (s *Server) console(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// consoleBase is where people open the dashboard, or empty on a server that was not told its address.
+func (s *Server) consoleBase() string {
+	return strings.TrimRight(cmp.Or(s.ConsoleURL, s.PublicURL), "/")
+}
+
 // consoleOrigin is where people open the dashboard, for the links the server hands out.
 func (s *Server) consoleOrigin(r *http.Request) string {
-	if s.ConsoleURL != "" {
-		return s.ConsoleURL
-	}
-	return s.origin(r)
+	return cmp.Or(s.consoleBase(), s.origin(r))
 }
 
 // handleHome serves the home page, with its links to this server's dashboard, its install command,
@@ -819,7 +807,7 @@ func (s *Server) handleWebPrefer(w http.ResponseWriter, r *http.Request, c webCa
 	}
 	p, perr := s.prefer(r.Context(), org, c.user.ID, r.PathValue("id"), in.Via)
 	if perr != nil {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 		return
 	}
 	p.You = p.ID == c.user.ID
@@ -1139,7 +1127,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	}
 	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: origin})
 	if perr != nil {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 		return
 	}
 	var res pool.ReadResult
@@ -1147,10 +1135,8 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return
 	}
-	// A machine that predates ReadOptions.Tools sends every call. The console shows a compaction as a
-	// marker, so its summary, often tens of kilobytes, stays on the machine, and a tool call as a line cut
-	// at the edge, so a file an agent wrote whole is not sent with it.
-	res.Entries = pool.CollapseTools(res.Entries, pool.ToolsShown)
+	// The console shows a compaction as a marker, so its summary, often tens of kilobytes, is left out, and
+	// a tool call as a line cut at the edge, so a file an agent wrote whole is not sent with it.
 	for i := range res.Entries {
 		e := &res.Entries[i]
 		e.Summary = ""

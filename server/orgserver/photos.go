@@ -372,8 +372,6 @@ func (s *Store) RemoveMachinePhoto(org, machine string) error {
 // setMachinePhoto changes a machine's photo while holding its row, so a machine leaving at the same
 // moment takes its photo with it. The picture uploaded for it before, if any, is deleted after.
 func (s *Store) setMachinePhoto(org, machine string, fn func(tx *db.Tx) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var old []string
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		var name string

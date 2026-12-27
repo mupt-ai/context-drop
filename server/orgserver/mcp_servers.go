@@ -232,12 +232,9 @@ func (b *mcpBinding) CallMethod(w http.ResponseWriter, r *http.Request, c sdk.Ca
 		return true
 	}
 	res, err := b.call(r.Context(), c, t, args)
-	var perr *pool.Error
 	switch {
-	case errors.As(err, &perr):
-		writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "failed", err.Error())
+		failAs(w, err, http.StatusBadGateway, "failed")
 	case res.IsError:
 		writeError(w, http.StatusUnprocessableEntity, "tool", res.Text)
 	default:

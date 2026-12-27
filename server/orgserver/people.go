@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -56,7 +57,7 @@ func (s *Server) owners(org string) func(a pool.Agent) string {
 		s.log.Warn("owners", "err", err)
 	}
 	return func(a pool.Agent) string {
-		machine := firstOf(a.Machine, strings.Split(a.ID, "/")[0])
+		machine := cmp.Or(a.Machine, strings.Split(a.ID, "/")[0])
 		if pool.IsAgentMachine(machine) {
 			return kept[machine]
 		}
@@ -254,7 +255,7 @@ func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request, c caller) 
 		p, err := findPerson(c.org, people, in.Person)
 		if err != nil {
 			perr := pool.AsError(err)
-			writeError(w, statusFor(perr), perr.Code, perr.Message)
+			fail(w, perr)
 			return
 		}
 		people = []pool.Person{p}
@@ -336,7 +337,7 @@ func (s *Server) handlePrefer(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	p, perr := s.prefer(r.Context(), c.org, by, who, in.Via)
 	if perr != nil {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 		return
 	}
 	p.You = who == by
@@ -377,7 +378,7 @@ func peopleText(org string, people []pool.Person) string {
 		if len(p.Reach) > 0 {
 			var ways []string
 			for _, r := range p.Reach {
-				ways = append(ways, firstOf(r.Title, r.Via)+" "+firstOf(r.Handle, r.Target))
+				ways = append(ways, cmp.Or(r.Title, r.Via)+" "+cmp.Or(r.Handle, r.Target))
 			}
 			reach = strings.Join(ways, ", ")
 		}

@@ -192,7 +192,7 @@ func (s *Server) login(name string) *Login {
 func localPath(next string) string {
 	u, err := url.Parse(next)
 	if err != nil || u.Scheme != "" || u.Host != "" ||
-		(!privatePath(next) && u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && u.Path != "/oauth/authorize" && !strings.HasPrefix(u.Path, "/join/")) {
+		(!privatePath(next) && u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && !strings.HasPrefix(u.Path, "/join/")) {
 		return "/"
 	}
 	return u.RequestURI()
@@ -209,13 +209,6 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 	l := s.login(r.PathValue("provider"))
 	if l == nil {
 		http.NotFound(w, r)
-		return
-	}
-	if s.onOldConsole(r) {
-		// The provider sends people back to the console's own host, so that is where a sign-in starts:
-		// its state cookie and the session it ends in are that host's alone.
-		webHeaders(w)
-		http.Redirect(w, r, s.ConsoleURL+"/auth/"+l.Name+"/start?next="+url.QueryEscape(localPath(r.URL.Query().Get("next"))), http.StatusFound)
 		return
 	}
 	state, verifier := secret(), secret()+secret()

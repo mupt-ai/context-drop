@@ -8,15 +8,15 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
 )
 
-// A legacy starter would accept the old RPC and ignore the new JSON field.
 func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
 	p := &hires.Ext{}
 	o := newOrg(t, p)
 	o.joinAs("desk", treeMachine{&fakeMachine{name: "desk"}})
-	caller := Caller{Org: "acme", Access: AccessSend, Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}
+	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}}
 	args := json.RawMessage(`{"machine":"desk","name":"Review","harness":"claude","prompt":"Review","worktree":{"detach":"origin/main"}}`)
 	for _, test := range []struct {
 		scope    []string
@@ -27,13 +27,13 @@ func TestPickedRepositoriesRequireScopedWorktreeRPC(t *testing.T) {
 		}
 		var err error
 		waitFor(t, "desk", func() bool {
-			_, _, err = o.server.CallTool(t.Context(), caller, "start_agent", args)
+			_, err = o.server.CallTool(t.Context(), caller, "start_agent", args)
 			return code(err) != "offline"
 		})
 		if test.accepted != (err == nil) {
 			t.Fatalf("scope %v: %v", test.scope, err)
 		}
-		if !test.accepted && !strings.Contains(err.Error(), "update cdrop") {
+		if !test.accepted && code(err) != "unsupported" {
 			t.Fatal(err)
 		}
 	}
@@ -57,12 +57,12 @@ func (m treeMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult
 func TestWorktreeToolsRelayAndReport(t *testing.T) {
 	o := newOrg(t)
 	o.joinAs("desk", treeMachine{&fakeMachine{name: "desk"}})
-	caller := Caller{Org: "acme", Access: AccessSend, Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}
+	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", ReplyTo: "agent-ops/pi-00000001", Starts: true, ByName: true}}
 	for _, tc := range []struct{ tool, args, want string }{{"start_agent", `{"machine":"desk","name":"Review","harness":"claude","prompt":"Review","worktree":{"detach":"origin/main"}}`, "worktree /managed/tree (detached at abc)"}, {"stop_agent", `{"id":"desk/cc-0000000a","remove_worktree":true,"force":true}`, "Removed worktree /managed/tree."}} {
 		var text string
 		var err error
 		waitFor(t, "test daemon", func() bool {
-			text, _, err = o.server.CallTool(t.Context(), caller, tc.tool, json.RawMessage(tc.args))
+			text, err = o.server.CallTool(t.Context(), caller, tc.tool, json.RawMessage(tc.args))
 			return code(err) != "offline"
 		})
 		if err != nil || !strings.Contains(text, tc.want) {

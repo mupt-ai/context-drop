@@ -11,7 +11,7 @@ import (
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
-// Test helpers exported to sibling internal test packages (such as internal/orgserver/orgtest).
+// Test helpers exported to other packages' tests.
 
 func (s *Server) Store() *Store                        { return s.store }
 func (s *Server) Agents(org string) []pool.Agent       { return s.agents(org) }

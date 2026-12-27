@@ -103,8 +103,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	org := r.PathValue("org")
-	if org == "" && (s.baseURL == "https://cdrop.dev" || s.baseURL == "https://contextdrop.dev") {
-		writeError(w, 401, "Uploads require org membership. Run cdrop update and cdrop setup to join an org, then retry.")
+	if org == "" && s.baseURL == "https://cdrop.dev" {
+		writeError(w, 401, "Uploads require org membership. Run cdrop setup to join an org, then retry.")
 		return
 	}
 	if org != "" && s.uploadToken != "" && subtle.ConstantTimeCompare([]byte(s.uploadToken), []byte(r.Header.Get("X-Upload-Token"))) != 1 {

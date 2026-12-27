@@ -3,11 +3,8 @@ package orgserver
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -131,17 +128,13 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 	}
 }
 
-// A server without telemetry, as every self-hosted one starts, tells the console to send nothing,
-// and takes what an older page sends without complaint.
+// A server without telemetry, as every self-hosted one starts, tells the console to send nothing.
 func TestTheConsoleSendsNothingWithoutTelemetry(t *testing.T) {
 	o := newOrg(t)
 	var me map[string]any
 	b := newBrowser(t, o.srv.URL)
 	if b.call("GET", "me", true, nil, &me); me == nil || me["telemetry"] != nil {
 		t.Fatalf("me = %v", me)
-	}
-	if code := b.call("POST", "telemetry", true, map[string]any{"view": "agents"}, nil); code != http.StatusNoContent {
-		t.Fatalf("telemetry: %d", code)
 	}
 }
 
@@ -395,12 +388,11 @@ func TestSignupTelemetry(t *testing.T) {
 func TestHostedSignupAlerts(t *testing.T) {
 	for _, tc := range []struct {
 		name, start, callback string
-		legacy                bool
 		want                  int
 	}{
-		{"new", "", "", false, 1}, {"old cookie", "", "", true, 1},
-		{"DNT start", "DNT", "", false, 0}, {"GPC start", "Sec-GPC", "", false, 0},
-		{"DNT callback", "", "DNT", true, 0}, {"GPC callback", "", "Sec-GPC", false, 0},
+		{"new", "", "", 1},
+		{"DNT start", "DNT", "", 0}, {"GPC start", "Sec-GPC", "", 0},
+		{"DNT callback", "", "DNT", 0}, {"GPC callback", "", "Sec-GPC", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			col := telemetrytest.New(t)
@@ -419,10 +411,7 @@ func TestHostedSignupAlerts(t *testing.T) {
 			if tc.start != "" {
 				req.Header.Set(tc.start, "1")
 			}
-			b.c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-				if tc.legacy && len(via) == 1 {
-					setLegacySignupCookie(t, b.c.Jar, req.URL, r.URL)
-				}
+			b.c.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
 				if tc.callback != "" && r.URL.Path == "/auth/github/callback" {
 					r.Header.Set(tc.callback, "1")
 				}
@@ -456,41 +445,4 @@ func TestHostedSignupAlerts(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLegacySignupPostRejected(t *testing.T) {
-	o, _ := newAccounts(t)
-	o.server.HostedSignupAlerts = true
-	req, _ := http.NewRequest("POST", o.srv.URL+"/auth/google/start", nil)
-	req.Header.Set("Origin", o.srv.URL)
-	req.Header.Set(webHeader, "web")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode < 400 || len(resp.Cookies()) != 0 {
-		t.Fatal("accepted legacy signup POST")
-	}
-}
-
-func setLegacySignupCookie(t *testing.T, jar http.CookieJar, start, provider *url.URL) {
-	t.Helper()
-	// Recreate a pre-upgrade sign-in, including the matching PKCE challenge.
-	for _, c := range jar.Cookies(start) {
-		if c.Name != oauthCookie {
-			continue
-		}
-		parts := strings.Split(c.Value, ".")
-		parts[1] = "email~" + parts[1]
-		c.Value = strings.Join(parts, ".")
-		c.Path = "/auth/"
-		jar.SetCookies(start, []*http.Cookie{c})
-		sum := sha256.Sum256([]byte(parts[1]))
-		q := provider.Query()
-		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
-		provider.RawQuery = q.Encode()
-		return
-	}
-	t.Fatal("missing OAuth cookie")
 }

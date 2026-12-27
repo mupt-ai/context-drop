@@ -1,10 +1,12 @@
 package servermain
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -42,13 +44,6 @@ func Main() {
 		fmt.Fprint(os.Stdout, serverHelp)
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "import" {
-		if err := importState(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			exit(1)
-		}
-		return
-	}
 	if err := run(); err != nil {
 		slog.Error("server failed", "err", err)
 		exit(1)
@@ -59,7 +54,6 @@ const serverHelp = `Run the Context Drop HTTP server.
 
 Usage:
   context-drop-server
-  context-drop-server import ORGS_JSON [MODS_DIR]   copy an older server's state into the database
 
 Configuration is provided with environment variables:
   CONTEXT_DROP_ADDR                  listen address (default :8080)
@@ -78,14 +72,13 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_ADMIN_TOKEN           bearer token for creating orgs (unset disables org creation)
   CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with cdrop init (5 an hour per address)
   CONTEXT_DROP_DATABASE_URL          Postgres URL or DSN; servers sharing one database act as one (unset uses SQLite)
-  CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db; a .json path is imported once). On GCS storage it is backed up to state/ in the bucket
+  CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db). On GCS storage it is backed up to state/ in the bucket
   CONTEXT_DROP_DENO                  Deno executable for in-process mods (default: deno on PATH; without it or CONTEXT_DROP_MODS_URL, mods are off)
   CONTEXT_DROP_MODS_URL              remote context-drop-mods service URL (unset runs mods in-process on loopback when Deno is installed)
   CONTEXT_DROP_MODS_SECRET           shared secret for org-server <-> mods-service auth and signed cdx_ tokens
   CONTEXT_DROP_MODS_DB               database URL or SQLite path for in-process mods (default <data dir>/mods.db, or CONTEXT_DROP_DATABASE_URL on Postgres)
   CONTEXT_DROP_MODS_API              org-server callback URL mods call in remote mode (default: CONTEXT_DROP_BASE_URL)
   CONTEXT_DROP_MODS_IAM_AUTH         true/false to force or disable Cloud Run IAM ID tokens to CONTEXT_DROP_MODS_URL (default: auto for *.run.app)
-  CONTEXT_DROP_MODS_DIR              legacy on-disk mods directory imported once on startup (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored extension secrets (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_HOST_SECRET           optional signing secret for remote extensions' cde_ Host API tokens
   CONTEXT_DROP_MCP_PRIVATE           true lets owners add MCP servers at private and loopback addresses
@@ -178,11 +171,9 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		return err
 	}
 	defer func() {
-		if stopMods != nil {
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = stopMods(sctx)
-			cancel()
-		}
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = stopMods(sctx)
+		cancel()
 	}()
 	httpServer := newHTTPServer(cfg, store, orgs)
 	if tel != nil {
@@ -220,8 +211,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 
 // productionConsole uses deployment settings, never a request's Host header.
 func productionConsole(cfg config.ServerConfig) bool {
-	return os.Getenv("K_SERVICE") == "context-drop" && (cfg.BaseURL == "https://contextdrop.dev" || cfg.BaseURL == "https://cdrop.dev") &&
-		(cfg.ConsoleURL == "https://console.contextdrop.dev" || cfg.ConsoleURL == "https://app.cdrop.dev") &&
+	return os.Getenv("K_SERVICE") == "context-drop" && cfg.BaseURL == "https://cdrop.dev" && cfg.ConsoleURL == "https://app.cdrop.dev" &&
 		(cfg.PostHogHost == "" || cfg.PostHogHost == telemetry.DefaultPostHogHost) &&
 		(cfg.SentryEnvironment == "" || cfg.SentryEnvironment == "production")
 }
@@ -291,14 +281,10 @@ type stateBackup interface {
 // backupEvery is how often the org database is copied to the bucket, when it changed.
 const backupEvery = 5 * time.Minute
 
-func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (*orgserver.Server, func(context.Context) error, error) {
-	path := cfg.OrgState
-	if path == "" {
-		path = filepath.Join(cfg.DataDir, "orgs.db")
-	}
-	if cfg.Database != "" {
-		path = cfg.Database
-	}
+// newOrgServer builds the org server with its extensions and mods. stopMods ends the mods service it
+// started, if it started one.
+func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (s *orgserver.Server, stopMods func(context.Context) error, err error) {
+	path := cmp.Or(cfg.Database, cfg.OrgState, filepath.Join(cfg.DataDir, "orgs.db"))
 	backup, _ := drops.(stateBackup)
 	if cfg.Database != "" {
 		backup = nil // Postgres keeps its own backups
@@ -318,20 +304,18 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if backup != nil {
 		go backUpState(ctx, backup, st)
 	}
-	s := orgserver.New(st, cfg.AdminToken, nil)
+	s = orgserver.New(st, cfg.AdminToken, nil)
 	// Cloud Run names each deploy's revision, and keeps the last one's servers alive beside the new ones
 	// while their connections are open.
 	s.Build = os.Getenv("K_REVISION")
 	s.Model = llm.New(cfg.OpenAIAPIKey, cfg.LLMModel)
 	s.OpenSignup = cfg.OpenSignup
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
-	hops := cfg.ProxyHops
-	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
-	s.PublicURL = cfg.BaseURL
-	s.ConsoleURL = cfg.ConsoleURL
-	s.OldConsoleURL = cfg.OldConsoleURL
-	s.CallbackURL = cfg.CallbackURL
+	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, cfg.ProxyHops) }
+	s.PublicURL, s.ConsoleURL, s.CallbackURL = cfg.BaseURL, cfg.ConsoleURL, cfg.CallbackURL
 	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
+	s.ExtSecret = cfg.HostSecret
+	s.MCP = mcpremote.NewClient(cfg.MCPPrivate)
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, nil, err
 	}
@@ -342,149 +326,94 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 			return nil, nil, err
 		}
 	}
-	if cfg.HostSecret != "" {
-		s.ExtSecret = cfg.HostSecret
-	}
-	s.MCP = mcpremote.NewClient(cfg.MCPPrivate)
-	var stopMods func(context.Context) error
-	if cfg.ModsURL != "" {
-		if cfg.ModsSecret == "" {
-			return nil, nil, fmt.Errorf("CONTEXT_DROP_MODS_URL requires CONTEXT_DROP_MODS_SECRET")
-		}
-		modsAPI := cfg.ModsAPI
-		if modsAPI == "" {
-			modsAPI = cfg.BaseURL
-		}
-		s.ModsSecret = cfg.ModsSecret
-		s.Mods = &mods.HTTPClient{
-			BaseURL: cfg.ModsURL,
-			Secret:  cfg.ModsSecret,
-			APIBase: modsAPI,
-			IAMAuth: cfg.ModsIAMAuth,
-		}
-	} else if rt, err := modsserver.NewRuntime(cfg.Deno); err != nil {
-		slog.Warn("mods are off", "err", err)
-	} else {
-		modsSecret, err := deriveModsSecret(cfg.ModsSecret, key)
-		if err != nil {
-			_ = rt.Close()
-			return nil, nil, err
-		}
-		modsDBPath := cfg.ModsDB
-		if modsDBPath == "" {
-			if cfg.Database != "" {
-				modsDBPath = cfg.Database
-			} else {
-				modsDBPath = filepath.Join(filepath.Dir(path), "mods.db")
-			}
-		}
-		var mdb *db.DB
-		var closeMDB bool
-		if modsDBPath == path {
-			mdb = st.DB()
-		} else {
-			mdb, err = db.Open(modsDBPath)
-			if err != nil {
-				_ = rt.Close()
-				return nil, nil, fmt.Errorf("open mods database: %w", err)
-			}
-			closeMDB = true
-		}
-		ms, err := modsserver.OpenStore(mdb)
-		if err != nil {
-			if closeMDB {
-				_ = mdb.Close()
-			}
-			_ = rt.Close()
-			return nil, nil, err
-		}
-		if closeMDB {
-			if n, err := ms.MigrateFrom(ctx, st.DB()); err != nil {
-				_ = mdb.Close()
-				_ = rt.Close()
-				return nil, nil, fmt.Errorf("migrate legacy mod tables: %w", err)
-			} else if n > 0 {
-				slog.Info("migrated legacy mod rows into mods database", "count", n, "db", modsDBPath)
-			}
-		}
-		dir := cfg.ModsDir
-		if dir == "" {
-			dir = filepath.Join(cfg.DataDir, "mods")
-		}
-		if n, err := ms.ImportDir(dir); err != nil {
-			if closeMDB {
-				_ = mdb.Close()
-			}
-			_ = rt.Close()
-			return nil, nil, fmt.Errorf("import mods from %s: %w", dir, err)
-		} else if n > 0 {
-			slog.Info("imported mods from disk", "count", n, "dir", dir)
-		}
-		client, stopLoopback, err := modsserver.StartLoopback(ms, rt, loopback(cfg.Addr), modsSecret, mods.DefaultTimeout, nil)
-		if err != nil {
-			if closeMDB {
-				_ = mdb.Close()
-			}
-			_ = rt.Close()
-			return nil, nil, fmt.Errorf("start in-process mods service: %w", err)
-		}
-		s.ModsSecret = modsSecret
-		s.Mods = client
-		stopMods = func(sctx context.Context) error {
-			err := stopLoopback(sctx)
-			if closeMDB {
-				_ = mdb.Close()
-			}
-			return err
-		}
-	}
-	if key != "" {
-		st.SetSealKey(key)
+	st.SetSealKey(key)
+	if stopMods, err = connectMods(cfg, st, s, key); err != nil {
+		return nil, nil, err
 	}
 	var model sdk.Model
 	if s.Model != nil {
 		model = s.Model
 	}
-	built, err := sdk.BuildAll(ctx, sdk.BuildContext{
-		Getenv:      os.Getenv,
-		Log:         slog.Default(),
-		Model:       model,
-		HasTokenKey: key != "",
-	})
+	built, err := sdk.BuildAll(ctx, sdk.BuildContext{Getenv: os.Getenv, Log: slog.Default(), Model: model, HasTokenKey: key != ""})
 	if err != nil {
 		return nil, stopMods, err
 	}
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		s.ExtensionsOff = len(sdk.Registered()) > 0
-		s.Extensions = append(s.Extensions, &inbox.Ext{})
+		s.Extensions = []sdk.Extension{&inbox.Ext{}}
 		return s, stopMods, nil
 	}
-	s.Extensions = append(s.Extensions, built...)
-	// People are reached over the API too, after the ways the org connected.
-	s.Extensions = append(s.Extensions, &inbox.Ext{})
 	s.Loopback = loopback(cfg.Addr)
 	agents := newAgents(cfg)
-	if err := bill(ctx, cfg, st, s, agents); err != nil {
+	if err := bill(cfg, st, s, agents); err != nil {
 		return nil, stopMods, err
 	}
-	s.Extensions = append(s.Extensions, agents)
+	// People are reached over the API too, after the ways the org connected.
+	s.Extensions = append(built, &inbox.Ext{}, agents)
 	return s, stopMods, nil
+}
+
+// connectMods connects s to what runs its orgs' mods: the service CONTEXT_DROP_MODS_URL names, or one
+// started in this process where Deno is installed; without either, mods are off. stop ends the one it
+// started.
+func connectMods(cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, key string) (stop func(context.Context) error, err error) {
+	stop = func(context.Context) error { return nil }
+	if cfg.ModsURL != "" {
+		if cfg.ModsSecret == "" {
+			return nil, fmt.Errorf("CONTEXT_DROP_MODS_URL requires CONTEXT_DROP_MODS_SECRET")
+		}
+		s.ModsSecret = cfg.ModsSecret
+		s.Mods = &mods.HTTPClient{BaseURL: cfg.ModsURL, Secret: cfg.ModsSecret, APIBase: cmp.Or(cfg.ModsAPI, cfg.BaseURL), IAMAuth: cfg.ModsIAMAuth}
+		return stop, nil
+	}
+	rt, err := modsserver.NewRuntime(cfg.Deno)
+	if err != nil {
+		slog.Warn("mods are off", "err", err)
+		return stop, nil
+	}
+	database, closeDatabase := st.DB(), func() error { return nil }
+	defer func() {
+		if err != nil {
+			_ = closeDatabase()
+			_ = rt.Close()
+		}
+	}()
+	path := cmp.Or(cfg.ModsDB, cfg.Database, filepath.Join(filepath.Dir(st.Path()), "mods.db"))
+	if path != st.DB().DSN {
+		if database, err = db.Open(path); err != nil {
+			return nil, fmt.Errorf("open mods database: %w", err)
+		}
+		closeDatabase = database.Close
+	}
+	store, err := modsserver.OpenStore(database)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := deriveModsSecret(cfg.ModsSecret, key)
+	if err != nil {
+		return nil, err
+	}
+	client, stopService, err := modsserver.StartLoopback(store, rt, loopback(cfg.Addr), secret, mods.DefaultTimeout, nil)
+	if err != nil {
+		return nil, fmt.Errorf("start in-process mods service: %w", err)
+	}
+	s.ModsSecret, s.Mods = secret, client
+	return func(ctx context.Context) error {
+		return errors.Join(stopService(ctx), closeDatabase())
+	}, nil
 }
 
 // newAgents is the extension that runs orgs' hires, which an org has none of until it makes one.
 func newAgents(cfg config.ServerConfig) *hires.Ext {
-	agentsAPI := cfg.AgentsAPI
-	if agentsAPI == "" {
-		agentsAPI = cfg.BaseURL
-	}
-	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: cmp.Or(cfg.AgentsAPI, cfg.BaseURL),
+		Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
 		Default: hires.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
 }
 
 // bill has the server bill orgs for hires' computers on its E2B account, when it has a billing
 // service: each message holds its computer time against what the org paid for, and the time is sent on.
-func bill(ctx context.Context, cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *hires.Ext) error {
+func bill(cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *hires.Ext) error {
 	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
 		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
 	}
@@ -535,11 +464,13 @@ func deriveModsSecret(explicit, tokenKey string) (string, error) {
 		sum := sha256.Sum256([]byte("context-drop-mods-token:" + tokenKey))
 		return hex.EncodeToString(sum[:]), nil
 	}
+	return randomKey()
+}
+
+func randomKey() (string, error) {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
+	_, err := rand.Read(buf)
+	return hex.EncodeToString(buf), err
 }
 
 // loadOrCreateKey reads the token key at path, making a random one the first time.
@@ -551,11 +482,10 @@ func loadOrCreateKey(path string) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("read the token key: %w", err)
 	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
+	key, err := randomKey()
+	if err != nil {
 		return "", err
 	}
-	key := hex.EncodeToString(buf)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
@@ -568,19 +498,15 @@ func loadOrCreateKey(path string) (string, error) {
 
 // restoreState downloads the last backup when the server has no org state on disk, as on a new VM.
 func restoreState(ctx context.Context, b stateBackup, path string) error {
-	base := strings.TrimSuffix(strings.TrimSuffix(path, ".json"), ".db")
-	db := base + ".db"
-	for _, p := range []string{db, base + ".json"} {
-		if _, err := os.Stat(p); err == nil {
-			return nil
-		}
+	if _, err := os.Stat(path); err == nil {
+		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	ok, err := b.GetState(ctx, "orgs.db", db)
+	ok, err := b.GetState(ctx, "orgs.db", path)
 	if ok {
-		slog.Info("restored the org database from its backup", "path", db)
+		slog.Info("restored the org database from its backup", "path", path)
 	}
 	return err
 }
@@ -642,13 +568,9 @@ func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver
 		Orgs:               orgs,
 	})
 
-	handler := apiServer.Handler()
-	if cfg.BaseURL == "https://cdrop.dev" && cfg.ConsoleURL == "https://app.cdrop.dev" {
-		handler = redirectLegacyHosts(handler, cfg.RetireLegacyHosts)
-	}
 	return &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           handler,
+		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       70 * time.Second,
 		WriteTimeout:      70 * time.Second,
@@ -747,40 +669,4 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 			}
 		}()
 	}
-}
-
-// importState copies an older server's JSON state, and optionally its mods directory, into the database
-// CONTEXT_DROP_DATABASE_URL names.
-func importState(args []string) error {
-	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: context-drop-server import ORGS_JSON [MODS_DIR]")
-	}
-	cfg, err := config.LoadServerConfig()
-	if err != nil {
-		return err
-	}
-	if cfg.Database == "" {
-		return fmt.Errorf("set CONTEXT_DROP_DATABASE_URL to the database to import into")
-	}
-	st, err := orgserver.OpenStore(cfg.Database)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	if err := st.ImportJSON(args[0]); err != nil {
-		return err
-	}
-	fmt.Printf("imported %d orgs from %s\n", len(st.Orgs()), args[0])
-	if len(args) == 2 {
-		ms, err := modsserver.OpenStore(st.DB())
-		if err != nil {
-			return err
-		}
-		n, err := ms.ImportDir(args[1])
-		if err != nil {
-			return err
-		}
-		fmt.Printf("imported %d mods from %s\n", n, args[1])
-	}
-	return nil
 }

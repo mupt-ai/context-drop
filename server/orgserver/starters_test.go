@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
@@ -127,7 +128,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	laptop.agents = append(laptop.agents, inPane("cx-0000000c", "%3", time.Now()), inPane("cc-0000000d", "%4", time.Now()))
 	laptop.mu.Unlock()
 	waitFor(t, "the new agents to show", func() bool { return len(o.server.agents(org)) == 3 })
-	text, _, err := o.server.CallTool(context.Background(), Caller{Org: org, Access: AccessRead}, "list_agents",
+	text, err := o.server.CallTool(context.Background(), Caller{Org: org}, "list_agents",
 		json.RawMessage(`{"started_by":"devbox/cc-00000009"}`))
 	if err != nil || !strings.Contains(text, "laptop/cx-0000000c") || !strings.Contains(text, "started by devbox/cc-00000009") {
 		t.Fatalf("listing did not claim the pending start: %s (%v)", text, err)
@@ -167,7 +168,7 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 		t.Fatal(err)
 	}
 	self := o.ops(t)
-	c := Caller{Org: "acme", Access: AccessRead, Machines: []string{"mini"}, ReplyTo: self}
+	c := Caller{"acme", sdk.ToolCaller{Machines: []string{"mini"}, ReplyTo: self}}
 
 	const (
 		main         = "mini/cc-00000001"
@@ -212,13 +213,17 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 	list := func(caller Caller, filter, cwd string, want map[string]string) string {
 		t.Helper()
 		args, _ := json.Marshal(map[string]string{"started_by": filter, "cwd": cwd})
-		text, data, err := o.server.CallTool(t.Context(), caller, "list_agents", args)
+		text, err := o.server.CallTool(t.Context(), caller, "list_agents", args)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := map[string]string{}
-		for _, row := range data.(map[string]any)["agents"].([]pool.Listed) {
-			got[row.ID] = row.StartedBy
+		for _, line := range strings.Split(text, "\n") {
+			id, _, _ := strings.Cut(strings.TrimPrefix(line, "  └ "), " · ")
+			if _, _, ok := pool.SplitID(id); ok {
+				_, by, _ := strings.Cut(line, " · started by ")
+				got[id] = strings.Replace(by, "agent-ops", self, 1)
+			}
 		}
 		if !maps.Equal(got, want) {
 			t.Fatalf("list(%q, %q) = %v; want %v", filter, cwd, got, want)
@@ -244,15 +249,6 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 		list(c, id, "", nil)
 	}
 	list(c, "", "", map[string]string{main: self, sub: "", helper: exited, subsChild: sub, behindHidden: "", oldChild: "", machineChild: "mini", cycleA: cycleB, cycleB: cycleA})
-
-	c.ReplyTo = ""
-	list(c, "agent-ops", "", nil)
-	c.Machines = append(c.Machines, "agent-ops")
-	list(c, "agent-ops", "/work", map[string]string{main: self, helper: exited, subsChild: sub})
-	list(c, old, "", nil)
-	if _, _, err := o.server.CallTool(t.Context(), c, "list_agents", json.RawMessage(`{"started_by":"me"}`)); err == nil {
-		t.Fatal("me accepted from a caller that is no hire")
-	}
 }
 
 func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
@@ -270,7 +266,7 @@ func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
 		{map[string]bool{working.ID: true, blocked.ID: true}, "2 subagents in acme (1 working, 1 blocked)."},
 		{nil, "1 agent in acme (0 working, 0 blocked)."},
 	} {
-		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, nil)
+		text := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, func(pool.Agent) *pool.Owner { return nil })
 		if !strings.HasPrefix(text, tc.header) {
 			t.Errorf("want header %q, got %q", tc.header, text)
 		}

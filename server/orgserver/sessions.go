@@ -26,11 +26,10 @@ func (s *Server) handleStartSessions(w http.ResponseWriter, r *http.Request, c c
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a machine name", in.Machine))
 		return
 	}
-	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
-	out, perr := s.callFor(r.Context(), sessionsWait, c.org, in.Machine, pool.CallSessions, pool.LocalSessions{In: in.In, Origin: origin})
+	out, perr := s.callFor(r.Context(), sessionsWait, c.org, in.Machine, pool.CallSessions, pool.LocalSessions{In: in.In, Origin: s.originOn(c, in.Machine)})
 	s.explainUnowned(c.org, in.Machine, perr)
 	if perr != nil {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

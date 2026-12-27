@@ -353,25 +353,6 @@ func Get(t *testing.T, rawURL string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
-func Post(t *testing.T, c pool.Client, route, approval string, body any) (int, *pool.Error) {
-	t.Helper()
-	raw, _ := json.Marshal(body)
-	req, _ := http.NewRequest(http.MethodPost, c.Server+"/v1/"+c.Org+"/"+route, bytes.NewReader(raw))
-	req.Header.Set("Authorization", "Bearer "+c.Credential)
-	req.Header.Set("Content-Type", "application/json")
-	if approval != "" {
-		req.Header.Set(pool.ApprovalHeader, approval)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var e struct{ Error *pool.Error }
-	_ = json.NewDecoder(resp.Body).Decode(&e)
-	return resp.StatusCode, e.Error
-}
-
 func Picture(t *testing.T, kind string, w, h int, c color.Color) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -660,17 +641,6 @@ func Upload(t *testing.T, b *Browser, route, contentType string, body []byte) (i
 	var out map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
-}
-
-func Fetch(t *testing.T, b *Browser, path string) (int, string, []byte) {
-	t.Helper()
-	resp, err := b.C.Get(b.Base + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, resp.Header.Get("Content-Type"), raw
 }
 
 // ConsoleAgent is a hire as the console's page gets it.

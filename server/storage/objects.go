@@ -116,12 +116,17 @@ func (s *GCSStore) PutObject(ctx context.Context, key, contentType string, data 
 	if err := checkKey(key); err != nil {
 		return err
 	}
-	// Cancelling the writer's context abandons the upload, so a failed copy never replaces the object.
+	return s.write(ctx, key, contentType, bytes.NewReader(data))
+}
+
+// write uploads an object. Cancelling the writer's context abandons the upload, so a failed copy never
+// replaces the object.
+func (s *GCSStore) write(ctx context.Context, key, contentType string, body io.Reader) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w := s.client.Bucket(s.bucket).Object(s.objectKey(key)).NewWriter(ctx)
 	w.ContentType = contentType
-	if _, err := io.Copy(w, bytes.NewReader(data)); err != nil {
+	if _, err := io.Copy(w, body); err != nil {
 		cancel()
 		_ = w.Close()
 		return err

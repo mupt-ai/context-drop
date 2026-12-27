@@ -702,19 +702,12 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	extCaller := c.ext()
-	if in.Agent != "" && c.mod == nil {
-		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
-			extCaller.ReplyTo = c.machine + "/" + in.Agent
-		}
+	if c.mod == nil {
+		extCaller.ReplyTo = c.session(in.Agent)
 	}
 	text, err := s.callExtensionTool(r.Context(), c.org, extCaller, toolName, in.Args)
 	if err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) {
-			writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
-			return
-		}
-		writeError(w, http.StatusUnprocessableEntity, "tool", err.Error())
+		failAs(w, err, http.StatusUnprocessableEntity, "tool")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})

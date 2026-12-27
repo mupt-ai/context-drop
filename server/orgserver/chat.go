@@ -41,7 +41,11 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 	batch_size INTEGER NOT NULL,
 	via TEXT NOT NULL,
 	error_code TEXT NOT NULL,
-	error TEXT NOT NULL
+	error TEXT NOT NULL,
+	receipt TEXT NOT NULL DEFAULT '',
+	read_at BIGINT NOT NULL DEFAULT 0,
+	sender_main TEXT NOT NULL DEFAULT '',
+	recipient_main TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS chat_messages_conv ON chat_messages(org, conv, id);
 CREATE INDEX IF NOT EXISTS chat_messages_org ON chat_messages(org, id);

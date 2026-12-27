@@ -674,13 +674,11 @@ func TestAStandingConnectionEndsWhenItsDeviceLosesItsPlace(t *testing.T) {
 	}
 }
 
-func TestAnOlderCLIJoinsATailnetServerByApprovalAndIsBoundToItsDevice(t *testing.T) {
+func TestAMachineApprovedOnATailnetIsBoundToItsDevice(t *testing.T) {
 	f := newTailnet(t)
 	f.start(adaLaptop, "lab", "laptop")
 	ctx := context.Background()
 
-	// A CLI from before tailnets asks for approval in a browser. The browser is on the tailnet, so
-	// whoever opens the link is already known.
 	req, err := pool.StartDevice(ctx, onDevice(adaDevbox), f.srv.URL, pool.DeviceAsk{Machine: "devbox"})
 	if err != nil {
 		t.Fatal(err)

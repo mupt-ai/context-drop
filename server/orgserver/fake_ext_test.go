@@ -243,12 +243,6 @@ func (f *fakeExt) Manifest() sdk.Manifest {
 	}
 }
 
-func (f *fakeExt) isConnected(org string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.connected[org]
-}
-
 func (f *fakeExt) setups() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

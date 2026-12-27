@@ -94,7 +94,7 @@ func uploadRequest(body string) *http.Request {
 	return req
 }
 
-func TestServer_ExposesOnlyHealthUploadAndPublicDownload(t *testing.T) {
+func TestServer_Health(t *testing.T) {
 	t.Parallel()
 
 	h := newTestServer(t, time.Hour).Handler()
@@ -106,29 +106,6 @@ func TestServer_ExposesOnlyHealthUploadAndPublicDownload(t *testing.T) {
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("GET %s missing nosniff", path)
-		}
-	}
-
-	legacy := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/"},
-		{http.MethodPost, "/v1/chains"},
-		{http.MethodPost, "/v1/invites"},
-		{http.MethodPost, "/v1/join"},
-		{http.MethodGet, "/v1/machines"},
-		{http.MethodGet, "/v1/messages"},
-		{http.MethodPost, "/v1/handoffs"},
-		{http.MethodGet, "/v1/drops"},
-		{http.MethodDelete, "/v1/drops/ABCDEFGHIJKLMNOP"},
-		{http.MethodGet, "/v1/drops/ABCDEFGHIJKLMNOP/blob"},
-	}
-	for _, tt := range legacy {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
-		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("%s %s status = %d, want 404 or 405", tt.method, tt.path, rec.Code)
 		}
 	}
 }

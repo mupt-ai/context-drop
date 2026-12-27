@@ -54,7 +54,6 @@ func (m *workMachine) say(session string, texts ...string) {
 type watching struct {
 	t     *testing.T
 	lines chan string
-	ids   []string
 	stop  func()
 }
 

@@ -39,7 +39,12 @@ CREATE TABLE IF NOT EXISTS invites (
 	hash TEXT PRIMARY KEY,
 	org TEXT NOT NULL,
 	created_by TEXT NOT NULL,
-	expires BIGINT NOT NULL
+	expires BIGINT NOT NULL,
+	kind TEXT NOT NULL DEFAULT '',
+	created BIGINT NOT NULL DEFAULT 0,
+	used_at BIGINT NOT NULL DEFAULT 0,
+	used_by TEXT NOT NULL DEFAULT '',
+	revoked_at BIGINT NOT NULL DEFAULT 0
 )`
 
 // Invite makes an invite for one machine to org and returns its token and when it expires.
@@ -133,7 +138,7 @@ func revokeInvitesBy(tx *db.Tx, org, by string) error {
 // PendingInvite is an invite nobody has used yet, as an owner sees it.
 type PendingInvite struct {
 	ID   string `json:"id"`
-	Kind string `json:"kind"` // machine or person; empty for one made before invites had kinds
+	Kind string `json:"kind"` // machine or person
 	// By is who made it: a person's name, or a machine's.
 	By      string `json:"by"`
 	Created int64  `json:"created,omitempty"` // Unix milliseconds
@@ -194,8 +199,6 @@ func (s *Store) CreateOrgWith(org, machine string) (string, error) {
 		return "", err
 	}
 	cred := "cdm_" + secret()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		// Nobody needs the org's own join token any more: members make invites.
 		if _, err := tx.Exec(`INSERT INTO orgs VALUES (?, ?, ?)`, org, hash("cdj_"+secret()), now()); err != nil {
