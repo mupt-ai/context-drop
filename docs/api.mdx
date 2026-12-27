@@ -55,7 +55,6 @@ A key never gets around a machine owner's [sharing choices](/guides/machines-and
 | `409` | `busy`, `uncommitted` | Stop with `?force=true`, or leave it. |
 | `409` | `not_asking` | The prompt was already answered. List approvals again. |
 | `409` | `conflict`, `unconfirmed` | See [sending safely](/guides/message-agents#send-safely). |
-| `409` | `machine_outdated` | Run `cdrop update` on that machine. |
 | `410` | `cleared` | The agent cleared its context since that event. |
 | `429` | `slow_down` | Wait for `Retry-After` seconds. |
 | `502` | `not_ready` and others | The agent did not start, or the machine could not do it. |

@@ -82,7 +82,7 @@ Lets an extension notify the hire that asked, later.
 
 1. Set `follow_up_read` on a hire tool to a `safe` hire read tool of the same extension. Both must agree on `requires_repos`. The scope is the normalized `repo` argument for repository tools, else a concrete `resource` string. Remote extensions request the `follow_up` need.
 2. On an authenticated hire call, save `Caller.FollowUpRef` (HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials.
-3. Later, use `host.(extensionapi.FollowUps)` (checked type assertion), `remote.HostClient.FollowUp`, or POST to `/v1/ext-host/follow-up` ([Host API](/extensions/protocol#extension-to-core-host-api), install token):
+3. Later, use `host.(sdk.FollowUps)` (checked type assertion), `remote.HostClient.FollowUp`, or POST to `/v1/ext-host/follow-up` ([Host API](/extensions/protocol#extension-to-core-host-api), install token):
 
 ```json
 {"org":"acme","ref":"…","action":"demo_read","resource":"item/1"}

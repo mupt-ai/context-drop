@@ -179,12 +179,13 @@ func signIn(t *testing.T, b *browser, s *fakeSubs) { t.Helper(); signInTo(t, b, 
 
 func signInTo(t *testing.T, b *browser, s *fakeSubs, kind string) {
 	t.Helper()
-	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"?org=lab", true, nil, nil); code != http.StatusOK {
+	var start hires.SubConnect
+	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"?org=lab", true, nil, &start); code != http.StatusOK {
 		t.Fatalf("starting a sign-in: %d", code)
 	}
 	s.set(func(s *fakeSubs) { s.approved = true })
 	var done hires.SubFinished
-	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"/finish?org=lab", true, nil, &done); code != http.StatusOK || done.Status != "connected" {
+	if code := b.call("POST", "agent-credentials/subscriptions/"+kind+"/finish?org=lab", true, map[string]string{"attempt": start.Attempt}, &done); code != http.StatusOK || done.Status != "connected" {
 		t.Fatalf("finishing a sign-in: %d %+v", code, done)
 	}
 }
@@ -226,7 +227,7 @@ func TestSubscriptionRequiresExplicitSelectionByItsPayer(t *testing.T) {
 	// Until she approves it is pending, through the provider changing what it is asked with.
 	finish := func(b *browser) (int, hires.SubFinished) {
 		var out hires.SubFinished
-		return b.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"/finish?org=lab", true, nil, &out), out
+		return b.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"/finish?org=lab", true, map[string]string{"attempt": start.Attempt}, &out), out
 	}
 	for range 2 {
 		if code, out := finish(l.ada); code != http.StatusOK || out.Status != "pending" || out.RetryAfter != 1 {
@@ -392,12 +393,13 @@ func TestASignInIsRenewedBeforeItRunsOutAndSaysWhenItHasEnded(t *testing.T) {
 
 func TestASubscriptionTakenAwayIsGoneAndASignInDeclinedChangesNothing(t *testing.T) {
 	l, s, _ := subsLab(t)
-	start := func() int {
-		return l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, nil, nil)
+	var started hires.SubConnect
+	start := func() {
+		l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"?org=lab", true, nil, &started)
 	}
 	finish := func() (int, string) {
 		var out struct{ Error struct{ Code string } }
-		return l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"/finish?org=lab", true, nil, &out), out.Error.Code
+		return l.ada.call("POST", "agent-credentials/subscriptions/"+subChatGPT+"/finish?org=lab", true, map[string]string{"attempt": started.Attempt}, &out), out.Error.Code
 	}
 	// Declined at the provider: nothing is kept, and the sign-in is over.
 	start()
@@ -459,6 +461,7 @@ func TestAPersonSignsInFromTheirMachineAsTheyDoInTheConsole(t *testing.T) {
 	if err := laptop.Post(ctx, "agents/credentials/connect", ask, &start); err != nil || start.Code == "" || start.URL == "" || start.Kind != "xai_grok" {
 		t.Fatalf("starting from a machine: %+v %v", start, err)
 	}
+	ask["attempt"] = start.Attempt
 	var done hires.SubFinished
 	if err := laptop.Post(ctx, "agents/credentials/connect/finish", ask, &done); err != nil || done.Status != "pending" {
 		t.Fatalf("before Ada approves: %+v %v", done, err)

@@ -47,10 +47,8 @@ type Settings struct {
 	Prompt *string `json:"prompt,omitempty"`
 	// Front makes it the org's hire that takes what people say to the app, or stops it being that.
 	Front *bool `json:"front,omitempty"`
-	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own. Sandbox is
-	// from when a hire could be without a computer: false is refused.
+	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own.
 	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
-	Sandbox  *bool  `json:"sandbox,omitempty"`
 	E2BKey   string `json:"e2b_key,omitempty"`
 	E2BSaved bool   `json:"e2b_saved,omitempty"`
 }
@@ -211,12 +209,9 @@ func (e *Ext) applyComputer(c *hire, in Settings, fresh bool) error {
 		}
 		c.E2BSealed, c.E2BFrom = sealed, ""
 	}
-	switch {
-	case in.Sandbox != nil && !*in.Sandbox:
-		return refuse("every hire has a computer of its own; it cannot be without one")
-	case e.E2BKey != "" || c.ownE2B():
+	if e.E2BKey != "" || c.ownE2B() {
 		c.Sandbox = true
-	case fresh || in.Sandbox != nil:
+	} else if fresh {
 		return errNeedsComputer
 	}
 	return nil

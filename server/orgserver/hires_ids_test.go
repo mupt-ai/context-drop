@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +99,19 @@ func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}}
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
 		t.Fatalf("the worker's call as the hire: %v", err)
+	}
+	// The hire's credential is no joined machine's: it takes no daemon's connection, and invites nobody.
+	for method, path := range map[string]string{"GET": "connect", "POST": "invite"} {
+		req, _ := http.NewRequest(method, o.srv.URL+"/v1/acme/"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+as.Credential)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s with a hire's credential: %d, want 403", path, res.StatusCode)
+		}
 	}
 	// Changing it keeps the worker its own.
 	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {

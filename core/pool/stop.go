@@ -12,18 +12,8 @@ import (
 // committed.
 const CodeUncommitted = "uncommitted"
 
-// The calls that stop an agent on a daemon, and with CallStopWorktree remove its managed worktree.
-const (
-	CallStop         = "stop"
-	CallStopWorktree = "stop_worktree"
-)
-
-func StopCall(remove bool) string {
-	if remove {
-		return CallStopWorktree
-	}
-	return CallStop
-}
+// CallStop stops an agent on a daemon.
+const CallStop = "stop"
 
 // StopWait is how long a machine waits for an agent it stopped to end when the caller names no time, and
 // MaxStopTimeout the longest a caller may name.

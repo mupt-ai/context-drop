@@ -132,15 +132,15 @@ test("a message left queued behind a run that fails is taken back unseen, and it
 	forget("steer-failed", "ops");
 });
 
-test("a turn on a server that hands out no messages runs as before", async (t) => {
+test("a turn stops asking for messages once the server no longer has its agent", async (t) => {
 	const org = await orgServer({ list_agents: async () => (await until(() => org.steerCalls.length > 0), "laptop/cc-1 working") });
-	org.noSteering();
+	org.removeAgent();
 	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
-	const res = await post(request("steer-old", org, model));
+	const res = await post(request("steer-gone", org, model));
 	assert.deepEqual(res.body, { failed: "", steered: [] });
-	assert.equal(org.steerCalls.length, 1, "the worker kept asking a server that has no messages to hand out");
-	forget("steer-old", "ops");
+	assert.equal(org.steerCalls.length, 1, "the worker kept asking for messages");
+	forget("steer-gone", "ops");
 });
 
 test("a turn not opened to other messages asks for none", async (t) => {

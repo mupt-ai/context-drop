@@ -120,9 +120,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
 		kept = append(kept, row)
 	}
-	page := q.Page(kept)
-	page.StartedBy = q.StartedBy
-	writeJSON(w, http.StatusOK, page)
+	writeJSON(w, http.StatusOK, q.Page(kept))
 }
 
 func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
@@ -246,7 +244,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
-	method := pool.StartCall(asker, in.StartOptions)
+	method := pool.CallStart
 	var repos []string
 	if in.Worktree != nil && pool.IsAgentMachine(asker) {
 		for _, ext := range s.Extensions {
@@ -258,7 +256,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 					return nil, pool.Errorf("forbidden", "the hire repository scope is unavailable")
 				}
 				if len(allowed) > 0 && !slices.Contains(allowed, "*") {
-					method, repos = pool.CallStartWorktreeScoped, allowed
+					repos = allowed
 				}
 				break
 			}
@@ -343,7 +341,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 				return
 			}
 			id := full
-			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.StopCall(in.RemoveWorktree), pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: s.originOn(c, machine)})
+			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: s.originOn(c, machine)})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
 			s.explainUnowned(c.org, machine, perr)
 			var res pool.StopResult
@@ -504,7 +502,7 @@ func (s *Server) sendToAgents(w http.ResponseWriter, r *http.Request, c caller, 
 		switch send, status, code, message := s.claimOnce(once, c.org, in.Text); {
 		case send:
 		case status == 0:
-			writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{{ID: full, Delivered: true}}, Idempotent: true, Duplicate: true})
+			writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{{ID: full, Delivered: true}}, Duplicate: true})
 			return
 		default:
 			writeError(w, status, code, message)
@@ -559,7 +557,7 @@ func (s *Server) sendToAgents(w http.ResponseWriter, r *http.Request, c caller, 
 		fail(w, results[0].Error)
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.SendResponse{Results: results, Idempotent: once != ""})
+	writeJSON(w, http.StatusOK, pool.SendResponse{Results: results})
 }
 
 // sendToAgent hands one agent a message, and says how it went.

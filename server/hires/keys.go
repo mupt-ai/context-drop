@@ -18,8 +18,7 @@ import (
 
 // An API key lets one app message one hire (see api.go). It is made and revoked by whoever changes
 // the hire: its person, or for the org's, a machine with an owner's approval. Its secret is shown
-// once, when it is made; the server keeps only a hash of it. A key made now has the agent's tools; one made before
-// keys had them keeps message_app alone, and is never upgraded: a new key replaces it.
+// once, when it is made; the server keeps only a hash of it.
 
 // KeyInfo is an API key as it is listed: never its secret.
 type KeyInfo struct {
@@ -27,7 +26,7 @@ type KeyInfo struct {
 	Label string    `json:"label"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
-	// Tools is whether its app's messages have the agent's tools: every key made now, and none made before.
+	// Tools is always true. The console labels a key without it reply only (web/hires.js); drop the two together.
 	Tools bool `json:"tools"`
 	// Key is the key itself, only in the answer to making it.
 	Key string `json:"key,omitempty"`
@@ -218,8 +217,7 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 		Short: "Make, list, and revoke the API keys apps message a hire with",
 		Long: "An API key lets one app message one hire over the API and read its answers (see the docs' Agent API page).\n" +
 			"The agent works on an app's message with the tools it was given, as on a Slack message, and answers it with message_app:\n" +
-			"whoever holds the key can have the agent do anything you gave it. A key made before keys had the agent's tools answers\n" +
-			"with message_app alone until you replace it with a new one.\n" +
+			"whoever holds the key can have the agent do anything you gave it.\n" +
 			"Its conversation is one memory, shared by everyone who messages it: give a key only to an app you would trust with what\n" +
 			"the agent knows. A key is shown once; keep it on a server, never in a browser or an app people download.",
 	}
@@ -270,11 +268,7 @@ func keyCommand(env clikit.CLI) *cobra.Command {
 				return nil
 			}
 			for _, k := range res.Keys {
-				old := ""
-				if !k.Tools {
-					old = "  reply only: replace it for the agent's tools"
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s%s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"), old)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"))
 			}
 			return nil
 		},

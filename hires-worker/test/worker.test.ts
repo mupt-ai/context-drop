@@ -106,13 +106,12 @@ test("a fresh instance reads a conversation longer than a page a page at a time,
 	org.opens.length = 0;
 	const read = await post("/v1/read", { org: "paged", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
 	assert.equal(read.status, 200, JSON.stringify(read.body));
-	// Two entries a page: each page was asked for, as a page, from the last commit of the page before.
+	// Two entries a page: each page was asked for from the last commit of the page before.
 	const want = [{ seq: 0, id: "" }, ...org.log.filter((_, i) => i % 2 === 1 && i + 1 < org.log.length).map((e) => ({ seq: e.seq, id: e.id }))];
 	assert.deepEqual(
 		org.opens.map((o) => ({ seq: o.seq, id: o.id })),
 		want,
 	);
-	assert.ok(org.opens.every((o) => o.page === true));
 	const said = read.body.entries.filter((e: Body) => e.role === "assistant" && e.text).map((e: Body) => e.text);
 	assert.deepEqual(said, ["first answer", "second answer", "third answer"]);
 	forget("paged", "ops");

@@ -41,7 +41,7 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	let hidden = false;
 	const steers: SteerMessage[] = [];
 	const steerCalls: Body[] = [];
-	let steering = true;
+	let removed = false;
 	const { server, url } = await listen(async (req, res) => {
 		const send = (status: number, value: object) => {
 			res.writeHead(status, { "Content-Type": "application/json" });
@@ -54,9 +54,8 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			opens.push(body);
 			if (hidden) return send(200, { entries: [] });
 			const at = body.seq === 0 ? -1 : log.findIndex((e) => e.seq === body.seq);
-			if (body.seq !== 0 && (at < 0 || log[at].id !== body.id)) return send(200, { reset: true, entries: body.page ? [] : log });
+			if (body.seq !== 0 && (at < 0 || log[at].id !== body.id)) return send(200, { reset: true, entries: [] });
 			const rest = log.slice(at + 1);
-			if (!body.page) return send(200, { entries: rest });
 			return send(200, { entries: rest.slice(0, pageSize), ...(rest.length > pageSize && { more: true }) });
 		}
 		if ((req.url ?? "").endsWith("/agents/log/commit")) {
@@ -70,8 +69,8 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		}
 		if ((req.url ?? "").endsWith("/agents/steer")) {
 			steerCalls.push(body);
-			// A server from before steering has no such call.
-			if (!steering) return send(404, { error: { message: "not found" } });
+			// The server answers so once it no longer has the agent.
+			if (removed) return send(404, { error: { message: "not found" } });
 			return send(200, { messages: steers.filter((s) => !(body.have ?? []).includes(s.id)) });
 		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
@@ -92,7 +91,7 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		steerCalls,
 		failNextCommits: (n: number) => (failCommits = n),
 		hideFromOpen: () => (hidden = true),
-		noSteering: () => (steering = false),
+		removeAgent: () => (removed = true),
 		/** Whether the log holds text: what a submission admitted the conversation wrote there. */
 		holds: (text: string) => log.some((e) => e.data.includes(text)),
 	};

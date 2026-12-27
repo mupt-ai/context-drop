@@ -294,8 +294,7 @@ func (e *Ext) subFinish(ctx context.Context, org, who, name, kind, attempt strin
 	if err != nil {
 		return SubFinished{}, err
 	}
-	if cr == nil || cr.SubStart == nil || cr.SubStart.Provider != kind ||
-		(attempt == "" && cr.SubStart.Slot != "") || (attempt != "" && cr.SubStart.ID != attempt) {
+	if cr == nil || cr.SubStart == nil || cr.SubStart.Provider != kind || cr.SubStart.ID != attempt {
 		return SubFinished{}, errSignInOver
 	}
 	start := *cr.SubStart

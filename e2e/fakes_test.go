@@ -419,18 +419,6 @@ func (f *fakeSlackAPI) postedMessages() []slackPostedMessage {
 	return slices.Clone(f.posted)
 }
 
-func (f *fakeSlackAPI) callCount(method string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, c := range f.calls {
-		if c.Method == method {
-			n++
-		}
-	}
-	return n
-}
-
 func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) ([]byte, http.Header) {
 	raw, _ := json.Marshal(map[string]any{
 		"type":     "event_callback",

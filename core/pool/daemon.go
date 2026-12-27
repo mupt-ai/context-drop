@@ -211,7 +211,6 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 
 // hireStarter is a Local that takes the starts a hire makes within the scope its owner approved.
 type hireStarter interface {
-	startScoped(context.Context, LocalStart) (StartResult, error)
 	startHire(context.Context, LocalStart) (StartResult, error)
 	hireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
 	hireSessions(context.Context, LocalSessions) (SessionsResult, error)
@@ -234,13 +233,11 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 		return call(ctx, local, name, input, hireStarter.hireStartsIn)
 	case CallHireSessions:
 		return call(ctx, local, name, input, hireStarter.hireSessions)
-	case CallStartWorktreeScoped:
-		return call(ctx, local, name, input, hireStarter.startScoped)
-	case CallStart, CallStartLaunch:
+	case CallStart:
 		return call(ctx, local, name, input, Starter.Start)
 	case CallStartsIn:
 		return call(ctx, local, name, input, StartPlacer.StartsIn)
-	case CallStop, CallStopWorktree:
+	case CallStop:
 		return call(ctx, local, name, input, Stopper.Stop)
 	case CallSessions:
 		return call(ctx, local, name, input, SessionLister.Sessions)

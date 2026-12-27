@@ -324,22 +324,6 @@
               }
             }
           },
-          "409": {
-            "description": "The machine or agent cannot do this right now.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": {
-                    "code": "machine_outdated",
-                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
-                  }
-                }
-              }
-            }
-          },
           "503": {
             "description": "The machine is asleep or disconnected.",
             "content": {
@@ -621,7 +605,7 @@
         },
         "responses": {
           "202": {
-            "description": "Delivered. The machine may report which transport it used. Older daemons omit the optional delivery fields.",
+            "description": "Delivered. The machine may report which transport it used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -771,7 +755,7 @@
             }
           },
           "409": {
-            "description": "`unconfirmed`, `conflict` (the key was used for other text) or `machine_outdated`.",
+            "description": "`unconfirmed` or `conflict` (the key was used for other text).",
             "content": {
               "application/json": {
                 "schema": {
@@ -991,22 +975,6 @@
                   "error": {
                     "code": "slow_down",
                     "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
-                  }
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The machine or agent cannot do this right now.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": {
-                    "code": "machine_outdated",
-                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
                   }
                 }
               }
@@ -1244,22 +1212,6 @@
               }
             }
           },
-          "409": {
-            "description": "`machine_outdated`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": {
-                    "code": "machine_outdated",
-                    "message": "mac-mini runs a cdrop too old for this; run `cdrop update` on it"
-                  }
-                }
-              }
-            }
-          },
           "502": {
             "description": "The copy could not answer.",
             "content": {
@@ -1451,7 +1403,7 @@
             }
           },
           "409": {
-            "description": "`hire`, `no_pane` (the agent has no terminal of its own) or `machine_outdated`.",
+            "description": "`hire` or `no_pane` (the agent has no terminal of its own).",
             "content": {
               "application/json": {
                 "schema": {

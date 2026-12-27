@@ -164,24 +164,31 @@ func (l *logAt) call(path string, in, out any) (int, error) {
 }
 
 func (l *logAt) load() error {
-	var opened struct {
-		Entries []struct {
-			Seq  int64  `json:"seq"`
-			Data string `json:"data"`
-		} `json:"entries"`
-	}
-	if _, err := l.call("log/open", map[string]any{"seq": 0, "id": ""}, &opened); err != nil {
-		return err
-	}
 	l.last, l.entries = 0, nil
-	for _, e := range opened.Entries {
-		var en workerEntry
-		if json.Unmarshal([]byte(e.Data), &en) == nil {
-			l.entries = append(l.entries, en)
+	id := ""
+	for {
+		var opened struct {
+			More    bool `json:"more"`
+			Entries []struct {
+				Seq  int64  `json:"seq"`
+				ID   string `json:"id"`
+				Data string `json:"data"`
+			} `json:"entries"`
 		}
-		l.last = e.Seq
+		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id}, &opened); err != nil {
+			return err
+		}
+		for _, e := range opened.Entries {
+			var en workerEntry
+			if json.Unmarshal([]byte(e.Data), &en) == nil {
+				l.entries = append(l.entries, en)
+			}
+			l.last, id = e.Seq, e.ID
+		}
+		if !opened.More {
+			return nil
+		}
 	}
-	return nil
 }
 
 func (l *logAt) add(en workerEntry) (int, error) {

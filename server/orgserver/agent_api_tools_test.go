@@ -12,8 +12,8 @@ import (
 	"contextdrop.dev/context-drop/server/hires"
 )
 
-// olderKey makes k as a key made before keys had the agent's tools: the server stored none on it.
-func olderKey(t *testing.T, o *staffed, agent string, k hires.KeyInfo) hires.KeyInfo {
+// stripTools makes k a key stored without tools, as keys once were.
+func stripTools(t *testing.T, o *staffed, agent string, k hires.KeyInfo) {
 	t.Helper()
 	var st map[string]map[string]map[string]any
 	err := o.server.store.UpdateExtension(context.Background(), hires.Name, "acme", &st, func() error {
@@ -28,23 +28,18 @@ func olderKey(t *testing.T, o *staffed, agent string, k hires.KeyInfo) hires.Key
 	if err != nil {
 		t.Fatal(err)
 	}
-	k.Tools = false
-	return k
 }
 
-// A key made now asks the agent for work as a person does on Slack: the agent does it with the tools it was given,
-// and answers with message_app, in that conversation alone. A key made before keys had the tools still has
-// message_app alone, is listed as such, and reads nothing of another key's conversation. Revoked, a key reaches
-// nothing.
+// An app's key asks the agent for work as a person does on Slack: the agent does it with the tools it was given,
+// and answers with message_app, in that conversation alone. Another key reads none of it, and a key stored
+// without tools, from when keys only let an app be answered, no longer works. Revoked, a key reaches nothing.
 func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
 	tk := makeKey(t, o.c, "ops", "terminal")
-	if !tk.Tools {
-		t.Fatalf("a key made now: %+v, want the agent's tools", tk)
-	}
 	term := o.app(t, "acme", "ops", tk.Key)
-	bill := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "billing")).Key)
+	billKey := makeKey(t, o.c, "ops", "billing")
+	bill := o.app(t, "acme", "ops", billKey.Key)
 
 	// It asks for work, and the agent does it with its tools: here, telling the laptop's agent.
 	_, s := term.send("tty", "r1", "tell laptop/cc-00000001: the deploy is done")
@@ -54,7 +49,7 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 	}
 	if tr := agentSaid(t, o.c, agent); !strings.Contains(tr, `From the app "terminal" over the API`) || !strings.Contains(tr, "has your tools") ||
 		!strings.Contains(tr, "It is an app, not") {
-		t.Fatalf("the app's message was not opened as one with the tools:\n%s", tr)
+		t.Fatalf("the app's message was not opened as an app's:\n%s", tr)
 	}
 	// It is answered with message_app, in its own conversation.
 	_, s = term.send("tty", "r2", "what shipped?")
@@ -62,22 +57,18 @@ func TestAnAppsKeyAsksTheAgentForWorkWithItsTools(t *testing.T) {
 		t.Fatalf("the app's answer: %q", got)
 	}
 
-	// The older key reads none of it, and its messages still have message_app alone: it was not upgraded.
+	// Another app's key reads none of it.
 	if _, ev := bill.read("tty", 0, 0); len(ev.Events) != 0 {
 		t.Fatalf("billing read the terminal's conversation: %+v", ev)
 	}
-	_, s = bill.send("tty", "r1", "force tell laptop/cc-00000001: from billing")
-	bill.done("tty", s.Message)
-	if o.laptop.sentCount() != 1 || !strings.Contains(agentSaid(t, o.c, agent), "refused: while you answer an app, message_app is your only tool, and message_agent is not it") {
-		t.Fatalf("an older key's message used the agent's tools:\n%s", agentSaid(t, o.c, agent))
-	}
-	if _, ev := term.read("tty", 0, 100); slices.ContainsFunc(ev.Events, func(e apiEvent) bool { return strings.Contains(e.Text, "billing") }) {
-		t.Fatalf("billing's message reached the terminal's conversation: %+v", ev)
+
+	stripTools(t, o, "ops", billKey)
+	if code, _ := bill.send("tty", "r1", "force tell laptop/cc-00000001: from billing"); code != http.StatusUnauthorized {
+		t.Fatalf("a key stored without tools sending: %d", code)
 	}
 	var list struct{ Keys []hires.KeyInfo }
 	if err := o.c.Post(context.Background(), "agents/keys/list", map[string]any{"name": "ops"}, &list); err != nil ||
-		!slices.ContainsFunc(list.Keys, func(k hires.KeyInfo) bool { return k.Label == "terminal" && k.Tools && k.Key == "" }) ||
-		!slices.ContainsFunc(list.Keys, func(k hires.KeyInfo) bool { return k.Label == "billing" && !k.Tools }) {
+		len(list.Keys) != 1 || list.Keys[0].ID != tk.ID || list.Keys[0].Key != "" {
 		t.Fatalf("the keys listed: %+v %v", list.Keys, err)
 	}
 

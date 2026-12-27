@@ -157,7 +157,7 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 | --- | --- |
 | `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear. |
 | `mine` | This machine, and machines added by the person who added it. A machine nobody added takes only its own. Slack, Linear, and mods are refused. |
-| `none` | Nobody. The org can still list and read shared agents. `--read-only` is the same. |
+| `none` | Nobody. The org can still list and read shared agents. |
 
 The choice also governs `ask`. It is enforced on this machine, so nobody else in the org can change it.
 
@@ -813,8 +813,6 @@ Install the latest release and restart the daemon.
 
 If `cdrop` is in a folder you cannot write to, `update` changes nothing and prints the `sudo` command to run. Run `cdrop setup` afterwards to restart the daemon.
 
-An old `context-drop` install becomes `cdrop`, with a link from the old name. Run `cdrop setup` to update the service and harnesses.
-
 ### Automatic Updates
 
 The daemon looks for a new release about every six hours. It verifies the download, installs it, and restarts itself. A failed update changes nothing and is tried again later. Running agents keep the MCP server they started with until they restart.
@@ -825,18 +823,15 @@ To turn it off, run `cdrop update --auto off`, or set `CONTEXT_DROP_AUTO_UPDATE=
 
 ## Hidden Commands
 
-These still run, and `--help` leaves them out. Each has another way to do the same thing, or is rarely typed.
+These still run, and `--help` leaves them out. Most have another way to do the same thing, or is rarely typed.
 
 | Command | Use Instead |
 | --- | --- |
-| `cdrop reply TARGET MESSAGE` | `cdrop send`. `reply` reaches people only, and agents are refused. |
-| `cdrop peek ID [--lines N]` | `cdrop read ID --screen` |
 | `cdrop keys ID KEY` | Nothing. See below. |
 | `cdrop join [INVITE]` and `cdrop init ORG` | `cdrop setup --join`, `--invite INVITE`, or `--new-org ORG`. They take setup's other flags and refuse a machine that is already in an org. With no terminal and no `--yes`, they leave the harnesses alone. |
 | `cdrop leave [--force]` | `cdrop uninstall`, to remove Context Drop too. `leave` only takes this machine out of its org and revokes its credential. `--force` forgets the org here even when the server cannot be reached. |
 | `cdrop invite` | `cdrop machines invite` |
 | `cdrop deploy FILE` | `cdrop mods deploy FILE` |
-| `cdrop style` | `cdrop people style` |
 | `cdrop version` | `cdrop --version` |
 
 `keys` presses one key once in an agent's terminal: `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, or `ctrl+]`.

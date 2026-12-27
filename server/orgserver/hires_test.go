@@ -196,7 +196,7 @@ func (l *logAt) load() error {
 				Data string `json:"data"`
 			} `json:"entries"`
 		}
-		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id, "page": true}, &opened); err != nil {
+		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id}, &opened); err != nil {
 			return err
 		}
 		if opened.Reset {
@@ -759,10 +759,6 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
 	}
 	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
-	// It cannot be left without one: its computer is where it works.
-	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Sandbox: new(bool)}, nil); err == nil || !strings.Contains(err.Error(), "computer") {
-		t.Fatalf("taking its computer away: %v, want it refused", err)
-	}
 	ran("run: echo three", "tool bash: ran echo three in e2b-org-key")
 	// It goes with the hire when it is removed.
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
@@ -1362,7 +1358,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	desk.mu.Lock()
 	got := desk.started[0]
 	desk.mu.Unlock()
-	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || got.Name != "Fix Login Bug" || len(got.StartOptions.Names()) != 0 ||
+	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || got.Name != "Fix Login Bug" || !reflect.DeepEqual(got.StartOptions, pool.StartOptions{}) ||
 		got.Dir != "/work" || !got.Unattended {
 		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, ops)
 	}

@@ -277,8 +277,6 @@ type ServerConfig struct {
 	Database string
 	// Deno is the Deno executable mods run in; empty looks it up on PATH. Without Deno, mods are off.
 	Deno string
-	// ModsDir holds legacy on-disk mods for one-time import.
-	ModsDir string
 	// ModsURL is the remote context-drop-mods service base URL. Unset runs mods in-process on
 	// loopback when Deno is available.
 	ModsURL string
@@ -312,14 +310,10 @@ type ServerConfig struct {
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
-	// OldConsoleURL is an origin the dashboard was at before ConsoleURL, for a server that changed its
-	// name. It keeps serving the dashboard to whoever is signed in there; sign-in is at ConsoleURL.
-	OldConsoleURL string
 	// CallbackURL is the origin integrations were set up with, when it is not BaseURL: extensions give
 	// it for OAuth redirects and webhooks, so an app registered before BaseURL changed keeps working.
 	// Requests to it must reach this server.
-	CallbackURL       string
-	RetireLegacyHosts bool
+	CallbackURL string
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
@@ -406,7 +400,6 @@ func LoadServerConfig() (ServerConfig, error) {
 		OrgState:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_ORG_STATE")),
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
-		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
 		ModsURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_URL")), "/"),
 		ModsSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_SECRET")),
 		ModsDB:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DB")),
@@ -434,8 +427,6 @@ func LoadServerConfig() (ServerConfig, error) {
 		GoogleClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
 		ConsoleURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
-		OldConsoleURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_OLD_CONSOLE_URL")), "/"),
-		RetireLegacyHosts:  envBool("CONTEXT_DROP_RETIRE_LEGACY_HOSTS"),
 		CallbackURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CALLBACK_URL")), "/"),
 		TokenKey:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_TOKEN_KEY")),
 
@@ -494,36 +485,19 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
 		}
 	}
-	base, _ := url.Parse(cfg.BaseURL)
-	onBase := func(u *url.URL) bool { return base != nil && strings.EqualFold(u.Host, base.Host) }
-	var console *url.URL
 	if cfg.ConsoleURL != "" {
-		if console, err = originOf("CONTEXT_DROP_CONSOLE_URL", cfg.ConsoleURL); err != nil {
-			return cfg, err
-		}
-		if onBase(console) {
-			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
-		}
-	}
-	if cfg.OldConsoleURL != "" {
-		old, err := originOf("CONTEXT_DROP_OLD_CONSOLE_URL", cfg.OldConsoleURL)
+		console, err := originOf("CONTEXT_DROP_CONSOLE_URL", cfg.ConsoleURL)
 		if err != nil {
 			return cfg, err
 		}
-		if console == nil {
-			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL needs CONTEXT_DROP_CONSOLE_URL, where the dashboard is now")
-		}
-		if onBase(old) || strings.EqualFold(old.Host, console.Host) {
-			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL and CONTEXT_DROP_CONSOLE_URL")
+		if base, err := url.Parse(cfg.BaseURL); err == nil && strings.EqualFold(console.Host, base.Host) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
 		}
 	}
 	if cfg.CallbackURL != "" {
 		if _, err := originOf("CONTEXT_DROP_CALLBACK_URL", cfg.CallbackURL); err != nil {
 			return cfg, err
 		}
-	}
-	if cfg.RetireLegacyHosts && (cfg.BaseURL != "https://cdrop.dev" || cfg.ConsoleURL != "https://app.cdrop.dev" || cfg.CallbackURL != "" || cfg.OldConsoleURL != "") {
-		return cfg, fmt.Errorf("CONTEXT_DROP_RETIRE_LEGACY_HOSTS requires the new hosted origins and no compatibility settings")
 	}
 	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)
 	if err != nil {

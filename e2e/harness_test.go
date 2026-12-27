@@ -292,9 +292,6 @@ const (
 	testHostSecret    = "e2e-ext-host-signing-secret"
 	testLinearWebhook = "e2e-linear-app-webhook-secret"
 	testWorkerSecret  = "e2e-agents-worker-secret"
-	testSharedSlackID = "shared-slack-cid"
-	testSharedSlackCS = "shared-slack-csec"
-	testSharedSlackSS = "shared-slack-ssec"
 )
 
 type e2eStack struct {
@@ -386,9 +383,6 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 			"CONTEXT_DROP_LINEAR_API_URL="+fLinear.URL+"/graphql",
 			"CONTEXT_DROP_LINEAR_TOKEN_URL="+fLinear.URL+"/oauth/token",
 			"CONTEXT_DROP_SLACK_API_URL="+fSlack.URL,
-			"CONTEXT_DROP_SLACK_CLIENT_ID="+testSharedSlackID,
-			"CONTEXT_DROP_SLACK_CLIENT_SECRET="+testSharedSlackCS,
-			"CONTEXT_DROP_SLACK_SIGNING_SECRET="+testSharedSlackSS,
 		)
 	}
 	coreProc := startManagedProc(t, serverName, serverBin, serverEnv, coreURL+"/healthz")
@@ -407,39 +401,6 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		modsProc: modsProc,
 		coreProc: coreProc,
 	}
-}
-
-// adminDo calls an admin-token-authenticated endpoint on context-drop-server.
-func (s *e2eStack) adminDo(t *testing.T, method, path string, in, out any) (int, []byte) {
-	t.Helper()
-	var body io.Reader
-	if in != nil {
-		raw, err := json.Marshal(in)
-		if err != nil {
-			t.Fatalf("marshal %s: %v", path, err)
-		}
-		body = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequest(method, s.coreURL+path, body)
-	if err != nil {
-		t.Fatalf("request %s: %v", path, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+testAdminToken)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do %s %s: %v", method, path, err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	if out != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && len(bytes.TrimSpace(data)) > 0 {
-		if err := json.Unmarshal(data, out); err != nil {
-			t.Fatalf("unmarshal %s %s: %v (body=%s)", method, path, err, data)
-		}
-	}
-	return resp.StatusCode, data
 }
 
 // ── Owner browser session (cookie jar + CSRF) ───────────────────────────────

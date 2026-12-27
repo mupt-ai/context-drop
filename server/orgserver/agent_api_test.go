@@ -238,13 +238,12 @@ func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 }
 
 // A key is one app's: it reads only its own conversations, and the agent's answer to it reaches no other
-// app or conversation, whatever the message asks. While the agent answers an app whose key was made before keys
-// had the agent's tools, message_app is its only tool, whatever the worker calls.
-func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
+// app or conversation, whatever the message asks. Outside an app's message, message_app answers nobody.
+func TestAnAppsKeyReachesOnlyItsOwnConversations(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
-	a := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-a")).Key)
-	b := o.app(t, "acme", "ops", olderKey(t, o, "ops", makeKey(t, o.c, "ops", "app-b")).Key)
+	a := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-a").Key)
+	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b").Key)
 
 	_, sa := a.send("shared", "r1", "secret for a")
 	a.done("shared", sa.Message)
@@ -264,20 +263,6 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 		t.Fatalf("a's message reached b: %+v", ev)
 	}
 
-	// The worker is given no other tool, and the server refuses one if it calls it.
-	_, s := a.send("tools", "r3", "list agents")
-	a.done("tools", s.Message)
-	_, s = a.send("tools", "r4", "force list agents")
-	a.done("tools", s.Message)
-	_, s = a.send("tools", "r5", "force tell laptop/cc-00000001: from the app")
-	a.done("tools", s.Message)
-	tr := agentSaid(t, o.c, agent)
-	if !strings.Contains(tr, "tool list_agents: no such tool") ||
-		!strings.Contains(tr, "refused: while you answer an app, message_app is your only tool, and list_agents is not it") ||
-		!strings.Contains(tr, "and message_agent is not it") || o.laptop.sentCount() != 0 {
-		t.Fatalf("an app's message used other tools:\n%s", tr)
-	}
-
 	// Outside an app's message, message_app answers nobody.
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "force app: to whoever"}); err != nil {
 		t.Fatal(err)
@@ -286,7 +271,7 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 		return strings.Contains(agentSaid(t, o.c, agent), "refused: message_app answers only the app whose message you are working on")
 	})
 	for _, c := range []app{a, b} {
-		for _, conv := range []string{"shared", "other", "tools"} {
+		for _, conv := range []string{"shared", "other"} {
 			_, ev := c.read(conv, 0, 100)
 			for _, e := range ev.Events {
 				if strings.Contains(e.Text, "to whoever") {

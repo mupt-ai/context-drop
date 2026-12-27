@@ -1,15 +1,16 @@
 package hires
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// An agent no app has a key to is told nothing of apps, and has no message_app. One that has keys answers an
-// app's message with message_app alone, and any other message without it.
-func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
+// An agent no app has a key to is told nothing of apps, and has no message_app. One that has keys
+// has it for an app's message, and for no other.
+func TestOnlyAnAppsMessageGivesMessageApp(t *testing.T) {
 	plain := hire{Name: "ops", Sandbox: true}
 	if slices.Contains(plain.tools(), appTool) || strings.Contains(systemPrompt("acme", plain, false), "# Apps") {
 		t.Fatal("an agent with no API keys was given message_app or told of apps")
@@ -23,12 +24,12 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
 	}
-	if got, refused := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
+	if got, refused := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Contains(got, appTool) {
 		t.Fatalf("an app's message: %v %q", got, refused)
 	}
 	denied := keyed
 	denied.Denied = []string{appTool}
-	if got, _ := new(Ext).turnTools(t.Context(), "", denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); len(got) != 0 {
+	if got, _ := new(Ext).turnTools(t.Context(), "", denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); slices.Contains(got, appTool) {
 		t.Fatalf("an app's message, message_app taken away: %v", got)
 	}
 	if _, refused := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j3", API: &apiRef{Key: "gone"}}); refused == "" {
@@ -40,16 +41,14 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	c := hire{Name: "ops", APIKeys: []apiKey{{ID: "k1"}}, Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "msg1"}}, Turn: "app1"}
 	switch {
-	case c.mayCallNow(appTool, "app1") != "":
-		t.Fatal("message_app refused while answering its app")
-	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_ext", "") == "", c.mayCallNow("list_agents", "") == "":
-		t.Fatal("another tool let through while answering an app")
+	case c.mayCallNow(appTool, "app1") != "", c.mayCallNow("list_agents", "app1") != "", c.mayCallNow("message_ext", "") != "":
+		t.Fatal("a call for the app's message the agent is on was refused")
 	}
 	// Revoked in the middle of the message: nothing more reaches the app.
 	revoked := c
 	revoked.APIKeys = nil
-	if revoked.mayCallNow(appTool, "app1") == "" {
-		t.Fatal("message_app let through after its key was revoked")
+	if revoked.mayCallNow(appTool, "app1") == "" || revoked.mayCallNow("list_agents", "app1") == "" {
+		t.Fatal("a tool let through after its key was revoked")
 	}
 	// The agent has moved on: a call made for the app's message, still in flight, does nothing, whatever the
 	// tool, and message_app answers no app while the agent is on another message.
@@ -91,30 +90,21 @@ func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
 	}
 }
 
-// A key made now has the agent's tools: its app's messages get every tool the agent was given, message_app
-// included, and nothing it was not, and the heading says whose key it is and that the app is not them. A key made
-// before keys had the tools keeps message_app alone. Revoked, the next call is refused, whatever the tool.
-func TestAKeyWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
+// An app's message gets every tool the agent was given, message_app included, and nothing it was not, and its
+// heading says whose key it is and that the app is not them. Revoked, the next call is refused, whatever the tool.
+func TestAKeyGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
 	c := hire{Name: "ops", Sandbox: true, Denied: []string{"send_keys"},
-		APIKeys: []apiKey{{ID: "k1", Label: "terminal", By: "Ada", Tools: true}, {ID: "k2", Label: "billing"}},
-		Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "app2", API: &apiRef{Key: "k2"}}}, Turn: "app1"}
+		APIKeys: []apiKey{{ID: "k1", Label: "terminal", By: "Ada", Tools: true}},
+		Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}}, Turn: "app1"}
 	got, refused := new(Ext).turnTools(t.Context(), "", c, c.Pending[0])
 	if refused != "" || !slices.Contains(got, appTool) || !slices.Contains(got, "list_agents") || !slices.Contains(got, "bash") || slices.Contains(got, "send_keys") {
-		t.Fatalf("a message with a key that has the tools: %v %q", got, refused)
-	}
-	if got, _ := new(Ext).turnTools(t.Context(), "", c, c.Pending[1]); !slices.Equal(got, []string{appTool}) {
-		t.Fatalf("an older key's message: %v", got)
+		t.Fatalf("an app's message: %v %q", got, refused)
 	}
 	switch {
 	case c.mayCallNow("list_agents", "app1") != "", c.mayCallNow("message_ext", "") != "", c.mayCallNow(appTool, "app1") != "":
-		t.Fatal("a message with a key that has the tools was refused a tool the agent has")
+		t.Fatal("an app's message was refused a tool the agent has")
 	case c.mayCallNow("list_agents", "app2") == "":
 		t.Fatal("a call made for another message was let through")
-	}
-	older := c
-	older.Turn = "app2"
-	if older.mayCallNow("list_agents", "app2") == "" || older.mayCallNow(appTool, "app2") != "" {
-		t.Fatal("an older key's message got the agent's tools, or lost message_app")
 	}
 	revoked := c
 	revoked.APIKeys = nil
@@ -123,9 +113,18 @@ func TestAKeyWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
 	}
 	head := apiHeading(c.APIKeys[0], apiRef{Conversation: "tty"}, time.Now())
 	if !strings.Contains(head, "Its key, from Ada, has your tools") || !strings.Contains(head, "It is an app, not Ada or anyone else") {
-		t.Fatalf("the heading of a key with the tools: %s", head)
+		t.Fatalf("the heading: %s", head)
 	}
-	if head := apiHeading(c.APIKeys[1], apiRef{Conversation: "x"}, time.Now()); strings.Contains(head, "tools") {
-		t.Fatalf("an older key's heading: %s", head)
+}
+
+// A key stored without tools is from when keys only let an app be answered: it is gone once its hire is read,
+// and never gains the tools.
+func TestAStoredKeyWithoutToolsIsDropped(t *testing.T) {
+	var c hire
+	if err := json.Unmarshal([]byte(`{"name": "ops", "api_keys": [{"id": "old", "label": "billing"}, {"id": "k1", "label": "terminal", "tools": true}]}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.APIKeys) != 1 || c.key("k1") == nil || c.key("old") != nil {
+		t.Fatalf("the keys read: %+v", c.APIKeys)
 	}
 }

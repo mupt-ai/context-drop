@@ -396,7 +396,7 @@ func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCall
 	force := r.URL.Query().Get("force") == "true"
 	wait := pool.StopWaitFor(nil)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
-	raw, perr := s.callFor(r.Context(), wait, c.org, a.Machine, pool.StopCall(true),
+	raw, perr := s.callFor(r.Context(), wait, c.org, a.Machine, pool.CallStop,
 		pool.LocalStop{ID: session, RemoveWorktree: true, Force: force, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "stop", perr)
 	if perr != nil {

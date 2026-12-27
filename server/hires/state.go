@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -276,7 +277,8 @@ type Permissions struct {
 }
 
 // UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it
-// had then. An empty list of machines stored since is no machines, never all of them.
+// had then. An empty list of machines stored since is no machines, never all of them. An API key
+// stored without tools stopped working, and is dropped here so that it is never taken for one that has them.
 func (c *hire) UnmarshalJSON(data []byte) error {
 	type record hire
 	var in struct {
@@ -288,6 +290,7 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
+	c.APIKeys = slices.DeleteFunc(c.APIKeys, func(k apiKey) bool { return !k.Tools })
 	if in.Policy != nil {
 		if string(in.Policy) == "null" {
 			return errors.New("missing hire permissions")

@@ -163,9 +163,8 @@ type SendResult = sdk.SendResult
 // SendResponse is what `send` returns.
 type SendResponse struct {
 	Results []SendResult `json:"results"`
-	// Idempotent says the request had an IdempotencyKey. Duplicate is set when the message had arrived already, so nothing was sent.
-	Idempotent bool `json:"idempotent,omitempty"`
-	Duplicate  bool `json:"duplicate,omitempty"`
+	// Duplicate is set when a message with this IdempotencyKey had arrived already, so nothing was sent.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // SentReport tells the org what one of this machine's agents sent to others on the same machine. Those

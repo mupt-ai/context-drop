@@ -28,22 +28,8 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 	return max(StartWait, min(timeout, MaxStartTimeout)+2*time.Minute)
 }
 
-// The calls that start an agent on a daemon. CallStartLaunch is CallStart for a start that names a launcher
-// (StartOptions.Launcher), or that a hire asks for with arguments; CallStartWorktreeScoped is a hire's start
-// in a worktree of one of the repositories picked for it.
-const (
-	CallStart               = "start"
-	CallStartLaunch         = "start_launch"
-	CallStartWorktreeScoped = "start_worktree_scoped"
-)
-
-// StartCall is the call that starts an agent with these options for asker, a machine.
-func StartCall(asker string, o StartOptions) string {
-	if o.Launcher != "" || len(o.LauncherArgs) > 0 || IsAgentMachine(asker) && len(o.Args) > 0 {
-		return CallStartLaunch
-	}
-	return CallStart
-}
+// CallStart starts an agent on a daemon.
+const CallStart = "start"
 
 // StartOptions are how the caller wants an agent started on another machine, as `cdrop start` takes them
 // on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
@@ -71,24 +57,6 @@ type StartOptions struct {
 	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout; nil is the machine's own.
 	// Zero, as a local `start --timeout 0`, does not wait.
 	Timeout *time.Duration `json:"timeout,omitempty"`
-}
-
-// Names are the options set, by the words StartResult.Applied uses.
-func (o StartOptions) Names() []string {
-	var names []string
-	for _, f := range []struct {
-		name string
-		set  bool
-	}{
-		{"worktree", o.Worktree != nil}, {"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
-		{"session", o.Session != ""}, {"window", o.Window != ""},
-		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
-	} {
-		if f.set {
-			names = append(names, f.name)
-		}
-	}
-	return names
 }
 
 // AppearWithin is the timeout asked for, zero when none is.
@@ -136,8 +104,6 @@ type StartResult struct {
 	Session string `json:"session,omitempty"`
 	// Sent says whether the prompt was delivered.
 	Sent bool `json:"sent,omitempty"`
-	// Applied names the StartOptions the agent was started with (StartOptions.Names).
-	Applied []string `json:"applied,omitempty"`
 	// Prior is how many messages in the agent's transcript already held Prompt when it was sent (a
 	// resumed session may have been asked the same words), so a wait for the reply counts only a match
 	// beyond them (ReplyAfter).
@@ -161,7 +127,8 @@ type LocalStart struct {
 	Origin *Origin `json:"origin,omitempty"`
 	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
 	// machine sets it itself, for an agent a hire starts; what a caller sends is not read.
-	Unattended   bool                 `json:"-"`
+	Unattended bool `json:"-"`
+	// AllowedRepos, when set, are the only repositories a hire may start in a worktree of.
 	AllowedRepos []string             `json:"allowed_repos,omitempty"`
 	HireScope    *AuthorizedHireStart `json:"hire_scope,omitempty"`
 	allowRepo    func(string) error
@@ -292,14 +259,6 @@ func (s Shared) authorizeStart(o *Origin, verb string) error {
 		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, cmp.Or(o.Machine, o.Person), verb)
 	}
 	return nil
-}
-
-// startScoped starts an agent for a hire in a worktree of one of the repositories picked for it.
-func (s Shared) startScoped(ctx context.Context, in LocalStart) (StartResult, error) {
-	if in.Worktree == nil || len(in.AllowedRepos) == 0 || in.Origin == nil || !IsAgentMachine(in.Origin.Machine) {
-		return StartResult{}, Errorf("forbidden", "missing authenticated worktree scope")
-	}
-	return s.Start(ctx, in)
 }
 
 // Start starts an agent here, if the machine that asks is one this machine lets start agents: a started

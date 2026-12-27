@@ -79,7 +79,7 @@ func TestAMachineReadsEventsAndConversationsAndSendsOnce(t *testing.T) {
 	send := pool.SendRequest{Target: pool.Selector{ID: there}, Text: "go", Agent: "cc-00000009", IdempotencyKey: "k"}
 	for i := range 2 {
 		out, err := c.Send(ctx, send)
-		if err != nil || !out.Idempotent || out.Duplicate != (i == 1) {
+		if err != nil || out.Duplicate != (i == 1) {
 			t.Fatalf("send %d: %+v, %v", i, out, err)
 		}
 	}

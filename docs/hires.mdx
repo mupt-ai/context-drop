@@ -49,8 +49,6 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 The server, not the model, enforces these on every tool call.
 
-**Upgrading:** existing history, editor, messaging, delegation, credential restrictions and automatic machine lists are preserved. Update server and workers before clients. Don't run older servers against rewritten records; back up first. Old creation requests with a hire type are rejected.
-
 ## Saved Credentials
 
 ```sh
@@ -78,7 +76,6 @@ cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-
 - `cdrop hire edit NAME --key saved` (or `--e2b-key saved`) moves a hire to saved credentials.
 - When a person leaves the org, their saved credentials and sign-ins are deleted.
 - Subscription hires use the server's E2B account or their own `--e2b-key`. Inline keys apply to one hire only.
-- Older private keys are no longer used or copied to the org. Remove them under **Credentials → Legacy Keys** or with `cdrop hire credentials remove KIND` (no `--org`), and reconfigure hires that used them or a shared sign-in.
 
 ## A Dari Router
 
@@ -174,7 +171,7 @@ Ask your hire, “Set yourself up on `build-box` so you can read shared sessions
 2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. A hire editor can request access but cannot approve for another owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
 3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine owner or a hire editor can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
 
-Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. The launch grant does not authorize keystrokes or stopping agents, even ones the hire started. Ask the machine owner to close them when done. A daemon too old for scoped launches refuses rather than falling back to wider access.
+Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. The launch grant does not authorize keystrokes or stopping agents, even ones the hire started. Ask the machine owner to close them when done.
 
 Existing CLI grants continue working unless explicitly replaced or revoked for that hire and machine. Existing automatic machine lists can still be reduced in the console. Older local-only setups without signed-in machine owners use the CLI controls below.
 
@@ -211,7 +208,7 @@ cdrop hire create ops --machines laptop --start-here
 
 **Git worktree.** `"worktree": {"branch": "fix", "base": "origin/main"}` creates a branch, `{"branch": "fix"}` resumes it (or tracks `origin/fix`), `{"detach": "origin/main"}` checks out detached. The repo root must be in an allowed folder. `stop_agent` keeps the checkout unless `remove_worktree: true`; a dirty one refuses the stop unless `force: true` discards edits.
 
-**Launcher.** `launcher: "dari"` runs through `dari`: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` go to the harness. Words are passed literally. The start is refused if `dari` isn't on `PATH` or the machine is too old (`start_launch`).
+**Launcher.** `launcher: "dari"` runs through `dari`: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` go to the harness. Words are passed literally. The start is refused if `dari` isn't on `PATH`.
 
 | Asked For | Without `--args` | With `--args` |
 | --- | --- | --- |
@@ -237,7 +234,7 @@ cdrop hire create ops --machines laptop --start-here
 
 - `list_agents({"started_by":"me"})` lists its starts, their descendants and subagents. Also accepts a hire name, session ID or machine name. It covers only readable machines; records last 30 days. Entries show `started by …`.
 - `peek_pane` returns the last 50 lines (1 to 200, max 16 KiB) from Rex, tmux or herdr.
-- `send_keys` accepts `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, `ctrl+]`. Older daemons may support neither.
+- `send_keys` accepts `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, `ctrl+]`.
 - Starts ending in `not_registered` or `waiting_for_setup` include the last 15 screen lines (max 4 KiB). Screen output has escapes stripped and recognizable credentials redacted.
 
 **Follow-ups.** A message sent while a hire works may be picked up after the current tool round, in order. A different sender, app message, membership change or sender-paid message gets its own turn.
@@ -289,7 +286,6 @@ Hires run on pi-durable, Pi's durable agent harness. The server stores one log p
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
 - **Interrupted work** resumes from the last commit. Model requests and reads are redone. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
-- **Upgrading from before v0.69.0:** old SQLite-format logs are no longer read. Run v0.69.0 first and send each hire a message.
 
 ## The Worker
 

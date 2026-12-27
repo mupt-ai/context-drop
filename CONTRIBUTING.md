@@ -4,10 +4,11 @@ Thanks for contributing to Context Drop!
 
 ## Repository Layout
 
-- `cli/` — Go CLI (`cdrop`); `api/` — server commands and embedded dashboard (`api/orgserver/web/`); `internal/` — shared packages
+- `cmd/` — the programs; `client/` — `cdrop` and the agents it finds; `server/` — the org server; `web/` — the dashboard; `core/` — what the client and server share
+- `extensions/` — Slack, Linear and GitHub, and the SDK they are written with; `billing/` — the billing service
 - `hires-worker/` — Node/TypeScript worker service for hires
 - `docs/` — Mintlify documentation site
-- `mods/` — Reference TypeScript org mods
+- `mods/` — The mods service, and example mods in `mods/service/examples/`
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
 - `skills/` — Agent skill definition for Context Drop
 
@@ -18,25 +19,22 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 ### Go CLI and Server
 
 ```sh
-cd cli
-make test        # go test ../...
-make race        # go test -race ../...
+make test        # go test ./...
+make race        # go test -race ./...
 make coverage    # coverage run used in CI
 ```
 
 To also run the Postgres integration tests:
 
 ```sh
-cd cli
 CONTEXT_DROP_TEST_POSTGRES="postgres://postgres:pw@localhost:5432/postgres?sslmode=disable" \
-  go test -race -count=1 ../api/orgserver ../internal/mods
+  go test -race -count=1 ./server/... ./mods/... ./extensions/...
 ```
 
 To drive the real tmux, herdr, and Rex as well (the rest of the tests script them):
 
 ```sh
-cd cli
-make e2e         # CONTEXT_DROP_E2E=1 go test ../internal/agents -run EndToEnd
+make e2e         # CONTEXT_DROP_E2E=1 go test ./client/agents -run EndToEnd
 ```
 
 Each multiplexer gets a server of its own, started by the test with none of your environment, reached by its own socket, and killed when the test ends, so no session you have open is touched, also when you run it from inside one. A multiplexer that is not installed is skipped. T3 Code and Conductor have no such test: starting a thread there runs a real agent on a real account, and Conductor is started by a person in its window.
@@ -63,6 +61,6 @@ npm run validate
 ## Pull Requests
 
 - Keep changes focused and add or update tests for behavior changes.
-- Run `make fmt` (in `cli/`) before opening a PR.
-- If you add or change a harness integration, update both `<kind>Steps` and `<kind>Removals` in `cli/internal/cli/harness_<kind>.go`.
+- Run `make fmt` before opening a PR.
+- If you add or change a harness integration, update both `<kind>Steps` and `<kind>Removals` in `client/cli/harness_<kind>.go`.
 - If you add or change CLI flags, commands, or server env vars, update the corresponding pages in `docs/`.

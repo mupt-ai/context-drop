@@ -215,8 +215,6 @@ func (q ListQuery) Keeps(a Listed) bool {
 // ListPage is the answer to a ListQuery: the agents to list, in order.
 type ListPage struct {
 	Agents []Listed `json:"agents"`
-	// StartedBy echoes the filter applied by the server.
-	StartedBy string `json:"started_by,omitempty"`
 	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
 	Matched int `json:"matched"`
 	Hidden  int `json:"hidden"`

@@ -33,8 +33,6 @@ A key does not give:
 
 **Revoking** takes effect at once: the next call of an in-progress message is refused and the message is stopped.
 
-**Older reply-only keys** (made before keys had tools) only allow `message_app` and are never upgraded. `key list` and the console label them. Make a new key to give the app tools.
-
 ## Send a Message
 
 ```bash
@@ -137,4 +135,4 @@ curl -X POST https://drop.example.com/v1/acme/api/messages/pm_4f0c…/reply \
 
 ## Worker Version
 
-A self-hosted server needs its [worker](/hires#the-worker) from the same release. An older worker's `message_app` calls are refused (for reply-only keys, all calls) during app messages: apps get `done` with no reply until it is updated.
+A self-hosted server needs its [worker](/hires#the-worker) from the same release.

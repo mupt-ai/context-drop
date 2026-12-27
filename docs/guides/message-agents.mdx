@@ -42,4 +42,4 @@ On your own machine, a peer fallback can also include `fallback_reason`:
 | `claude_text_not_typable` | Pasting would leave no text or the text could run a command. |
 | `claude_input_unavailable` | cdrop could not confirm an accessible, empty input box. It does not say what was on screen. |
 
-Other transports also report the route used, such as `codex_steer` versus `codex_queue`. If the daemon does not report the method (for example, on an older version), these fields are absent. The response still says `"status": "delivered"`; do not assume the message was typed.
+Other transports also report the route used, such as `codex_steer` versus `codex_queue`. If the daemon does not report the method, these fields are absent. The response still says `"status": "delivered"`; do not assume the message was typed.

@@ -35,8 +35,8 @@ export function logClient(req: Server, turn = "", retiring = "") {
 		return raw ? (JSON.parse(raw) as Opened) : {};
 	}
 	return {
-		// A page at a time: the server says there is more while the log goes on after the page.
-		open: (seq: number, id: string) => call("open", { seq, id, page: true }),
+		// The server answers with a page, and says there is more while the log goes on after it.
+		open: (seq: number, id: string) => call("open", { seq, id }),
 		commit: (entry: Entry) => call("commit", turn ? { ...entry, turn, retiring } : entry).then(() => {}),
 	};
 }

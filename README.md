@@ -67,11 +67,9 @@ No account is needed on a single machine: `cdrop setup --local`.
 ## Development
 
 ```sh
-cd cli
-make build          # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
-make build-managed  # builds only the managed server (with Slack, Linear, GitHub compiled in)
-make test           # go test ./...
-make race           # with the race detector
+make build  # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
+make test   # go test ./...
+make race   # with the race detector
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full test and contribution guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.

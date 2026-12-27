@@ -46,7 +46,7 @@ func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hir
 
 // A page of the log holds at most this much entry data, and this many entries: a conversation's whole log can be
 // far larger than one response should be (a long-running agent's grew to about 100 MB, which a cold worker could not
-// read in one piece), so a worker that asks for pages reads it a page at a time.
+// read in one piece), so the worker reads it a page at a time.
 const (
 	logPageBytes   = 4 << 20
 	logPageEntries = 512
@@ -54,18 +54,16 @@ const (
 
 // handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
 // is 0): with the commits after it, or, when its copy is not a beginning of this log, with reset, which
-// tells it to start again from nothing. A worker that asks for pages is given the commits a page at a time,
-// with more while the log has commits after the page: it asks again from the last one it was given. One
-// that does not (a worker from before pages) is given every commit after its copy, and with reset the whole log.
+// tells it to start again from nothing. It gives a page of them, with more while the log has commits after the
+// page: the worker asks again from the last one it was given.
 func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
 	var in struct {
-		Seq  int64  `json:"seq"`
-		ID   string `json:"id"`
-		Page bool   `json:"page"`
+		Seq int64  `json:"seq"`
+		ID  string `json:"id"`
 	}
 	if !sdk.Decode(w, r, &in) {
 		return
@@ -75,53 +73,30 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller
 		Entries []logEntry `json:"entries"`
 		More    bool       `json:"more,omitempty"`
 	}
-	failed := func(err error) { succeeded(w, err) }
-	if in.Page {
-		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
-		limit := logPageEntries
-		if in.Seq > 0 {
-			limit++
-		}
-		es, more, err := e.host.EntriesPage(a.logName(), c.Org, max(in.Seq, 0), logPageBytes, limit)
-		if err != nil {
-			failed(err)
+	// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
+	limit := logPageEntries
+	if in.Seq > 0 {
+		limit++
+	}
+	es, more, err := e.host.EntriesPage(a.logName(), c.Org, max(in.Seq, 0), logPageBytes, limit)
+	if !succeeded(w, err) {
+		return
+	}
+	if in.Seq > 0 {
+		if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
+			// The worker starts again from nothing and asks for the log's first page itself.
+			sdk.WriteJSON(w, http.StatusOK, opened{Reset: true, Entries: []logEntry{}})
 			return
 		}
-		if in.Seq > 0 {
-			if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-				// The worker starts again from nothing and asks for the log's first page itself.
-				sdk.WriteJSON(w, http.StatusOK, opened{Reset: true, Entries: []logEntry{}})
+		es = es[1:]
+		if len(es) == 0 && more {
+			// The entry checked against filled the page by itself: the page is the entries after it.
+			if es, more, err = e.host.EntriesPage(a.logName(), c.Org, in.Seq+1, logPageBytes, logPageEntries); !succeeded(w, err) {
 				return
 			}
-			es = es[1:]
-			if len(es) == 0 && more {
-				// The entry checked against filled the page by itself: the page is the entries after it.
-				if es, more, err = e.host.EntriesPage(a.logName(), c.Org, in.Seq+1, logPageBytes, logPageEntries); err != nil {
-					failed(err)
-					return
-				}
-			}
-		}
-		sdk.WriteJSON(w, http.StatusOK, opened{Entries: logEntries(es), More: more})
-		return
-	}
-	es, err := e.host.Entries(a.logName(), c.Org, max(in.Seq, 0))
-	if err != nil {
-		failed(err)
-		return
-	}
-	reset := false
-	if in.Seq > 0 {
-		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
-			es = es[1:]
-		} else if es, err = e.host.Entries(a.logName(), c.Org, 0); err != nil {
-			failed(err)
-			return
-		} else {
-			reset = true
 		}
 	}
-	sdk.WriteJSON(w, http.StatusOK, opened{Reset: reset, Entries: logEntries(es)})
+	sdk.WriteJSON(w, http.StatusOK, opened{Entries: logEntries(es), More: more})
 }
 
 func logEntries(es []sdk.Entry) []logEntry {
@@ -172,39 +147,4 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c sdk.Call
 	default:
 		sdk.WriteJSON(w, http.StatusOK, struct{}{})
 	}
-}
-
-// handleLogTrim cuts the log before the entry at seq, named id: the worker puts a snapshot of the whole conversation in
-// the log (a log from before pi-durable's writes were the log, moved to them), and the log before the snapshot's first
-// entry is no longer read. It is refused with 409 when the log has no such entry, so a worker cuts only before an entry
-// it wrote: entries are never changed, so the one there now is still there when the log is cut.
-func (e *Ext) handleLogTrim(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
-		return
-	}
-	var in struct {
-		Seq int64  `json:"seq"`
-		ID  string `json:"id"`
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	if in.Seq < 1 || in.ID == "" {
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "a cut is before an entry: its place and its ID")
-		return
-	}
-	es, _, err := e.host.EntriesPage(a.logName(), c.Org, in.Seq, 0, 1)
-	if !succeeded(w, err) {
-		return
-	}
-	if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-		sdk.WriteError(w, http.StatusConflict, "written", "the log has no such entry there")
-		return
-	}
-	if err := e.host.Trim(a.logName(), c.Org, in.Seq); err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, struct{}{})
 }

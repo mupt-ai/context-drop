@@ -113,7 +113,6 @@ cdrop slack disconnect         # keeps the app; `slack setup` puts it back
 ```
 
 - A hire's bot is `cdrop hire app NAME` (see [hires](/hires)).
-- Old names still work, hidden from `--help`: `slack install` (now `setup`), `slack allow`, `disallow`, `restrict`, `unrestrict` (now `access`), `slack uninstall` (now `disconnect`), and `slack manifest` ([shared app](#a-shared-app-being-retired)).
 - Once the org has an owner, `setup` and `disconnect` need [an owner's approval](/cli#changes-an-owner-approves). Only machines, not mods, can change who reaches agents.
 
 ## Mods
@@ -169,17 +168,7 @@ Owners use **Change Icon**: on the console's Slack page for the org's app, or th
 - Slack is in `context-drop-managed` (or a custom build importing `contextdrop.dev/context-drop/extensions/slack`), not `context-drop-server`.
 - The server must be reachable over HTTPS at `CONTEXT_DROP_BASE_URL`. Events go to `<base>/v1/slack/events/<org>` and `<base>/v1/slack/bots/events/<app>`; installs and sign-ins return to `<base>/v1/slack/oauth`.
 - App secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (see [the server guide](/server)).
-- [On a tailnet](/server#on-a-tailnet), Funnel opens only `/v1/slack/events`, `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/bots/approve`, `/v1/slack/icons/…` and `/v1/photos/machines/…`. Finish installs and `slack connect` on a device on the tailnet.
-
-### A Shared App (Being Retired)
-
-Orgs that already use a server's shared app keep it until they run `slack setup`; no new org can install it. To keep one running:
-
-1. `cdrop slack manifest --server https://ctx.example.com > manifest.json`
-2. At https://api.slack.com/apps, **Create New App → From a manifest**, and paste it. Turn on **Manage Distribution** for other workspaces.
-3. Set `CONTEXT_DROP_SLACK_CLIENT_ID`, `CONTEXT_DROP_SLACK_CLIENT_SECRET`, and `CONTEXT_DROP_SLACK_SIGNING_SECRET` from **Basic Information**, and restart. Events arrive at `<base>/v1/slack/events`.
-
-After `slack setup`, the shared app no longer delivers that org's messages; remove it from the workspace.
+- [On a tailnet](/server#on-a-tailnet), Funnel opens only `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/bots/approve`, `/v1/slack/icons/…` and `/v1/photos/machines/…`. Finish installs and `slack connect` on a device on the tailnet.
 
 ### Bringing Your Own App
 

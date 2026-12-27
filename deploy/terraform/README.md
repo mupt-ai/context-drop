@@ -41,7 +41,6 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-database-url`, `context-drop-admin-token` | required |
 | `context-drop-slack-key` | orgs' own Slack apps, and sealed tokens |
 | `context-drop-openai-key` | Slack's auto mode and agents' names |
-| `context-drop-slack-client-id`, `-client-secret`, `-signing-secret` | the old shared Slack app, for orgs already on it; no org installs it new (each makes its own with `cdrop slack setup`, or the form in the console) |
 | `context-drop-linear-client-id`, `-client-secret`, `-webhook-secret` | Linear |
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
 | `context-drop-github-app-slug`, `context-drop-github-app-client-id`, `context-drop-github-app-client-secret`, `context-drop-github-app-private-key` | GitHub repository connections, separate from sign-in. Requires the existing `context-drop-slack-key` token-sealing key. |
@@ -113,8 +112,6 @@ REVOKE cloudsqlsuperuser FROM mods;
 ALTER DATABASE mods OWNER TO mods;
 REVOKE ALL ON DATABASE context_drop FROM PUBLIC;
 ```
-
-If an existing deployment already has mod tables in the core database, run a one-time copy into the `mods` database with `CONTEXT_DROP_MODS_MIGRATE_FROM` before switching the server over (before revoking core DB access, or using an operator credential).
 
 ## Billing
 
@@ -195,4 +192,9 @@ Leave attachments and thread/update timestamps empty. Do not include person prop
 links. Check the filters and message with synthetic data before enabling the destination.
 Do not replay or backfill events. Delivery is best effort.
 
-For the staged hosted domain change, see [Retire contextdrop.dev](domain-migration.md).
+## Hosted domains
+
+`base_url` is `https://cdrop.dev` and `callback_url` is `https://contextdrop.dev`: the origin Slack, Linear
+and GitHub apps were registered with, which must keep reaching this service. Before clearing
+`CALLBACK_URL`, register each app's `/v1/slack/…`, `/v1/linear/…` and `/v1/github/oauth` addresses on
+`base_url` with its provider.

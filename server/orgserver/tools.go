@@ -507,7 +507,7 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.StopCall(in.RemoveWorktree), pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: s.startOrigin(c, machine)})
+	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: s.startOrigin(c, machine)})
 	s.logMessage(c, id, "stop", perr)
 	if perr != nil {
 		return "", startRefused(perr, machine)

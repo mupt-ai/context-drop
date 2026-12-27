@@ -1,10 +1,12 @@
 package modsserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/mods"
@@ -279,4 +281,19 @@ func dropExpired(tx *db.Tx, org string, now time.Time) (int, error) {
 	_, err = tx.Exec(`UPDATE mod_kv_size SET bytes = (SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0)
 		FROM mod_kv WHERE mod_kv.org = mod_kv_size.org AND mod_kv.mod = mod_kv_size.mod) WHERE org = ?`, org)
 	return int(n), err
+}
+
+func isNull(v json.RawMessage) bool {
+	t := strings.TrimSpace(string(v))
+	return t == "" || t == "null"
+}
+
+func jsonEqual(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return bytes.Equal(a, b)
+	}
+	xa, _ := json.Marshal(x)
+	ya, _ := json.Marshal(y)
+	return bytes.Equal(xa, ya)
 }

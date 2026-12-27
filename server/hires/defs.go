@@ -80,7 +80,7 @@ var toolDefs = map[string]toolSpec{
 		"Start one when someone asked for work that needs it, and say who asked in the prompt. " +
 		"To keep its model on that machine, start it through dari with launcher_args [\"--private\"]: `dari pi --private` runs it on the machine's local model alone until private mode is left, which Dari asks a person at its terminal to agree to (an agent with a shell can still leave by itself, so never tell it to). " +
 		"[\"--local\"] starts it on the local model but leaves Dari's hosted models a switch away. Either way its prompt, the messages you send it, and what read_agent shows pass through Context Drop and reach you, so they are not kept on the machine; ask_agent refuses such an agent. " +
-		"A machine without dari, or whose Context Drop is too old, refuses the start before anything runs: it never starts the agent another way.",
+		"A machine without dari refuses the start before anything runs: it never starts the agent another way.",
 		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
 			"worktree": map[string]any{"type": "object", "additionalProperties": false, "description": "Start in an isolated git checkout of the granted repository, preserving the cwd subdirectory. Give branch (and optionally base) OR detach.", "properties": map[string]any{"branch": text("Existing local or origin branch to check out; with base, the new branch to create"), "base": text("Commit or ref for a new branch"), "detach": text("Commit or ref to check out with detached HEAD")}},
 			"harness":  text("claude, codex, pi, opencode, or agy"), "prompt": text("Its first message: the whole briefing"),

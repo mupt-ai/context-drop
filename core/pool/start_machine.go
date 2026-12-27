@@ -101,7 +101,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		// An agent that asked for it, from another machine or the org's server, has it as its helper.
 		StartedBy: agents.Starter{ID: in.ReplyTo},
 	})
-	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
+	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session}
 	if err != nil {
 		var refusal *Error
 		if errors.As(err, &refusal) {
@@ -200,7 +200,7 @@ func (m Machine) startInApp(ctx context.Context, in LocalStart, opts agents.Laun
 	}
 	newEnv, providers := m.sources()
 	res, err := agents.LaunchInApp(ctx, newEnv, providers(), opts)
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane}
 	if err != nil {
 		return out, Errorf("start_failed", "%v", err)
 	}

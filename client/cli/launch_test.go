@@ -148,7 +148,6 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
 	return pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
-		Applied: in.Names(),
 		// With none named, the machine picks the session and says which.
 		Session: cmp.Or(in.Session, "context-drop")}, nil
 }

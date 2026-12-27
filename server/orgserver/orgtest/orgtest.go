@@ -623,26 +623,6 @@ func ProviderReturns(t *testing.T, b *Browser, callback string, query url.Values
 	return resp.Request.URL
 }
 
-func Upload(t *testing.T, b *Browser, route, contentType string, body []byte) (int, map[string]any) {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPut, b.Base+"/api/"+route, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-Context-Drop", "web")
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := b.C.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out
-}
-
 // ConsoleAgent is a hire as the console's page gets it.
 type ConsoleAgent struct {
 	hires.Status

@@ -311,8 +311,8 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	if !slices.Contains(ran(), want) {
 		t.Fatalf("ran %q, want %q", ran(), want)
 	}
-	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) || res.Session != "work" {
-		t.Fatalf("applied = %q, in session %q", res.Applied, res.Session)
+	if res.Session != "work" {
+		t.Fatalf("started in session %q", res.Session)
 	}
 
 	// --timeout 0 does not wait, as it does not on the caller's own machine, rather than taking the
@@ -323,7 +323,7 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	zero := time.Duration(0)
 	start := time.Now()
 	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "tmux", Timeout: &zero}})
-	if err != nil || res.Status != agents.LaunchStarted || !slices.Contains(res.Applied, "timeout") || time.Since(start) > 10*time.Second {
+	if err != nil || res.Status != agents.LaunchStarted || time.Since(start) > 10*time.Second {
 		t.Fatalf("start --timeout 0 = %+v, %v after %s", res, err, time.Since(start))
 	}
 
@@ -331,7 +331,7 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	own.LaunchIn = "tmux"
 	m, ran = tmuxMachine(t, own)
 	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix"})
-	if err != nil || len(res.Applied) != 0 || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude") }) {
+	if err != nil || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude") }) {
 		t.Fatalf("start = %+v, %v; ran %q", res, err, ran())
 	}
 
@@ -405,7 +405,7 @@ func TestAReplyIsTheOneToThisSendNotAnEarlierIdenticalOne(t *testing.T) {
 	if got, ok := ReplyAfter(answered, "fix the build", 1); !ok || got[len(got)-1].Text != "new answer" {
 		t.Fatalf("reply = %+v, %v", got, ok)
 	}
-	if got, ok := Reply(old, "fix the build"); !ok || len(got) != 2 {
+	if got, ok := ReplyAfter(old, "fix the build", 0); !ok || len(got) != 2 {
 		t.Fatalf("Reply with nothing earlier = %+v, %v", got, ok)
 	}
 }
@@ -545,16 +545,13 @@ func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
 	m, ran := tmuxMachine(t, own)
 	m = withDari(m, dari)
 	s := Shared{Local: m, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{dir} }}
-	res, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Origin: &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"},
+	_, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Origin: &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"},
 		StartOptions: StartOptions{Launcher: agents.Dari, LauncherArgs: []string{"--private"}}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if want := "-- " + dari + " claude --private --dangerously-skip-permissions"; !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, want) }) {
 		t.Fatalf("ran %q, want one ending %q", ran(), want)
-	}
-	if !slices.Equal(res.Applied, []string{"launcher", "launcher_args"}) {
-		t.Fatalf("applied = %q, want the launcher reported", res.Applied)
 	}
 
 	m, ran = tmuxMachine(t, own)
@@ -608,27 +605,6 @@ func TestAHiresLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 				t.Fatalf("started %d", len(local.started))
 			}
 		})
-	}
-}
-
-// A start that names a launcher, or that a hire gives arguments, goes in a call of its own.
-func TestAStartThroughALauncherGoesInItsOwnCall(t *testing.T) {
-	for _, tc := range []struct {
-		asker string
-		opts  StartOptions
-		want  string
-	}{
-		{"desk", StartOptions{}, CallStart},
-		{"desk", StartOptions{Session: "work"}, CallStart},
-		{"desk", StartOptions{Args: []string{"--x"}}, CallStart},
-		{"agent-ops", StartOptions{Session: "work"}, CallStart},
-		{"agent-ops", StartOptions{Args: []string{"--x"}}, CallStartLaunch},
-		{"desk", StartOptions{Launcher: "dari"}, CallStartLaunch},
-		{"desk", StartOptions{LauncherArgs: []string{"--local"}}, CallStartLaunch},
-	} {
-		if got := StartCall(tc.asker, tc.opts); got != tc.want {
-			t.Errorf("StartCall(%s, %+v) = %s, want %s", tc.asker, tc.opts, got, tc.want)
-		}
 	}
 }
 

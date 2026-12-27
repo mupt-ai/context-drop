@@ -8,19 +8,19 @@ The server coordinates orgs of coding agents across machines (messaging, start/s
 
 | Binary | First-Party Extensions |
 |---|---|
-| `context-drop-server` (`api/cmd/context-drop-server`) | None. Add [remote](/extensions/remote) ones with `cdrop extension add`, or compile in [Go](/extensions/go) ones |
-| `context-drop-managed` (`api/cmd/context-drop-managed`, `make build-managed`) | Slack, Linear, GitHub |
+| `context-drop-server` (`cmd/context-drop-server`) | None. Add [remote](/extensions/remote) ones with `cdrop extension add`, or compile in [Go](/extensions/go) ones |
+| `context-drop-managed` (`cmd/context-drop-managed`) | Slack, Linear, GitHub |
 
 ## Self-Host in a Minute
 
 With nothing configured, orgs live in a SQLite file and drops on disk, both under `CONTEXT_DROP_DATA_DIR`.
 
 ```sh
-go build -o context-drop-server ./api/cmd/context-drop-server
+go build -o context-drop-server ./cmd/context-drop-server
 CONTEXT_DROP_ADMIN_TOKEN=$(openssl rand -hex 24) CONTEXT_DROP_DATA_DIR=/var/lib/context-drop ./context-drop-server
 ```
 
-Or with Docker: `docker build -f api/Dockerfile -t context-drop-server . && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
+Or with Docker: `docker build -f server/Dockerfile -t context-drop-server . && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
 
 Then [start an org](#orgs). Accounts are optional ([Sign-in](#sign-in)).
 
@@ -75,7 +75,7 @@ CONTEXT_DROP_STORAGE=local \
 CONTEXT_DROP_DATA_DIR=.data \
 CONTEXT_DROP_BASE_URL=http://localhost:8080 \
 CONTEXT_DROP_ADDR=:8080 \
-go run ./api/cmd/context-drop-server
+go run ./cmd/context-drop-server
 ```
 
 Then upload:
@@ -96,12 +96,12 @@ CONTEXT_DROP_STORAGE=gcs \
 CONTEXT_DROP_GCS_BUCKET=your-bucket \
 CONTEXT_DROP_GCS_PREFIX=cdrop \
 CONTEXT_DROP_BASE_URL=https://drop.example.com \
-go run ./api/cmd/context-drop-server
+go run ./cmd/context-drop-server
 ```
 
 ## Docker
 
-`api/Dockerfile` has two targets:
+`server/Dockerfile` has two targets:
 
 | Target | Contents |
 |---|---|
@@ -112,8 +112,8 @@ To run mods in a separate container (required for `server`):
 
 ```sh
 docker network create context-drop
-docker build -f api/Dockerfile -t context-drop-server .
-docker build -f api/Dockerfile.mods -t context-drop-mods .
+docker build -f server/Dockerfile -t context-drop-server .
+docker build -f mods/Dockerfile -t context-drop-mods .
 docker run --rm --network context-drop --name mods \
   -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
   -e CONTEXT_DROP_MODS_DB=/data/mods.db \
@@ -143,8 +143,8 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_DATA_DIR` | `.data` | Local storage root |
 | `CONTEXT_DROP_GCS_BUCKET` | | Required for GCS |
 | `CONTEXT_DROP_GCS_PREFIX` | | Object prefix |
-| `CONTEXT_DROP_DATABASE_URL` | unset (SQLite) | Postgres URL or DSN. Servers sharing it act as one. `context-drop-server import ORGS_JSON [MODS_DIR]` copies in an older server's state |
-| `CONTEXT_DROP_ORG_STATE` | `<data dir>/orgs.db` | SQLite database of orgs, machines (credentials hashed) and extension state. An older `orgs.json` beside it is imported once. With GCS, copied to `state/` every 5 minutes if changed, and restored when the disk has none |
+| `CONTEXT_DROP_DATABASE_URL` | unset (SQLite) | Postgres URL or DSN. Servers sharing it act as one. |
+| `CONTEXT_DROP_ORG_STATE` | `<data dir>/orgs.db` | SQLite database of orgs, machines (credentials hashed) and extension state. With GCS, copied to `state/` every 5 minutes if changed, and restored when the disk has none |
 | `CONTEXT_DROP_TOKEN_KEY` | `token.key` beside SQLite | Seals [extension](/extensions) apps and tokens. **Changing it disconnects every org.** Back it up with the database. Required with Postgres or GCS backups, or extensions that store secrets are off |
 | `CONTEXT_DROP_MESSAGE_DAYS` | `30` | Days to keep the [Messages page](#the-messages-page); `0` keeps none |
 
@@ -189,10 +189,9 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_DENO` | `deno` on PATH | Runs [mods](/mods/runtime) in-process. Without Deno or a mods URL, mods are off |
 | `CONTEXT_DROP_MODS_URL` | unset | URL of a standalone `context-drop-mods` service |
 | `CONTEXT_DROP_MODS_SECRET` | derived / ephemeral | Required with `_MODS_URL`. Authenticates calls (`X-Mods-Secret`) and HMAC-signs `cdx_` mod callback tokens |
-| `CONTEXT_DROP_MODS_DB` | `<data dir>/mods.db`, or the Postgres database | Database for mod tables. Existing tables in the core database are copied once |
+| `CONTEXT_DROP_MODS_DB` | `<data dir>/mods.db`, or the Postgres database | Database for mod tables. |
 | `CONTEXT_DROP_MODS_API` | `CONTEXT_DROP_BASE_URL` | Callback URL given to a remote mods service |
 | `CONTEXT_DROP_MODS_IAM_AUTH` | auto for `*.run.app` | `true`/`false` forces or disables Cloud Run IAM identity tokens to the mods service |
-| `CONTEXT_DROP_MODS_DIR` | `<data dir>/mods` | Legacy mods directory, imported once |
 
 ### Hires, Integrations, Telemetry
 
@@ -203,7 +202,6 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | unset, `base` | [E2B](https://e2b.dev) account and template for hires' computers |
 | `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service (`billing/`) and shared secret. Server-account computers then run only for Team plan orgs, billed by the second past included hours. The URL must be public: the console's Billing page calls it from the browser |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | unset | [Linear](/linear) OAuth app. Without it, orgs use an API key |
-| `CONTEXT_DROP_SLACK_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | unset | Legacy [shared Slack app](/slack#a-shared-app-being-retired), for orgs that already installed it. Events arrive at `/v1/slack/events`. New orgs run `slack setup` |
 | `OPENAI_API_KEY` | | Enables Slack `auto` mode and server-side agent naming (machines send the start and end of transcripts). Without it, auto mode queues every message and machines name agents themselves |
 | `CONTEXT_DROP_LLM_MODEL` | `gpt-6-luna` | Model for generated text such as names. Decisions always use `gpt-6-luna` |
 | `CONTEXT_DROP_POSTHOG_KEY`, `CONTEXT_DROP_POSTHOG_HOST` | unset, `https://us.i.posthog.com` | [Product analytics](#telemetry). Needs `CONTEXT_DROP_TOKEN_KEY` |
@@ -219,7 +217,6 @@ Runs Deno apart from the org server, with its own database. Serves `GET /health`
 | `CONTEXT_DROP_MODS_SECRET` | required | Must match the org server's |
 | `CONTEXT_DROP_MODS_DB` | `<data dir>/mods.db` | Postgres or SQLite. Respects `CONTEXT_DROP_DATABASE_CONNS` on Postgres |
 | `CONTEXT_DROP_DENO` | `deno` on PATH | Deno executable |
-| `CONTEXT_DROP_MODS_MIGRATE_FROM` | unset | Legacy core database to copy mod tables from, once |
 | `CONTEXT_DROP_MODS_API_BASE` | unset | Pins the callback URL; otherwise the server sends it per call |
 | `CONTEXT_DROP_MODS_TIMEOUT` | `15m` | Maximum time per mod call |
 
@@ -247,7 +244,7 @@ A read-only chat view of what agents said to each other, visible to anyone who c
 
 - **Included:** every `send` between agents and every `ask` with its answer, including refused or undelivered ones with the reason.
 - **Excluded:** messages from people, mods, Slack or Linear, and anything agents sent to people.
-- Same-machine messages are reported by the CLI (`POST /v1/{org}/messages`), only when both agents are shared with the org. Older CLIs report nothing.
+- Same-machine messages are reported by the CLI (`POST /v1/{org}/messages`), only when both agents are shared with the org.
 - Messages are stored as sent for `CONTEXT_DROP_MESSAGE_DAYS` (default 30) and deleted with the org. `0` keeps none; Activity still lists who messaged whom.
 
 ### Sign-In
@@ -304,7 +301,7 @@ cdrop setup         # every other machine
 Differences from an internet server:
 
 - **The connection is the sign-in.** No sign-in page, cookie or sign-out.
-- **Machines join their person's org at once.** `cdrop machines invite` is refused. Older CLIs join by browser approval.
+- **Machines join their person's org at once.** `cdrop machines invite` is refused.
 - **A credential works only from its device**, while that person is in the org. It is checked on every call, and every minute on open connections.
 - **Anyone who can reach the server can start their own org** (5 an hour), and sees no other, unless `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` is set.
 - **The local listener (`127.0.0.1:8080`) has no identity.** It is for health checks and mod callbacks; no credential or console sign-in works there. Tailnet port 80 redirects to HTTPS.

@@ -3,7 +3,6 @@ package db
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,26 +43,12 @@ func freshPostgres(t *testing.T) string {
 	return u.String()
 }
 
-// A schema like the server's: tables, an index, and columns added to them later.
+// A schema like the server's: tables and an index.
 const testSchema = `
 CREATE TABLE IF NOT EXISTS a (id TEXT PRIMARY KEY, n INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS a_n ON a(n);
 CREATE TABLE IF NOT EXISTS b (id TEXT PRIMARY KEY, a TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS c (org TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (org, name))`
-
-func migrateTest(d *DB) error {
-	return d.Migrating(func(m Migration) error {
-		if err := m.Exec(testSchema); err != nil {
-			return err
-		}
-		for _, col := range []string{"x", "y", "z"} {
-			if err := m.AddColumn("b", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
-				return fmt.Errorf("add b.%s: %w", col, err)
-			}
-		}
-		return nil
-	})
-}
 
 // Servers that start together on a new database all migrate it, and none of them fails.
 func TestServersMigratingAtOnceAllSucceed(t *testing.T) {
@@ -83,7 +68,7 @@ func TestServersMigratingAtOnceAllSucceed(t *testing.T) {
 			}
 			defer d.Close()
 			<-start
-			errs <- migrateTest(d)
+			errs <- d.Migrate(testSchema)
 		}()
 	}
 	close(start)
@@ -99,12 +84,12 @@ func TestServersMigratingAtOnceAllSucceed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	var cols int
-	if err := d.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'b'`).Scan(&cols); err != nil || cols != 5 {
-		t.Fatalf("b has %d columns (%v), want 5", cols, err)
+	var tables int
+	if err := d.QueryRow(`SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'`).Scan(&tables); err != nil || tables != 3 {
+		t.Fatalf("the database has %d tables (%v), want 3", tables, err)
 	}
 	// The lock is let go: another migration runs straight after.
-	if err := migrateTest(d); err != nil {
+	if err := d.Migrate(testSchema); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -118,7 +103,7 @@ func TestMigratingWithOneConnection(t *testing.T) {
 	defer d.Close()
 	d.SetMaxOpenConns(1)
 	done := make(chan error, 1)
-	go func() { done <- migrateTest(d) }()
+	go func() { done <- d.Migrate(testSchema) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -136,7 +121,7 @@ func TestMigratingOnSQLite(t *testing.T) {
 	}
 	defer d.Close()
 	for range 2 {
-		if err := migrateTest(d); err != nil {
+		if err := d.Migrate(testSchema); err != nil {
 			t.Fatal(err)
 		}
 	}

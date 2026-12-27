@@ -111,7 +111,7 @@ type ChatMessage struct {
 	Error *pool.Error `json:"error,omitempty"`
 	// Receipt is whether the recipient took a delivered message in: "waiting" while the server watches
 	// for it, "read" once it did, at ReadAt, and "ended" for a recipient that ended first. It is empty
-	// when nobody can tell, as on a machine with an older version.
+	// when nobody can tell.
 	Receipt string `json:"receipt,omitempty"`
 	ReadAt  int64  `json:"read_at,omitempty"`
 }

@@ -298,29 +298,23 @@ func TestAutoUpdateIsWrittenOnlyWhenOff(t *testing.T) {
 	}
 }
 
-// A server that changed its name says where its dashboard was and what its integrations were set up
-// with. Each is an origin, and the old dashboard is a host of its own beside the new one.
-func TestAServerThatMovedNamesWhereItWas(t *testing.T) {
-	for _, k := range []string{"CONTEXT_DROP_TAILSCALE", "CONTEXT_DROP_CONSOLE_URL", "CONTEXT_DROP_OLD_CONSOLE_URL", "CONTEXT_DROP_CALLBACK_URL"} {
-		t.Setenv(k, "")
-	}
+// The dashboard and the origin integrations were set up with are each a bare origin, and the
+// dashboard has a host of its own.
+func TestConsoleAndCallbackURLsAreOrigins(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_TAILSCALE", "")
 	t.Setenv("CONTEXT_DROP_BASE_URL", "https://new.example")
 	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://console.new.example")
-	t.Setenv("CONTEXT_DROP_OLD_CONSOLE_URL", "https://console.old.example/")
 	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "https://old.example/")
 	cfg, err := LoadServerConfig()
-	if err != nil || cfg.OldConsoleURL != "https://console.old.example" || cfg.CallbackURL != "https://old.example" {
-		t.Fatalf("a moved server's config = %q, %q, %v", cfg.OldConsoleURL, cfg.CallbackURL, err)
+	if err != nil || cfg.ConsoleURL != "https://console.new.example" || cfg.CallbackURL != "https://old.example" {
+		t.Fatalf("config = %q, %q, %v", cfg.ConsoleURL, cfg.CallbackURL, err)
 	}
 	for _, c := range []struct{ key, value, want string }{
-		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://console.new.example", "another host"},
-		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://new.example", "another host"},
-		{"CONTEXT_DROP_OLD_CONSOLE_URL", "console.old.example", "must be an origin"},
+		{"CONTEXT_DROP_CONSOLE_URL", "https://new.example", "another host"},
+		{"CONTEXT_DROP_CONSOLE_URL", "https://console.new.example?x=1", "must be an origin"},
+		{"CONTEXT_DROP_CONSOLE_URL", "https://ada@console.new.example", "must be an origin"},
 		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example/v1", "must be an origin"},
 		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example#top", "must be an origin"},
-		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://ada@console.old.example", "must be an origin"},
-		{"CONTEXT_DROP_CONSOLE_URL", "https://console.new.example?x=1", "must be an origin"},
-		{"CONTEXT_DROP_CONSOLE_URL", "", "needs CONTEXT_DROP_CONSOLE_URL"},
 	} {
 		was := os.Getenv(c.key)
 		t.Setenv(c.key, c.value)
@@ -328,21 +322,6 @@ func TestAServerThatMovedNamesWhereItWas(t *testing.T) {
 			t.Errorf("%s=%q: %v", c.key, c.value, err)
 		}
 		t.Setenv(c.key, was)
-	}
-}
-
-func TestRetirementRequiresCompletedMigration(t *testing.T) {
-	t.Setenv("CONTEXT_DROP_RETIRE_LEGACY_HOSTS", "true")
-	t.Setenv("CONTEXT_DROP_BASE_URL", "https://cdrop.dev")
-	t.Setenv("CONTEXT_DROP_CONSOLE_URL", "https://app.cdrop.dev")
-	t.Setenv("CONTEXT_DROP_OLD_CONSOLE_URL", "")
-	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "https://contextdrop.dev")
-	if _, err := LoadServerConfig(); err == nil {
-		t.Fatal("retired an active callback host")
-	}
-	t.Setenv("CONTEXT_DROP_CALLBACK_URL", "")
-	if cfg, err := LoadServerConfig(); err != nil || !cfg.RetireLegacyHosts {
-		t.Fatalf("retirement: %v", err)
 	}
 }
 
