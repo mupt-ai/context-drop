@@ -18,7 +18,7 @@
   "paths": {
     "/v1/agents": {
       "get": {
-        "summary": "List agents",
+        "summary": "List Agents",
         "operationId": "listAgents",
         "tags": [
           "Agents"
@@ -155,7 +155,7 @@
         }
       },
       "post": {
-        "summary": "Start an agent",
+        "summary": "Start an Agent",
         "operationId": "startAgent",
         "tags": [
           "Agents"
@@ -393,7 +393,7 @@
     },
     "/v1/agents/{id}": {
       "delete": {
-        "summary": "Stop an agent",
+        "summary": "Stop an Agent",
         "operationId": "stopAgent",
         "tags": [
           "Agents"
@@ -570,7 +570,7 @@
     },
     "/v1/agents/{id}/messages": {
       "post": {
-        "summary": "Message an agent",
+        "summary": "Message an Agent",
         "operationId": "messageAgent",
         "tags": [
           "Agents"
@@ -823,7 +823,7 @@
     },
     "/v1/agents/{id}/events": {
       "get": {
-        "summary": "Watch an agent",
+        "summary": "Watch an Agent",
         "operationId": "watchAgent",
         "tags": [
           "Agents"
@@ -1065,7 +1065,7 @@
     },
     "/v1/agents/{id}/ask": {
       "post": {
-        "summary": "Ask an agent",
+        "summary": "Ask an Agent",
         "operationId": "askAgent",
         "tags": [
           "Agents"
@@ -1281,7 +1281,7 @@
     },
     "/v1/agents/{id}/screen": {
       "get": {
-        "summary": "Read an agent's screen",
+        "summary": "Read an Agent's Screen",
         "operationId": "readAgentScreen",
         "tags": [
           "Agents"
@@ -1471,7 +1471,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "summary": "List who is talking to whom",
+        "summary": "List Who Is Talking to Whom",
         "operationId": "listConversations",
         "tags": [
           "Agents"
@@ -1617,7 +1617,7 @@
     },
     "/v1/approvals": {
       "get": {
-        "summary": "List approvals",
+        "summary": "List Approvals",
         "operationId": "listApprovals",
         "tags": [
           "Approvals"
@@ -1730,7 +1730,7 @@
     },
     "/v1/approvals/{id}/answer": {
       "post": {
-        "summary": "Answer an approval",
+        "summary": "Answer an Approval",
         "operationId": "answerApproval",
         "tags": [
           "Approvals"
@@ -1927,7 +1927,7 @@
     },
     "/v1/people": {
       "get": {
-        "summary": "List people",
+        "summary": "List People",
         "operationId": "listPeople",
         "tags": [
           "People"
@@ -2006,7 +2006,7 @@
     },
     "/v1/machines": {
       "get": {
-        "summary": "List machines",
+        "summary": "List Machines",
         "operationId": "listMachines",
         "tags": [
           "Machines"

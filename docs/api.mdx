@@ -9,7 +9,7 @@ curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 
 Every agent goes through the same calls: the ones on your machines and your [hires](/hires).
 
-## Graph your agents
+## Graph Your Agents
 
 `GET /v1/agents` gives the nodes, and `GET /v1/conversations` the edges between them.
 
@@ -27,7 +27,7 @@ The [CLI](/cli) does everything here too: [`list`](/cli#cdrop-list), [`start`](/
 
 Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send it as `Authorization: Bearer cdk_…`.
 
-| A key can | It lets you |
+| A Key Can | It Lets You |
 | --- | --- |
 | See | List agents, machines and people, read and watch agents and their screens, and see which agents message each other. |
 | Message | Also send messages and ask agents questions. |
@@ -46,7 +46,7 @@ A key never gets around a machine owner's [sharing choices](/guides/machines-and
 { "error": { "code": "bad_key", "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console" } }
 ```
 
-| Status | Code | What to do |
+| Status | Code | What to Do |
 | --- | --- | --- |
 | `400` | `bad_request` | Fix the request. The message says what is wrong. |
 | `401` | `bad_key` | The key is missing, wrong or revoked. |

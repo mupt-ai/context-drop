@@ -1,5 +1,5 @@
 ---
-title: "Watch agents"
+title: "Watch Agents"
 description: "Stream what an agent says and does, or read back through it."
 icon: "wave-pulse"
 ---
@@ -46,10 +46,10 @@ Reasoning and what the harness adds itself are left out.
 
 Send the last `id` you received as `Last-Event-ID`; event stream libraries do this for you. On `cdrop.dev` a stream lasts at most an hour.
 
-## Read back
+## Read Back
 
 Without the `Accept` header you get the latest 100 events as JSON. To go further back, pass the first `id` as `before` while `more` is `true`. An `id` from before the agent cleared its context answers `410`.
 
-## Where it comes from
+## Where It Comes From
 
 The machine reads events from the agent's own transcript, so there is nothing to read while it is offline or after the agent ends. Common kinds of passwords and keys are blanked before anything leaves the machine, but not every kind.

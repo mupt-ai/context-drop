@@ -1,5 +1,5 @@
 ---
-title: "Extension manifest"
+title: "Extension Manifest"
 sidebarTitle: "Manifest"
 description: "The JSON document that declares an extension's targets, tools, capabilities, commands, and webhooks."
 icon: "file-code"
@@ -76,7 +76,7 @@ Every extension has a `Manifest`. Remote extensions serve it at `GET /manifest`:
 
 New hires need an explicit grant for remote tools. Compiled extensions can grant a tool by default with `ToolSpec.HireDefault` (not a JSON field); `default_denied` takes precedence. `safe` controls retries, not permission.
 
-## Following up with the requesting agent
+## Following Up with the Requesting Agent
 
 Lets an extension notify the hire that asked, later.
 
@@ -92,7 +92,7 @@ Lets an extension notify the hire that asked, later.
 - References are sealed with the server token key and bound to org, extension, session, tool, action and resource. Keep the key and store across restarts. A new agent with the same name does not inherit them.
 - A reference is reusable and grants no provider access. Current grants are checked each call; you own external access checks, storage, scheduling and deduplication.
 
-## Declarative CLI commands
+## Declarative CLI Commands
 
 `cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`) parses args from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and runs the returned `steps` in order:
 

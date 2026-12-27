@@ -8,7 +8,7 @@ An org owner chooses **Connections → GitHub → Connect GitHub**, or runs `cdr
 
 Existing token connections keep working; **Switch to GitHub App** replaces one. If the App is unavailable, ask the server administrator to configure it.
 
-### Attach repositories
+### Attach Repositories
 
 ```sh
 cdrop hire create reviewer --repos octo/docs,octo/site
@@ -21,7 +21,7 @@ In the console: **Hires → Permissions → GitHub Repositories**. **Picked** se
 - New hires can list items, read issues and PRs (with patches), list runs and watch PRs. Reading files or job logs needs a grant: `cdrop hire edit reviewer --allow github_read_file,github_read_job_log`. Existing hires keep their settings.
 - Turning off a tool doesn't revoke repository access: the [computer](#copies-on-an-e2b-computer) can still get copies, and a hire with `call_mod` can use GitHub mods within attached repositories.
 
-| Tool | What it reads |
+| Tool | What It Reads |
 | --- | --- |
 | `github_list` | Pull requests, issues, commits or branches, with filters |
 | `github_read_pr` | Metadata, commits, files and patches, comments, reviews, threads, checks |
@@ -32,7 +32,7 @@ In the console: **Hires → Permissions → GitHub Repositories**. **Picked** se
 
 For PR details, request a `view` and pass the returned `cursor` to continue; start again if the head changes. A PAT may not be able to read private-repository checks.
 
-### Follow a ready PR
+### Follow a Ready PR
 
 A hire calls `github_watch_pr` with `repo` and `pr` (reading a PR does not subscribe).
 
@@ -41,7 +41,7 @@ A hire calls `github_watch_pr` with `repo` and `pr` (reading a PR does not subsc
 - A watch ends silently on close without merge, connection change, polling error, agent replacement, or lost access.
 - Alerts can be lost (no retry) and failures can be missed between polls. A watch is not a merge gate.
 
-### Enable a write tool
+### Enable a Write Tool
 
 Attaching repositories gives read access only. All seven write tools start off.
 
@@ -50,7 +50,7 @@ cdrop hire edit triage --allow github_issue,github_comment
 cdrop hire edit triage --deny github_comment
 ```
 
-| Tool | Mod method | Arguments after `repo` |
+| Tool | Mod Method | Arguments after `repo` |
 | --- | --- | --- |
 | `github_issue` | `issue` | `action`: `create` (title required), `update` (number; title or body), `close` (number) |
 | `github_comment` | `comment` | `number`, `body` |
@@ -75,7 +75,7 @@ A mod [calls GitHub](/mods/extensions) with `cd.ext("github").call(method, input
 - The hire's repository grant is enforced on every call. A machine-initiated mod can use all connected repositories.
 - Every mod in a nested write call needs `github:write`.
 
-### Copies on an E2B computer
+### Copies on an E2B Computer
 
 With an App installation, the first computer use in a turn puts copies at `~/repos/<owner>/<repo>`. Fetches update remote-tracking refs and keep working changes; merge locally to update a branch. PAT connections have no copies.
 
@@ -84,9 +84,9 @@ With an App installation, the first computer use in a turn puts copies at `~/rep
 
 When a **Picked** hire starts a local worktree, the target machine checks that the folder's `github.com` origin is granted (run `cdrop update` on older daemons). **None** returns to the machine's folder grants.
 
-### GitHub write permissions
+### GitHub Write Permissions
 
-| Permission | Needed for |
+| Permission | Needed For |
 | --- | --- |
 | Issues write | Issues, comments |
 | Pull requests write | Close, rebase |
@@ -96,7 +96,7 @@ When a **Picked** hire starts a local worktree, the target machine checks that t
 
 Owners may have to approve changed App permissions on GitHub. Each App write credential is scoped to one repository and the operation's permissions.
 
-### Self-host a GitHub App
+### Self-Host a GitHub App
 
 GitHub is in `context-drop-managed` (or a custom build importing `contextdrop.dev/context-drop/extensions/github`). Register an App:
 

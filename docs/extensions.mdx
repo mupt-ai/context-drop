@@ -13,7 +13,7 @@ An extension connects an org to an outside service. (A service with a remote [MC
 - **Commands** under `cdrop <extension>`, and a console **Connections** entry
 - **Webhooks**, so events reach agents
 
-## First-party extensions
+## First-Party Extensions
 
 | Extension | Package | Targets | Guide |
 | --- | --- | --- | --- |
@@ -23,7 +23,7 @@ An extension connects an org to an outside service. (A service with a remote [MC
 
 They are compiled into `context-drop-managed` (as on `contextdrop.dev`), not `context-drop-server`. See [Self-Hosting](/server).
 
-## Extension or mod?
+## Extension or Mod?
 
 | | Extension | [Mod](/mods) |
 | --- | --- | --- |
@@ -34,17 +34,17 @@ They are compiled into `context-drop-managed` (as on `contextdrop.dev`), not `co
 
 Write a mod for a new command over what the org already reaches. Write an extension to reach a new service, keep its credentials, or hear from it. [A mod can use an extension](/mods/extensions).
 
-## Adding one to a server
+## Adding One to a Server
 
 Both kinds declare the same [manifest](/extensions/manifest).
 
 **Upgrading a Go extension?** Change import `/extension` to `/extensionapi` and `/extension/sdk` to `/extensionapi/remote`, and use `extensionapi.` and `remote.` for `extension.` and `sdk.` (or alias the imports). The HTTP protocol is unchanged.
 
-### Option 1: Compiled-in Go package (blank import)
+### Option 1: Compiled-In Go Package (Blank Import)
 
 A Go package plus a blank import in your server's `main.go`. Shares the server's database and runs in-process. See [Compiled-in extensions](/extensions/go).
 
-### Option 2: Remote HTTP service (`cdrop extension add`)
+### Option 2: Remote HTTP Service (`cdrop extension add`)
 
 An HTTP service in any language, added without rebuilding the server. See [Remote extensions](/extensions/remote).
 

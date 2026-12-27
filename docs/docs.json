@@ -38,7 +38,7 @@
         "tab": "Documentation",
         "groups": [
           {
-            "group": "Get started",
+            "group": "Get Started",
             "pages": [
               "index",
               "quickstart",
@@ -84,7 +84,7 @@
             ]
           },
           {
-            "group": "Self-hosting",
+            "group": "Self-Hosting",
             "pages": [
               "server",
               "hires"
@@ -93,7 +93,7 @@
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
             "group": "API",
@@ -138,7 +138,7 @@
             ]
           },
           {
-            "group": "Apps built on a hire",
+            "group": "Apps Built on a Hire",
             "pages": [
               "agent-api"
             ]

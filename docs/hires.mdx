@@ -36,7 +36,7 @@ cdrop hire edit sam --people org          # accept messages from all org agents 
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
-| Flag | What it sets |
+| Flag | What It Sets |
 | --- | --- |
 | `--machines` | Names, `all` (including future ones), or `none` |
 | `--people` | `owner` or `org`: DMs and incoming agents. Also console messages unless member access is already granted |
@@ -51,7 +51,7 @@ The server, not the model, enforces these on every tool call.
 
 **Upgrading:** existing history, editor, messaging, delegation, credential restrictions and automatic machine lists are preserved. Update server and workers before clients. Don't run older servers against rewritten records; back up first. Old creation requests with a hire type are rejected.
 
-## Saved credentials
+## Saved Credentials
 
 ```sh
 cdrop hire credentials                              # what is saved, and who uses it
@@ -80,7 +80,7 @@ cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-
 - Subscription hires use the server's E2B account or their own `--e2b-key`. Inline keys apply to one hire only.
 - Older private keys are no longer used or copied to the org. Remove them under **Credentials → Legacy Keys** or with `cdrop hire credentials remove KIND` (no `--org`), and reconfigure hires that used them or a shared sign-in.
 
-## A Dari router
+## A Dari Router
 
 A hire can use a [Dari](https://dari.dev) router, which picks the model per request. Use a **Routing** key from **API Keys** in the Dari dashboard. Keys starting `dari_` are detected, so `--provider` is unnecessary.
 
@@ -91,7 +91,7 @@ cdrop hire edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v
 
 `dari router get` prints a router's endpoint. The hire requests `dari/routing` with its session ID. Routers are not listed by `create` or **New Hire**; in the console use **Credentials → Model API Keys → Add API Key** with the key and endpoint.
 
-## Bring your own subscription
+## Bring Your Own Subscription
 
 Use a plan you already pay for (ChatGPT, Grok or OpenCode Go) instead of an API key.
 
@@ -105,7 +105,7 @@ cdrop hire credentials remove openai_codex
 
 Connect named accounts under **Credentials → My Subscriptions**. To use one, select it explicitly in **New Hire → Provider → Subscription** or on an existing hire’s **Model** tab. Usage bars and reset times appear under each connected account when the provider supplies them for that sign-in. For example, Codex usage is not available for every ChatGPT authorization method.
 
-**What choosing a plan authorizes**
+**What Choosing a Plan Authorizes**
 
 - Your plan pays for **every message the hire accepts**, including other senders and integrations you allow. Connecting alone selects nothing.
 - With **Each sender uses their own subscription**, each sender instead confirms their plan for each console message.
@@ -113,7 +113,7 @@ Connect named accounts under **Credentials → My Subscriptions**. To use one, s
 - Wait for pending messages before switching to or from a subscription. History and permissions are kept.
 - To stop paying, switch to an API key or disconnect the plan under **Credentials**.
 
-**Your sign-in**
+**Your Sign-In**
 
 - It is stored sealed on the Context Drop server, never shown, and held by no other service. It goes to the hires worker with each message; the worker uses Dari's SDK and keeps nothing.
 - It is renewed automatically. If the provider ends it, hires say so; use **Sign In Again**. Signing in again requires fresh consent when the hire’s billing is bound to its previous sign-in. An already queued sender-funded message never switches accounts.
@@ -126,7 +126,7 @@ The server offers what its [worker](#the-worker) can sign in to by code through 
 
 Context Drop does not import credentials or sign-ins. It only offers credentials a hire can actually use. Claude Code’s sign-in is limited to Claude Code; Amazon Bedrock (including IAM role and key-pair auth), Modal, Daytona and Vercel sandboxes are not supported here. Hires use one shared E2B account per org; evaluation/build concurrency, sandbox resource discovery and limits, Dari Link’s legacy workspace connections, and custom authorization headers are not part of this vault. Context Drop still supports Dari router keys directly.
 
-## Its computer
+## Its Computer
 
 Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, Python and Node, used through `bash`, `read`, `write` and `edit`.
 
@@ -136,11 +136,11 @@ Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, P
 - Deleted when the hire is removed, loses its computer, or changes E2B account. If E2B loses it, the hire gets an empty new one.
 - It uses the server's E2B account unless the hire has `--e2b-key`. With neither, `create` makes no hire.
 
-## Its tools
+## Its Tools
 
 A hire's plain output is seen by nobody; it speaks only through messaging tools.
 
-| Tool | What it does |
+| Tool | What It Does |
 | --- | --- |
 | `message_slack(to, text, thread)` | Posts as the Slack app: channel ID, user ID, `@person`, `#channel` ([extension](/extensions)) |
 | `read_slack(channel, thread, limit)` | Reads a channel, DM or thread |
@@ -166,7 +166,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 
 **Hire to hire.** `message_agent` reaches other hires (`agent-NAME` or full ID) regardless of `--machines`; `--deny message_agent` disables messaging. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
 
-## Set up a hire on your machine without a terminal
+## Set Up a Hire on Your Machine without a Terminal
 
 Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
 
@@ -178,7 +178,7 @@ Read access does not share new folders or sessions and does not bypass the machi
 
 Existing CLI grants continue working unless explicitly replaced or revoked for that hire and machine. Existing automatic machine lists can still be reduced in the console. Older local-only setups without signed-in machine owners use the CLI controls below.
 
-## Starting agents
+## Starting Agents
 
 `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
@@ -193,7 +193,7 @@ cdrop hire create ops --machines laptop --start-here
 
 `cdrop setup` and `hire create` also offer these local grants. `cdrop hire list` shows local start configuration; the console shows [owner-approved scopes](#set-up-a-hire-on-your-machine-without-a-terminal). `--deny start_agent,stop_agent,send_keys,list_sessions` removes the tools.
 
-**Who is allowed**
+**Who Is Allowed**
 
 - `start-here` adds the hire's full ID (`agent-NAME/pi-…`) to the machine's [`--allow-start` list](/cli#cdrop-daemon-install). A re-made hire of the same name must be allowed again.
 - Old `agent-NAME` entries cover only the hire that had the name then.
@@ -213,7 +213,7 @@ cdrop hire create ops --machines laptop --start-here
 
 **Launcher.** `launcher: "dari"` runs through `dari`: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` go to the harness. Words are passed literally. The start is refused if `dari` isn't on `PATH` or the machine is too old (`start_launch`).
 
-| Asked for | Without `--args` | With `--args` |
+| Asked For | Without `--args` | With `--args` |
 | --- | --- | --- |
 | `launcher: dari` alone | Started | Started |
 | `launcher: dari` with `["--local"]` or `["--private"]`, optionally a local model name | Started | Started |
@@ -223,7 +223,7 @@ cdrop hire create ops --machines laptop --start-here
 
 **`--args` runs arguments as the machine's owner**, which can escape the allowed folders, loosen sandboxing or change model. It applies to that one hire's full ID.
 
-**Local models.**
+**Local Models.**
 
 - Prefer `--private` to keep inference on the machine. `--local` only starts on the local model; hosted ones stay selectable.
 - `--private` is not a hard boundary: the session holds `DARI_PRIVATE_SESSION`, so an agent with a shell can run `dari private-session --leave`.
@@ -233,7 +233,7 @@ cdrop hire create ops --machines laptop --start-here
 
 **Session.** The agent opens in a new window (herdr: tab). The hire may name a session by label or ID from `list_sessions`; unknown names are refused. Otherwise it follows [`cdrop start`](/cli#cdrop-start): in Rex, the session named for the folder or repo, else `context-drop`; in tmux, `context-drop`.
 
-**Tracking and debugging**
+**Tracking and Debugging**
 
 - `list_agents({"started_by":"me"})` lists its starts, their descendants and subagents. Also accepts a hire name, session ID or machine name. It covers only readable machines; records last 30 days. Entries show `started by …`.
 - `peek_pane` returns the last 50 lines (1 to 200, max 16 KiB) from Rex, tmux or herdr.
@@ -261,7 +261,7 @@ Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. 
 
 **Remove is permanent.** It deletes the conversation log, computer and Slack bot (a bot from an app you brought is only unlinked). Messages already in Slack remain. A new hire with the same name inherits nothing. You are told if the bot could not be deleted.
 
-## In the console
+## In the Console
 
 **Hires** lists agents and **New Hire** makes one. Everyone in the org sees each hire and its grants; whoever it belongs to edits it with no approval. Owners can remove any.
 
@@ -276,13 +276,13 @@ Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. 
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**. `--people` is set only at a terminal.
 
-### Its picture
+### Its Picture
 
 Set in the console only: a PNG or JPEG, cropped square and resized to 512px. Without one, it shows its bot's picture, else initials.
 
 An owner's upload also updates the hire's own installed Slack bots (never the org app), with **Retry** on failure; **Use NAME's Picture** resends it. Non-owners change it in the console only. If Slack refuses the server's configuration token, change the icon on the app's page in Slack. `cdrop slack bots rename` renames only the bot.
 
-## What it keeps
+## What It Keeps
 
 Hires run on pi-durable, Pi's durable agent harness. The server stores one log per hire (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
 
@@ -291,7 +291,7 @@ Hires run on pi-durable, Pi's durable agent harness. The server stores one log p
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 - **Upgrading from before v0.69.0:** old SQLite-format logs are no longer read. Run v0.69.0 first and send each hire a message.
 
-## The worker
+## The Worker
 
 pi-durable runs in a separate Node service, `hires-worker`. The server sends it one message at a time with the model, key, instructions and tools. It calls back to the server, as the hire, for the log and all non-computer tools, which the server checks. It reaches the E2B sandbox directly. It holds model keys, E2B keys and subscription sign-ins only for the running message.
 
@@ -309,7 +309,7 @@ A `.run.app` worker is called with the server's Google identity, so only its ser
 
 Try it locally: `cd hires-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. Image: `hires-worker/Dockerfile`.
 
-## On the server
+## On the Server
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
