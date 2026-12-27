@@ -336,7 +336,7 @@ export function keep(key: string, copy: Copy) {
 	}
 }
 
-/** drop forgets the copy kept under key. */
+/** drop forgets every copy kept under key or a scope beneath it. */
 export function drop(key: string) {
-	kept.delete(key);
+	for (const k of kept.keys()) if (k === key || k.startsWith(`${key}\0`)) kept.delete(k);
 }

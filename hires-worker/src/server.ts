@@ -1,7 +1,7 @@
-// The agents' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every org's agents and
-// keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
+// The agents' worker: pi-durable behind a small HTTP/WebSocket API, for the org server to call. It serves every org's
+// agents and keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
 //
-//   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?, steer_until?} → {failed, steered, computer_seconds?}
+//   GET  /v1/agent  authenticated WebSocket: available, claim, skip, run, offer, handoff, receipt
 //   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
 //   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
@@ -15,16 +15,15 @@
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
 // org server for the agent: its log, and its tools. computer is {key, template?, metered?}: the E2B account the agent's
 // own computer is in, for an agent that has one (sandbox/). A metered computer is paused at the end of each message,
-// and computer_seconds is how long it ran for it, which the server bills the org for. steer_until lets other messages
-// join the turn until then, and steered names those that did (agent.ts).
+// and computer_seconds is how long it ran for it, which the server bills the org for.
 import { checkSavedKey } from "./credential-keys.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer } from "ws";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, retireTurn, runConnection, turn, turnStatus } from "./agent.ts";
+import { check, forget, read, retireTurn, runConnection, turnStatus } from "./agent.ts";
 import { writtenIn } from "./store.ts";
-import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
+import type { Agent, CheckRequest, ReadRequest } from "./types.ts";
 import { subscriptionRoutes } from "./subscriptions.ts";
 import { HttpError, messageOf } from "./util.ts";
 
@@ -71,7 +70,6 @@ function need<T>(req: Record<string, unknown>, ...fields: (keyof T & string)[]):
 }
 
 const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal) => Promise<object>> = {
-	"/v1/turn": (req, signal) => turn(need<TurnRequest>(req, "org", "agent", "id", "text", "api", "token", "key", "model"), signal),
 	"/v1/turn/retire": (req) => retireTurn(need<ReadRequest & { id: string; next: string }>(req, "org", "agent", "id", "next", "api", "token", "model")),
 	"/v1/turn/status": (req) => turnStatus(need<ReadRequest & { id: string }>(req, "org", "agent", "id", "api", "token", "model")),
 	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),

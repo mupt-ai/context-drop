@@ -49,7 +49,7 @@ export interface Image {
 
 export interface TurnRequest extends Agent, Server {
 	/** Opaque journal scope assigned by the server and bound to this input. */
-	scope?: string;
+	scope: string;
 	sender_plan?: boolean;
 	id: string;
 	text: string;
@@ -59,8 +59,6 @@ export interface TurnRequest extends Agent, Server {
 	system?: string;
 	tools?: ToolSpec[];
 	computer?: Computer;
-	/** Set when other messages may join the turn while it runs, until then (Unix milliseconds): see agent.ts. */
-	steer_until?: number;
 	/** Previously offered IDs still authorized to resume with this turn. */
 	steer_replay?: string[];
 }

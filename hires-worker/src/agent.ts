@@ -13,9 +13,7 @@ import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import { createAssistantMessageEventStream, createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
-import { SUBSCRIPTION } from "./subscriptions.ts";
 import { openModels, selection } from "./models.ts";
-import { setTimeout as sleep } from "node:timers/promises";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Image, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -55,7 +53,7 @@ const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => name i
 // callTool is one call of one of the org's tools, made to the org server as this agent, which checks it against what
 // the agent was given and runs it. It names the message it is made for, so a call that outlives that message's turn
 // (one still in flight when the server gave up on it) is refused rather than taken for the next message's.
-async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
+async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal: AbortSignal) {
 	const res = await fetch(`${serverUrl(req)}/tool`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
@@ -87,14 +85,14 @@ const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { termina
 	},
 });
 
-function registryFor(req: TurnRequest, signal?: AbortSignal, afterTools?: () => Promise<{ tasks: readonly durable.HookTask[] } | undefined>) {
+function registryFor(req: TurnRequest, signal: AbortSignal, afterTools: () => Promise<{ tasks: readonly durable.HookTask[] } | undefined>) {
 	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
 			name: "agent",
 			tasks: [FinishAtBoundary],
-			hooks: afterTools ? [durable.hook(durable.GenerationTask, { afterTools })] : [],
+			hooks: [durable.hook(durable.GenerationTask, { afterTools })],
 			// Its own text, not a coding agent's: it replaces any default preamble.
 			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
 			tools: tools
@@ -122,65 +120,57 @@ function registryFor(req: TurnRequest, signal?: AbortSignal, afterTools?: () => 
 // computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
 function computerOf(req: TurnRequest) {
 	const c = req.computer;
-	return c && { ...c, org: req.org, agent: req.scope ? `${req.agent}/scope/${req.scope}` : req.agent };
+	return c && { ...c, org: req.org, agent: `${req.agent}/scope/${req.scope}` };
 }
 
 /** Ran is how a message ended: why the model could not answer, when it could not, the messages that joined its turn
  *, and for a computer the org is billed for, the seconds it ran. */
-export interface Ran {
+interface Ran {
 	failed: string;
 	steered: string[];
 	computer_seconds?: number;
 }
 
-// turn gives an agent one message and waits for the end of it.
-export async function turn(req: TurnRequest, signal?: AbortSignal, push?: PushInputs): Promise<Ran> {
-	const use: sandbox.Use = {};
-	const c = computerOf(req);
-	try {
-		const ran = await run(req, use, signal, push);
-		return c?.metered ? { ...ran, computer_seconds: await sandbox.done(c, use) } : ran;
-	} catch (error) {
-		// Paused all the same: the server, told nothing of its time, counts the most it allowed.
-		if (c?.metered) await sandbox.done(c, use);
-		throw error;
-	}
-}
-
 const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 
-// run gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
-// could not.
-function run(req: TurnRequest, use: sandbox.Use, signal?: AbortSignal, push?: PushInputs): Promise<Ran> {
+// turn gives an agent one message and waits for the end of it.
+async function turn(req: TurnRequest, signal: AbortSignal, push: PushInputs): Promise<Ran> {
+	const use: sandbox.Use = {};
+	const computer = computerOf(req);
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
-	return exclusive(key, async () => {
-		const log = logClient(req, req.scope || req.sender_plan ? req.id : "");
-		const cache = req.scope ? `${key}\0${req.scope}` : key;
-		const copy = await openCopy(log, take(cache));
-		// Inspect before opening the harness: its scheduler can recover a task
-		// without another submission. Never recover into a possibly paid call.
-		if (req.scope) {
+	try {
+		const ran = await exclusive(key, async () => {
+			const log = logClient(req, req.id);
+			const cache = `${key}\0${req.scope}`;
+			const copy = await openCopy(log, take(cache));
+			// Inspect before opening the harness: its scheduler can recover a task
+			// without another submission. Never recover into a possibly paid call.
 			if (copy.invocation) throw new UncertainInvocation();
 			const recovered = await recoverReceipt(copy.memory, req.id, req.steer_replay ?? []);
 			if (recovered) {
 				keep(cache, copy);
 				return recovered;
 			}
-		}
-		const storage = new JournalStorage(copy, log);
-		let ran: Ran;
-		try {
-			ran = await converse(req, use, signal, storage, push);
-		} catch (error) {
+			const storage = new JournalStorage(copy, log);
+			let out: Ran;
+			try {
+				out = await converse(req, use, signal, storage, push);
+			} catch (error) {
+				if (storage.unresolvedInvocation) throw new UncertainInvocation();
+				throw error;
+			}
 			if (storage.unresolvedInvocation) throw new UncertainInvocation();
-			throw error;
-		}
-		if (storage.unresolvedInvocation) throw new UncertainInvocation();
-		// A copy whose last commit the log may not have is not used again: the next message reads the log.
-		if (storage.broken) throw new Error("Subscription turn was not durably committed");
-		if (!storage.broken) keep(cache, copy);
-		return ran;
-	});
+			// A copy whose last commit the log may not have is not used again: the next message reads the log.
+			if (storage.broken) throw new Error("turn was not durably committed");
+			keep(cache, copy);
+			return out;
+		});
+		return computer?.metered ? { ...ran, computer_seconds: await sandbox.done(computer, use) } : ran;
+	} catch (error) {
+		// Paused all the same: the server, told nothing of its time, counts the most it allowed.
+		if (computer?.metered) await sandbox.done(computer, use);
+		throw error;
+	}
 }
 
 // Recover only a terminal receipt, using committed data and without opening
@@ -209,9 +199,9 @@ async function recoverReceipt(storage: durable.Storage, id: string, offers: stri
 // Both built-in pi model tasks enter here, including compaction. SDK-internal
 // network retries remain inside one invocation; Context Drop never re-enters
 // it from an unresolved checkpoint. No model text enters the intent record.
-function fencedModels(models: Models, storage: JournalStorage, input: string, stopped?: AbortSignal): Models {
+function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal): Models {
 	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
-		input, kind, phase, stopped && signal ? AbortSignal.any([stopped, signal]) : stopped ?? signal, ctx,
+		input, kind, phase, signal ? AbortSignal.any([stopped, signal]) : stopped, ctx,
 	);
 	const outcome = (message: AssistantMessage) => {
 		// Keep transport losses and ambiguous upstream errors parked. An
@@ -245,56 +235,82 @@ function fencedModels(models: Models, storage: JournalStorage, input: string, st
 }
 
 // converse runs one message on the agent's storage to its end.
-async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal | undefined, storage: JournalStorage, push?: PushInputs): Promise<Ran> {
-	const providers = openModels(req.model, req.key);
-	const models = req.scope ? fencedModels(providers, storage, req.id, signal) : providers;
-	let receiving: Promise<void> | undefined;
+async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal, storage: JournalStorage, push: PushInputs): Promise<Ran> {
+	const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
+	let admitting = Promise.resolve();
 	const afterTools = async () => {
-		// Only wait for already received messages, including any next frame
+		// Only wait for already received pushes, including any next frame
 		// that registered while the prior durable submit was committing.
-		for (let batch = receiving; batch; batch = receiving) {
+		for (let batch = admitting; ; batch = admitting) {
 			await batch;
-			if (batch === receiving) break;
+			if (batch === admitting) break;
 		}
-		if (push?.handoff) {
-			return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
-		}
+		if (push.handoff) return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
 		return undefined;
 	};
-	const harness = await durable.Harness.open(storage, { ...options, models, registry: registryFor(req, signal, push || (req.steer_until && !req.sender_plan) ? afterTools : undefined), env: () => { const computer = computerOf(req); return computer ? sandbox.env(computer, use) : undefined; } }, ctx);
+	const harness = await durable.Harness.open(
+		storage,
+		{ ...options, models, registry: registryFor(req, signal, afterTools), env: () => { const computer = computerOf(req); return computer ? sandbox.env(computer, use) : undefined; } },
+		ctx,
+	);
+	const onAbort = () => {
+		// A transport loss is not a user cancellation. The next lease
+		// reopens the journal, including any outstanding tool round.
+		void harness.close(ctx).catch(() => {});
+	};
+	signal.addEventListener("abort", onAbort, { once: true });
 	try {
 		const agent = { model: selection(req.model), maxTurns: MAX_TURNS };
-		const turn = await authorize(req, harness, storage);
+		const { requestId, joined } = await authorize(req, harness, storage);
 		const root = await harness.root(ctx, { agent });
 		await root.configure(agent, ctx);
 		const input = (s: Pick<TurnRequest, "text" | "images">) => inputOf(s, req.model, models);
 		const content = await input(req);
-		signal?.throwIfAborted();
-		const controller = new AbortController();
-		signal?.addEventListener("abort", () => {
-			// A transport loss is not a user cancellation. The next lease
-			// reopens the journal, including any outstanding tool round.
-			if (push) void harness.close(ctx).catch(() => {});
-			else void root.abort(ctx).catch(() => {});
-		}, { once: true, signal: controller.signal });
+		signal.throwIfAborted();
 		// submit resumes scheduling. A replayed primary may already be done
 		// while a follow-up is still active, so wait for the whole conversation.
+		const have = new Set(joined.values());
+		let stop = () => {};
 		let primary: durable.Submission;
-		let stream: Promise<void> | undefined;
+		let closed = false;
+		let failed = false;
 		try {
-			const submitted = root.submit({ type: "input", content, requestId: turn.requestId, whenBusy: "steer", onAbort: "keep" }, ctx);
-			stream = receive(req, root, storage, turn, input, controller.signal, submitted, (batch) => { receiving = batch; }, push);
+			const submitted = root.submit({ type: "input", content, requestId, whenBusy: "steer", onAbort: "keep" }, ctx);
+			if (!req.sender_plan) {
+				stop = push.subscribe((messages) => {
+					if (!messages.length) return;
+					admitting = admitting.then(async () => {
+						await submitted;
+						for (const s of messages) {
+							if (failed || closed || signal.aborted) return;
+							if (have.has(s.id)) continue;
+							const next = await input(s);
+							const { requestId: id } = await admission(storage, s.id);
+							if (closed || signal.aborted) return;
+							const sub = await root.submit({ type: "input", content: next, requestId: id, whenBusy: "steer", whenIdle: "reject" }, ctx);
+							joined.set(sub.id, s.id);
+							have.add(s.id);
+						}
+					}).catch((error) => {
+						failed = true;
+						if (!closed && !signal.aborted && !(error instanceof durable.ConversationIdle)) {
+							process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `steering stopped: ${messageOf(error)}`, org: req.org, agent: req.agent })}\n`);
+						}
+					});
+				});
+			}
 			primary = await submitted;
 			await root.waitForIdle(ctx);
 		} finally {
-			controller.abort();
-			await stream;
+			closed = true;
+			stop();
+			await admitting;
 		}
-		signal?.throwIfAborted();
+		signal.throwIfAborted();
 		const steered: string[] = [];
 		const settled = await primary.wait(ctx);
 		let last = settled;
-		for (const [id, job] of turn.joined) {
+		for (const [id, job] of joined) {
 			const record = await storage.submission(id, ctx);
 			if (!record || record.status === "queued" || record.status === "placed") throw new Error("unsettled submission");
 			if (record.entry === undefined) continue;
@@ -304,12 +320,13 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 		const result = settled.status === "done" ? last : settled;
 		return { failed: result.status === "done" ? "" : await failure(harness, root, result), steered };
 	} finally {
+		signal.removeEventListener("abort", onAbort);
 		await harness.close(ctx);
 	}
 }
 
 /** A message the server hands a running turn. */
-export interface Steer {
+interface Steer {
 	id: string;
 	text: string;
 	images?: Image[];
@@ -317,7 +334,7 @@ export interface Steer {
 
 // Buffer pushes until the journal is opened. After that, each incoming frame
 // registers its durable admission synchronously with the tool-round hook.
-export class PushInputs {
+class PushInputs {
 	handoff = false;
 	private readonly buffered: Steer[] = [];
 	private deliver?: (messages: Steer[]) => void;
@@ -342,7 +359,7 @@ export function runConnection(socket: WebSocket) {
 	let active: { request: TurnRequest; pushes: PushInputs } | undefined;
 	let identity: Pick<TurnRequest, "org" | "agent" | "token"> | undefined;
 	const reject = () => socket.close(1008, "invalid input lifecycle frame");
-	const send = (frame: object) => { if (!stopped.signal.aborted) socket.send(JSON.stringify(frame)); };
+	const send = (frame: object) => { if (!stopped.signal.aborted && socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame)); };
 	socket.on("close", () => stopped.abort());
 	socket.on("error", () => socket.terminate());
 	socket.on("message", (raw, binary) => {
@@ -383,7 +400,7 @@ export function runConnection(socket: WebSocket) {
 					// A late frame raced a receipt. Leave it durable in the
 					// inbox; the next claim will see it without duplication.
 					if (!active || active.request.id !== frame.turn) return;
-					if (active.request.scope !== frame.scope || !frame.input?.id || !frame.input?.text) return reject();
+					if (active.request.sender_plan || active.request.scope !== frame.scope || !frame.input?.id || !frame.input?.text) return reject();
 					active.pushes.offer(frame.input as Steer);
 					return;
 				case "handoff":
@@ -424,119 +441,21 @@ export async function admission(storage: Pick<JournalStorage, "submissionByReque
 
 // One index serves both the pre-resume fence and the ordered receipt. Only
 // IDs the server still authorizes may be recovered, even if already settled.
-interface Admission {
-	requestId: string;
-	joined: Map<durable.SubmissionId, string>;
-	until: number;
-}
-
-async function authorize(req: TurnRequest, harness: durable.Harness, storage: JournalStorage): Promise<Admission> {
-	let { submissions } = await harness.inspect(ctx);
+async function authorize(req: TurnRequest, harness: durable.Harness, storage: JournalStorage) {
+	const { submissions } = await harness.inspect(ctx);
 	const joined = new Map<durable.SubmissionId, string>();
 	if (req.sender_plan) {
 		// No suffixes, withdrawals or replay across payer boundaries.
 		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
-		return { requestId: req.id, joined, until: 0 };
-	}
-
-	// Older workers could leave unseen inputs behind an idle failed run.
-	// New runs withdraw these atomically (afterFailedRun).
-	const queued = submissions.filter((s) => s.status === "queued" && s.conversationId === rootId);
-	if (queued.length && (await harness.snapshot(durable.LiveDoc, rootId, ctx))?.run === undefined) {
-		for (const s of queued) await harness.abortSubmission(s.id, ctx, rootId);
-		submissions = (await harness.inspect(ctx)).submissions;
+		return { requestId: req.id, joined };
 	}
 	const { requestId } = await admission(storage, req.id);
-	const until = req.steer_until ?? 0;
-	for (const id of (req.scope || until) ? req.steer_replay ?? [] : []) {
+	for (const id of req.steer_replay ?? []) {
 		const { record } = await admission(storage, id);
 		if (record) joined.set(record.id, id);
 	}
 	if (submissions.some((s) => s.requestId !== requestId && !joined.has(s.id))) throw new Error("unexpected pending input");
-	return { requestId, joined, until };
-}
-
-// One authenticated subscription per active turn, re-opened only after a disconnect.
-// Each connection catches up from the server's durable queue. The resume cursor is
-// the set of IDs already submitted to pi-durable, not merely read from the socket.
-export async function receive(
-	req: TurnRequest, root: durable.Conversation, storage: JournalStorage, { joined, until }: Admission,
-	input: (s: Steer) => Promise<durable.UserInput>, stopped: AbortSignal,
-	started: Promise<unknown>, track: (batch: Promise<void>) => void, push?: PushInputs,
-) {
-	const remaining = until - Date.now();
-	if (stopped.aborted || (!push && remaining <= 0)) return;
-	const signal = push ? stopped : AbortSignal.any([stopped, AbortSignal.timeout(remaining)]);
-	const closed = () => signal.aborted || (!push && Date.now() >= until);
-	const have = new Set(joined.values());
-	let pending = Promise.resolve();
-	let failed = false;
-	const admit = (messages: Steer[]) => {
-		if (!messages.length) return pending;
-		pending = pending.then(async () => {
-			await started;
-			for (const s of messages) {
-				if (failed || closed()) return;
-				if (have.has(s.id)) continue;
-				const content = await input(s);
-				const { requestId } = await admission(storage, s.id);
-				if (closed()) return;
-				const submission = await root.submit({ type: "input", content, requestId, whenBusy: "steer", whenIdle: "reject" }, ctx);
-				joined.set(submission.id, s.id);
-				have.add(s.id);
-			}
-		}).catch((error) => {
-			failed = true;
-			if (!signal.aborted && !(error instanceof durable.ConversationIdle)) {
-				process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `steering stopped: ${messageOf(error)}`, org: req.org, agent: req.agent })}\n`);
-			}
-		});
-		track(pending);
-		return pending;
-	};
-	if (push) {
-		const stop = push.subscribe(admit);
-		if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-		stop();
-		await pending;
-		return;
-	}
-	// Compatibility with the old unary worker API while installations migrate.
-	let retry = 100;
-	try {
-		while (!signal.aborted) {
-			try {
-				const res = await fetch(`${serverUrl(req)}/steer/stream`, {
-					method: "POST",
-					headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
-					body: JSON.stringify({ turn: req.id, have: [...have] }),
-					signal,
-				});
-				if (!res.ok || !res.body) {
-					await res.body?.cancel();
-					if ([400, 401, 403, 404, 405].includes(res.status)) return;
-				} else {
-					let rest = "";
-					for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-						rest += chunk;
-						const lines = rest.split("\n");
-						rest = lines.pop()!;
-						const messages = lines.flatMap((line) => JSON.parse(line) as Steer[]);
-						if (!messages.length) continue;
-						retry = 100;
-						await admit(messages);
-						if (failed) return;
-					}
-				}
-			} catch {
-				// A broken connection is re-opened; there is nothing to wait for on a healthy one.
-			}
-			await sleep(retry, undefined, { signal });
-			retry = Math.min(2_000, retry * 2);
-		}
-	} catch (error) {
-		if (!signal.aborted) throw error;
-	}
+	return { requestId, joined };
 }
 
 // IMAGE_CAP bounds each image a message gives the model, whatever more the model would take: it is kept in the
