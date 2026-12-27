@@ -22,7 +22,7 @@ import (
 var keyLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
 
 func keyInfo(k apiKey) hireapi.KeyInfo {
-	return hireapi.KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At, Tools: k.Tools}
+	return hireapi.KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At}
 }
 
 func keyInfos(c hire) []hireapi.KeyInfo {

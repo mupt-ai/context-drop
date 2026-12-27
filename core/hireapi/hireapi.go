@@ -181,8 +181,6 @@ type KeyInfo struct {
 	Label string    `json:"label"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
-	// Tools is always true. The console labels a key without it reply only (web/hires.js); drop the two together.
-	Tools bool `json:"tools"`
 	// Key is the key itself, only in the answer to making it.
 	Key string `json:"key,omitempty"`
 }

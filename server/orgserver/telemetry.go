@@ -47,7 +47,7 @@ var productEvents = map[string]productEvent{
 	evModRemoved:   {"mod_removed", "", nil},
 }
 
-// consoleViews are the console's screens, as app.js names them: its pages, and the one-off screens of
+// consoleViews are the console's screens, as router.js names them: its pages, and the one-off screens of
 // someone signed in.
 var consoleViews = []string{"agents", "hires", "messages", "machines", "people", "connections", "credentials", "activity", "mods",
 	"org-settings", "billing", "api-keys", "settings", "create", "join", "device", "approve", "message"}

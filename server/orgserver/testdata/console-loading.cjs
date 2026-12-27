@@ -31,8 +31,8 @@ async function check(browser, width) {
   const writes = [];
   let failure;
   await page.route("**/*", async route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
-    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../web", file) });
+    const file = new URL(route.request().url()).pathname.slice(1) || "console/index.html";
+    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../../../web", file) });
     const key = file.slice(4);
     await holds.get(key);
     if (key === failure) return route.fulfill({ status: 500, json: {} });
@@ -79,7 +79,7 @@ async function check(browser, width) {
   assert.deepEqual((await layout()).map(n => n.slice(0, 3)), initial.map(n => n.slice(0, 3)));
   assert.ok(await fits());
   const first = await change.elementHandle();
-  await page.evaluate(() => refresh());
+  await page.evaluate(async () => (await import("/console/session.js")).refresh());
   assert.ok(await first.evaluate(n => n.isConnected));
   const link = name => page.locator(".hire-tabs").getByText(name, { exact: true });
   const save = page.locator("#hire-detail").getByRole("button", { name: "Save", exact: true });
@@ -161,13 +161,13 @@ async function check(browser, width) {
   }
   credentials.mine = [{ kind: "plan", name: "ChatGPT", subscription: true, account: "ada@example.invalid" }];
   credentials.org = [{ kind: "nova" }, { kind: "e2b" }];
-  await page.evaluate(() => hireHooks.render());
+  await page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   await saved.getByText("ada@example.invalid").waitFor();
   assert.equal(await saved.locator(".hire-card").count(), 3);
   assert.equal(await saved.locator('.hire-card button[aria-haspopup="menu"]').count(), 3);
   assert.ok(await fits());
   credentials.can_org = false;
-  await page.evaluate(() => hireHooks.render());
+  await page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   await saved.getByLabel("Actions for Nova").waitFor({ state: "hidden" });
   assert.ok(await saved.getByLabel("Actions for ChatGPT").isVisible());
   failure = "chat";

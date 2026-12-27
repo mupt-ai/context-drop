@@ -1,0 +1,293 @@
+/* What every page of the console is made of: its controls, its shell, its tables, and its dialog. */
+
+.muted { color: hsl(var(--muted-foreground)); }
+.faint { color: hsl(var(--faint)); }
+.link { color: hsl(var(--foreground)); text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; transition: text-decoration-color .15s; }
+.link:hover { text-decoration-color: hsl(var(--foreground)); }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Buttons, besides the ones in base.css. */
+.btn.lg { height: 40px; }
+.btn.block { width: 100%; }
+.btn.destructive { border-color: hsl(var(--destructive)); background: hsl(var(--destructive)); color: hsl(0 0% 98%); }
+.btn.destructive:hover { background: hsl(var(--destructive) / 0.9); }
+.btn.copied .icon { color: hsl(var(--brand)); }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: hsl(var(--muted-foreground)); cursor: pointer; transition: background-color .15s, color .15s;
+}
+.icon-btn:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.icon-btn.sm { width: 24px; height: 24px; border-radius: 4px; color: hsl(var(--faint)); }
+/* A quiet action under a form: Cancel, Back. */
+.text-btn { display: inline-flex; padding: 2px 4px; border: 0; border-radius: 4px; background: none; color: hsl(var(--muted-foreground)); font: 450 13px/20px var(--sans); text-decoration: none; cursor: pointer; }
+.text-btn:hover { color: hsl(var(--foreground)); }
+
+/* Fields */
+.input, .select select, .select .select-button {
+  height: 36px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--background));
+  color: inherit; font: 450 14px var(--sans); transition: border-color .15s;
+}
+.input { width: 100%; padding: 0 12px; }
+.input::placeholder { color: hsl(var(--faint)); }
+.input:focus-visible, .select select:focus-visible, .select .select-button:focus-visible { border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.select { position: relative; display: flex; align-items: center; min-width: 0; }
+.select select, .select .select-button { appearance: none; width: 100%; padding: 0 32px 0 12px; text-overflow: ellipsis; cursor: pointer; }
+.select .icon { position: absolute; right: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
+.field { display: grid; gap: 6px; }
+.field > span { font-size: 13px; font-weight: 550; }
+.form { display: grid; gap: 16px; }
+.field.left { text-align: left; }
+
+/* Menus: an org switcher, the account. They open from a trigger, close on Esc or a click elsewhere. */
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute; z-index: var(--z-menu); min-width: 100%; padding: 4px;
+  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
+}
+.menu.down { top: calc(100% + 4px); left: 0; }
+.menu.up { bottom: calc(100% + 4px); left: 0; }
+.menu-label { padding: 6px 8px 4px; font-size: 12px; color: hsl(var(--faint)); }
+.menu-sep { height: 1px; margin: 4px -4px; background: hsl(var(--border)); }
+.menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 4px;
+  background: none; color: hsl(var(--foreground)); font: 450 14px/20px var(--sans); text-align: left; text-decoration: none; cursor: pointer;
+}
+.menu-item .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.menu-item .check { margin-left: auto; color: hsl(var(--foreground)); }
+.menu-item:hover, .menu-item:focus-visible { background: hsl(var(--foreground) / 0.1); }
+.menu-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Help: a heading's helper text, in a tooltip under the heading. */
+.heading { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.help { display: inline-flex; }
+.help button { display: inline-flex; padding: 0; border: 0; border-radius: 50%; background: none; color: hsl(var(--faint)); cursor: help; }
+.help button:hover, .help button:focus-visible { color: hsl(var(--foreground)); }
+.help .icon { width: 14px; height: 14px; }
+.tip {
+  display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: var(--z-tip);
+  width: max-content; max-width: min(300px, 80vw); padding: 6px 10px;
+  border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4);
+  font: 450 13px/20px var(--sans); letter-spacing: 0; color: hsl(var(--foreground));
+}
+.help:hover .tip, .help button:focus-visible + .tip { display: block; }
+
+/* Small parts */
+.chip { display: inline-flex; align-items: center; flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: 4px; background: hsl(var(--foreground) / 0.07); font-size: 12px; color: hsl(var(--muted-foreground)); }
+/* An agent's own mark, and the agents in a row of chips. */
+.agent-logo { width: 14px; height: 14px; flex-shrink: 0; }
+.agent-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.agent-chips .chip { gap: 6px; height: 24px; padding: 0 8px; font-family: var(--mono); font-size: 12px; color: hsl(var(--foreground)); }
+.org-letter { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; border-radius: 4px; background: hsl(var(--foreground) / 0.1); font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); }
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px;
+  border: 1px solid hsl(var(--input)); border-radius: 50%; background: hsl(var(--muted)); font-size: 11px; font-weight: 550; color: hsl(var(--foreground));
+  /* Initials sit in the middle of the circle by the capitals' own height, not the line's. */
+  line-height: 1; text-box: trim-both cap alphabetic;
+}
+.avatar .icon { width: 14px; height: 14px; color: hsl(var(--muted-foreground)); }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.st-working, .st-online { color: hsl(var(--foreground)); }
+.st-working .dot, .st-online .dot { background: hsl(var(--brand)); }
+.st-idle .dot { background: hsl(var(--faint)); }
+.st-blocked { color: hsl(var(--warning)); }
+.st-blocked .dot { background: hsl(var(--warning)); }
+.st-offline, .st-unknown { color: hsl(var(--faint)); }
+.code { padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font-size: 12px; line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice { padding: 12px; border: 1px solid; border-radius: 6px; font-size: 13px; line-height: 20px; }
+.notice.error { border-color: hsl(var(--destructive) / 0.5); background: hsl(var(--destructive) / 0.1); }
+.notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
+.notice.quiet { border-color: hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+/* An icon the provider would not take, with the way to change it there. */
+.notice.icon-error:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.note { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
+
+/* Commands under a label, and numbered steps, each over its command. */
+.copy + .copy { margin-top: 12px; }
+.copy .label { margin-bottom: 6px; font-size: 12px; color: hsl(var(--faint)); }
+.steps-list { display: grid; gap: 16px; padding: 0; margin: 0; list-style: none; }
+.step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.step-n { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; border: 1px solid hsl(var(--input)); border-radius: 50%; font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
+
+/* ———— The signed-in app: a sidebar beside the page. ———— */
+.shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); min-height: 100vh; }
+.sidebar {
+  position: sticky; top: 0; display: flex; flex-direction: column; height: 100vh; height: 100svh;
+  border-right: 1px solid hsl(var(--border)); background: hsl(var(--background));
+}
+.sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
+.sb-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 8px; }
+.sb-group + .sb-group { margin-top: 16px; }
+.sb-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; color: hsl(var(--sage)); }
+.sb-group ul { display: grid; gap: 2px; }
+.nav-item {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px;
+  color: hsl(var(--muted-foreground)); font-size: 14px; text-decoration: none; transition: background-color .15s, color .15s;
+}
+button.nav-item { width: 100%; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+.nav-item .icon { color: hsl(var(--faint)); }
+.nav-item:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.nav-item:hover .icon { color: hsl(var(--foreground)); }
+.nav-item[aria-current="page"] { background: hsl(var(--accent)); color: hsl(var(--foreground)); font-weight: 550; }
+.nav-item[aria-current="page"] .icon { color: hsl(var(--brand)); }
+.nav-item .count { margin-left: auto; font-size: 12px; font-weight: 450; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+.nav-item .out { margin-left: auto; width: 14px; height: 14px; opacity: 0; transition: opacity .15s; }
+.nav-item:hover .out { opacity: 1; }
+/* Triggers: the org switcher and the account. */
+.trigger {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 0 10px; border: 1px solid hsl(var(--input));
+  border-radius: 6px; background: transparent; color: hsl(var(--foreground)); font: 450 14px var(--sans); text-align: left; cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+.trigger:hover, .trigger[aria-expanded="true"] { border-color: hsl(var(--foreground) / 0.4); background: hsl(var(--accent)); }
+.trigger > .icon { width: 14px; height: 14px; margin-left: auto; color: hsl(var(--faint)); }
+.trigger:disabled { cursor: default; }
+.trigger:disabled:hover { border-color: hsl(var(--input)); background: transparent; }
+.org-trigger { height: 36px; }
+.sb-org { padding: 12px 12px 0; }
+.sb-org .menu { right: 0; max-height: 60vh; overflow-y: auto; }
+.sb-foot { flex-shrink: 0; padding: 12px; border-top: 1px solid hsl(var(--border)); }
+.account { height: 48px; padding: 0 8px; border-color: transparent; }
+.account:hover, .account[aria-expanded="true"] { border-color: transparent; }
+.account-text { display: grid; min-width: 0; line-height: 18px; }
+.account-text .name { font-size: 13px; font-weight: 550; }
+.account-text .sub { font-size: 12px; color: hsl(var(--faint)); }
+.sb-foot .menu { right: 0; }
+
+.topbar { display: none; }
+.scrim { display: none; }
+.content { min-width: 0; }
+.page { max-width: 1160px; margin: 0 auto; padding: 28px 32px 64px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
+.page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-actions { display: flex; flex-shrink: 0; gap: 8px; }
+/* A main page's title, with one line under it saying what the page is. */
+.page-title { flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; }
+.page-title h1 { max-width: 100%; }
+.page-sub { font-size: 14px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+/* Lined up with the page under it: 1096px wide, centred, never closer than 32px to the edges. */
+.content > .notice { margin: 24px max(32px, calc((100% - 1096px) / 2)) 0; }
+
+/* Panels and tables: square, ruled. */
+.panel { border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+table { width: 100%; border-collapse: collapse; }
+th { height: 36px; padding: 0 12px; border-bottom: 1px solid hsl(var(--border)); text-align: left; font-size: 12px; font-weight: 550; color: hsl(var(--faint)); white-space: nowrap; }
+td { height: 44px; padding: 6px 12px; border-bottom: 1px solid hsl(var(--border)); vertical-align: middle; }
+tbody tr:last-child td { border-bottom: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+td .chip { margin-left: 8px; }
+td .btn.sm { height: 28px; margin: -4px 0; }
+.name-cell { font-weight: 550; }
+/* A table too wide for a phone scrolls inside its panel, not the page. */
+/* Positioned, so a visually hidden label inside the table (position: absolute) scrolls with it instead of
+   widening the page. */
+.panel.scroll { position: relative; overflow-x: auto; }
+.panel.scroll td, .panel.scroll th { white-space: nowrap; }
+
+/* Empty states: what to do next, with the command. */
+.empty { padding: 20px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.empty > p { margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.empty > .copies, .empty > .btn { margin-top: 16px; }
+.empty > .agent-chips { margin-top: 14px; }
+
+/* A section under a page's main table, such as invites nobody has used. */
+.section { margin-top: 32px; }
+.section > .heading { margin-bottom: 12px; }
+.more { display: flex; justify-content: center; margin-top: 16px; }
+
+/* A row's actions: icons that say what they do on hover or focus, the way out of the org in red. */
+td.acts { padding-right: 6px; white-space: nowrap; }
+td.acts .icon-btn { margin: -4px 0; vertical-align: middle; }
+/* A role picked in its row: its text sits where a plain role's does. */
+.select.sm { display: inline-flex; }
+.select.sm select, .select.sm .select-button { width: 96px; height: 28px; padding: 0 26px 0 8px; font-size: 13px; }
+.select.sm .icon { right: 8px; width: 12px; height: 12px; }
+td .select.sm { margin: -4px 0 -4px -9px; vertical-align: middle; }
+.icon-btn[data-tip] { position: relative; }
+.icon-btn[data-tip]::after {
+  content: attr(data-tip); display: none; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: var(--z-tip);
+  padding: 3px 8px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4); font: 450 12px/18px var(--sans); color: hsl(var(--foreground));
+  white-space: nowrap; pointer-events: none;
+}
+.icon-btn[data-tip]:focus-visible::after { display: block; }
+@media (hover: hover) {
+  .icon-btn[data-tip]:hover::after { display: block; }
+  .icon-btn.danger:hover { background: hsl(var(--destructive) / 0.12); color: hsl(var(--destructive)); }
+  .btn.outline.danger:hover { border-color: hsl(var(--destructive) / 0.6); background: hsl(var(--destructive) / 0.08); color: hsl(var(--destructive)); }
+}
+
+/* Dialog */
+dialog { width: calc(100% - 32px); max-width: 520px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
+dialog:focus { outline: none; }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
+.dialog-in { padding: 24px; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.dialog-head .icon-btn { margin: -4px -8px -4px 0; }
+.dialog-text { color: hsl(var(--muted-foreground)); }
+.dialog-text code { font-size: 13px; white-space: nowrap; }
+#dialog-body > .field { margin-top: 16px; }
+#dialog-body > .note { margin-top: 12px; }
+#dialog-body > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+#dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* The intro: what the org's agents can do, two to a row where they fit. */
+dialog.intro-dialog { max-width: 680px; }
+.caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; margin: 20px 0 0; padding: 0; list-style: none; }
+.cap { display: flex; gap: 12px; min-width: 0; }
+.cap-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border: 1px solid hsl(var(--border)); border-radius: 6px; color: hsl(var(--brand)); }
+.cap-icon .icon { width: 14px; height: 14px; }
+.cap-text { min-width: 0; }
+.cap-text strong { display: block; font-size: 13px; font-weight: 550; line-height: 20px; }
+.cap-text code { display: block; margin-top: 6px; font-size: 11.5px; line-height: 16px; color: hsl(var(--faint)); overflow-wrap: anywhere; }
+@media (max-width: 600px) { .caps { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 1080px) {
+  .page { padding-left: 24px; padding-right: 24px; }
+  .content > .notice { margin-left: 24px; margin-right: 24px; }
+}
+
+/* Phones and narrow windows: the sidebar becomes a drawer under a top bar. */
+@media (max-width: 860px) {
+  .shell { display: block; }
+  .topbar {
+    position: sticky; top: 0; z-index: var(--z-topbar); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    height: 56px; padding: 0 16px 0 12px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
+  }
+  .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
+  .sidebar { position: fixed; z-index: var(--z-drawer); top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
+  .shell.drawer .sidebar { transform: none; visibility: visible; transition: transform .2s ease; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
+  .shell.drawer .scrim { display: block; position: fixed; z-index: var(--z-scrim); inset: 0; background: rgb(0 0 0 / 0.6); }
+  .page { padding: 20px 16px 48px; }
+  .content > .notice { margin: 16px 16px 0; }
+  /* Under 16px, phones zoom the page when a field takes focus. */
+  .input, .select select, .select .select-button { font-size: 16px; }
+  .select.sm select, .select.sm .select-button { width: 112px; font-size: 16px; }
+}
+@media (max-width: 560px) {
+  .wide { display: none; }
+  .page-head { flex-wrap: wrap; }
+  .empty { padding: 16px; }
+}
+
+/* Small buttons keep their look and take a 44px press around it. */
+@media (pointer: coarse) {
+  .icon-btn.sm:not(.code-copy), .help button, .back, .link-btn { position: relative; }
+  .icon-btn.sm::before, .help button::before, .back::before, .link-btn::before { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+}
+
+/* The first read uses the same grids, controls and breakpoints as the data. */
+.bone, .shell[inert] :is(#org-name, #account-name, #account-sub, #topbar-org):empty {
+  display: block; min-width: 0; max-width: 100%; width: 88px; height: 10px;
+  background: hsl(var(--foreground) / .09); border-radius: 4px;
+}
+.chat-row-text > .bone + .bone, .hire-prompt-input > .bone + .bone { margin-top: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .bone { animation: bone-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes bone-pulse { 50% { opacity: .52; } }
+.shell[inert] .account-text { row-gap: 8px; }
+.shell[inert] #account-sub:empty { width: 56px; }
+.chat-row-text:has(.bone) { grid-template-columns: minmax(0, 1fr); }

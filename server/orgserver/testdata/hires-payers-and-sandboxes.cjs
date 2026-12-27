@@ -30,7 +30,7 @@ async function check(browser, mobile) {
     const method = route.request().method();
     if (host !== "console.invalid") return route.abort();
     if (!pathname.startsWith("/api/")) {
-      const asset = path.join(__dirname, "../web", pathname === "/" ? "index.html" : pathname);
+      const asset = path.join(__dirname, "../../../web", pathname === "/" ? "console/index.html" : pathname);
       return fs.existsSync(asset) && fs.statSync(asset).isFile() ? route.fulfill({ path: asset }) : route.abort();
     }
     if (pathname === "/api/me") return route.fulfill({ json: { user, logins: [], orgs: [{ id: "workshop", name: "Workshop" }] } });
@@ -54,7 +54,7 @@ async function check(browser, mobile) {
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const newHire = () => page.locator("#hire-new").click();
   const make = button(dialog, "Make Agent");
-  const reload = () => page.evaluate(() => hireHooks.render());
+  const reload = () => page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   const go = hash => page.evaluate(hash => { location.hash = hash; }, hash);
   const choose = async (scope, name, option) => {
     await scope.getByRole("combobox", { name, exact: true }).click();

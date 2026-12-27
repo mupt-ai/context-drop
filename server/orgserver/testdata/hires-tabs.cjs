@@ -1,65 +1,78 @@
 // Run with Node and Playwright (webkit and chromium installed). Exercise the
-// embedded console assets offline, substituting a signed-in agent for startup.
+// embedded console assets offline, with a server that answers from here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, devices, webkit } = require("playwright");
 
+const user = { id: "ada", name: "Ada", email: "ada@example.invalid", role: "owner", added_at: "2025-01-01" };
+const redraw = page => page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
+
+// open serves the console's own files, and answers its calls with server.answer(method, path, body): the
+// JSON to send, or an Error to fail with. Every change the console makes is kept in server.writes.
+async function open(browser, options, server) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(6000);
+  const state = { org: "studio", role: "member", keeps_agents: true, agents: [], people: [user],
+    machines: [{ name: "desk", online: true, joined_at: user.added_at }] };
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url()), method = route.request().method();
+    if (!url.pathname.startsWith("/api/")) {
+      const asset = path.join(__dirname, "../../../web", url.pathname.slice(1) || "console/index.html");
+      return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
+    }
+    const file = url.pathname.slice("/api".length);
+    if (file === "/me") return route.fulfill({ json: { user, logins: [], orgs: [{ id: "studio" }] } });
+    if (file === "/state") return route.fulfill({ json: { ...state, integrations: server.integrations } });
+    if (/^\/(chat|read|repos)/.test(file)) return route.fulfill({ json: { conversations: [], entries: [], repos: ["team/demo"] } });
+    const body = method === "GET" ? undefined : route.request().postDataJSON() ?? undefined;
+    if (method !== "GET") server.writes.push({ method, path: file, body, org: url.searchParams.get("org"), hire: url.searchParams.get("agent") });
+    const answer = await server.answer(method, file, body);
+    if (answer instanceof Error) return route.fulfill({ status: 403, json: { error: { message: answer.message } } });
+    return route.fulfill({ json: answer ?? {} });
+  });
+  return page;
+}
+
+// machineServer has a hire that may use some of 520 machines.
+function machineServer() {
+  const machines = Array.from({ length: 520 }, (_, i) => ({
+    id: `joined-${i + 1}`, name: `desk-${String(i + 1).padStart(3, "0")}`,
+    owner_name: i === 519 ? "Ada Lovelace" : "Bob", legacy_given: i < 250,
+    can_request: i !== 518, can_manage: i === 519, can_revoke: i < 250 || i === 519, pending: [],
+  }));
+  machines[1].grant = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
+  machines[2].grant = { read: false, start: true, folders: [], all_folders: true, args: true };
+  let legacy = ["offline-workstation"];
+  return { writes: [], answer(method, file, body) {
+    if (file.endsWith("/machines")) return [{ name: "desk-001", given: true, lets: true, folders: ["/legacy"] }];
+    if (file.includes("/machine-access")) {
+      if (method === "POST") {
+        const target = machines.find(m => m.id === body.machine);
+        target.pending = [{ id: "fake-request", status: "pending" }];
+        return target.pending[0];
+      }
+      if (method === "DELETE") Object.assign(machines.find(m => file.endsWith("/" + m.id)), { grant: null, legacy_given: false, revoked: true, pending: [] });
+      return { machines };
+    }
+    if (method === "PUT") legacy = body.machines;
+    return { providers: [], tools: [], sandbox_tools: [], agents: [{
+      name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: legacy, denied: [],
+      sources: [{ kind: "chat", title: "Chat", apps: [] }],
+    }] };
+  } };
+}
+
 async function check(browser, mobile) {
-  const page = await browser.newPage(mobile ? {
+  const server = machineServer();
+  const page = await open(browser, mobile ? {
     ...devices["iPhone 15 Pro"], viewport: { width: 402, height: 874 },
-  } : { viewport: { width: 1440, height: 900 } });
+  } : { viewport: { width: 1440, height: 900 } }, server);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.route("**/*", route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
-    const asset = path.join(__dirname, "../web", file);
-    if (file === "app.js") return route.fulfill({ contentType: "text/javascript",
-      body: fs.readFileSync(asset, "utf8").replace(/\nstart\(\);\s*$/, "") });
-    return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
-  });
-  await page.goto("https://console.invalid/#hires/atlas/machines");
-  await page.evaluate(async () => {
-    me = { user: { id: "ada" } };
-    org = "studio";
-    const machines = Array.from({ length: 520 }, (_, i) => ({
-      id: `joined-${i + 1}`, name: `desk-${String(i + 1).padStart(3, "0")}`,
-      owner_name: i === 519 ? "Ada Lovelace" : "Bob", legacy_given: i < 250,
-      can_request: i !== 518, can_manage: i === 519, can_revoke: i < 250 || i === 519, pending: [],
-    }));
-    state = { keeps_agents: true };
-    $("app").hidden = $("v-hires").hidden = false;
-    window.machineWrites = [];
-    let legacy = ["offline-workstation"];
-    const machineScope = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
-    machines[1].grant = machineScope;
-    machines[2].grant = { read: false, start: true, folders: [], all_folders: true, args: true };
-    api = async (method, path, body) => {
-      const url = new URL(path, "https://console.invalid");
-      if (method !== "GET") machineWrites.push({ method, path: url.pathname, body,
-        hire: url.searchParams.get("agent"), org: url.searchParams.get("org") });
-      if (url.pathname.endsWith("/machines")) return [{ name: "desk-001", given: true, lets: true, folders: ["/legacy"] }];
-      if (url.pathname.includes("/machine-access")) {
-        if (method === "POST") {
-          const target = machines.find(m => m.id === body.machine);
-          target.pending = [{ id: "fake-request", status: "pending" }];
-          return target.pending[0];
-        }
-        if (method === "DELETE") {
-          const target = machines.find(m => url.pathname.endsWith("/" + m.id));
-          Object.assign(target, { grant: null, legacy_given: false, revoked: true, pending: [] });
-        }
-        return { machines: structuredClone(machines) };
-      }
-      if (method === "PUT") legacy = body.machines;
-      return { providers: [], tools: [], sandbox_tools: [], agents: [{
-        name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: legacy, denied: [],
-        sources: [{ kind: "chat", title: "Chat", apps: [] }],
-      }] };
-    };
-    hireHooks.render();
-    await document.fonts.ready;
-  });
+  await page.goto("https://console.invalid/#hires/atlas/permissions");
+  await page.locator(".hire-machine-row").first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
   const nav = page.locator(".hire-tabs");
   async function checkRow() {
     const row = await nav.evaluate(async n => {
@@ -82,14 +95,14 @@ async function check(browser, mobile) {
     await checkRow();
     assert.equal(await page.evaluate(() => scrollY), y);
     await page.evaluate(() => scrollTo(0, 0));
-    await checkMachines(page);
+    await checkMachines(page, server);
     await nav.evaluate(n => n.scrollLeft = 100);
     await nav.getByText("Messaging").tap();
   } else {
     await page.setViewportSize({ width: 861, height: 900 });
     await checkRow();
     assert.ok(await nav.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
-    await checkMachines(page);
+    await checkMachines(page, server);
     await nav.getByText("Messaging").focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('.hire-tabs [aria-current][data-title="Messaging"]');
@@ -97,49 +110,42 @@ async function check(browser, mobile) {
   }
   await page.waitForSelector('.hire-stack[data-tab="atlas/messaging"]');
   await checkRow();
-  await checkTools(page);
-  await checkPlans(page);
+  await checkTools(page, server);
+  await checkPlans(page, server);
   assert.deepEqual(errors, []);
 }
 
-async function checkPlans(page) {
-  await page.evaluate(() => {
-    history.replaceState(null, "", "#hires");
-    hireHooks.reset();
-    window.writes = [];
-    const provider = { id: "openai_codex", sub: true, name: "ChatGPT", models: [{ id: "sol", name: "Sol" }] };
-    api = async (method, path, body) => {
-      if (method !== "GET") {
-        writes.push({ method, body });
-        return;
-      }
-      if (path.includes("agent-credentials")) return { mine: [{ kind: provider.id, subscription: true, at: "2026-01-01T00:00:00Z" }] };
-      return { can_make: true, server_sandbox: true, sender_plans: true, max_prompt: 5000, providers: [provider], agents: [{
-        name: "atlas", agent: "agent-atlas", sources: [], can_edit: true, provider: provider.id, model: "sol", own_key: true, key_from: "Bob",
-      }] };
-    };
-    hireHooks.render();
-  });
+async function checkPlans(page, server) {
+  const provider = { id: "openai_codex", sub: true, name: "ChatGPT", models: [{ id: "sol", name: "Sol" }] };
+  server.writes = [];
+  server.answer = (method, file) => {
+    if (method !== "GET") return {};
+    if (file === "/agent-credentials") return { mine: [{ kind: provider.id, subscription: true, at: "2026-01-01T00:00:00Z" }] };
+    return { can_make: true, server_sandbox: true, sender_plans: true, max_prompt: 5000, providers: [provider], agents: [{
+      name: "atlas", agent: "agent-atlas", sources: [], can_edit: true, provider: provider.id, model: "sol", own_key: true, key_from: "Bob",
+    }] };
+  };
+  await page.evaluate(() => { location.hash = "#hires"; });
   const choose = async (name, value) => {
     await page.getByRole("combobox", { name, exact: true }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
   };
-  const writes = () => page.evaluate(() => window.writes);
+  const writes = () => server.writes.map(({ method, body }) => ({ method, body }));
   await page.locator("#hire-new").click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("orbit");
   const make = dialog.getByRole("button", { name: /^(Make Agent|Make Hire · Use ChatGPT Subscription)$/ });
   await make.click();
-  assert.deepEqual(await writes(), []);
+  assert.deepEqual(writes(), []);
   await choose("Provider", "Subscription");
   assert.ok(await make.isDisabled());
   await dialog.evaluate(dialog => dialog.querySelector("form").requestSubmit());
-  assert.deepEqual(await writes(), []);
+  assert.deepEqual(writes(), []);
   await choose("Plan", "ChatGPT");
   assert.ok(await make.isEnabled());
   assert.equal(await dialog.getByRole("checkbox", { name: /Use my subscription/i }).count(), 0);
   await make.click();
-  assert.deepEqual(await writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
+  assert.deepEqual(writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
   await dialog.waitFor({ state: "hidden" });
   await page.evaluate(() => { location.hash = "#hires/atlas/model"; });
   const card = page.getByRole("region", { name: "Model", exact: true });
@@ -154,7 +160,7 @@ async function checkPlans(page) {
   assert.ok(await save.isDisabled());
   assert.ok(await edit.getByRole("combobox", { name: "Plan" }).getByText("Choose your plan").isVisible());
   await edit.evaluate(form => form.requestSubmit());
-  assert.equal((await writes()).length, 1);
+  assert.equal(writes().length, 1);
   await choose("Plan", "ChatGPT");
   assert.ok(await save.isEnabled());
   await edit.getByRole("button", { name: "Cancel" }).click();
@@ -163,19 +169,19 @@ async function checkPlans(page) {
   await choose("Plan", "ChatGPT");
   assert.equal(await save.textContent(), "Save · Use ChatGPT Subscription");
   await save.click();
-  assert.deepEqual((await writes())[1], { method: "PUT", body: { provider: "openai_codex", model: "sol",
+  assert.deepEqual(writes()[1], { method: "PUT", body: { provider: "openai_codex", model: "sol",
     use_plan: "agent-atlas", plan_at: "2026-01-01T00:00:00Z" } });
   await change.waitFor();
 }
 
-async function checkMachines(page) {
+async function checkMachines(page, server) {
   const nav = page.locator(".hire-tabs");
   assert.equal(await nav.getByText("Machines").count(), 0);
   assert.equal(await nav.locator("[aria-current]").textContent(), "Permissions");
   const card = page.getByRole("region", { name: "Machines" });
   const search = card.getByRole("searchbox");
   const dialog = page.getByRole("dialog");
-  const writes = () => page.evaluate(() => machineWrites);
+  const writes = () => server.writes;
   await card.getByText("250 of 520 granted").waitFor();
   assert.equal(await card.locator(".hire-machine-row").count(), 6);
   await card.getByText("/legacy", { exact: true }).waitFor();
@@ -219,7 +225,7 @@ async function checkMachines(page) {
   assert.ok(await args.isChecked());
   assert.ok(await folders.isHidden());
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  assert.deepEqual(await writes(), []);
+  assert.deepEqual(writes(), []);
   await card.getByText("All", { exact: true }).click();
   await search.fill("desk-519");
   await card.getByText("No access", { exact: true }).waitFor();
@@ -249,7 +255,7 @@ async function checkMachines(page) {
     assert.ok(await submit.isDisabled());
   }
   await dialog.locator("form").evaluate(form => form.requestSubmit());
-  assert.deepEqual(await writes(), []);
+  assert.deepEqual(writes(), []);
   const long = "/work/" + "long-folder-name-".repeat(20);
   await folders.fill(` /work/demo \n${long}\n/work/demo\n`);
   assert.equal(await folders.getAttribute("aria-invalid"), "false");
@@ -263,7 +269,7 @@ async function checkMachines(page) {
   await card.getByRole("button", { name: "Revoke access on desk-520" }).click();
   await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
   await card.getByText("Revoked", { exact: true }).waitFor();
-  assert.deepEqual(await writes(), [
+  assert.deepEqual(writes(), [
     { method: "POST", path: "/agents/atlas/machine-access", org: "studio", hire: "agent-atlas/pi-test",
       body: { machine: "joined-520", scope: { read: false, start: true, folders: ["/work/demo", long], all_folders: false, args: false } } },
     { method: "DELETE", path: "/agents/atlas/machine-access/joined-520", org: "studio", hire: "agent-atlas/pi-test", body: undefined },
@@ -272,7 +278,7 @@ async function checkMachines(page) {
   await remove.click();
   await dialog.getByRole("button", { name: "Remove legacy access" }).click();
   await remove.waitFor({ state: "hidden" });
-  assert.deepEqual((await writes()).at(-1), { method: "PUT", path: "/agents/atlas", org: "studio", hire: "agent-atlas/pi-test", body: { machines: [] } });
+  assert.deepEqual(writes().at(-1), { method: "PUT", path: "/agents/atlas", org: "studio", hire: "agent-atlas/pi-test", body: { machines: [] } });
   await search.fill("desk-002");
   await card.getByText("/work/demo", { exact: true }).waitFor();
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
@@ -280,25 +286,27 @@ async function checkMachines(page) {
 
 // Keep writes under manual control so a refresh, a reversal and a failure can
 // all arrive while the first click is outstanding, without relying on timers.
-async function checkTools(page) {
-  await page.evaluate(() => {
-    state.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }];
-    const core = ["ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys", "message_app"];
-    const tools = [...core, "watch", "merge"];
-    const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
-      repos: ["team/demo"], denied: ["merge", "watch"], tools: core };
-    window.writes = [];
-    api = async (method, path, body) => {
-      if (path.includes("/machines")) return [];
-      if (path.startsWith("repos")) return { repos: hire.repos };
-      if (method === "PUT") return new Promise((resolve, reject) => writes.push({ body, reject, save() {
-        hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
-        hire.tools = tools.filter(t => !hire.denied.includes(t));
-        resolve(structuredClone(hire));
-      } }));
-      return { agents: [structuredClone(hire)], providers: [], sandbox_tools: [], tools,
-        extension_tools: ["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" })) };
-    };
+async function checkTools(page, server) {
+  const core = ["ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys", "message_app"];
+  const tools = [...core, "watch", "merge"];
+  const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
+    repos: ["team/demo"], denied: ["merge", "watch"], tools: core };
+  server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }];
+  const answers = [];
+  server.writes = [];
+  server.answer = (method, file, body) => {
+    if (file.includes("/machine")) return { machines: [] };
+    if (method === "PUT") return new Promise(resolve => answers.push(error => {
+      if (error) return resolve(error);
+      hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
+      hire.tools = tools.filter(t => !hire.denied.includes(t));
+      resolve(structuredClone(hire));
+    }));
+    return { agents: [hire], providers: [], sandbox_tools: [], tools,
+      extension_tools: ["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" })) };
+  };
+  await page.evaluate(async () => {
+    await (await import("/console/session.js")).refresh();
     location.hash = "#hires/atlas/tools";
   });
   const button = name => page.getByRole("button", { name, exact: true });
@@ -324,12 +332,14 @@ async function checkTools(page) {
   await watch.click();
   await watch.click();
   await button("Agents: Ask").click();
-  await page.evaluate(() => hireHooks.render());
+  await redraw(page);
   assert.equal(await watch.getAttribute("aria-pressed"), "false");
-  assert.equal(await page.evaluate(() => writes.length), 1);
-  await page.evaluate(() => writes[0].save());
-  assert.deepEqual(await page.evaluate(() => writes[1].body), { allow: [], deny: ["watch", "ask_agent"] });
-  await page.evaluate(() => writes[1].reject(new Error("Not allowed")));
+  assert.equal(server.writes.length, 1);
+  const second = page.waitForRequest(r => r.method() === "PUT");
+  answers[0]();
+  assert.deepEqual((await second).postDataJSON(), { allow: [], deny: ["watch", "ask_agent"] });
+  while (answers.length < 2) await page.waitForTimeout(10);
+  answers[1](new Error("Not allowed"));
   await page.getByRole("alert").filter({ hasText: "Not allowed" }).waitFor();
   assert.equal(await button("Agents: Ask").getAttribute("aria-pressed"), "true");
   assert.equal(await merge.getAttribute("aria-pressed"), "true");
@@ -360,7 +370,7 @@ async function checkReview(browser, mobile) {
       status = body.approve ? "approved" : "denied";
       return route.fulfill({ json: request() });
     }
-    const asset = path.join(__dirname, "../web", url.pathname.slice(1) || "index.html");
+    const asset = path.join(__dirname, "../../../web", url.pathname.slice(1) || "console/index.html");
     return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
   const url = "https://console.invalid/?org=studio&machine_access_request=fake-request";

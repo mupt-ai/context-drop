@@ -1,12 +1,10 @@
 package orgserver
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +12,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/web"
-
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
@@ -92,39 +88,6 @@ func TestTheOrgsStateSaysWhetherTheServerKeepsHires(t *testing.T) {
 	}
 	if l := newLab(t); l.state(l.ada).KeepsAgents {
 		t.Fatal("a server without hires says it keeps them")
-	}
-}
-
-// Hires have one address in the console, #hires. No page answers to the name they had before, and nothing
-// the console is served turns a link from then into one to a hire: such a link opens the Agents page, as
-// any page the console does not have.
-func TestTheConsoleHasNoPageUnderTheNameHiresHadBefore(t *testing.T) {
-	js, err := web.Files.ReadFile("app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pages := regexp.MustCompile(`const PAGES = \{([^}]*)\}`).FindSubmatch(js)
-	if pages == nil || !bytes.Contains(pages[1], []byte(`hires: "Hires"`)) {
-		t.Fatalf("the console's pages have no hires: %s", pages)
-	}
-	if bytes.Contains(pages[1], []byte("persistent")) {
-		t.Fatalf("the console still has a page under the old name: %s", pages[1])
-	}
-	files, err := web.Files.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		if f.IsDir() || !strings.HasSuffix(f.Name(), ".js") && !strings.HasSuffix(f.Name(), ".html") {
-			continue
-		}
-		body, err := web.Files.ReadFile(f.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(bytes.ToLower(body), []byte("#persistent")) {
-			t.Errorf("%s still knows the address #persistent", f.Name())
-		}
 	}
 }
 

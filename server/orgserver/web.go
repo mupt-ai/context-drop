@@ -1,23 +1,15 @@
 package orgserver
 
 import (
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/web"
-
-	contextdrop "contextdrop.dev/context-drop"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
@@ -99,25 +91,19 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	// of its own, where it is the home page.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if s.onConsole(r) {
-			s.webFile("index.html", "text/html; charset=utf-8")(w, r)
+			s.handleConsole(w, r)
 			return
 		}
 		s.handleHome(w, r)
 	})
 	// One page serves every view; its script reads the address.
-	for _, path := range []string{"/new", "/device", "/join/{code}"} {
-		mux.HandleFunc("GET "+path, s.console(s.webFile("index.html", "text/html; charset=utf-8")))
+	for _, screen := range []string{"/new", "/device", "/join/{code}"} {
+		mux.HandleFunc("GET "+screen, s.console(s.handleConsole))
 	}
-	// The files the pages use, on every host: the home page shares the dashboard's look.
-	for _, name := range []string{"app", "mod-highlight", "chat", "select", "avatar", "hires", "billing", "keys", "home"} {
-		mux.HandleFunc("GET /"+name+".js", s.webFile(name+".js", "text/javascript; charset=utf-8"))
+	// The files the pages use are served as they lie in the web folder, on every host.
+	for _, folder := range []string{"console", "home", "shared"} {
+		mux.HandleFunc("GET /"+folder+"/{file...}", handleWebFile)
 	}
-	for _, name := range []string{"app", "chat", "select", "avatar", "hires", "billing", "home"} {
-		mux.HandleFunc("GET /"+name+".css", s.webFile(name+".css", "text/css; charset=utf-8"))
-	}
-	mux.HandleFunc("GET /mark.svg", handleWebAsset("mark.svg", "image/svg+xml"))
-	mux.HandleFunc("GET /logos/{name}", handleWebLogo)
-	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
 	mux.HandleFunc("GET /install.sh", handleInstallScript)
 	mux.HandleFunc("GET /agents.md", s.handleAgentGuide)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
@@ -183,176 +169,6 @@ func (s *Server) consoleBase() string {
 // consoleOrigin is where people open the dashboard, for the links the server hands out.
 func (s *Server) consoleOrigin(r *http.Request) string {
 	return cmp.Or(s.consoleBase(), s.origin(r))
-}
-
-// handleHome serves the home page, with its links to this server's dashboard, its install command,
-// which goes on to setup, and the prompt for a coding agent.
-func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	page, err := web.Files.ReadFile("home.html")
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	webHeaders(w)
-	// The home page alone reaches past this server: it reads the repository's star count from GitHub.
-	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
-		"{{install}}", html.EscapeString(installCommand(s.origin(r))+" -s setup"+serverFlag(s.origin(r))),
-		"{{prompt}}", html.EscapeString(agentPrompt(s.origin(r)))).
-		WriteString(w, string(page))
-}
-
-// agentPrompt is what a person says to their coding agent to have it set cdrop up: the steps are at the link.
-func agentPrompt(origin string) string {
-	return "Set up cdrop for me. Read " + origin + "/agents.md and follow it."
-}
-
-// serverFlag is the flag that names a server to setup, or nothing for the one it uses anyway.
-func serverFlag(origin string) string {
-	if origin == pool.DefaultServer {
-		return ""
-	}
-	return " --server " + origin
-}
-
-// handleAgentGuide serves the steps a coding agent follows to set cdrop up, with this server's commands.
-func (s *Server) handleAgentGuide(w http.ResponseWriter, r *http.Request) {
-	guide, err := web.Files.ReadFile("agents.md")
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/markdown; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = strings.NewReplacer("{{install}}", installCommand(s.origin(r)), "{{server}}", serverFlag(s.origin(r))).
-		WriteString(w, string(guide))
-}
-
-// installCommand installs the CLI from a server's own copy of the installer.
-func installCommand(origin string) string {
-	return "curl -fsSL " + origin + "/install.sh | bash"
-}
-
-// handleInstallScript serves the installer itself, not a redirect to it, so curl without -L works. It
-// is cached briefly: a fix to it should reach people soon after a deploy.
-func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
-	h := w.Header()
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Cache-Control", "public, max-age=300")
-	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(contextdrop.InstallScript)
-}
-
-// webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
-func webHeaders(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", contentPolicy())
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Frame-Options", "DENY")
-}
-
-// contentPolicy keeps a page to this server's own files, and its requests to this server and the
-// origins named.
-func contentPolicy(connect ...string) string {
-	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
-		strings.Join(append([]string{"'self'"}, connect...), " ") +
-		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-}
-
-func (s *Server) webFile(name, contentType string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := web.Files.ReadFile(name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		webHeaders(w)
-		if o := s.billingOrigin(); o != "" && name == "index.html" {
-			// The console's billing page reads and changes the org's billing at the billing service.
-			w.Header().Set("Content-Security-Policy", contentPolicy(o))
-		}
-		if name == "mod-highlight.js" {
-			// Only the isolated TypeScript lexer needs WebAssembly, never the console page.
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
-		}
-		w.Header().Set("Content-Type", contentType)
-		writeWebFile(w, r, name, data)
-	}
-}
-
-// gzippedWebFiles holds each embedded file compressed, by name, once it has been asked for.
-var gzippedWebFiles sync.Map
-
-// writeWebFile sends an embedded dashboard file, compressed for a browser that takes gzip. The files
-// hold nothing of anyone's, so compressing them gives nothing away.
-func writeWebFile(w http.ResponseWriter, r *http.Request, name string, data []byte) {
-	w.Header().Add("Vary", "Accept-Encoding")
-	if !takesGzip(r) {
-		_, _ = w.Write(data)
-		return
-	}
-	packed, ok := gzippedWebFiles.Load(name)
-	if !ok {
-		var b bytes.Buffer
-		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression) // fails only for a level there is not
-		_, _ = z.Write(data)
-		_ = z.Close()
-		packed, _ = gzippedWebFiles.LoadOrStore(name, b.Bytes())
-	}
-	w.Header().Set("Content-Encoding", "gzip")
-	_, _ = w.Write(packed.([]byte))
-}
-
-// takesGzip reports whether the request's Accept-Encoding names gzip without refusing it.
-func takesGzip(r *http.Request) bool {
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
-		coding, params, _ := strings.Cut(part, ";")
-		if strings.TrimSpace(coding) == "gzip" {
-			q, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(params), "q="), 64)
-			return err != nil || q > 0
-		}
-	}
-	return false
-}
-
-// handleWebFont serves the dashboard's typefaces and their license.
-func handleWebFont(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	contentType := "font/woff2"
-	if strings.HasSuffix(name, ".txt") {
-		contentType = "text/plain; charset=utf-8"
-	}
-	handleWebAsset("fonts/"+name, contentType)(w, r)
-}
-
-// handleWebLogo serves the marks of the agents, terminals, and services the home page names.
-func handleWebLogo(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	contentType := "image/svg+xml"
-	if strings.HasSuffix(name, ".png") {
-		contentType = "image/png"
-	}
-	handleWebAsset("logos/"+name, contentType)(w, r)
-}
-
-// handleWebAsset serves a file that says nothing about an org, so unlike the page it may be cached.
-func handleWebAsset(name, contentType string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := web.Files.ReadFile(name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		h := w.Header()
-		h.Set("Content-Type", contentType)
-		h.Set("Cache-Control", "public, max-age=86400")
-		h.Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(data)
-	}
 }
 
 // webCaller is who a dashboard session speaks for: a person, or on a server without sign-in, a machine.

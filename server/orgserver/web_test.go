@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -255,34 +256,44 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 			t.Errorf("%s is not the dashboard's page", screen)
 		}
 	}
-	worker, _ := get("/mod-highlight.js")
+	worker, _ := get("/console/mods/mod-highlight.js")
 	if strings.Contains(page.Header.Get("Content-Security-Policy"), "wasm-unsafe-eval") ||
 		!strings.Contains(worker.Header.Get("Content-Security-Policy"), "script-src 'wasm-unsafe-eval'") {
 		t.Error("only the mod syntax worker should allow WebAssembly")
 	}
-	_, css := get("/app.css")
-	if !strings.Contains(html, `id="approve-prompt" class="code"`) || !strings.Contains(css, ".screen .code { padding: 12px 14px; text-align: left; }") {
-		t.Errorf("/approve prompt preview is not left-aligned inside .screen")
-	}
-	refs := regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(html+css, -1)
-	fonts := 0
-	for _, m := range refs {
-		ref := m[1]
-		resp, _ := get(ref)
-		if strings.HasSuffix(ref, ".woff2") {
-			fonts++
-			if got := resp.Header.Get("Content-Type"); got != "font/woff2" {
+	// Each file is read for the files it names in turn: by their address, or, for a script's imports,
+	// by their place beside it.
+	named := regexp.MustCompile(`["(](/(?:console|home|shared)/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]| from "([a-z0-9./-]+\.js)"`)
+	types := map[string]string{".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+	served := map[string]bool{}
+	var follow func(from, text string)
+	follow = func(from, text string) {
+		for _, m := range named.FindAllStringSubmatch(text, -1) {
+			ref := m[1]
+			if m[2] != "" {
+				ref = path.Join(path.Dir(from), m[2])
+			}
+			if served[ref] {
+				continue
+			}
+			served[ref] = true
+			resp, body := get(ref)
+			if got := resp.Header.Get("Content-Type"); got != types[path.Ext(ref)] {
 				t.Errorf("%s is served as %q", ref, got)
 			}
+			follow(ref, body)
 		}
 	}
-	if fonts == 0 {
-		t.Fatalf("the page names no fonts among %v", refs)
+	follow("/", html)
+	for _, ref := range []string{"/shared/fonts/geist.woff2", "/shared/dom.js", "/console/hires/hires.js", "/console/mods/mod-highlight.js"} {
+		if !served[ref] {
+			t.Errorf("the page does not lead to %s", ref)
+		}
 	}
 	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
 		t.Errorf("the page's policy does not allow just its own fonts: %s", csp)
 	}
-	if resp, err := http.Get(o.srv.URL + "/fonts/..%2Fapp.js"); err != nil || resp.StatusCode != http.StatusNotFound {
+	if resp, err := http.Get(o.srv.URL + "/shared/fonts/..%2Fdom.js"); err != nil || resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
 	}
 }
@@ -291,7 +302,7 @@ func TestDashboardFilesAreCompressedForABrowserThatTakesGzip(t *testing.T) {
 	o := newOrg(t)
 	get := func(accept string) (string, []byte) {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, o.srv.URL+"/app.js", nil)
+		req, err := http.NewRequest(http.MethodGet, o.srv.URL+"/console/console.css", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

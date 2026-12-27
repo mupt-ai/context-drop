@@ -674,7 +674,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if code := newBrowser(t, base).call("GET", "me", true, nil, nil); code != http.StatusNotFound {
 		t.Errorf("the dashboard's API on the base host: %d", code)
 	}
-	if code, page := get(console + "/"); code != http.StatusOK || !strings.Contains(page, `src="/app.js"`) {
+	if code, page := get(console + "/"); code != http.StatusOK || !strings.Contains(page, `src="/console/app.js"`) {
 		t.Fatalf("the console's front page: %d", code)
 	}
 

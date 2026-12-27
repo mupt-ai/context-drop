@@ -39,7 +39,7 @@ func TestTheInternetReachesOnlyTheWebhooks(t *testing.T) {
 	// Routes the server has, which only people and machines on its network call.
 	private := o.srv.Config.Handler.(*http.ServeMux)
 	for _, route := range []string{
-		"GET /", "GET /app.js", "GET /install.sh", "GET /api/me", "GET /api/state", "POST /api/session", "GET /api/photos/machines/laptop",
+		"GET /", "GET /console/app.js", "GET /install.sh", "GET /api/me", "GET /api/state", "POST /api/session", "GET /api/photos/machines/laptop",
 		"POST /v1/join", "POST /v1/orgs", "POST /v1/acme/list", "POST /v1/acme/send", "GET /v1/acme/connect",
 		"GET /v1/chat/oauth", "POST /v1/acme/chat/setup",
 	} {

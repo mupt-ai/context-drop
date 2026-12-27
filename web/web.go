@@ -5,5 +5,5 @@ import "embed"
 
 // Files are the pages, scripts, styles, fonts and logos, by their path in this folder.
 //
-//go:embed *.html *.js *.css *.svg *.md fonts logos
+//go:embed console home shared
 var Files embed.FS
