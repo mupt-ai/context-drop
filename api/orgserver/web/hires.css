@@ -235,16 +235,13 @@
 .hire-access-modes label:has(:focus-visible) { box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
 .hire-access-modes input { flex: none; margin: 0; accent-color: hsl(var(--foreground)); }
 .hire-access-location .field { gap: 4px; }
-.input.hire-access-paths { height: auto; min-height: 64px; padding: 7px 9px; resize: vertical; font: 450 13px/1.45 var(--mono); overflow-wrap: anywhere; }
+.input.hire-access-paths { height: auto; min-height: 64px; padding: 7px 9px; resize: vertical; font-family: var(--mono); line-height: 1.45; overflow-wrap: anywhere; }
 .hire-access-paths[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
 .hire-access-error { color: hsl(var(--destructive)); }
 .hire-access-risk { color: hsl(var(--warning)); }
 .hire-access-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .hire-access-footer .hire-acts { margin-left: auto; }
 .hire-access-error:empty, .hire-access-footer > p:empty { position: absolute; }
-@media (max-width: 600px) {
-  .input.hire-access-paths { font-size: 16px; }
-}
 .hire-tools-break { flex-basis: 100%; }
 #machine-access-body { display: grid; gap: 16px; }
 #machine-access-body .actions { display: flex; flex-wrap: wrap; gap: 8px; }

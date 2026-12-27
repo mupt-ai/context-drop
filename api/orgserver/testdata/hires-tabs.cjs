@@ -206,6 +206,11 @@ async function checkMachines(page) {
   await page.keyboard.press("ArrowLeft");
   assert.ok(await selected.isChecked());
   assert.equal(await folders.inputValue(), "/work/demo");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 740, height: 390 });
+  await folders.focus();
+  assert.equal(await folders.evaluate(n => getComputedStyle(n).fontSize), "16px");
+  await page.setViewportSize(viewport);
   await page.keyboard.press("Escape");
   await change.waitFor();
   await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "Change access on desk-002");
