@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/pool"
@@ -49,26 +48,4 @@ func (e *Ext) normalizeRepo(raw string) (string, error) {
 		return "", fmt.Errorf("use owner/repo, got %q", raw)
 	}
 	return n, nil
-}
-
-func (c hire) defaultDeniedTools(tools toolCatalog) map[string]bool {
-	out := map[string]bool{}
-	for _, rt := range tools {
-		if c.needsGrant(rt.Tool) {
-			out[rt.Tool.Name] = true
-		}
-	}
-	return out
-}
-
-func (tools toolCatalog) denied(c hire) []string {
-	defDenied := c.defaultDeniedTools(tools)
-	var denied []string
-	for _, t := range tools.names() {
-		if slices.Contains(c.Denied, t) || (defDenied[t] && !slices.Contains(c.EnabledWrites, t)) {
-			denied = append(denied, t)
-		}
-	}
-	slices.Sort(denied)
-	return denied
 }
