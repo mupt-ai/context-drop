@@ -249,7 +249,6 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 	const providers = openModels(req.model, req.key);
 	const models = req.scope ? fencedModels(providers, storage, req.id, signal) : providers;
 	let receiving: Promise<void> | undefined;
-	let handedOff = false;
 	const afterTools = async () => {
 		// Only wait for already received messages, including any next frame
 		// that registered while the prior durable submit was committing.
@@ -258,7 +257,6 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 			if (batch === receiving) break;
 		}
 		if (push?.handoff) {
-			handedOff = true;
 			return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
 		}
 		return undefined;
@@ -304,7 +302,7 @@ async function converse(req: TurnRequest, use: sandbox.Use, signal: AbortSignal 
 			last = record;
 		}
 		const result = settled.status === "done" ? last : settled;
-		return { failed: handedOff ? "paused at a tool boundary to handle an input in another context" : result.status === "done" ? "" : await failure(harness, root, result), steered };
+		return { failed: result.status === "done" ? "" : await failure(harness, root, result), steered };
 	} finally {
 		await harness.close(ctx);
 	}

@@ -63,3 +63,20 @@ func TestArchiveLegacyParkedInputUnblocksNewScopedWork(t *testing.T) {
 		t.Fatal("legacy archive allowed rotation from the old unscoped journal")
 	}
 }
+
+func TestParkedWorkBlocksOnlyItsActualJournalAfterPolicyChange(t *testing.T) {
+	c := hire{scopePolicy: "original payer"}
+	old := job{ID: "uncertain", Sender: "alpha", Parked: true}
+	old.Scope = c.inputScope(old)
+	offer := job{ID: "offered", Sender: "alpha", Scope: old.Scope, Steer: old.ID}
+	later := job{ID: "new", Sender: "alpha"}
+	c.Pending = []job{old, offer, later}
+	c.scopePolicy = "replacement payer"
+	if ready := c.runnable(); len(ready) != 1 || ready[0].ID != later.ID {
+		t.Fatalf("replacement payer must get only a new input: %+v", ready)
+	}
+	c.scopePolicy = "original payer"
+	if ready := c.runnable(); len(ready) != 0 {
+		t.Fatalf("restoring the old policy reopened its unresolved journal: %+v", ready)
+	}
+}

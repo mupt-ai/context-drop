@@ -660,7 +660,10 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 	}
 	out.Failed = c.Failed
 	if slices.ContainsFunc(c.Pending, func(j job) bool { return j.Parked }) {
-		out.Failed = "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. An authorized editor can archive the unresolved input without retrying it."
+		if out.Failed != "" {
+			out.Failed += " "
+		}
+		out.Failed += "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. An authorized editor can archive the unresolved input without retrying it."
 	}
 	// Some server runs it, perhaps another one, such as the one set aside for hires.
 	out.Running = e.host.Hosted(org, Machine(c.Name))

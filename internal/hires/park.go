@@ -22,8 +22,9 @@ func (c hire) runnable() []job {
 			if j.Scope == "" {
 				return nil
 			}
+			// Use the journal actually admitted, not one re-derived under a
+			// different credential or policy. Restoration still blocks this ID.
 			blocked[j.Scope] = true
-			blocked[c.inputScope(j)] = true
 		}
 	}
 	var ready []job
@@ -66,8 +67,7 @@ func (c *hire) archiveParked(id string) error {
 	if parked == nil || c.Turn == id {
 		return errNotParked
 	}
-	base := c.baseInputScope(*parked)
-	if active := c.turnJob(); active != nil && c.baseInputScope(*active) == base {
+	if active := c.turnJob(); active != nil && active.Scope == parked.Scope {
 		return errNotParked
 	}
 	var archive []job

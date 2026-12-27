@@ -78,7 +78,7 @@ test("offer before cross-scope handoff gets the next model opportunity", { timeo
 	const alpha = await next();
 	assert.equal(alpha?.status, 200, JSON.stringify(alpha));
 	assert.equal(alpha?.id, "primary");
-	assert.deepEqual(alpha?.result?.steered, ["offer"]);
+	assert.deepEqual(alpha?.result, { steered: ["offer"], failed: "" });
 	assert.equal(model.seen.length, 2, "the adopted offer was settled without a model opportunity");
 	assert.equal(org.calls.length, 2, "handoff interrupted the active parallel tool round");
 	const afterTools = model.seen[1].messages.slice(-3) as Array<{ role: string; content: unknown }>;

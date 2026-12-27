@@ -67,7 +67,7 @@ for (const scenario of ["compatible", "different payer"] as const) {
 			assert.deepEqual(model.seen[1].messages.slice(-3).map((m: { role: string }) => m.role), ["tool", "tool", "user"]);
 			assert.match(JSON.stringify(model.seen[1].messages.at(-1)), /same authority push/);
 		} else {
-			assert.match(first.result?.failed ?? "", /tool boundary/);
+			assert.equal(first.result?.failed, "", "a completed tool-boundary handoff is not a failure");
 			assert.equal(model.seen.length, 1, "old payer was billed for another model request");
 			await run("b", "beta", "beta input", "fake-b");
 			assert.equal((await c.next())?.status, 200);
