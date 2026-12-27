@@ -46,8 +46,7 @@ func TestSenderReconcileRequiresTerminalOwnJournal(t *testing.T) {
 			defer server.Close()
 			e := &Ext{host: h, API: "http://synthetic.invalid", Worker: server.URL, WorkerToken: "fake-worker"}
 			r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
-			state := h.agent
-			reconciled := r.reconcileSender(t.Context(), &state, j, token)
+			reconciled := r.reconcileSender(t.Context(), h.agent, j, token)
 			if calls != 1 {
 				t.Fatalf("expected one status-only probe, got %d", calls)
 			}
@@ -62,8 +61,14 @@ func TestSenderReconcileRequiresTerminalOwnJournal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if r.reconcileSender(t.Context(), &beta, *beta.turnJob(), token) || beta.Unsettled != "" || beta.turnJob().Tries != 1 || h.agent.Unsettled != "" {
-					t.Fatal("clearing a terminal orphan must preserve the next input's first claim")
+				previousScope := beta.turnJob().Scope
+				h.agent.Model = Model{Provider: "custom", Model: "changed-during-probe"}
+				if !r.reconcileSender(t.Context(), beta, *beta.turnJob(), token) || h.agent.Unsettled != "" {
+					t.Fatal("terminal orphan not cleared")
+				}
+				fresh, err := r.claim()
+				if err != nil || fresh.turnJob().Tries != 1 || fresh.turnJob().Scope == previousScope {
+					t.Fatal("orphan recovery must stay on first delivery and use current policy")
 				}
 			} else if reconciled || len(h.agent.Pending) != 2 || h.agent.Pending[0].ID != "alpha" || h.agent.Unsettled != "alpha" || h.agent.Turn != "alpha" {
 				t.Fatalf("denied probe released unresolved payer: %+v", h.agent)

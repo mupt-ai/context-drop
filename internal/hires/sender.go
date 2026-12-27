@@ -195,10 +195,10 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 // A restart can lose the worker's acknowledgement even after a durable answer.
 // Inspect only the journal, before retry limits and grant checks. Missing or
 // nonterminal evidence never authorizes another payer to resume the work.
-func (r *runner) reconcileSender(ctx context.Context, st *hire, j job, token string) bool {
+func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token string) bool {
 	probe, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
-	model, _ := r.e.modelOf(*st)
+	model, _ := r.e.modelOf(st)
 	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "scope": st.UnsettledScope, "model": workerModel(model)}
 	var res struct {
 		Status string `json:"status"`
@@ -217,16 +217,19 @@ func (r *runner) reconcileSender(ctx context.Context, st *hire, j job, token str
 	}
 	// A terminal orphan can be forgotten. Never rewrite an older payer's journal.
 	if err := r.update(func(c *hire) error {
-		if c.Unsettled != st.Unsettled || c.UnsettledScope != st.UnsettledScope || c.Turn != j.ID {
+		input := c.turnJob()
+		if c.Unsettled != st.Unsettled || c.UnsettledScope != st.UnsettledScope ||
+			input == nil || input.ID != j.ID || input.Tries != j.Tries || input.Scope != j.Scope {
 			return errNoAgent
 		}
 		c.Unsettled, c.UnsettledScope = "", ""
+		// No run was sent for this claim. Undo only this increment; the
+		// next claim reads current policy without losing earlier attempts.
+		input.Tries--
+		c.Turn = ""
 		return nil
 	}); err != nil {
 		pause(ctx, r.e.retry())
-		return true
 	}
-	// Keep the existing claim. A second claim would count a delivery that never happened.
-	st.Unsettled, st.UnsettledScope = "", ""
-	return false
+	return true
 }
