@@ -20,6 +20,31 @@ after(() => server.close());
 const connect = (t: TestContext) => connectAgent(endpoint, "synthetic-bridge", t);
 const tools = [{ name: "held_tool", description: "Synthetic tool", safe: true }];
 
+test("the unary turn endpoint is gone", async () => {
+	const url = endpoint.replace(/^ws/, "http").replace(/\/v1\/agent$/, "/v1/turn");
+	const response = await fetch(url, { method: "POST", headers: { "X-Agents-Token": "synthetic-bridge", "Content-Type": "application/json" }, body: "{}" });
+	assert.equal(response.status, 404);
+});
+
+test("a sender-funded turn rejects steering offers", { timeout: 8000 }, async (t) => {
+	const org = await scopedOrg();
+	const model = await scriptedModel([{ call: ["held_tool", {}] }]);
+	const agent = "sender-rejects-offers";
+	t.after(() => { org.releaseTool(); org.server.close(); model.server.close(); forget("scope-test", agent); });
+	const c = await connect(t);
+	org.authorized.set("paid", "private");
+	await c.run({
+		org: "scope-test", agent, id: "paid", scope: "private", key: "fake-key", text: "paid private input", sender_plan: true,
+		api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, tools,
+	});
+	await org.toolOpen;
+	const closed = once(c.socket, "close", { signal: AbortSignal.timeout(3000) });
+	await c.send({ type: "offer", turn: "paid", scope: "private", input: { id: "not-allowed", text: "another payer's input" } });
+	const [code] = await closed;
+	assert.equal(code, 1008);
+	assert.equal(model.seen.length, 1);
+});
+
 async function waitForLog(org: Awaited<ReturnType<typeof scopedOrg>>, scope: string, text: string) {
 	const deadline = Date.now() + 3000;
 	while (!org.logs.get(scope)?.some((e) => e.data.includes(text))) {
