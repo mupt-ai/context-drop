@@ -1,12 +1,11 @@
-// An agent's computer: a sandbox that is its alone, kept between messages. pi-durable's own read, write, edit and
-// bash tools run on it, through the environment made here.
+// Per-agent sandbox ExecutionEnv adapter for pi-durable's read/write/edit/bash tools.
 import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type BinaryReader, err, type ExecutionEnv, ExecutionError, FileError, type FileInfo, LineScanner, ok, type Result } from "@earendil-works/pi-durable/env";
 import { exclusive, messageOf } from "../util.ts";
 import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "./types.ts";
 
-// Only the process entrypoint can install a provider. Never fall back to the worker host.
+// Only the process entrypoint may install a provider; never fall back to the host.
 let provider: Provider | undefined;
 export function useProvider(p?: Provider) { provider = p; }
 
@@ -15,26 +14,15 @@ function configured(): Provider {
 	return provider;
 }
 
-/** Use is one message's use of an agent's computer: whether the message tried to open it, and when it first
- * did, if an open succeeded. */
-export interface Use {
-	tried?: boolean;
-	since?: number;
-}
+export interface Use { tried?: boolean; since?: number }
 
-// A command runs for RUN_DEFAULT seconds when the model names no timeout, and never longer than RUN_MAX.
 const RUN_DEFAULT = 120;
 const RUN_MAX = 600;
-// READ_MAX is the largest file read whole into the worker; the model reads a larger one in parts with bash.
 const READ_MAX = 32 << 20;
 
-// The server gives an agent one message at a time, and an instance opens or kills an agent's sandbox one call at a
-// time, so two are not made at once, and one made while it is being killed is killed too.
 function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
-	// Without the key its tools fail, and tell the model why.
 	if (who.error) return Promise.reject(new Error(`your computer is not available: ${who.error}`));
 	return exclusive(keyOf(who), async () => {
-		// It runs from when it is asked to start or resume, once it has: an open that fails ran nothing.
 		const asked = Date.now();
 		if (use) use.tried = true;
 		const box = await configured().open(who, aliveMs);
@@ -43,11 +31,7 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 	});
 }
 
-// done ends a message's use of a computer the org is billed for: it pauses the sandbox, so it stops costing
-// anything, and returns the whole seconds it ran for the message, from when the message first opened it to the end
-// of the pause. A message that never tried to open it ran it for none. One whose opens all failed is paused all the
-// same, as an open can start the sandbox and fail after, and is billed for none. A pause that fails is logged, and
-// the sandbox pauses by itself once it sits idle; the org is billed only up to here.
+// Pause a metered sandbox after a turn and return billed whole seconds (0 if open never succeeded).
 export async function done(who: Who, use: Use): Promise<number> {
 	if (!use.tried) return 0;
 	await exclusive(keyOf(who), () => configured().pause(who)).catch((error) =>
@@ -56,23 +40,14 @@ export async function done(who: Who, use: Use): Promise<number> {
 	return use.since === undefined ? 0 : Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
 }
 
-// check tries a sandbox key before an agent is given a computer with it, and returns why it will not do.
-export const check = async (key: string) => provider ? provider.check(key).then(() => "", messageOf) : "no sandbox provider configured";
-
-// kill throws an agent's computer away, when the agent is removed or loses it. With unless, the key its computer
-// is on now, one that key reaches too is kept.
+export const check = (key: string) => Promise.resolve().then(() => configured().check(key)).then(() => "", messageOf);
 export const kill = (who: Who, unless?: string): Promise<void> => exclusive(keyOf(who), () => configured().kill(who, unless));
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-// A file's text as it is, a byte-order mark included: the edit tool puts back the one it found.
 const text = new TextDecoder("utf-8", { ignoreBOM: true });
 
-// What pi-durable's read, write, edit and bash tools call of an environment. The rest of ExecutionEnv (watching,
-// directory listings, temp files) nothing here uses.
 type Used = "id" | "cwd" | "absolutePath" | "joinPath" | "canonicalPath" | "exists" | "fileInfo" | "readTextFile" | "writeFile" | "openBinaryReader" | "exec";
 
-// env is an agent's computer as pi-durable's tools reach it. It is made at each use, and opens the sandbox only when
-// a tool calls it, so a message that uses no tool wakes no computer. use, given, notes when the message first opened it.
 export function env(who: Who, use?: Use): ExecutionEnv {
 	const home = provider?.home ?? "/";
 	const file = async <T>(path: string, context: Context, call: (box: Sandbox, signal?: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> => {
@@ -88,7 +63,6 @@ export function env(who: Who, use?: Use): ExecutionEnv {
 			const { modified, ...i } = await box.info(path, signal);
 			return { ...i, mtimeMs: modified?.getTime() ?? 0 };
 		});
-	// whole is a file small enough to read into the worker, with its bytes.
 	const whole = async (path: string, context: Context): Promise<Result<{ info: FileInfo; bytes: Uint8Array }, FileError>> => {
 		const found = await info(path, context);
 		if (!found.ok) return found;
@@ -98,12 +72,10 @@ export function env(who: Who, use?: Use): ExecutionEnv {
 		return read.ok ? ok({ info: { ...found.value, size: read.value.length }, bytes: read.value }) : read;
 	};
 	const used: Pick<ExecutionEnv, Used> = {
-		// One agent's computer has the same files whichever instance reaches it.
 		id: `sandbox:${keyOf(who)}`,
 		cwd: home,
 		absolutePath: async (path) => ok(posix.resolve(home, path)),
 		joinPath: async (parts) => ok(posix.join(...parts)),
-		// Paths are not resolved through links: the tools only use this to queue writes to one file.
 		canonicalPath: async (path) => err(new FileError("not_supported", "not supported", path)),
 		exists: (path, context) => file(path, context, (box, signal) => box.exists(path, signal)),
 		fileInfo: info,
@@ -112,7 +84,6 @@ export function env(who: Who, use?: Use): ExecutionEnv {
 			return read.ok ? ok(text.decode(read.value.bytes)) : read;
 		},
 		writeFile: (path, content, context) => file(path, context, (box, signal) => box.write(path, content, signal)),
-		// The file is read whole, once: the read tool then takes the lines and bytes it wants from memory.
 		openBinaryReader: async (path, _options, context) => {
 			const read = await whole(path, context);
 			if (!read.ok) return read;

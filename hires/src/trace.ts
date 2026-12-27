@@ -1,19 +1,15 @@
-// The journal is the trace. Recover terminal receipts without opening pi or a provider.
+// Durable trace recovery, receipt reconstruction, and submission authorization.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
+import { failure, keyOf } from "./session.ts";
 import { logClient } from "./store.ts";
-import { exclusive } from "./util.ts";
 import type { TurnRequest } from "./types.ts";
-import { keyOf, failure } from "./session.ts";
+import { exclusive } from "./util.ts";
 
 const rootId = durable.ROOT_CONVERSATION_ID;
 
-export interface Receipt {
-	failed: string;
-	accepted: string[];
-	computer_seconds?: number;
-}
+export interface Receipt { failed: string; accepted: string[]; computer_seconds?: number }
 
 export function withTrace(req: TurnRequest, run: (storage: JournalStorage) => Promise<Receipt>) {
 	const key = `turn\0${keyOf(req.org, req.agent)}`;
@@ -36,8 +32,7 @@ export function withTrace(req: TurnRequest, run: (storage: JournalStorage) => Pr
 	});
 }
 
-// Recover only a terminal receipt, using committed data and without opening
-// a harness, initializing provider models, or installing tools.
+// Recover a terminal receipt from committed state without opening pi or a provider.
 async function recoverReceipt(storage: durable.Storage, id: string, offers: string[]): Promise<Receipt | undefined> {
 	const { record: primary } = await admission(storage, id);
 	if (primary?.type !== "input" || primary.status === "queued" || primary.status === "placed") return;
@@ -50,13 +45,12 @@ async function recoverReceipt(storage: durable.Storage, id: string, offers: stri
 	return receipt(storage, primary, offers);
 }
 
-// A lost receipt must describe the same settled submissions as the live run.
 export async function receipt(storage: durable.Storage, primary: durable.SettledSubmissionRecord, offers: Iterable<string>, harness?: durable.Harness): Promise<Receipt> {
 	const accepted: string[] = [];
 	let last = primary;
 	for (const offer of offers) {
 		const { record } = await admission(storage, offer);
-		if (!record) continue; // Not admitted, or withdrawn before the model saw it.
+		if (!record) continue;
 		if (record.status === "placed" || record.status === "queued") throw new Error("unsettled submission");
 		if (record.type !== "input" || !record.entry) continue;
 		accepted.push(offer);
@@ -66,8 +60,7 @@ export async function receipt(storage: durable.Storage, primary: durable.Settled
 	return { failed: result.status === "done" ? "" : (await failure(harness, result)).slice(0, 300), accepted };
 }
 
-// pi retains withdrawn IDs. Find the first unused or admitted suffix in
-// logarithmic reads; retries must reuse any input the model already saw.
+// Find the first unused or non-withdrawn suffix in O(log n) reads; reuse any input the model saw.
 export async function admission(storage: Pick<JournalStorage, "submissionByRequest">, id: string) {
 	const key = (n: number) => (n === 0 ? id : `${id}~${n}`);
 	let low = 0;
@@ -88,17 +81,14 @@ export async function admission(storage: Pick<JournalStorage, "submissionByReque
 	}
 }
 
-// One index serves both the pre-resume fence and the ordered receipt. Only
-// IDs the server still authorizes may be recovered, even if already settled.
 export async function authorize(req: TurnRequest, harness: durable.Harness, storage: JournalStorage) {
 	const { submissions } = await harness.inspect(ctx);
-	const joined = new Map<durable.SubmissionId, string>();
 	if (req.sender_plan) {
-		// No suffixes, withdrawals or replay across payer boundaries.
 		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
 		return { requestId: req.id, joined: new Set<string>() };
 	}
 	const { requestId } = await admission(storage, req.id);
+	const joined = new Map<durable.SubmissionId, string>();
 	for (const id of req.replay ?? []) {
 		const { record } = await admission(storage, id);
 		if (record) joined.set(record.id, id);

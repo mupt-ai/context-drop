@@ -1,22 +1,19 @@
-// Session adapters: scoped tools, models, attachments and access to persisted sessions.
-import { checkSavedKey } from "./credential-keys.ts";
+// Session adapters: tools, model invocation fencing, attachments, reads, and key checks.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
-import { openModels, selection } from "./models.ts";
-import * as sandbox from "./sandbox/index.ts";
+import { createAssistantMessageEventStream, type AssistantMessage, type ImageContent, type Models, type TextContent } from "@earendil-works/pi-ai";
+import { verifyKey } from "@mupt-ai/dari-gateway/keys";
+import { DARI_ROUTER, openModels, selection } from "./models.ts";
+import { drop, JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
+import { logClient, postServer } from "./store.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { drop, JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
-import { logClient, serverUrl } from "./store.ts";
 
 type Settled = durable.SettledSubmissionRecord;
 
-// failure says why a run ended without an answer.
 export async function failure(harness: durable.Harness | undefined, settled: Exclude<Settled, { status: "done" }>): Promise<string> {
 	const live = await harness?.snapshot(durable.LiveDoc, durable.ROOT_CONVERSATION_ID, ctx).catch(() => undefined);
 	const detail = live?.runFailure?.detail ?? settled.detail;
@@ -24,31 +21,17 @@ export async function failure(harness: durable.Harness | undefined, settled: Exc
 	return why ? `${settled.reason}: ${why}` : settled.reason;
 }
 
-// The tools that run on the agent's own computer are pi-durable's own, by the names the server lets them by.
 const COMPUTER_TOOLS = { bash: createBashTool(), read: createReadTool(), write: createWriteTool(), edit: createEditTool() };
 const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => name in COMPUTER_TOOLS;
 
-// callTool is one call of one of the org's tools, made to the org server as this agent, which checks it against what
-// the agent was given and runs it. It names the message it is made for, so a call that outlives that message's turn
-// (one still in flight when the server gave up on it) is refused rather than taken for the next message's.
 async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal: AbortSignal) {
-	const res = await fetch(`${serverUrl(req)}/tool`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ tool, args: args ?? {}, turn: req.id, scope: req.scope }),
-		signal,
-	});
-	const raw = await res.text();
+	const { res, raw } = await postServer(req, "tool", { tool, args: args ?? {}, turn: req.id, scope: req.scope }, signal);
 	let data: { text?: string; error?: { message?: string } } = {};
-	try {
-		data = JSON.parse(raw);
-	} catch {}
+	try { data = JSON.parse(raw); } catch {}
 	if (!res.ok) throw new Error(data.error?.message ?? `the server answered ${res.status}: ${raw.slice(0, 300)}`);
 	return { output: [{ type: "text" as const, text: data.text ?? "" }] };
 }
 
-// pi-durable owns this decision and commits it at the end of the current
-// round. In particular, no new model request is started with the old payer.
 export const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { terminate: true }>({
 	name: "context-drop/handoff",
 	version: 1,
@@ -66,60 +49,39 @@ export const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { 
 export function registryFor(req: TurnRequest, signal: AbortSignal, afterTools: () => Promise<{ tasks: readonly durable.HookTask[] } | undefined>) {
 	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
-	registry.install(
-		durable.defineExtension({
-			name: "agent",
-			tasks: [FinishAtBoundary],
-			hooks: [durable.hook(durable.GenerationTask, { afterTools })],
-			// Its own text, not a coding agent's: it replaces any default preamble.
-			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
-			tools: tools
-				.filter((t) => !onComputer(t.name))
-				.map((t) =>
-					durable.defineTool({
-						name: t.name,
-						description: t.description,
-						parameters: t.schema ?? { type: "object" },
-						// Reading changes nothing, so a read cut off by a restart runs again. Anything else is never run
-						// twice: one cut off comes back to the model as interrupted, and the model decides.
-						...(t.safe ? { replay: "safe" } : {}),
-						execute: (params) => callTool(req, t.name, params as Record<string, unknown>, signal),
-					}),
-				),
-		}),
-	);
+	registry.install(durable.defineExtension({
+		name: "agent",
+		tasks: [FinishAtBoundary],
+		hooks: [durable.hook(durable.GenerationTask, { afterTools })],
+		sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
+		tools: tools.filter((t) => !onComputer(t.name)).map((t) => durable.defineTool({
+			name: t.name,
+			description: t.description,
+			parameters: t.schema ?? { type: "object" },
+			...(t.safe ? { replay: "safe" } : {}),
+			execute: (params) => callTool(req, t.name, params as Record<string, unknown>, signal),
+		})),
+	}));
 	if (req.computer) {
-		const names = tools.map((t) => t.name).filter(onComputer);
-		registry.install(durable.defineExtension({ name: "computer", tools: names.map((n) => COMPUTER_TOOLS[n]) }));
+		registry.install(durable.defineExtension({ name: "computer", tools: tools.map((t) => t.name).filter(onComputer).map((n) => COMPUTER_TOOLS[n]) }));
 	}
 	return registry;
 }
 
-// computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
-export function computerOf(req: TurnRequest) {
-	const c = req.computer;
-	return c && { ...c, org: req.org, agent: `${req.agent}/scope/${req.scope}` };
-}
-
 export const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 
-// Both built-in pi model tasks enter here, including compaction. SDK-internal
-// network retries remain inside one invocation; Context Drop never re-enters
-// it from an unresolved checkpoint. No model text enters the intent record.
+const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
+
+// Fence generation and compaction model calls with journal intents so crashes never double-spend.
 export function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal): Models {
 	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
 		input, kind, phase, signal ? AbortSignal.any([stopped, signal]) : stopped, ctx,
 	);
-	// The response hook can also see SDK-internal retries. Require a matching
-	// terminal error, not a status from an earlier attempt or text alone.
 	let status = 0;
 	const observe = (response: { status: number }) => { status = response.status; };
 	const outcome = (message: AssistantMessage) => {
-		// Keep transport losses and ambiguous upstream errors parked. An
-		// explicit rejection (including context overflow before compaction) is
-		// a known outcome; SDK-internal retries have already happened here.
 		const error = message.errorMessage ?? "";
-		const refusal = [400, 401, 402, 403, 404, 413, 422, 429].includes(status) && !message.content.length &&
+		const refusal = REFUSALS.has(status) && !message.content.length &&
 			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^[\w.-]+ API error \((\d+)\):/.exec(error)?.[1] === String(status));
 		if (message.stopReason === "deferred" || message.stopReason === "aborted" || (message.stopReason === "error" && !refusal)) throw new UncertainInvocation();
 		storage.confirmInvocation();
@@ -149,19 +111,12 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 	});
 }
 
-// IMAGE_CAP bounds each image a message gives the model, whatever more the model would take: it is kept in the
-// conversation, and its log, and is sent again with later requests as the rest of the conversation is.
 const IMAGE_CAP = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1.5 * 1024 * 1024 };
-
 let processor: Promise<ImageProcessor> | undefined;
 
-// inputOf is a message as the model is given it: its text, and the images it came with, each decoded and fitted to
-// the model's limits and IMAGE_CAP. One that can't be is left out, and the model is told. A model without image input
-// is shown a placeholder for each, by pi-durable, so a vision model the agent changes to sees them.
 export async function inputOf(req: Pick<TurnRequest, "text" | "images">, use: TurnRequest["model"], models: Models): Promise<string | (TextContent | ImageContent)[]> {
 	if (!req.images?.length) return req.text;
-	const model = models.getModel(use.provider, use.model);
-	const limits = imageLimits(model);
+	const limits = imageLimits(models.getModel(use.provider, use.model));
 	const capped = {
 		maxWidth: Math.min(limits.maxWidth, IMAGE_CAP.maxWidth),
 		maxHeight: Math.min(limits.maxHeight, IMAGE_CAP.maxHeight),
@@ -184,25 +139,9 @@ export async function inputOf(req: Pick<TurnRequest, "text" | "images">, use: Tu
 }
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };
-const partText = (content: string | Part[] | undefined) =>
-	typeof content === "string"
-		? content
-		: (content ?? [])
-				.filter((p) => p.type === "text")
-				.map((p) => p.text ?? "")
-				.join("\n");
-
-// transcript turns a conversation's entries into what `context-drop read` shows.
-// What a message of an entry looks like, as far as a transcript reads it.
-interface Message {
-	role: string;
-	timestamp?: number;
-	content?: string | Part[];
-	stopReason?: string;
-	errorMessage?: string;
-	toolCallId?: string;
-	isError?: boolean;
-}
+type Message = { role: string; timestamp?: number; content?: string | Part[]; stopReason?: string; errorMessage?: string; toolCallId?: string; isError?: boolean };
+const partText = (content?: string | Part[]) =>
+	typeof content === "string" ? content : (content ?? []).filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n");
 
 async function transcript(storage: durable.Storage, limit?: number): Promise<Line[]> {
 	const conversationId = durable.ROOT_CONVERSATION_ID;
@@ -235,8 +174,6 @@ async function transcript(storage: durable.Storage, limit?: number): Promise<Lin
 	return out;
 }
 
-// read returns an agent's latest entries, in the middle of a message too. It reads a copy of the log kept apart from
-// the one messages run on, and changes neither the copy nor the log.
 export function read(req: ReadRequest): Promise<Line[]> {
 	const key = `read\0${keyOf(req.org, req.agent)}\0${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}\0${req.scope ?? ""}`;
 	return exclusive(key, async () => {
@@ -247,7 +184,6 @@ export function read(req: ReadRequest): Promise<Line[]> {
 	});
 }
 
-// Recover a lost acknowledgement without resuming work or opening a payer's account.
 export async function turnStatus(req: ReadRequest & { id: string }) {
 	const copy = await openCopy(logClient(req, req.scope ? req.id : ""));
 	if (copy.invocation) return { status: "uncertain" };
@@ -255,14 +191,21 @@ export async function turnStatus(req: ReadRequest & { id: string }) {
 	return { status: item?.type === "input" ? item.status : "unknown" };
 }
 
-// check tries a model with one prompt, before an agent is made with it.
+/** Catalog/auth probe for the vault; never follow redirects with a saved key. */
+export async function checkSavedKey({ model, key }: CheckRequest, request: typeof fetch = fetch) {
+	const baseUrl = model.base_url || (model.provider === "dari" ? DARI_ROUTER : "");
+	const result = await verifyKey(model.provider, key, {
+		...(baseUrl ? { endpoint: { baseUrl } } : {}),
+		fetch: (input, init) => request(input, { ...init, redirect: "error" }),
+	});
+	return result.ok ? { checked: result.checked } : { failed: "The provider did not accept that API key.", checked: false };
+}
+
 export async function check(req: CheckRequest): Promise<string> {
 	if (!req.model.model && req.model.provider === "vercel-ai-gateway") {
 		const result = await checkSavedKey(req);
 		return result.failed ?? (result.checked ? "" : "Could not verify the Vercel AI Gateway key. Try again.");
 	}
-	// These providers have no default model. Validate a reusable key without
-	// picking an arbitrary model or following a redirect with its credentials.
 	if (!req.model.model && (req.model.provider === "custom" || req.model.provider === "openrouter")) {
 		const custom = req.model.provider === "custom";
 		const url = custom ? `${req.model.base_url}/models` : "https://openrouter.ai/api/v1/key";
@@ -274,10 +217,7 @@ export async function check(req: CheckRequest): Promise<string> {
 			}
 			const { data } = (await res.json()) as { data?: unknown };
 			if (custom ? Array.isArray(data) : data && typeof data === "object" && !Array.isArray(data)) return "";
-		} catch {
-			// Refused redirects, network failures and malformed responses are failed
-			// checks. Never return upstream bodies or exception details with a key.
-		}
+		} catch {}
 		return "Could not verify the key. Check the endpoint and try again.";
 	}
 	const models = openModels(req.model, req.key);
@@ -291,7 +231,6 @@ export async function check(req: CheckRequest): Promise<string> {
 	}
 }
 
-// forget drops what this instance holds of an agent, once it is removed.
 export function forget(org: string, agent: string) {
 	drop(`turn\0${keyOf(org, agent)}`);
 	drop(`read\0${keyOf(org, agent)}`);
