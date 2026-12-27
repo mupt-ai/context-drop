@@ -1980,16 +1980,16 @@
       const share = !!scope && keep.checked;
       // Fixed subscriptions and inline model keys make personal hires. The shared
       // sandbox must not turn either into an org hire unless the owner shares the model key.
-      const personal = sub || (!!body.key && !share);
+      const personal = !creds?.can_org || sub || (!!body.key && !share);
       const saved = personal ? null : orgSandbox();
       const missing = !saved && !list.server_sandbox;
       if (credsRequest) sandbox.replaceChildren("Loading credentials…");
       else if (!creds) sandbox.replaceChildren(credentialWait(refreshCredentials));
       else if (saved) sandbox.textContent = "E2B Account: " + (saved.label || "Organization’s Saved E2B Key");
       else if (!missing) sandbox.textContent = "E2B Account: The Server’s E2B Account";
-      else if (personal && creds.can_org && orgSandbox()) sandbox.textContent = "Personal hires can’t use the organization’s saved sandbox. Choose a shared model credential or use a server with an E2B account.";
-      else sandbox.replaceChildren(creds.can_org ? "No organization sandbox credential is saved. Add one in " : "An organization owner can set up a sandbox in ",
-        sandboxLink(() => $("dialog").close()), ".");
+      else if (personal) sandbox.textContent = "Personal hires need a server with an E2B account and can’t use a saved organization key." +
+        (creds.can_org ? " Choose a shared model to create an organization hire instead." : "");
+      else sandbox.replaceChildren("No organization sandbox credential is saved. Add one in ", sandboxLink(() => $("dialog").close()), ".");
       go.textContent = busy ? "Making Hire…" : sub && body.plan_at ? "Make Hire · Use " + payerName(body) + " Subscription" : "Make Agent";
       go.disabled = busy || !list.can_make || !creds || !!credsRequest || missing ||
         (!bySender && (fields.needsPlan() || (sub && (!fields.payerConfirmed() || !!fields.unsigned()))));

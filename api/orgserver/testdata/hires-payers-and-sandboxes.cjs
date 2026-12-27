@@ -136,9 +136,21 @@ async function check(browser, mobile) {
     await newHire();
     await dialog.getByText("No organization sandbox credential is saved.", { exact: false }).waitFor();
     assert.ok(await make.isDisabled());
+    await choose(dialog, "Provider", "Subscription");
+    await choose(dialog, "Plan", "ChatGPT · Workshop");
+    await dialog.getByText("Personal hires need a server with an E2B account", { exact: false }).waitFor();
+    assert.equal(await dialog.getByRole("link", { name: "Credentials", exact: true }).count(), 0);
+    assert.ok(await button(dialog, "Make Hire · Use ChatGPT · Workshop Subscription").isDisabled());
+    await choose(dialog, "Provider", "The Server's Model");
     await capture("create-missing");
     await dialog.getByRole("link", { name: "Credentials", exact: true }).click();
     await page.getByRole("heading", { name: "Sandboxes", exact: true }).waitFor();
+    inventory.can_org = false;
+    await go("hires");
+    await newHire();
+    await dialog.getByText("Personal hires need a server with an E2B account", { exact: false }).waitFor();
+    assert.ok(await make.isDisabled());
+    assert.equal(await dialog.getByRole("link", { name: "Credentials", exact: true }).count(), 0);
     assert.deepEqual(errors, []);
   } catch (err) {
     if (errors.length) console.error(errors);
