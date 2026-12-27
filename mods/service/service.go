@@ -2,6 +2,7 @@ package modsserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -36,7 +38,7 @@ type liveCall struct {
 	expires time.Time
 }
 
-// Service deploys, lists, inspects, and runs orgs' mods.
+// Service deploys, lists, inspects, and runs orgs' mods. Make one with NewService.
 type Service struct {
 	store *Store
 	rt    *Runtime
@@ -45,23 +47,17 @@ type Service struct {
 	// accepts tokens from any live instance regardless of start order and rejects tokens from
 	// stopped or crashed instances once their heartbeat expires.
 	InstanceID string
-	// HeartbeatEvery controls how often this instance heartbeats to the org server while calls
-	// are executing (default DefaultHeartbeatEvery).
+	// HeartbeatEvery is how often this instance heartbeats to the org server while calls are executing.
 	HeartbeatEvery time.Duration
-	// APIBase optionally pins the org server URL mods call back into. When empty, CallWithAPIBase
-	// uses the api_base supplied by the authenticated org server on each Call request.
+	// APIBase optionally pins the org server URL mods call back into. When empty, each call uses the
+	// api_base the org server sent with it.
 	APIBase string
 	// KVBase is this mods service's loopback URL that running mods call directly for KV operations.
 	KVBase string
 	// Secret signs stateless cdx_ mod tokens and authenticates service-to-service requests.
 	Secret string
-	// Timeout bounds one call (default mods.DefaultTimeout).
+	// Timeout bounds one call.
 	Timeout time.Duration
-	// ExtensionTypes optionally supplies per-org extension TypeScript declarations when Service
-	// is used directly in-process.
-	ExtensionTypes func(org string) map[string]string
-	// HTTP is used for outbound control notifications (e.g. token revocation and heartbeats).
-	HTTP *http.Client
 
 	liveMu       sync.Mutex
 	shuttingDown bool
@@ -69,24 +65,10 @@ type Service struct {
 	wg           sync.WaitGroup
 
 	beatMu   sync.Mutex
-	lastBeat map[string]time.Time
+	lastBeat map[string]time.Time // org server URL → when it last took a heartbeat
 
 	lastSweep atomic.Int64 // unix milliseconds
 }
-
-// SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
-func (s *Service) SetExtensionTypesProvider(fn func(org string) map[string]string) {
-	s.ExtensionTypes = fn
-}
-
-func (s *Service) extTypesFor(org string) map[string]string {
-	if s.ExtensionTypes == nil {
-		return nil
-	}
-	return s.ExtensionTypes(org)
-}
-
-var _ mods.ModsClient = (*Service)(nil)
 
 // NewService constructs a mods Service backed by store and Deno runtime rt.
 func NewService(store *Store, rt *Runtime, apiBase, kvBase, secret string, log *slog.Logger) *Service {
@@ -114,21 +96,12 @@ func newRandomID() string {
 	return hex.EncodeToString(b)
 }
 
-func (s *Service) heartbeatInterval() time.Duration {
-	if s.HeartbeatEvery > 0 {
-		return s.HeartbeatEvery
-	}
-	return DefaultHeartbeatEvery
-}
-
+// registerCall records a call as running; it is false once the service is shutting down.
 func (s *Service) registerCall(callID string, lc liveCall) bool {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.shuttingDown {
 		return false
-	}
-	if s.liveCalls == nil {
-		s.liveCalls = map[string]liveCall{}
 	}
 	s.liveCalls[callID] = lc
 	s.wg.Add(1)
@@ -137,36 +110,22 @@ func (s *Service) registerCall(callID string, lc liveCall) bool {
 
 // IsCallLive reports whether a mod invocation with callID is currently executing.
 func (s *Service) IsCallLive(callID string) bool {
-	if callID == "" {
-		return false
-	}
 	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
 	_, ok := s.liveCalls[callID]
-	s.liveMu.Unlock()
 	return ok
 }
 
-func (s *Service) isShuttingDown() bool {
-	s.liveMu.Lock()
-	down := s.shuttingDown
-	s.liveMu.Unlock()
-	return down
-}
-
+// endCall forgets a running call and revokes its token, unless Shutdown did already.
 func (s *Service) endCall(callID string) {
 	s.liveMu.Lock()
 	lc, ok := s.liveCalls[callID]
-	if ok {
-		delete(s.liveCalls, callID)
-	}
+	delete(s.liveCalls, callID)
 	s.liveMu.Unlock()
-	if !ok {
-		return // already drained and revoked by Shutdown
-	}
-	if lc.apiBase != "" && s.Secret != "" {
+	if ok && lc.apiBase != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = s.revokeOnOrgServer(ctx, lc.apiBase, callID, lc.expires)
+		s.revoke(ctx, callID, lc)
 	}
 }
 
@@ -179,55 +138,24 @@ func (s *Service) Shutdown(ctx context.Context) {
 	inFlight := s.liveCalls
 	s.liveCalls = map[string]liveCall{}
 	s.liveMu.Unlock()
-
-	for _, lc := range inFlight {
-		if lc.cancel != nil {
-			lc.cancel()
-		}
-	}
-
-	// Collect every org-server base URL this instance has talked to so we mark ourselves stopped.
-	bases := map[string]struct{}{}
-	if s.APIBase != "" {
-		bases[s.APIBase] = struct{}{}
-	}
-	for _, lc := range inFlight {
-		if lc.apiBase != "" {
-			bases[lc.apiBase] = struct{}{}
-		}
-	}
 	s.beatMu.Lock()
-	for base := range s.lastBeat {
-		bases[base] = struct{}{}
-	}
+	beaten := slices.Collect(maps.Keys(s.lastBeat))
 	s.beatMu.Unlock()
 
-	var notifyWG sync.WaitGroup
-	if s.Secret != "" {
-		for callID, lc := range inFlight {
-			if lc.apiBase == "" {
-				continue
-			}
-			notifyWG.Add(1)
-			go func(id, apiBase string, exp time.Time) {
-				defer notifyWG.Done()
-				_ = s.revokeOnOrgServer(ctx, apiBase, id, exp)
-			}(callID, lc.apiBase, lc.expires)
+	var notices sync.WaitGroup
+	for callID, lc := range inFlight {
+		lc.cancel()
+		if lc.apiBase != "" {
+			notices.Go(func() { s.revoke(ctx, callID, lc) })
 		}
-		if s.InstanceID != "" {
-			for base := range bases {
-				notifyWG.Add(1)
-				go func(apiBase string) {
-					defer notifyWG.Done()
-					_ = s.beatOnOrgServer(ctx, apiBase, true)
-				}(base)
-			}
-		}
+	}
+	for _, apiBase := range beaten {
+		notices.Go(func() { _ = s.beat(ctx, apiBase, true) })
 	}
 
 	done := make(chan struct{})
 	go func() {
-		notifyWG.Wait()
+		notices.Wait()
 		s.wg.Wait()
 		close(done)
 	}()
@@ -237,164 +165,95 @@ func (s *Service) Shutdown(ctx context.Context) {
 	}
 }
 
+// ensureHeartbeat heartbeats to the org server unless it took one just now.
 func (s *Service) ensureHeartbeat(ctx context.Context, apiBase string) error {
-	if apiBase == "" || s.Secret == "" {
+	if apiBase == "" {
 		return nil
 	}
-	if s.InstanceID == "" {
-		return errors.New("mods service instance ID is empty")
-	}
-	every := s.heartbeatInterval()
 	s.beatMu.Lock()
 	last := s.lastBeat[apiBase]
 	s.beatMu.Unlock()
-	if !last.IsZero() && time.Since(last) < every/2 {
+	if time.Since(last) < s.HeartbeatEvery/2 {
 		return nil
 	}
-	return s.beatOnOrgServer(ctx, apiBase, false)
+	return s.beat(ctx, apiBase, false)
 }
 
-func (s *Service) runCallHeartbeat(ctx context.Context, apiBase string) {
-	if apiBase == "" || s.Secret == "" || s.InstanceID == "" {
-		return
-	}
-	every := s.heartbeatInterval()
-	t := time.NewTicker(every)
+// keepBeating heartbeats until ctx ends. A failed beat is logged, and tried again on the next tick.
+func (s *Service) keepBeating(ctx context.Context, apiBase string) {
+	t := time.NewTicker(s.HeartbeatEvery)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// ensureHeartbeat logs warnings/errors on failure; keep ticking so transient
-			// org-server errors recover on the next interval.
 			_ = s.ensureHeartbeat(ctx, apiBase)
 		}
 	}
 }
 
-func (s *Service) beatOnOrgServer(parent context.Context, apiBase string, stopped bool) error {
-	payload := map[string]any{
-		"instance_id": s.InstanceID,
-		"stopped":     stopped,
+// beat tells the org server that this instance is running, or has stopped.
+func (s *Service) beat(ctx context.Context, apiBase string, stopped bool) error {
+	err := s.tellOrgServer(ctx, apiBase, "/v1/mods/heartbeat", map[string]any{"instance_id": s.InstanceID, "stopped": stopped})
+	if err == nil && !stopped {
+		s.beatMu.Lock()
+		s.lastBeat[apiBase] = time.Now()
+		s.beatMu.Unlock()
 	}
-	err := s.postControl(parent, apiBase, "/v1/mods/heartbeat", payload, controlRetries,
-		"mods instance heartbeat", "instance", s.InstanceID, "stopped", stopped)
+	return err
+}
+
+// revoke has the org server refuse a call's token from now on.
+func (s *Service) revoke(ctx context.Context, callID string, lc liveCall) {
+	_ = s.tellOrgServer(ctx, lc.apiBase, "/v1/mods/revoke", map[string]any{"call_id": callID, "expires": lc.expires.UnixMilli()})
+}
+
+// tellOrgServer posts payload to the org server, trying controlRetries times, and logs each failure.
+func (s *Service) tellOrgServer(ctx context.Context, apiBase, path string, payload map[string]any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	if !stopped {
-		s.beatMu.Lock()
-		if s.lastBeat == nil {
-			s.lastBeat = map[string]time.Time{}
+	for attempt := 1; ; attempt++ {
+		err := s.postOnce(ctx, strings.TrimRight(apiBase, "/")+path, body)
+		if err == nil {
+			return nil
 		}
-		s.lastBeat[apiBase] = time.Now()
-		s.beatMu.Unlock()
+		s.log.Warn("org server not told", "path", path, "payload", payload, "attempt", attempt, "err", err)
+		if attempt == controlRetries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * 75 * time.Millisecond):
+		}
+	}
+}
+
+func (s *Service) postOnce(ctx context.Context, endpoint string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(mods.SecretHeader, s.Secret)
+	res, err := controlHTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+		return fmt.Errorf("HTTP %d: %s", res.StatusCode, bytes.TrimSpace(snippet))
 	}
 	return nil
 }
 
-func (s *Service) revokeOnOrgServer(parent context.Context, apiBase, callID string, expires time.Time) error {
-	payload := map[string]any{
-		"call_id": callID,
-		"expires": expires.UnixMilli(),
-	}
-	return s.postControl(parent, apiBase, "/v1/mods/revoke", payload, controlRetries,
-		"mod call token revocation", "call_id", callID)
-}
-
-func (s *Service) postControl(parent context.Context, apiBase, path string, payload any, attempts int, what string, attrs ...any) error {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		s.log.Error("marshaling "+what, append(attrs, "err", err)...)
-		return err
-	}
-	cl := s.HTTP
-	if cl == nil {
-		cl = controlHTTPClient
-	}
-	endpoint := strings.TrimRight(apiBase, "/") + path
-	var lastErr error
-	for attempt := range attempts {
-		if err := parent.Err(); err != nil {
-			lastErr = err
-			break
-		}
-		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			cancel()
-			s.log.Error("building "+what+" request", append(attrs, "err", err)...)
-			return err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(mods.SecretHeader, s.Secret)
-		res, err := cl.Do(req)
-		if err == nil {
-			snippet, readErr := io.ReadAll(io.LimitReader(res.Body, 512))
-			_ = res.Body.Close()
-			cancel()
-			if res.StatusCode >= 200 && res.StatusCode < 300 {
-				return nil
-			}
-			msg := strings.TrimSpace(string(snippet))
-			if readErr != nil && msg == "" {
-				msg = readErr.Error()
-			}
-			lastErr = fmt.Errorf("HTTP %d: %s", res.StatusCode, msg)
-			s.log.Warn(what+" failed", append(attrs, "status", res.StatusCode, "body", msg, "attempt", attempt+1)...)
-		} else {
-			cancel()
-			lastErr = err
-			s.log.Warn(what+" failed", append(attrs, "err", err, "attempt", attempt+1)...)
-		}
-		if attempt+1 < attempts {
-			backoff := time.Duration(attempt+1) * 75 * time.Millisecond
-			select {
-			case <-parent.Done():
-				lastErr = parent.Err()
-				s.log.Error(what+" failed after retries", append(attrs, "attempts", attempt+1, "err", lastErr)...)
-				return lastErr
-			case <-time.After(backoff):
-			}
-		}
-	}
-	s.log.Error(what+" failed after retries", append(attrs, "attempts", attempts, "err", lastErr)...)
-	return lastErr
-}
-
-// currentCan returns the mod's current capability list, or false if the mod no longer exists.
-func (s *Service) currentCan(org, name string) ([]string, bool, error) {
-	m, _, err := s.store.Get(org, name)
-	if errors.Is(err, mods.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return m.Can, true, nil
-}
-
-func hasCapability(can []string, want string) bool {
-	return slices.Contains(can, want)
-}
-
-// CallTimeout returns the configured per-call timeout.
-func (s *Service) CallTimeout() time.Duration {
-	if s.Timeout > 0 {
-		return s.Timeout
-	}
-	return mods.DefaultTimeout
-}
-
-// Describe checks a mod's source against capabilities and returns its metadata.
-func (s *Service) Describe(ctx context.Context, source string, capabilities []string) (mods.Meta, error) {
-	return s.DescribeWithTypes(ctx, source, capabilities, s.extTypesFor(""))
-}
-
-// DescribeWithTypes checks a mod's source against capabilities with extension TypeScript declarations
-// exposed via "@contextdrop/ext/<name>" in the Deno import map.
-func (s *Service) DescribeWithTypes(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (mods.Meta, error) {
+// Describe checks a mod's source against capabilities and returns its metadata. extTypes maps extension
+// names to TypeScript declarations, which the mod imports as "@contextdrop/ext/<name>".
+func (s *Service) Describe(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (mods.Meta, error) {
 	if len(source) > 1<<20 {
 		return mods.Meta{}, mods.Errorf("bad_request", "a mod is one file of at most 1 MB")
 	}
@@ -462,16 +321,12 @@ func (s *Service) Delete(_ context.Context, org, name string) error {
 }
 
 // Details returns the org's mods with their source and call usage.
-func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) {
-	list, err := s.store.List(org)
+func (s *Service) Details(ctx context.Context, org string) ([]mods.Detail, error) {
+	list, err := s.List(ctx, org)
 	if err != nil {
 		return nil, err
 	}
 	usage, err := s.store.Usage(org)
-	if err != nil {
-		return nil, err
-	}
-	stored, err := s.store.Stored(org)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +336,7 @@ func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, mods.Detail{Summary: summaryOf(m, stored[m.Name]), Source: src, Usage: usage[m.Name]})
+		out = append(out, mods.Detail{Summary: m, Source: src, Usage: usage[m.Name]})
 	}
 	return out, nil
 }
@@ -512,13 +367,8 @@ func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
 	return out, nil
 }
 
-// Call runs a mod using the service's default APIBase.
-func (s *Service) Call(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int) (json.RawMessage, error) {
-	return s.CallWithAPIBase(ctx, org, name, input, caller, depth, "")
-}
-
-// CallWithAPIBase runs a mod, resolving the org server callback URL from s.APIBase (if pinned) or apiBase.
-func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string, extTypes ...map[string]string) (json.RawMessage, error) {
+// Call runs a mod, which calls back into the org server at apiBase unless s.APIBase pins another.
+func (s *Service) Call(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string, extTypes map[string]string) (json.RawMessage, error) {
 	if depth > 4 {
 		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
 	}
@@ -529,19 +379,14 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if err != nil {
 		return nil, err
 	}
-	blocked := map[string]bool{}
-	for _, b := range caller.BlockedCaps {
-		blocked[b] = true
-	}
 	can := map[string]bool{}
 	for _, c := range m.Can {
-		if !blocked[c] {
+		if !slices.Contains(caller.BlockedCaps, c) {
 			can[c] = true
 		}
 	}
-	timeout := s.CallTimeout()
 	callID := newRandomID()
-	expires := time.Now().Add(timeout + time.Minute)
+	expires := time.Now().Add(s.Timeout + time.Minute)
 	grant := mods.Grant{CallID: callID, InstanceID: s.InstanceID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
 	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
@@ -550,39 +395,21 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if len(input) == 0 {
 		input = json.RawMessage("{}")
 	}
-	base := s.APIBase
-	if base == "" {
-		base = apiBase
-	}
-	kvBase := s.KVBase
-	if kvBase == "" {
-		kvBase = base
-	}
+	base := cmp.Or(s.APIBase, apiBase)
 	var allowNet []string
-	if u, err := url.Parse(base); err == nil && u.Host != "" {
-		allowNet = append(allowNet, u.Host)
-	}
-	if u, err := url.Parse(kvBase); err == nil && u.Host != "" {
-		allowNet = append(allowNet, u.Host)
-	}
-	var types map[string]string
-	if len(extTypes) > 0 && len(extTypes[0]) > 0 {
-		types = extTypes[0]
-	} else {
-		types = s.extTypesFor(org)
-	}
-	if s.isShuttingDown() {
-		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
+	for _, reachable := range []string{base, s.KVBase} {
+		if u, err := url.Parse(reachable); err == nil && u.Host != "" {
+			allowNet = append(allowNet, u.Host)
+		}
 	}
 	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	// Register this instance's heartbeat synchronously before starting Deno so callbacks are
 	// authorized from the first request. Fail closed if the org server cannot record liveness.
 	if err := s.ensureHeartbeat(callCtx, base); err != nil {
-		cancel()
 		return nil, mods.Errorf("unavailable", "could not register mods service heartbeat with org server: %v", err)
 	}
 	if !s.registerCall(callID, liveCall{cancel: cancel, apiBase: base, expires: expires}) {
-		cancel()
 		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
 	}
 	defer func() {
@@ -590,14 +417,14 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		s.endCall(callID)
 		s.wg.Done()
 	}()
-	go s.runCallHeartbeat(callCtx, base)
+	go s.keepBeating(callCtx, base)
 	s.wg.Go(s.sweepKV)
 	out, err := s.rt.exec(callCtx, src, invocation{
 		Mode:   "run",
 		Input:  input,
 		Caller: caller,
-		API:    &API{Base: base, KVBase: kvBase, Org: org, Token: tok},
-	}, allowNet, timeout, types)
+		API:    &API{Base: base, KVBase: s.KVBase, Org: org, Token: tok},
+	}, allowNet, s.Timeout, extTypes)
 	// Every run counts, however it ends; a count that cannot be kept never fails the call.
 	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
 		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)

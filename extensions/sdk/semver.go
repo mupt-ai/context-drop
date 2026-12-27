@@ -93,14 +93,6 @@ func (v Semver) Compare(other Semver) int {
 	}
 }
 
-func (v Semver) String() string {
-	s := fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
-	if v.Pre != "" {
-		s += "-" + v.Pre
-	}
-	return s
-}
-
 // MatchSemverRange reports whether version satisfies constraint.
 // Supported syntax:
 //   - "*" or "" (any version)

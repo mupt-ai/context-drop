@@ -251,38 +251,3 @@ func TestSweepDeletesOnlyWhatExpired(t *testing.T) {
 		}
 	})
 }
-
-// A database from before values could expire keeps its data, for good, and what is there counts.
-func TestDataFromBeforeExpiryIsKeptAndCounted(t *testing.T) {
-	databases(t, func(t *testing.T, d *db.DB) {
-		if err := d.Migrate(`CREATE TABLE mod_kv (org TEXT NOT NULL, mod TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (org, mod, key))`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := d.Exec(`INSERT INTO mod_kv VALUES ('acme', 'board', 'old', '"kept"')`); err != nil {
-			t.Fatal(err)
-		}
-		// Copied to a mods service's own database, and upgraded in place.
-		copied := openStore(t, openTestDB(t, "copied.db"))
-		if n, err := copied.MigrateFrom(t.Context(), d); err != nil || n != 1 {
-			t.Fatalf("copied %d rows, %v", n, err)
-		}
-		for _, s := range []*Store{copied, openStore(t, d)} {
-			if v := get(t, s, "old"); v != `"kept"` {
-				t.Fatalf("old value = %s", v)
-			}
-			if stored, err := s.Stored("acme"); err != nil || stored["board"] != int64(len(`old"kept"`)) {
-				t.Fatalf("stored = %v, %v", stored, err)
-			}
-			// While a release rolls out, a server from before sizes were kept still writes.
-			if _, err := s.db.Exec(`INSERT INTO mod_kv (org, mod, key, value) VALUES ('acme', 'late', 'a', '"123"'), ('acme', 'late', 'b', '1')`); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := s.KV("acme", "late", "set", "a", json.RawMessage(`null`), nil, 0); err != nil {
-				t.Fatal(err)
-			}
-			if stored, err := s.Stored("acme"); err != nil || stored["late"] != int64(len(`b1`)) {
-				t.Fatalf("stored = %v, %v; want 2 for late", stored, err)
-			}
-		}
-	})
-}

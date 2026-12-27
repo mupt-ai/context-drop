@@ -46,7 +46,7 @@ func StartLoopback(store *Store, rt *Runtime, apiBase, secret string, timeout ti
 		BaseURL: baseURL,
 		Secret:  secret,
 		APIBase: apiBase,
-		Timeout: svc.CallTimeout(),
+		Timeout: svc.Timeout,
 	}
 	return client, stop, nil
 }

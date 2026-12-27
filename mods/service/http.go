@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func (h *handler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := h.svc.DescribeWithTypes(r.Context(), in.Source, in.Capabilities, in.ExtensionTypes)
+	meta, err := h.svc.Describe(r.Context(), in.Source, in.Capabilities, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -137,12 +138,12 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.svc.CallTimeout() + time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.svc.Timeout + time.Minute))
 	caller := in.Caller
 	caller.OriginHost = in.OriginHost
 	caller.OriginMachine = in.OriginMachine
 	caller.BlockedCaps = in.BlockedCaps
-	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase, in.ExtensionTypes)
+	out, err := h.svc.Call(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -182,20 +183,20 @@ func (h *handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	g, ok := mods.VerifyGrant(h.svc.Secret, tok, time.Now())
-	if !ok || g.Org != r.PathValue("org") || !h.svc.IsCallLive(g.CallID) || (h.svc.InstanceID != "" && g.InstanceID != h.svc.InstanceID) {
+	if !ok || g.Org != r.PathValue("org") || !h.svc.IsCallLive(g.CallID) || g.InstanceID != h.svc.InstanceID {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid, expired, or ended mod token")
 		return
 	}
-	curCan, exists, err := h.svc.currentCan(g.Org, g.Mod)
+	m, _, err := h.svc.store.Get(g.Org, g.Mod)
+	if errors.Is(err, mods.ErrNotFound) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "mod no longer exists")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "could not check mod permissions")
 		return
 	}
-	if !exists {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "mod no longer exists")
-		return
-	}
-	if !g.Can["kv"] || !hasCapability(curCan, "kv") {
+	if !g.Can["kv"] || !slices.Contains(m.Can, "kv") {
 		writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", g.Mod, "kv"))
 		return
 	}

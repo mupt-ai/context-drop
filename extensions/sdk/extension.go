@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"time"
@@ -739,6 +740,21 @@ func Allowed(w http.ResponseWriter, c Caller, capability string) bool {
 		return false
 	}
 	return true
+}
+
+// CheckApproval is Host.Approved for a declarative command, which has no HTTP response to answer on. Until
+// an owner has approved, the error carries what the CLI needs to ask one.
+func CheckApproval(ctx context.Context, h Host, c Caller, action, what string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(HeaderApproval, ApprovalHeader(ctx))
+	rec := httptest.NewRecorder()
+	if h.Approved(rec, req, c, action, what) {
+		return nil
+	}
+	return parseRemotePoolError(rec.Code, rec.Body.Bytes())
 }
 
 // SealState seals fields and an expiry into an OAuth state parameter, so the provider hands them back

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS mod_kv (
 	mod TEXT NOT NULL,
 	key TEXT NOT NULL,
 	value TEXT NOT NULL,
+	expires_at BIGINT NOT NULL DEFAULT 0,
 	PRIMARY KEY (org, mod, key)
 );
 CREATE TABLE IF NOT EXISTS mod_kv_size (
@@ -63,30 +64,21 @@ CREATE TABLE IF NOT EXISTS mod_calls (
 CREATE TABLE IF NOT EXISTS mod_migrations (
 	name TEXT PRIMARY KEY,
 	done_at TEXT NOT NULL
-)`
+);
+CREATE INDEX IF NOT EXISTS mod_kv_expires ON mod_kv (expires_at) WHERE expires_at > 0`
 
 // OpenStore initializes the mods tables in d.
 func OpenStore(d *db.DB) (*Store, error) {
 	s := &Store{db: d}
-	err := d.Migrating(func(m db.Migration) error {
-		if err := m.Exec(schema); err != nil {
-			return err
-		}
-		// Unix milliseconds; 0 never expires.
-		if err := m.AddColumn("mod_kv", "expires_at", "BIGINT NOT NULL DEFAULT 0"); err != nil {
-			return err
-		}
-		return m.Exec(`CREATE INDEX IF NOT EXISTS mod_kv_expires ON mod_kv (expires_at) WHERE expires_at > 0;
-			CREATE INDEX IF NOT EXISTS mod_kv_order ON mod_kv (org, mod, ` + s.orderedKey() + `);` + sizeUncounted)
-	})
+	err := d.Migrate(schema + `;
+		CREATE INDEX IF NOT EXISTS mod_kv_order ON mod_kv (org, mod, ` + s.orderedKey() + `)`)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-// sizeUncounted records how much each mod stores that has data from before sizes were kept, or copied in
-// from elsewhere.
+// sizeUncounted records how much each mod stores whose data was copied in from elsewhere.
 const sizeUncounted = `INSERT INTO mod_kv_size SELECT org, mod, SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)) FROM mod_kv
 	WHERE NOT EXISTS (SELECT 1 FROM mod_kv_size s WHERE s.org = mod_kv.org AND s.mod = mod_kv.mod)
 	GROUP BY org, mod ON CONFLICT (org, mod) DO NOTHING`
@@ -99,9 +91,6 @@ func (s *Store) orderedKey() string {
 	}
 	return "key"
 }
-
-// DB returns the underlying database handle.
-func (s *Store) DB() *db.DB { return s.db }
 
 func scanMod(meta, author, deployed string) (*mods.Mod, error) {
 	var m mods.Mod

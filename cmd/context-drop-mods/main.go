@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -43,57 +44,29 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_MODS_DB           Postgres URL/DSN or SQLite file path (default <data dir>/mods.db)
   CONTEXT_DROP_DATA_DIR          default data directory for SQLite storage (default .data)
   CONTEXT_DROP_DENO              Deno executable for running mods (default: deno on PATH)
-  CONTEXT_DROP_MODS_MIGRATE_FROM optional Postgres URL/DSN or SQLite path to copy legacy mod tables from once
-  CONTEXT_DROP_MODS_DIR          optional legacy on-disk mods directory to import once
   CONTEXT_DROP_MODS_API_BASE     optional pinned org-server callback URL (default: per-call api_base from org server)
   CONTEXT_DROP_MODS_TIMEOUT      per-call execution timeout (default 15m)
   CONTEXT_DROP_DATABASE_CONNS    max open Postgres connections (default 8)
 `
 
 func run() error {
-	addr := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_ADDR"))
-	if addr == "" {
-		port := strings.TrimSpace(os.Getenv("PORT"))
-		if port == "" {
-			port = "8081"
-		}
-		addr = ":" + port
-	}
-	secret := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_SECRET"))
+	addr := env("CONTEXT_DROP_MODS_ADDR", ":"+env("PORT", "8081"))
+	secret := env("CONTEXT_DROP_MODS_SECRET", "")
 	if secret == "" {
 		return fmt.Errorf("CONTEXT_DROP_MODS_SECRET is required")
 	}
-	dataDir := strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATA_DIR"))
-	if dataDir == "" {
-		dataDir = ".data"
+	dbAddr := env("CONTEXT_DROP_MODS_DB", filepath.Join(env("CONTEXT_DROP_DATA_DIR", ".data"), "mods.db"))
+	apiBase := strings.TrimRight(env("CONTEXT_DROP_MODS_API_BASE", ""), "/")
+	timeout, err := durationEnv("CONTEXT_DROP_MODS_TIMEOUT", mods.DefaultTimeout)
+	if err != nil {
+		return err
 	}
-	dbAddr := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DB"))
-	if dbAddr == "" {
-		dbAddr = filepath.Join(dataDir, "mods.db")
-	}
-	deno := strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO"))
-	apiBase := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_API_BASE")), "/")
-	migrateFrom := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_MIGRATE_FROM"))
-	modsDir := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR"))
-
-	timeout := mods.DefaultTimeout
-	if raw := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_TIMEOUT")); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil || d <= 0 {
-			return fmt.Errorf("CONTEXT_DROP_MODS_TIMEOUT must be a positive duration, got %q", raw)
-		}
-		timeout = d
-	}
-	heartbeat := modsserver.DefaultHeartbeatEvery
-	if raw := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_HEARTBEAT")); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil || d <= 0 {
-			return fmt.Errorf("CONTEXT_DROP_MODS_HEARTBEAT must be a positive duration, got %q", raw)
-		}
-		heartbeat = d
+	heartbeat, err := durationEnv("CONTEXT_DROP_MODS_HEARTBEAT", modsserver.DefaultHeartbeatEvery)
+	if err != nil {
+		return err
 	}
 
-	rt, err := modsserver.NewRuntime(deno)
+	rt, err := modsserver.NewRuntime(env("CONTEXT_DROP_DENO", ""))
 	if err != nil {
 		return err
 	}
@@ -112,29 +85,6 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	if migrateFrom != "" && migrateFrom != dbAddr {
-		src, err := db.Open(migrateFrom)
-		if err != nil {
-			return fmt.Errorf("open migration source database: %w", err)
-		}
-		n, err := store.MigrateFrom(ctx, src)
-		_ = src.Close()
-		if err != nil {
-			return fmt.Errorf("migrate legacy mod tables: %w", err)
-		}
-		if n > 0 {
-			slog.Info("migrated legacy mod rows", "count", n)
-		}
-	}
-
-	if modsDir != "" {
-		if n, err := store.ImportDir(modsDir); err != nil {
-			return fmt.Errorf("import mods from %s: %w", modsDir, err)
-		} else if n > 0 {
-			slog.Info("imported mods from disk", "count", n, "dir", modsDir)
-		}
-	}
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -174,6 +124,24 @@ func run() error {
 		serveErr = err
 	}
 	return serveErr
+}
+
+// env is what an environment variable holds, trimmed, or def when it is unset.
+func env(name, def string) string {
+	return cmp.Or(strings.TrimSpace(os.Getenv(name)), def)
+}
+
+// durationEnv is the positive duration an environment variable holds, or def when it is unset.
+func durationEnv(name string, def time.Duration) (time.Duration, error) {
+	raw := env(name, "")
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration, got %q", name, raw)
+	}
+	return d, nil
 }
 
 func loopback(addr string) string {

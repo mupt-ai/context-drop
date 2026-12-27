@@ -213,7 +213,7 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 
 	// Valid token for a live call with kv capability succeeds.
 	const liveCallID = "call-live-1"
-	svc.registerCall(liveCallID, liveCall{expires: time.Now().Add(time.Minute)})
+	svc.registerCall(liveCallID, liveCall{cancel: func() {}, expires: time.Now().Add(time.Minute)})
 	goodTok, err := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, InstanceID: svc.InstanceID, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -416,7 +416,7 @@ export default mod({ name: "ping", description: "returns ok", run() { return "ok
 	svc := NewService(store, rt, orgSrv.URL, "", secret, nil)
 	svc.Timeout = 20 * time.Second
 
-	out, err := svc.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0)
+	out, err := svc.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0, "", nil)
 	if err != nil || string(out) != `"ok"` {
 		t.Fatalf("Call with 500->204 heartbeat = %s, %v; want \"ok\", nil", out, err)
 	}
@@ -449,9 +449,9 @@ export default mod({ name: "ping", description: "returns ok", run() { return "ok
 	if _, err := store2.Put("acme", mods.Meta{Name: "ping", Description: "returns ok"}, simpleMod, "laptop"); err != nil {
 		t.Fatal(err)
 	}
-	// Pass a nil Runtime: if CallWithAPIBase tried to launch Deno it would panic.
+	// Pass a nil Runtime: if Call tried to launch Deno it would panic.
 	svc2 := NewService(store2, nil, brokenOrg.URL, "", secret, nil)
-	_, err = svc2.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0)
+	_, err = svc2.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0, "", nil)
 	var me *mods.Error
 	if !errors.As(err, &me) || me.Code != "unavailable" || !strings.Contains(me.Message, "heartbeat") {
 		t.Fatalf("Call with always-500 heartbeat = %v, want unavailable heartbeat error", err)

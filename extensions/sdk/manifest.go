@@ -127,32 +127,6 @@ var AllNeeds = []Need{
 // KnownNeed reports whether n is a recognized Host API permission.
 func KnownNeed(n Need) bool { return slices.Contains(AllNeeds, n) }
 
-// NeedDescription returns a short human-readable explanation of a Host API permission for approval screens.
-func NeedDescription(n Need) string {
-	switch n {
-	case NeedFollowUp:
-		return "follow up only with the hire that requested it"
-	case NeedDeliver:
-		return "deliver messages into agents' sessions"
-	case NeedAsk:
-		return "ask a copy of an agent a question"
-	case NeedAddress:
-		return "resolve agent addresses to IDs"
-	case NeedAgentName:
-		return "read agent display names and machine photos"
-	case NeedApprovals:
-		return "request owner approvals for changes"
-	case NeedEntries:
-		return "read and write its own per-org log entries"
-	case NeedState:
-		return "read and write its own per-org state and claims"
-	case NeedRouting:
-		return "query front agents, channel listeners, and reach limits"
-	default:
-		return string(n)
-	}
-}
-
 // ToolAudience identifies which agent runtime exposes a tool.
 type ToolAudience string
 
@@ -336,6 +310,14 @@ type CommandRequest struct {
 	Poll         bool              `json:"poll,omitempty"`
 }
 
+// Flag is a flag of the command as text, trimmed: "" when it was not given.
+func (r CommandRequest) Flag(name string) string {
+	if v := r.Flags[name]; v != nil {
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	return ""
+}
+
 // CommandStepKind identifies what the CLI should render or prompt for in a CommandResponse.
 type CommandStepKind string
 
@@ -376,6 +358,16 @@ type CommandStep struct {
 type CommandResponse struct {
 	Steps []CommandStep `json:"steps"`
 	Done  bool          `json:"done,omitempty"`
+}
+
+// TextResponse is the answer of a command that is done, and prints lines.
+func TextResponse(lines ...string) CommandResponse {
+	return StepResponse(CommandStep{Kind: StepText, Text: strings.Join(lines, "\n")})
+}
+
+// StepResponse is the answer of a command that is done, and shows steps.
+func StepResponse(steps ...CommandStep) CommandResponse {
+	return CommandResponse{Steps: steps, Done: true}
 }
 
 // SummaryDescriptor describes static defaults for the console Connections page.

@@ -2,7 +2,6 @@ package modsserver
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -261,15 +260,9 @@ func (s *Store) lockOrg(tx *db.Tx, org string) error {
 
 // sizes returns how many bytes a mod stores, and how many all of its org's do.
 func sizes(tx *db.Tx, org, name string) (used, total int64, err error) {
-	var recorded sql.NullInt64
-	err = tx.QueryRow(`SELECT SUM(CASE WHEN mod = ? THEN bytes END), COALESCE(SUM(bytes), 0)
-		FROM mod_kv_size WHERE org = ?`, name, org).Scan(&recorded, &total)
-	if err != nil || recorded.Valid {
-		return recorded.Int64, total, err
-	}
-	// This is its first write, or its first since a server from before sizes were kept wrote for it.
-	err = tx.QueryRow(`SELECT COALESCE(SUM(OCTET_LENGTH(key) + OCTET_LENGTH(value)), 0) FROM mod_kv WHERE org = ? AND mod = ?`, org, name).Scan(&used)
-	return used, total + used, err
+	err = tx.QueryRow(`SELECT COALESCE(SUM(CASE WHEN mod = ? THEN bytes END), 0), COALESCE(SUM(bytes), 0)
+		FROM mod_kv_size WHERE org = ?`, name, org).Scan(&used, &total)
+	return used, total, err
 }
 
 // dropExpired deletes an org's expired entries and counts again what its mods store. The org must be

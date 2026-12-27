@@ -1,6 +1,5 @@
 // Package modsserver implements the standalone Context Drop mods service: Deno sandboxed execution,
-// persistent storage (mods, mod_kv, mod_versions, mod_calls), one-time migration from a legacy core
-// database, and the HTTP API used both standalone (cmd/context-drop-mods) and in-process on loopback.
+// persistent storage (mods, mod_kv, mod_versions, mod_calls), and the HTTP API used both standalone (cmd/context-drop-mods) and in-process on loopback.
 package modsserver
 
 import (
@@ -58,9 +57,6 @@ func NewRuntime(deno string) (*Runtime, error) {
 
 // Close removes the runtime's temporary directory.
 func (r *Runtime) Close() error {
-	if r == nil || r.dir == "" {
-		return nil
-	}
 	return os.RemoveAll(r.dir)
 }
 
@@ -93,7 +89,7 @@ func (e *ErrMod) Error() string { return e.Message }
 // exec runs one call and returns the mod's output. allowNet lists the only hosts the mod may reach
 // (the org server and the mods service for KV); empty means no network at all. extTypes maps
 // extension names to TypeScript source files exposed via "@contextdrop/ext/<name>" in the import map.
-func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet []string, timeout time.Duration, extTypes ...map[string]string) (json.RawMessage, error) {
+func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet []string, timeout time.Duration, extTypes map[string]string) (json.RawMessage, error) {
 	call, err := os.MkdirTemp(r.dir, "call-")
 	if err != nil {
 		return nil, err
@@ -106,15 +102,13 @@ func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allow
 		"mod.ts":   source,
 		"entry.ts": fmt.Sprintf("import def from \"./mod.ts\"\nimport { main } from %q\nawait main(def)\n", "file://"+filepath.Join(r.dir, "runner.ts")),
 	}
-	if len(extTypes) > 0 {
-		for name, ts := range extTypes[0] {
-			if !mods.ValidName(name) || strings.TrimSpace(ts) == "" {
-				continue
-			}
-			fileName := "ext_" + name + ".ts"
-			files[fileName] = ts
-			imports["@contextdrop/ext/"+name] = "file://" + filepath.Join(call, fileName)
+	for name, ts := range extTypes {
+		if !mods.ValidName(name) || strings.TrimSpace(ts) == "" {
+			continue
 		}
+		fileName := "ext_" + name + ".ts"
+		files[fileName] = ts
+		imports["@contextdrop/ext/"+name] = "file://" + filepath.Join(call, fileName)
 	}
 	importMapBytes, err := json.Marshal(map[string]any{"imports": imports})
 	if err != nil {
@@ -129,8 +123,8 @@ func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allow
 	args := []string{"run", "--quiet", "--no-prompt", "--no-config", "--no-remote", "--no-npm",
 		"--import-map=" + filepath.Join(call, "import_map.json"),
 		"--v8-flags=--max-old-space-size=" + strconv.Itoa(r.MemoryMB)}
-	if hosts := dedupNonEmpty(allowNet); len(hosts) > 0 {
-		args = append(args, "--allow-net="+strings.Join(hosts, ","))
+	if len(allowNet) > 0 {
+		args = append(args, "--allow-net="+strings.Join(allowNet, ","))
 	}
 	args = append(args, filepath.Join(call, "entry.ts"))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -163,19 +157,6 @@ func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allow
 	return res.Output, nil
 }
 
-func dedupNonEmpty(items []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, s := range items {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
-}
-
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -184,8 +165,8 @@ func tail(s string, n int) string {
 }
 
 // Describe loads source without running it and returns its metadata.
-func (r *Runtime) Describe(ctx context.Context, source string, extTypes ...map[string]string) (mods.Meta, error) {
-	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, nil, 30*time.Second, extTypes...)
+func (r *Runtime) Describe(ctx context.Context, source string, extTypes map[string]string) (mods.Meta, error) {
+	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, nil, 30*time.Second, extTypes)
 	if err != nil {
 		return mods.Meta{}, err
 	}

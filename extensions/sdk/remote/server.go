@@ -2,6 +2,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -31,16 +32,10 @@ func WithSecret(secret string) Option {
 	return func(s *Server) { s.secret = secret }
 }
 
-// WithHTTPClient sets the HTTP client used by HostClient when calling back into core.
-func WithHTTPClient(c *http.Client) Option {
-	return func(s *Server) { s.httpClient = c }
-}
-
 // Server serves the Context Drop remote extension HTTP protocol for one extension Manifest.
 type Server struct {
-	manifest   sdk.Manifest
-	secret     string
-	httpClient *http.Client
+	manifest sdk.Manifest
+	secret   string
 
 	onSend          func(*Context, sdk.RemoteSendRequest) (sdk.SendResult, *sdk.Error)
 	onCall          map[string]func(*Context, sdk.Caller, json.RawMessage) (any, error)
@@ -148,28 +143,49 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var hostClient *HostClient
 	if hu, ht := r.Header.Get(sdk.HeaderHostURL), r.Header.Get(sdk.HeaderHostToken); hu != "" && ht != "" {
-		hostClient = NewHostClient(hu, ht, s.httpClient)
+		hostClient = NewHostClient(hu, ht, nil)
 	}
 	ec := &Context{
 		Context: r.Context(),
 		Org:     r.Header.Get(sdk.HeaderOrg),
 		Host:    hostClient,
 	}
+	decode := func(in any) bool {
+		if err := json.Unmarshal(body, in); err != nil {
+			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+			return false
+		}
+		return true
+	}
+	unsupported := func(what string) {
+		sdk.WriteError(w, http.StatusNotImplemented, "unsupported", what+" is not implemented")
+	}
+	decodeIcon := func() (in sdk.RemoteIconRequest, image []byte, ok bool) {
+		if !decode(&in) {
+			return in, nil, false
+		}
+		image, err := base64.StdEncoding.DecodeString(in.ImageBase64)
+		if err != nil {
+			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid base64 image")
+		}
+		return in, image, err == nil
+	}
 
-	switch {
-	case r.Method == http.MethodPost && r.URL.Path == "/send":
+	if r.Method != http.MethodPost {
+		sdk.WriteError(w, http.StatusNotFound, "not_found", "unknown endpoint")
+		return
+	}
+	switch path := r.URL.Path; {
+	case path == "/send":
 		if s.onSend == nil {
-			sdk.WriteError(w, http.StatusNotImplemented, "unsupported", "send is not implemented")
+			unsupported("send")
 			return
 		}
 		var in sdk.RemoteSendRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
-		if ec.Org == "" {
-			ec.Org = in.Org
-		}
+		ec.Org = cmp.Or(ec.Org, in.Org)
 		res, perr := s.onSend(ec, in)
 		if perr != nil {
 			sdk.Fail(w, perr)
@@ -177,29 +193,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		sdk.WriteJSON(w, http.StatusOK, res)
 
-	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/call/"):
-		method := strings.TrimPrefix(r.URL.Path, "/call/")
+	case strings.HasPrefix(path, "/call/"):
+		method := strings.TrimPrefix(path, "/call/")
 		fn, ok := s.onCall[method]
 		if !ok {
 			sdk.WriteError(w, http.StatusNotFound, "unknown_method", fmt.Sprintf("unknown method %q", method))
 			return
 		}
 		var in sdk.RemoteCallRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
-		if ec.Org == "" {
-			ec.Org = in.Org
-		}
+		ec.Org = cmp.Or(ec.Org, in.Org)
 		out, err := fn(ec, in.Caller.ToCaller(), in.Input)
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, out)
+		answer(w, out, err)
 
-	case r.Method == http.MethodPost && (r.URL.Path == "/command" || strings.HasPrefix(r.URL.Path, "/command/")):
+	case path == "/command", strings.HasPrefix(path, "/command/"):
 		var wire struct {
 			Org          string            `json:"org"`
 			Caller       sdk.RemoteCaller  `json:"caller"`
@@ -210,16 +219,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Continuation string            `json:"continuation"`
 			Poll         bool              `json:"poll"`
 		}
-		if err := json.Unmarshal(body, &wire); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&wire) {
 			return
 		}
-		if ec.Org == "" {
-			ec.Org = wire.Org
-		}
+		ec.Org = cmp.Or(ec.Org, wire.Org)
 		key := strings.Join(wire.Command, "/")
 		if key == "" {
-			key = strings.Trim(strings.TrimPrefix(r.URL.Path, "/command"), "/")
+			key = strings.Trim(strings.TrimPrefix(path, "/command"), "/")
 		}
 		fn, ok := s.onCommand[key]
 		if !ok {
@@ -234,105 +240,65 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Args: wire.Args, Flags: wire.Flags, FormValues: wire.FormValues,
 			Continuation: wire.Continuation, Poll: wire.Poll,
 		})
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, resp)
+		answer(w, resp, err)
 
-	case r.Method == http.MethodPost && r.URL.Path == "/summary":
+	case path == "/summary":
 		if s.onSummary == nil {
 			sdk.WriteJSON(w, http.StatusOK, sdk.Summary{Name: s.manifest.Name, Title: s.manifest.DisplayTitle()})
 			return
 		}
 		var in sdk.RemoteOrgRequest
 		_ = json.Unmarshal(body, &in)
-		org := in.Org
-		if org == "" {
-			org = ec.Org
-		}
-		sum, err := s.onSummary(ec, org)
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, sum)
+		sum, err := s.onSummary(ec, cmp.Or(in.Org, ec.Org))
+		answer(w, sum, err)
 
-	case r.Method == http.MethodPost && r.URL.Path == "/disconnect":
+	case path == "/disconnect":
 		if s.onDisconnect == nil {
 			sdk.WriteJSON(w, http.StatusOK, sdk.RemoteDisconnectResponse{})
 			return
 		}
 		var in sdk.RemoteOrgRequest
 		_ = json.Unmarshal(body, &in)
-		org := in.Org
-		if org == "" {
-			org = ec.Org
-		}
-		was, err := s.onDisconnect(ec, org)
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, sdk.RemoteDisconnectResponse{WasConnected: was})
+		was, err := s.onDisconnect(ec, cmp.Or(in.Org, ec.Org))
+		answer(w, sdk.RemoteDisconnectResponse{WasConnected: was}, err)
 
-	case r.Method == http.MethodPost && r.URL.Path == "/connect":
+	case path == "/connect":
 		if s.onConnect == nil {
 			sdk.WriteJSON(w, http.StatusOK, sdk.RemoteConnectResponse{OK: false})
 			return
 		}
 		var in sdk.RemoteConnectRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
 		res, err := s.onConnect(ec, in)
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, res)
+		answer(w, res, err)
 
-	case r.Method == http.MethodPost && r.URL.Path == "/connect/finish":
+	case path == "/connect/finish":
 		if s.onFinishConnect == nil {
-			sdk.WriteError(w, http.StatusNotImplemented, "unsupported", "connect finish is not implemented")
+			unsupported("connect finish")
 			return
 		}
 		var in sdk.RemoteFinishConnectRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
-		if err := s.onFinishConnect(ec, in); err != nil {
-			if errors.Is(err, sdk.ErrTaken) {
-				sdk.WriteError(w, http.StatusConflict, "taken", err.Error())
-				return
-			}
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		answer(w, map[string]bool{"ok": true}, s.onFinishConnect(ec, in))
 
-	case r.Method == http.MethodPost && r.URL.Path == "/setup":
+	case path == "/setup":
 		if s.onSetupForm == nil {
-			sdk.WriteError(w, http.StatusNotImplemented, "unsupported", "form setup is not implemented")
+			unsupported("form setup")
 			return
 		}
 		var in sdk.RemoteSetupFormRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
-		if err := s.onSetupForm(ec, in); err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		answer(w, map[string]bool{"ok": true}, s.onSetupForm(ec, in))
 
-	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/webhook/"):
+	case strings.HasPrefix(path, "/webhook/"):
 		var in sdk.RemoteWebhookRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		if !decode(&in) {
 			return
 		}
 		whPath := "/" + strings.Trim(in.Path, "/")
@@ -345,67 +311,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := fn(ec, in)
-		if err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		if res.Status == 0 {
-			res.Status = http.StatusOK
-		}
-		sdk.WriteJSON(w, http.StatusOK, res)
+		res.Status = cmp.Or(res.Status, http.StatusOK)
+		answer(w, res, err)
 
-	case r.Method == http.MethodPost && r.URL.Path == "/icon":
+	case path == "/icon":
 		if s.onIcon == nil {
-			sdk.WriteError(w, http.StatusNotImplemented, "unsupported", "icons are not implemented")
+			unsupported("icon change")
 			return
 		}
-		var in sdk.RemoteIconRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		in, img, ok := decodeIcon()
+		if !ok {
 			return
 		}
-		img, err := base64.StdEncoding.DecodeString(in.ImageBase64)
-		if err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid base64 image")
-			return
-		}
-		if err := s.onIcon(ec, in.Org, in.App, img); err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		answer(w, map[string]bool{"ok": true}, s.onIcon(ec, in.Org, in.App, img))
 
-	case r.Method == http.MethodPost && r.URL.Path == "/agent-icon":
+	case path == "/agent-icon":
 		if s.onAgentIcon == nil {
-			sdk.WriteError(w, http.StatusNotImplemented, "unsupported", "agent icons are not implemented")
+			unsupported("agent icon change")
 			return
 		}
-		var in sdk.RemoteIconRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		in, img, ok := decodeIcon()
+		if !ok {
 			return
 		}
-		img, err := base64.StdEncoding.DecodeString(in.ImageBase64)
-		if err != nil {
-			sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid base64 image")
-			return
-		}
-		if err := s.onAgentIcon(ec, in.Org, in.Agent, in.App, img); err != nil {
-			writeHandlerError(w, err)
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		answer(w, map[string]bool{"ok": true}, s.onAgentIcon(ec, in.Org, in.Agent, in.App, img))
 
 	default:
 		sdk.WriteError(w, http.StatusNotFound, "not_found", "unknown endpoint")
 	}
 }
 
-func writeHandlerError(w http.ResponseWriter, err error) {
+// answer writes what a handler returned: out, or its error.
+func answer(w http.ResponseWriter, out any, err error) {
 	var perr *sdk.Error
-	if errors.As(err, &perr) {
+	switch {
+	case err == nil:
+		sdk.WriteJSON(w, http.StatusOK, out)
+	case errors.As(err, &perr):
 		sdk.Fail(w, perr)
-		return
+	case errors.Is(err, sdk.ErrTaken):
+		sdk.WriteError(w, http.StatusConflict, "taken", err.Error())
+	default:
+		sdk.WriteError(w, http.StatusUnprocessableEntity, "failed", err.Error())
 	}
-	sdk.WriteError(w, http.StatusUnprocessableEntity, "failed", err.Error())
 }
