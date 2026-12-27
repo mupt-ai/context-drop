@@ -1,7 +1,9 @@
 package orgserver
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"path"
 	"strings"
@@ -117,4 +119,117 @@ func TestSenderPlanConsoleReadsOnlyOwnReceiptsInCurrentMembership(t *testing.T) 
 	if got := len(worker.given()); got != 4 {
 		t.Fatalf("transcript or credential changes dispatched more paid work: %d turns", got)
 	}
+}
+
+func TestPaidTranscriptLogRequiresCurrentConsoleReaderAndIsReadOnly(t *testing.T) {
+	ext := newAgents(t, "")
+	ext.SenderPlans = true
+	worker := fakeWorkerOf(t, ext)
+	worker.subs = newFakeSubs()
+	l := newLab(t, ext)
+	var team consoleAgent
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", SenderPlan: true}, &team); code != http.StatusCreated {
+		t.Fatalf("create sender-funded hire: HTTP %d", code)
+	}
+	signIn(t, l.ada, worker.subs)
+	const marker = "Ada's paid journal entry"
+	in := map[string]string{"text": marker, "provider": subChatGPT, "model": subAstra, "use_plan": team.Agent}
+	if code := l.ada.call("POST", "agents/team/messages?org=lab", true, in, nil); code != http.StatusAccepted {
+		t.Fatalf("send paid input: HTTP %d", code)
+	}
+	givenKey(t, worker, 0)
+	waitFor(t, "the paid receipt to settle", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
+	turn := worker.given()[0]
+	if turn.Scope == "" || turn.Token == "" {
+		t.Fatal("fake worker did not receive scoped authority")
+	}
+
+	member := func(name string) (id, since string) {
+		t.Helper()
+		if err := l.server.store.db.QueryRow(`SELECT m.user_id, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org = ? AND u.name = ?`, "lab", name).Scan(&id, &since); err != nil {
+			t.Fatal(err)
+		}
+		return id, since
+	}
+	adaID, adaEpoch := member("Ada Lovelace")
+	bobID, bobEpoch := member("Bob")
+	key := l.makeKeyTo(l.ada, "synthetic key", canMessage)
+	type access struct {
+		Scope        string `json:"scope"`
+		Reader       string `json:"reader"`
+		ReaderSince  string `json:"reader_since"`
+		ReaderSource string `json:"reader_source,omitempty"`
+	}
+	call := func(t *testing.T, path string, in any, want int) []byte {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, l.srv.URL+"/v1/lab/agents/log/"+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+turn.Token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := l.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != want {
+			t.Fatalf("log/%s: HTTP %d, want %d: %s", path, res.StatusCode, want, body)
+		}
+		if want != http.StatusOK && bytes.Contains(body, []byte(marker)) {
+			t.Fatal("denial disclosed the paid journal")
+		}
+		return body
+	}
+	own := access{Scope: turn.Scope, Reader: adaID, ReaderSince: adaEpoch}
+	before := call(t, "open", own, http.StatusOK)
+	var opened struct {
+		Entries []struct{ Seq int64 }
+	}
+	if err := json.Unmarshal(before, &opened); err != nil || len(opened.Entries) == 0 || !bytes.Contains(before, []byte(marker)) {
+		t.Fatalf("own receipt not in journal: %s (%v)", before, err)
+	}
+	for _, tt := range []struct {
+		name string
+		edit func(*access)
+	}{
+		{"wrong reader", func(a *access) { a.Reader, a.ReaderSince = bobID, bobEpoch }},
+		{"no reader", func(a *access) { a.Reader, a.ReaderSince = "", "" }},
+		{"wrong scope", func(a *access) { a.Scope = "not-an-indexed-scope" }},
+		{"machine source", func(a *access) { a.ReaderSource = "machine/synthetic-host" }},
+		{"own messaging key", func(a *access) { a.ReaderSource = "org-api/" + key.ID }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			attempt := own
+			tt.edit(&attempt)
+			call(t, "open", attempt, http.StatusConflict)
+		})
+	}
+	call(t, "commit", struct {
+		access
+		Seq  int64  `json:"seq"`
+		ID   string `json:"id"`
+		Data string `json:"data"`
+	}{own, opened.Entries[len(opened.Entries)-1].Seq + 1, "forbidden-write", "{}"}, http.StatusConflict)
+	if after := call(t, "open", own, http.StatusOK); !bytes.Equal(after, before) {
+		t.Fatal("denied journal calls changed the paid receipt")
+	}
+
+	// Change membership without replacing the index: it still matches the old
+	// reader envelope, so only the live membership check can deny that read.
+	const rejoinedEpoch = "2001-01-01T00:00:00Z"
+	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at = ? WHERE org = ? AND user_id = ?`, rejoinedEpoch, "lab", adaID); err != nil {
+		t.Fatal(err)
+	}
+	call(t, "open", own, http.StatusConflict)
+	own.ReaderSince = rejoinedEpoch
+	call(t, "open", own, http.StatusConflict)
 }
