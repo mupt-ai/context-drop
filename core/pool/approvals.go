@@ -45,7 +45,9 @@ type Approver interface {
 	Decide(context.Context, LocalDecide) error
 }
 
-// RunsCommand reports whether text typed into an agent would run a command rather than say something.
+// RunsCommand reports whether text typed into an agent would run a command rather than say something:
+// the agent programs take a line that starts with /, ! or # as one. The reason for a denial is typed to
+// the agent, so it may not be such a line.
 func RunsCommand(text string) bool {
 	text = strings.TrimSpace(text)
 	return text != "" && strings.ContainsRune("/!#", rune(text[0]))

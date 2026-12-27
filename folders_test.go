@@ -1,8 +1,9 @@
 package contextdrop
 
 import (
+	"bytes"
+	"encoding/json"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -51,44 +52,45 @@ func folderOf(pkg string) (folder string, uses []string, ok bool) {
 // is held to nothing, and no code may import it.
 func testHelper(pkg string) bool { return strings.HasSuffix(pkg, "test") }
 
-// goList runs `go list` over the module, printing each package as its path, a tab, and the list asked
-// for (Imports or Deps), and returns the two for each. It looks at every Go file first: `go test` then
-// knows these tests read them, and runs them again when one changes instead of answering from its cache.
-func goList(t *testing.T, list string, args ...string) map[string][]string {
+// pkg is a package as `go list` tells of it: its path, what it imports, and with -deps all it is built with.
+type pkg struct {
+	ImportPath    string
+	Imports, Deps []string
+}
+
+// goList runs `go list` over the module. It walks the module first: `go test` then knows these tests
+// depend on every folder walked and the files in it, and runs them again when one changes instead of
+// answering from its cache.
+func goList(t *testing.T, args ...string) []pkg {
 	t.Helper()
-	readGoFiles.Do(func() {
-		_ = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+	walk.Do(func() {
+		_ = filepath.WalkDir(".", func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
 				return fs.SkipDir
 			}
-			if strings.HasSuffix(path, ".go") {
-				_, err = os.Stat(path)
-			}
-			return err
+			return nil
 		})
 	})
-	cmd := exec.Command("go", append([]string{"list", "-f", `{{.ImportPath}}{{"\t"}}{{join .` + list + ` " "}}`}, args...)...)
+	cmd := exec.Command("go", append([]string{"list", "-json=ImportPath,Imports,Deps"}, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list %v: %v\n%s", args, err, &stderr)
 	}
-	// With -test a package built for a test is listed as "path [path.test]". Fields leaves the path as
-	// a word of its own, and the bracketed one names no package, so it is never taken for an import.
-	pkgs := map[string][]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pkg, listed, _ := strings.Cut(line, "\t")
-		pkgs[pkg] = strings.Fields(listed)
+	var pkgs []pkg
+	for dec := json.NewDecoder(bytes.NewReader(out)); dec.More(); {
+		var p pkg
+		if err := dec.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		pkgs = append(pkgs, p)
 	}
 	return pkgs
 }
 
-// readGoFiles lets goList look at the Go files once for all three tests.
-var readGoFiles sync.Once
+// walk lets goList walk the module once for all three tests.
+var walk sync.Once
 
 // inModule is a package's path under the module, and whether it is one of the module's.
 func inModule(pkg string) (string, bool) {
@@ -99,23 +101,23 @@ func inModule(pkg string) (string, bool) {
 }
 
 func TestFoldersUseOnlyWhatTheyMay(t *testing.T) {
-	for full, imports := range goList(t, "Imports", "./...") {
-		pkg, _ := inModule(full)
-		from, uses, ok := folderOf(pkg)
+	for _, p := range goList(t, "./...") {
+		name, _ := inModule(p.ImportPath)
+		from, uses, ok := folderOf(name)
 		switch {
-		case slices.Contains(exempt, from), testHelper(pkg):
+		case slices.Contains(exempt, from), testHelper(name):
 			continue
 		case !ok:
-			t.Errorf("%s is in a folder with no row in mayUse", pkg)
+			t.Errorf("%s is in a folder with no row in mayUse", name)
 			continue
 		}
-		for _, imported := range imports {
+		for _, imported := range p.Imports {
 			dep, ours := inModule(imported)
 			if !ours {
 				continue
 			}
 			if to, _, _ := folderOf(dep); testHelper(dep) || to != from && !slices.Contains(uses, to) {
-				t.Errorf("%s imports %s: %s may use only %v, and no test helper", pkg, dep, from, uses)
+				t.Errorf("%s imports %s: %s may use only %v, and no test helper", name, dep, from, uses)
 			}
 		}
 	}
@@ -128,13 +130,13 @@ func under(pkg, dir string) bool { return pkg == dir || strings.HasPrefix(pkg, d
 // SQLite only where client/agents reads the files Antigravity CLI keeps its conversations in.
 func TestCdropHoldsNoServerCode(t *testing.T) {
 	banned := []string{module + "/server", module + "/mods/service", module + "/web", "github.com/jackc/pgx", "cloud.google.com/go/storage"}
-	for full, imports := range goList(t, "Imports", "-deps", "./cmd/cdrop") {
-		if slices.ContainsFunc(banned, func(dir string) bool { return under(full, dir) }) {
-			t.Errorf("cdrop is built with %s", full)
+	for _, p := range goList(t, "-deps", "./cmd/cdrop") {
+		if slices.ContainsFunc(banned, func(dir string) bool { return under(p.ImportPath, dir) }) {
+			t.Errorf("cdrop is built with %s", p.ImportPath)
 		}
-		sqlite := slices.ContainsFunc(imports, func(dep string) bool { return under(dep, "modernc.org/sqlite") })
-		if pkg, ours := inModule(full); ours && pkg != "client/agents" && sqlite {
-			t.Errorf("%s imports SQLite, which only client/agents may", pkg)
+		sqlite := slices.ContainsFunc(p.Imports, func(dep string) bool { return under(dep, "modernc.org/sqlite") })
+		if name, ours := inModule(p.ImportPath); ours && name != "client/agents" && sqlite {
+			t.Errorf("%s imports SQLite, which only client/agents may", name)
 		}
 	}
 }
@@ -143,10 +145,10 @@ func TestCdropHoldsNoServerCode(t *testing.T) {
 // extension, only with the contract in extensions/sdk.
 func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
 	core := []string{"-test", "./client/...", "./core/...", "./mods/...", "./server/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
-	for pkg, deps := range goList(t, "Deps", core...) {
-		for _, dep := range deps {
-			if rel, ours := inModule(dep); ours && under(rel, "extensions") && !under(rel, "extensions/sdk") {
-				t.Errorf("%s is built with %s", pkg, dep)
+	for _, p := range goList(t, core...) {
+		for _, dep := range p.Deps {
+			if name, ours := inModule(dep); ours && under(name, "extensions") && !under(name, "extensions/sdk") {
+				t.Errorf("%s is built with %s", p.ImportPath, dep)
 			}
 		}
 	}

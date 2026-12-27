@@ -45,7 +45,8 @@ type MCPTool struct {
 	ReadOnly bool   `json:"read_only"`
 }
 
-// ExtensionCatalog is returned by `POST /v1/{org}/extensions/catalog` for MCP servers and agents.
+// ExtensionCatalog is returned by `POST /v1/{org}/extensions/catalog`, for `cdrop mcp` to offer an agent
+// the org's extensions.
 type ExtensionCatalog struct {
 	// Tools are the active tools for the requested audience whose owning extension is connected.
 	Tools []sdk.RegisteredTool `json:"tools"`

@@ -1,7 +1,6 @@
 package pool
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -78,7 +77,10 @@ func DefaultPlace(mux string) string {
 func SessionNames(sessions []MuxSession) string {
 	names := make([]string, len(sessions))
 	for i, s := range sessions {
-		names[i] = cmp.Or(s.Name, s.ID)
+		names[i] = s.Name
+		if strings.TrimSpace(s.Name) == "" {
+			names[i] = s.ID
+		}
 		if s.Name != "" && s.ID != "" && len(SessionsNamed(sessions, s.Name)) > 1 {
 			names[i] = fmt.Sprintf("%s (%s)", s.Name, s.ID)
 		}
