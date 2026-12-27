@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/pool"
 )
@@ -156,7 +157,7 @@ func TestAFirstSetupAsksLittleAndChangesNothingBeforeItsLastAnswer(t *testing.T)
 	if _, err := os.Stat(f.path(".codex/rules/context-drop.rules")); !os.IsNotExist(err) {
 		t.Errorf("Codex was unchecked and got the reply rule: %v", err)
 	}
-	added, _ := pool.LoadAdded(filepath.Join(f.home, ".context-drop"))
+	added, _ := local.LoadAdded(filepath.Join(f.home, ".context-drop"))
 	if len(added) != 1 || added[0].ID != elsewhere {
 		t.Errorf("added agents = %+v, want only %s (not %s)", added, elsewhere, inCode)
 	}
@@ -766,7 +767,7 @@ func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
 	}
-	added, _ := pool.LoadAdded(filepath.Join(f.home, ".context-drop"))
+	added, _ := local.LoadAdded(filepath.Join(f.home, ".context-drop"))
 	if len(added) != 1 || added[0].ID != other {
 		t.Errorf("added agents = %+v, want only %s", added, other)
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -79,7 +78,7 @@ func (s *Server) handleKeys(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (s *Server) press(ctx context.Context, org, machine, session, key string, origin *pool.Origin) *pool.Error {
-	if err := agents.ValidatePaneKey(key); err != nil {
+	if err := pool.ValidatePaneKey(key); err != nil {
 		return pool.Errorf("bad_request", "%v", err)
 	}
 	_, perr := s.call(ctx, org, machine, pool.CallKeys, pool.LocalKeys{KeysRequest: pool.KeysRequest{ID: session, Key: key}, Origin: origin})

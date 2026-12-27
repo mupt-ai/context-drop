@@ -1,4 +1,4 @@
-package pool
+package local
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -22,8 +23,8 @@ import (
 // Daemon keeps this machine connected to its org: it reports the machine's
 // agents and answers the calls the server relays to it.
 type Daemon struct {
-	Membership
-	Local Local
+	pool.Membership
+	Local pool.Local
 	// Accept is whose messages Local accepts (see AcceptOrg), told to the server for the console.
 	Accept string
 	// AllowStart is who may start agents on this machine (Shared.AllowStart), told to the server so it
@@ -39,10 +40,6 @@ type Daemon struct {
 	Answering *atomic.Int64
 }
 
-// ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.
-// The error Run returns for it is a *RemovedError.
-var ErrRevoked = errors.New("the org no longer accepts this machine")
-
 // refusedRetry caps the wait between tries while the server refuses the credential.
 const refusedRetry = 5 * time.Minute
 
@@ -57,7 +54,7 @@ func (d Daemon) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		var removed *RemovedError
+		var removed *pool.RemovedError
 		if errors.As(err, &removed) && removed.Reason != "" {
 			return err
 		}
@@ -96,13 +93,13 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	url := "ws" + strings.TrimPrefix(d.Server, "http") + "/v1/" + d.Org + "/connect"
 	header := http.Header{"Authorization": {"Bearer " + d.Credential}}
 	if d.Accept != "" {
-		header.Set(AcceptHeader, d.Accept)
+		header.Set(pool.AcceptHeader, d.Accept)
 	}
-	header.Set(AllowStartHeader, cmp.Or(strings.Join(d.AllowStart, ","), StartNobody))
+	header.Set(pool.AllowStartHeader, cmp.Or(strings.Join(d.AllowStart, ","), pool.StartNobody))
 	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return false, &RemovedError{Org: d.Org}
+			return false, &pool.RemovedError{Org: d.Org}
 		}
 		return false, err
 	}
@@ -122,11 +119,11 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 		d.report(ctx, conn)
 	}()
 	for {
-		var f Frame
+		var f pool.Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
 			var closed websocket.CloseError
-			if errors.As(err, &closed) && closed.Code == CloseRemoved {
-				return true, &RemovedError{Org: d.Org, Reason: closed.Reason}
+			if errors.As(err, &closed) && closed.Code == pool.CloseRemoved {
+				return true, &pool.RemovedError{Org: d.Org, Reason: closed.Reason}
 			}
 			return true, err
 		}
@@ -161,11 +158,11 @@ func (d Daemon) report(ctx context.Context, conn *websocket.Conn) {
 			d.log().Warn("listing local agents failed", "err", err)
 		} else {
 			if list == nil {
-				list = []Agent{}
+				list = []pool.Agent{}
 			}
 			cur, _ := json.Marshal(list)
 			if !bytes.Equal(cur, last) || time.Since(sent) >= beat {
-				if err := wsjson.Write(ctx, conn, Frame{Type: "agents", Agents: list}); err != nil {
+				if err := wsjson.Write(ctx, conn, pool.Frame{Type: "agents", Agents: list}); err != nil {
 					return
 				}
 				last, sent = cur, time.Now()
@@ -179,11 +176,11 @@ func (d Daemon) report(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call Frame) {
-	reply := Frame{Type: "result", ID: call.ID}
+func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call pool.Frame) {
+	reply := pool.Frame{Type: "result", ID: call.ID}
 	out, err := d.dispatch(ctx, call)
 	if err != nil {
-		reply.Error = AsError(err)
+		reply.Error = pool.AsError(err)
 	} else {
 		reply.Output, _ = json.Marshal(out)
 	}
@@ -192,87 +189,19 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call Frame) {
 	}
 }
 
-func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
+func (d Daemon) dispatch(ctx context.Context, call pool.Frame) (any, error) {
 	switch call.Name {
-	case CallHireStart, CallHireStartsIn, CallHireSessions:
+	case pool.CallHireStart, pool.CallHireStartsIn, pool.CallHireSessions:
 		var arg struct {
-			HireScope *AuthorizedHireStart `json:"hire_scope"`
+			HireScope *pool.AuthorizedHireStart `json:"hire_scope"`
 		}
 		if err := json.Unmarshal(call.Input, &arg); err != nil {
 			return nil, err
 		}
 		fingerprint := sha256.Sum256([]byte(d.Credential))
 		if d.Credential == "" || arg.HireScope == nil || arg.HireScope.TargetCredentialHash != hex.EncodeToString(fingerprint[:]) {
-			return nil, Errorf("forbidden", "this hire scope was not approved for this machine registration")
+			return nil, pool.Errorf("forbidden", "this hire scope was not approved for this machine registration")
 		}
 	}
-	return Dispatch(ctx, d.Local, call.Name, call.Input)
-}
-
-// hireStarter is a Local that takes the starts a hire makes within the scope its owner approved.
-type hireStarter interface {
-	startHire(context.Context, LocalStart) (StartResult, error)
-	hireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
-	hireSessions(context.Context, LocalSessions) (SessionsResult, error)
-}
-
-// Dispatch answers one call the server relays to a machine.
-func Dispatch(ctx context.Context, local Local, name string, input json.RawMessage) (any, error) {
-	switch name {
-	case "read":
-		return call(ctx, local, name, input, Local.Read)
-	case "send":
-		return call(ctx, local, name, input, Local.Send)
-	case "ask":
-		return call(ctx, local, name, input, Local.Ask)
-	case "seen":
-		return call(ctx, local, name, input, Local.Seen)
-	case CallHireStart:
-		return call(ctx, local, name, input, hireStarter.startHire)
-	case CallHireStartsIn:
-		return call(ctx, local, name, input, hireStarter.hireStartsIn)
-	case CallHireSessions:
-		return call(ctx, local, name, input, hireStarter.hireSessions)
-	case CallStart:
-		return call(ctx, local, name, input, Starter.Start)
-	case CallStartsIn:
-		return call(ctx, local, name, input, StartPlacer.StartsIn)
-	case CallStop:
-		return call(ctx, local, name, input, Stopper.Stop)
-	case CallSessions:
-		return call(ctx, local, name, input, SessionLister.Sessions)
-	case CallEvents:
-		return call(ctx, local, name, input, EventReader.Events)
-	case CallApprovals:
-		return call(ctx, local, name, input, Approver.Approvals)
-	case CallDecide:
-		return call(ctx, local, name, input, func(a Approver, ctx context.Context, in LocalDecide) (struct{}, error) {
-			return struct{}{}, a.Decide(ctx, in)
-		})
-	case CallPeek:
-		return call(ctx, local, name, input, PaneControl.Peek)
-	case CallKeys:
-		return call(ctx, local, name, input, func(p PaneControl, ctx context.Context, in LocalKeys) (struct{}, error) {
-			return struct{}{}, p.Keys(ctx, in)
-		})
-	}
-	return nil, cannotAnswer(name)
-}
-
-// cannotAnswer refuses a call the machine has no way to answer: a hire's has no terminal, say.
-func cannotAnswer(name string) error {
-	return Errorf("unsupported", "this machine cannot answer %q", name)
-}
-
-// call decodes a call's input and has local answer it with do, a method of the interface Part.
-func call[Part, In, Out any](ctx context.Context, local Local, name string, input json.RawMessage, do func(Part, context.Context, In) (Out, error)) (any, error) {
-	part, ok := local.(Part)
-	if !ok {
-		return nil, cannotAnswer(name)
-	}
-	var in In
-	if err := json.Unmarshal(input, &in); err != nil {
-		return nil, Errorf("bad_request", "%v", err)
-	}
-	return do(part, ctx, in)
+	return pool.Dispatch(ctx, d.Local, call.Name, call.Input)
 }

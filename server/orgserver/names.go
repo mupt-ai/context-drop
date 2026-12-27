@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -35,7 +34,7 @@ func (s *Server) handleName(w http.ResponseWriter, r *http.Request, c caller) {
 	ctx, cancel := context.WithTimeout(r.Context(), nameWait)
 	defer cancel()
 	// The server gives the instructions, so a machine can have a name of it and nothing else.
-	reply, err := s.Model.Complete(ctx, agents.NameSystem, in.Prompt)
+	reply, err := s.Model.Complete(ctx, pool.NameSystem, in.Prompt)
 	if err != nil {
 		s.log.Warn("naming an agent failed", "org", c.org, "machine", c.machine, "err", err)
 		writeError(w, http.StatusBadGateway, "unavailable", "the server's model did not answer")

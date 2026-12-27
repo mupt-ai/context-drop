@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -421,7 +420,7 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
-	if err := agents.ValidatePaneKey(in.Key); err != nil {
+	if err := pool.ValidatePaneKey(in.Key); err != nil {
 		return "", err
 	}
 	machine, session, err := paneAgent(in.ID)
@@ -441,13 +440,13 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 
 func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
-		Machine  string               `json:"machine"`
-		Harness  string               `json:"harness"`
-		Worktree *agents.WorktreeSpec `json:"worktree"`
-		Cwd      string               `json:"cwd"`
-		Name     string               `json:"name"`
-		Prompt   string               `json:"prompt"`
-		Session  string               `json:"session"`
+		Machine  string             `json:"machine"`
+		Harness  string             `json:"harness"`
+		Worktree *pool.WorktreeSpec `json:"worktree"`
+		Cwd      string             `json:"cwd"`
+		Name     string             `json:"name"`
+		Prompt   string             `json:"prompt"`
+		Session  string             `json:"session"`
 		// Launcher, LauncherArgs, and Args are as pool.StartOptions has them: a launcher by name and
 		// words for it and for the agent, each passed as written.
 		Launcher     string   `json:"launcher"`
@@ -464,18 +463,18 @@ func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMess
 		return "", err
 	case strings.TrimSpace(in.Harness) == "":
 		return "", fmt.Errorf("name the agent to start, such as claude or codex")
-	case !agents.Named(in.Name):
+	case !pool.HasName(in.Name):
 		return "", fmt.Errorf("name the agent: a short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\"")
 	case strings.TrimSpace(in.Prompt) == "":
 		return "", fmt.Errorf("the prompt is empty: it is all the new agent knows")
 	}
-	if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
+	if err := pool.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
 		return "", err
 	}
 	// The machine starts it its own way: its multiplexer, and its command unless a launcher is named. A
 	// hire never writes a command line, only which of the multiplexer's sessions gets the new window, a
 	// launcher by name, and words for it and the agent, which the machine holds to its owner's say
-	// (pool.Shared.Start).
+	// (local.Shared.Start).
 	req := pool.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
 		StartOptions: pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}}
 	// On a machine someone else owns, its owner approves the start first.
@@ -580,7 +579,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 	}
 	if out.ID == "" {
 		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), cmp.Or(out.Status, "starting"))
-		if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
+		if out.Status == pool.LaunchNotRegistered || out.Status == pool.LaunchWaitingForSetup {
 			if !out.Sent {
 				text += " Prompt delivery was not confirmed."
 			}

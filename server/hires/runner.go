@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -424,11 +423,11 @@ func (r *runner) agent() pool.Agent {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	status := agents.StatusIdle
+	status := pool.StatusIdle
 	if r.busy || len(r.queue) > 0 {
-		status = agents.StatusWorking
+		status = pool.StatusWorking
 	}
-	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
+	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: pool.Pi, Role: pool.RoleMain, Status: status,
 		Preferred: preferred, Name: "Hire " + name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
 }
 
@@ -478,7 +477,7 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	if err != nil {
 		return pool.ReadResult{}, err
 	}
-	return pool.Narrow(r.agent(), pool.FromMessages(msgs), in.ReadOptions), nil
+	return pool.Narrow(r.agent(), entriesOf(msgs), in.ReadOptions), nil
 }
 
 // Send implements pool.Local: a message for the hire joins its queue, and is kept until the hire has

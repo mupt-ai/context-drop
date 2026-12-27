@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // These tests drive the real tmux, herdr, and rex, which the rest of the package only scripts. They run
@@ -97,7 +99,7 @@ func startTmux(t *testing.T, dir, home string) realMux {
 			}
 		}
 	})
-	return realMux{name: MuxTmux, bin: bin, newSession: func(label string) []string { return []string{"new-session", "-d", "-s", label} }}
+	return realMux{name: pool.MuxTmux, bin: bin, newSession: func(label string) []string { return []string{"new-session", "-d", "-s", label} }}
 }
 
 func startHerdr(t *testing.T, dir, home string) realMux {
@@ -109,7 +111,7 @@ func startHerdr(t *testing.T, dir, home string) realMux {
 	socket := filepath.Join(dir, "herdr.sock")
 	env := e2eEnv(home, "HERDR_SOCKET_PATH="+socket)
 	serve(t, socket, env, real, "server")
-	return realMux{name: MuxHerdr, bin: pinned(t, dir, "herdr", real, env),
+	return realMux{name: pool.MuxHerdr, bin: pinned(t, dir, "herdr", real, env),
 		newSession: func(label string) []string { return []string{"workspace", "create", "--label", label, "--no-focus"} }}
 }
 
@@ -121,7 +123,7 @@ func startRex(t *testing.T, dir, home string) realMux {
 	socket := filepath.Join(dir, "rex.sock")
 	env := e2eEnv(home)
 	serve(t, socket, env, real, "server", "run", "--listen", "unix://"+socket, "--state-dir", filepath.Join(dir, "rex-state"), "--restore=false")
-	return realMux{name: MuxRex, bin: pinned(t, dir, "rex", real, env, "--autostart=false", "-S", "unix://"+socket),
+	return realMux{name: pool.MuxRex, bin: pinned(t, dir, "rex", real, env, "--autostart=false", "-S", "unix://"+socket),
 		newSession: func(label string) []string { return []string{"new", label} }}
 }
 
@@ -131,7 +133,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 	if os.Getenv("CONTEXT_DROP_E2E") == "" {
 		t.Skip("set CONTEXT_DROP_E2E=1 (or run `make e2e`) to drive the real tmux, herdr, and rex, each on a server of its own")
 	}
-	for name, start := range map[string]func(t *testing.T, dir, home string) realMux{MuxTmux: startTmux, MuxHerdr: startHerdr, MuxRex: startRex} {
+	for name, start := range map[string]func(t *testing.T, dir, home string) realMux{pool.MuxTmux: startTmux, pool.MuxHerdr: startHerdr, pool.MuxRex: startRex} {
 		t.Run(name, func(t *testing.T) {
 			// A socket's path has to be short, which a test's own temporary folder is not.
 			dir, err := os.MkdirTemp("/tmp", "cdrop-e2e-")
@@ -155,7 +157,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			// Only the multiplexer under test is there to be found: the others are never a person's own.
 			vars := map[string]string{"CONTEXT_DROP_CLAUDE_BIN": agent}
-			for _, other := range Multiplexers {
+			for _, other := range pool.Multiplexers {
 				vars["CONTEXT_DROP_"+strings.ToUpper(other)+"_BIN"] = filepath.Join(dir, "not-installed")
 			}
 			vars["CONTEXT_DROP_"+strings.ToUpper(m.name)+"_BIN"] = m.bin
@@ -169,7 +171,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			ctx := context.Background()
 			mux := muxes[m.name]
-			sessions := func() []MuxSession {
+			sessions := func() []pool.MuxSession {
 				t.Helper()
 				env, _ := newEnv()
 				list, err := Sessions(ctx, env, m.name)
@@ -190,7 +192,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			launch := func(label string, at Placement) (Location, error) {
 				t.Helper()
-				res, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: Claude, Dir: work, Name: label, Mux: m.name, At: at})
+				res, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: pool.Claude, Dir: work, Name: label, Mux: m.name, At: at})
 				return res.Location, err
 			}
 			screen := func(loc Location) string {
@@ -204,11 +206,11 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				t.Helper()
 				var args []string
 				switch m.name {
-				case MuxTmux:
+				case pool.MuxTmux:
 					args = []string{"display-message", "-p", "-t", loc.Pane, "#{window_name}"}
-				case MuxHerdr:
+				case pool.MuxHerdr:
 					args = []string{"tab", "list"}
-				case MuxRex:
+				case pool.MuxRex:
 					args = []string{"window", "ls", "-s", loc.scope, "--json"}
 				}
 				out, err := exec.Command(m.bin, args...).Output()
@@ -267,11 +269,11 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			words := []string{"--private", "inkling-2-mini", "--name", `it's "$HOME"; echo pwned`, "two  spaces", "*"}
-			if _, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: Claude, Dir: work, Name: "launcher", Mux: m.name,
-				Launcher: Dari, LauncherArgs: words[:2], Args: words[2:]}); err != nil {
+			if _, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: pool.Claude, Dir: work, Name: "launcher", Mux: m.name,
+				Launcher: pool.Dari, LauncherArgs: words[:2], Args: words[2:]}); err != nil {
 				t.Fatalf("start through a launcher: %v", err)
 			}
-			want := strings.Join(append([]string{Claude}, words...), "\n") + "\n"
+			want := strings.Join(append([]string{pool.Claude}, words...), "\n") + "\n"
 			var got []byte
 			eventually(t, "the launcher to say what it was given", func() bool {
 				got, _ = os.ReadFile(said)
@@ -366,7 +368,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 
 			// In rex, a session labelled like the agent's folder is where it belongs.
-			if m.name == MuxRex {
+			if m.name == pool.MuxRex {
 				if out, err := exec.Command(m.bin, m.newSession("Billing")...).CombinedOutput(); err != nil {
 					t.Fatalf("make the session Billing: %v: %s", err, out)
 				}

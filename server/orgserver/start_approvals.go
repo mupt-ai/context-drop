@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
@@ -32,15 +31,15 @@ import (
 // startDetail is a start that waits on a machine owner, as they see it before deciding.
 type startDetail struct {
 	// Requester names the person the start is for, "" when the server knows of nobody.
-	Requester string               `json:"requester,omitempty"`
-	Harness   string               `json:"harness"`
-	Name      string               `json:"name"`
-	Cwd       string               `json:"cwd,omitempty"`
-	Session   string               `json:"session,omitempty"`
-	Worktree  *agents.WorktreeSpec `json:"worktree,omitempty"`
-	Launcher  string               `json:"launcher,omitempty"`
-	Words     []string             `json:"words,omitempty"`
-	Prompt    string               `json:"prompt"`
+	Requester string             `json:"requester,omitempty"`
+	Harness   string             `json:"harness"`
+	Name      string             `json:"name"`
+	Cwd       string             `json:"cwd,omitempty"`
+	Session   string             `json:"session,omitempty"`
+	Worktree  *pool.WorktreeSpec `json:"worktree,omitempty"`
+	Launcher  string             `json:"launcher,omitempty"`
+	Words     []string           `json:"words,omitempty"`
+	Prompt    string             `json:"prompt"`
 }
 
 // pendingStartRun holds what the server needs to execute a pending start automatically once the owner

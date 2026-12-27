@@ -21,7 +21,7 @@ import (
 // listedProvider is a harness whose sessions are given outright.
 type listedProvider struct{ sessions []agents.Session }
 
-func (listedProvider) Kind() string { return agents.Pi }
+func (listedProvider) Kind() string { return pool.Pi }
 func (p listedProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
 	return p.sessions, nil
 }
@@ -63,23 +63,23 @@ func listedIDs(table string) []string {
 
 func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 	session := func(id, status, name, parent string) agents.Session {
-		return agents.Session{ID: id, Agent: agents.Pi, NativeID: id, Status: status, Name: name, Cwd: "/work/" + name,
+		return agents.Session{ID: id, Agent: pool.Pi, NativeID: id, Status: status, Name: name, Cwd: "/work/" + name,
 			ParentID: parent, ParentNativeID: parent, Subagent: parent != ""}
 	}
 	home, _ := userHome()
-	blocked := session("pi-blocked", agents.StatusBlocked, "deploy", "")
+	blocked := session("pi-blocked", pool.StatusBlocked, "deploy", "")
 	blocked.Cwd = home + "/code/deploy"
 	// Idle, but active within the hour; the other idle sessions have no activity time at all.
-	recent := session("pi-recent", agents.StatusIdle, "lint", "")
+	recent := session("pi-recent", pool.StatusIdle, "lint", "")
 	recent.UpdatedAt = time.Now().Add(-20 * time.Minute)
-	stale := session("pi-stale", agents.StatusIdle, "old spike", "")
+	stale := session("pi-stale", pool.StatusIdle, "old spike", "")
 	stale.UpdatedAt = time.Now().Add(-2 * time.Hour)
 	withSessions(t, recent, stale,
-		session("pi-working", agents.StatusWorking, "api", ""),
-		session("pi-idlesub", agents.StatusIdle, "api tests", "pi-working"),
-		session("pi-idle", agents.StatusIdle, "docs", ""),
-		session("pi-quiet", agents.StatusIdle, "billing", ""),
-		session("pi-busysub", agents.StatusWorking, "billing export", "pi-quiet"),
+		session("pi-working", pool.StatusWorking, "api", ""),
+		session("pi-idlesub", pool.StatusIdle, "api tests", "pi-working"),
+		session("pi-idle", pool.StatusIdle, "docs", ""),
+		session("pi-quiet", pool.StatusIdle, "billing", ""),
+		session("pi-busysub", pool.StatusWorking, "billing export", "pi-quiet"),
 		blocked,
 	)
 
@@ -126,8 +126,8 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 func TestListPastTheCapAsksForASearch(t *testing.T) {
 	var sessions []agents.Session
 	for i := range pool.ListCap + 1 {
-		sessions = append(sessions, agents.Session{ID: fmt.Sprintf("pi-%04d", i), Agent: agents.Pi, NativeID: fmt.Sprint(i),
-			Status: agents.StatusWorking, Name: fmt.Sprintf("task %d", i)})
+		sessions = append(sessions, agents.Session{ID: fmt.Sprintf("pi-%04d", i), Agent: pool.Pi, NativeID: fmt.Sprint(i),
+			Status: pool.StatusWorking, Name: fmt.Sprintf("task %d", i)})
 	}
 	withSessions(t, sessions...)
 
@@ -160,7 +160,7 @@ func joinedWithDevbox(t *testing.T, devbox ...pool.Agent) *orgserver.Store {
 	}
 	devbox = slices.Clone(devbox)
 	for i := range devbox {
-		devbox[i].Machine, devbox[i].Kind = "devbox", agents.Pi
+		devbox[i].Machine, devbox[i].Kind = "devbox", pool.Pi
 		devbox[i].ID = "devbox/" + devbox[i].ID
 		if devbox[i].Root != "" {
 			devbox[i].Root = "devbox/" + devbox[i].Root
@@ -183,11 +183,11 @@ func joinedWithDevbox(t *testing.T, devbox ...pool.Agent) *orgserver.Store {
 
 func TestListInAnOrgShowsBusyAgents(t *testing.T) {
 	joinedWithDevbox(t,
-		pool.Agent{ID: "pi-working", Status: agents.StatusWorking, Name: "api", LastActive: "2026-12-04T10:00:03Z"},
-		pool.Agent{ID: "pi-idlesub", Status: agents.StatusIdle, Name: "api tests", Root: "pi-working"},
-		pool.Agent{ID: "pi-idle", Status: agents.StatusIdle, Name: "docs", LastActive: "2026-12-04T10:00:02Z"},
-		pool.Agent{ID: "pi-blocked", Status: agents.StatusBlocked, Name: "deploy", LastActive: "2026-12-04T10:00:01Z"},
-		pool.Agent{ID: "pi-recent", Status: agents.StatusIdle, Name: "lint", LastActive: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)},
+		pool.Agent{ID: "pi-working", Status: pool.StatusWorking, Name: "api", LastActive: "2026-12-04T10:00:03Z"},
+		pool.Agent{ID: "pi-idlesub", Status: pool.StatusIdle, Name: "api tests", Root: "pi-working"},
+		pool.Agent{ID: "pi-idle", Status: pool.StatusIdle, Name: "docs", LastActive: "2026-12-04T10:00:02Z"},
+		pool.Agent{ID: "pi-blocked", Status: pool.StatusBlocked, Name: "deploy", LastActive: "2026-12-04T10:00:01Z"},
+		pool.Agent{ID: "pi-recent", Status: pool.StatusIdle, Name: "lint", LastActive: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)},
 	)
 	out, said, err := executeRoot(t, "list")
 	if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-recent"; err != nil || got != want {
@@ -209,7 +209,7 @@ func TestListInAnOrgShowsBusyAgents(t *testing.T) {
 func TestListOfALargeOrgAsksForASearchAndTheServerSendsNoAgents(t *testing.T) {
 	var devbox []pool.Agent
 	for i := range pool.ListCap + 1 {
-		devbox = append(devbox, pool.Agent{ID: fmt.Sprintf("pi-%04d", i), Status: agents.StatusWorking, Name: fmt.Sprintf("task %d", i)})
+		devbox = append(devbox, pool.Agent{ID: fmt.Sprintf("pi-%04d", i), Status: pool.StatusWorking, Name: fmt.Sprintf("task %d", i)})
 	}
 	joinedWithDevbox(t, devbox...)
 	if out, _, err := executeRoot(t, "list", "--json"); err == nil || !strings.Contains(err.Error(), "1001 agents match") {
@@ -233,10 +233,10 @@ func TestListStartedByJSONAndTable(t *testing.T) {
 	const main = "devbox/cc-00000001"
 	const starter = "laptop/cc-00000006"
 	store := joinedWithDevbox(t,
-		pool.Agent{ID: "cc-00000001", Status: agents.StatusWorking},
-		pool.Agent{ID: "cx-00000002", Root: "cc-00000001", Status: agents.StatusWorking},
-		pool.Agent{ID: "cx-00000003", Status: agents.StatusIdle},
-		pool.Agent{ID: "cx-00000004", Status: agents.StatusWorking},
+		pool.Agent{ID: "cc-00000001", Status: pool.StatusWorking},
+		pool.Agent{ID: "cx-00000002", Root: "cc-00000001", Status: pool.StatusWorking},
+		pool.Agent{ID: "cx-00000003", Status: pool.StatusIdle},
+		pool.Agent{ID: "cx-00000004", Status: pool.StatusWorking},
 	)
 	for _, id := range []string{main, "devbox/cx-00000003"} {
 		if err := store.RecordStarter("acme", id, orgserver.Started{From: starter}); err != nil {
@@ -284,7 +284,7 @@ func TestListStartedByJSONAndTable(t *testing.T) {
 	if err := store.RecordStarter("acme", local.ID, orgserver.Started{From: starter}); err != nil {
 		t.Fatal(err)
 	}
-	local.Status = agents.StatusWorking
+	local.Status = pool.StatusWorking
 	q.Selector, q.Here = pool.Selector{Machine: "laptop"}, []pool.Agent{local}
 	page, err = client.ListView(t.Context(), q)
 	if err != nil || len(page.Agents) != 1 || !page.Agents[0].HereOnly || page.Agents[0].StartedBy != starter {

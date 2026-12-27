@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	api "contextdrop.dev/context-drop/server/drops"
@@ -57,18 +58,18 @@ type daemon struct {
 }
 
 // add joins a machine with an invite and runs its daemon, accepting messages as accept says.
-func (o *org) add(token string, local *fakeMachine, accept string) daemon {
+func (o *org) add(token string, fake *fakeMachine, accept string) daemon {
 	o.t.Helper()
-	m, err := pool.Join(context.Background(), nil, o.srv.URL, token, local.name)
+	m, err := pool.Join(context.Background(), nil, o.srv.URL, token, fake.name)
 	if err != nil {
 		o.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o.cancel = append(o.cancel, cancel)
 	d := daemon{pool.Client{Membership: m}, make(chan error, 1)}
-	shared := pool.Shared{Local: local, All: true, Machine: local.name, Accept: accept}
+	shared := local.Shared{Local: fake, All: true, Machine: fake.name, Accept: accept}
 	go func() {
-		d.done <- (pool.Daemon{Membership: m, Local: shared, Accept: accept, ScanEvery: 20 * time.Millisecond}).Run(ctx)
+		d.done <- (local.Daemon{Membership: m, Local: shared, Accept: accept, ScanEvery: 20 * time.Millisecond}).Run(ctx)
 	}()
 	return d
 }

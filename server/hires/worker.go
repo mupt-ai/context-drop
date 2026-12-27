@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -425,14 +424,14 @@ func holdID(org, agent, job string, try int) string {
 // heard is the hire's conversation as the worker last read it, and the place in its log it was read at.
 type heard struct {
 	seq  int64
-	msgs []agents.Message
+	msgs []transcriptEntry
 }
 
 // transcript is the hire's conversation. A worker with no copy of the log, as after it scaled to
 // nothing, is sent the whole log and runs it, which takes seconds for a long conversation. So the runner keeps
 // the last transcript with the log's place it was read at, and asks the worker again only once the log has moved
 // on; reads that come at once wait for one and share it.
-func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
+func (r *runner) transcript(ctx context.Context, token string) ([]transcriptEntry, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
@@ -473,8 +472,39 @@ func (r *runner) warm(ctx context.Context) {
 // transcriptEntries is how many of its latest entries a hire's conversation is read back as.
 const transcriptEntries = 400
 
+// transcriptEntry is one entry of a hire's conversation as the worker reads it from the log: something said, or
+// (role "tool") one tool call, or (role "compacted") the point where the conversation was compacted.
+type transcriptEntry struct {
+	Role   string    `json:"role"`
+	Text   string    `json:"text"`
+	Time   time.Time `json:"time"`
+	Name   string    `json:"name"`
+	Input  string    `json:"input"`
+	Result string    `json:"result"`
+	Failed bool      `json:"failed"`
+}
+
+// entriesOf is a hire's conversation as a read returns it.
+func entriesOf(log []transcriptEntry) []pool.Entry {
+	entries := make([]pool.Entry, len(log))
+	for i, m := range log {
+		e := pool.Entry{Type: m.Role, Text: m.Text}
+		if !m.Time.IsZero() {
+			e.Time = m.Time.UTC().Format(time.RFC3339Nano)
+		}
+		switch m.Role {
+		case "tool":
+			e.Text, e.Name, e.Input, e.Result, e.Failed = "", m.Name, m.Input, m.Result, m.Failed
+		case "compacted":
+			e.Text, e.Summary = "", m.Text
+		}
+		entries[i] = e
+	}
+	return entries
+}
+
 // readLog is what the worker reads of the hire's conversation, from its log.
-func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.Message, error) {
+func (r *runner) readLog(ctx context.Context, st hire, token string) ([]transcriptEntry, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
@@ -482,29 +512,13 @@ func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.M
 	ctx, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
 	var res struct {
-		Entries []struct {
-			Role   string    `json:"role"`
-			Text   string    `json:"text"`
-			Time   time.Time `json:"time"`
-			Name   string    `json:"name"`
-			Input  string    `json:"input"`
-			Result string    `json:"result"`
-			Failed bool      `json:"failed"`
-		} `json:"entries"`
+		Entries []transcriptEntry `json:"entries"`
 	}
 	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}
-	out := make([]agents.Message, 0, len(res.Entries))
-	for _, e := range res.Entries {
-		m := agents.Message{Role: e.Role, Text: e.Text, Time: e.Time}
-		if e.Role == "tool" {
-			m.Tool = &agents.Tool{Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed}
-		}
-		out = append(out, m)
-	}
-	return out, nil
+	return res.Entries, nil
 }
 
 // api is the address the worker reaches this server at.

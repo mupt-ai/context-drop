@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
@@ -128,7 +129,7 @@ func TestTheCLIDoesWhatTheAPIDoesAcrossTheOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := &talkingRemote{}
-	go pool.Daemon{Membership: devbox, Local: remote, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: devbox, Local: remote, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	if _, _, err := executeRoot(t, "setup", "--invite", token, "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}

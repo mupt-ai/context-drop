@@ -1,13 +1,9 @@
 package pool
 
 import (
-	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/client/agents"
 )
 
 // StartWait is how long the server waits for a machine to start an agent with the default launch
@@ -35,19 +31,19 @@ const CallStart = "start"
 // on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
 // window, no arguments, and a minute to appear.
 type StartOptions struct {
-	Worktree *agents.WorktreeSpec `json:"worktree,omitempty"`
+	Worktree *WorktreeSpec `json:"worktree,omitempty"`
 	// In is the multiplexer (tmux, herdr, or rex), or an app that can start the agent with nobody there
-	// (agents.StartsUnattended).
+	// (StartsUnattended).
 	In string `json:"in,omitempty"`
 	// Command is the command line that starts the agent instead of its bare executable; "{agent}"
 	// becomes the agent's name, so "dari {agent}" runs `dari claude`.
 	Command string `json:"command,omitempty"`
-	// Session, Window, and Pane name where in the multiplexer to open it (agents.Placement). With none
-	// named the machine picks the session (agents.DefaultPlace).
+	// Session, Window, and Pane name where in the multiplexer to open it, in the multiplexer's own terms. With none
+	// named the machine picks the session (DefaultPlace).
 	Session string `json:"session,omitempty"`
 	Window  string `json:"window,omitempty"`
 	Pane    string `json:"pane,omitempty"`
-	// Launcher is a launcher the agent starts through, one of agents.Launchers, and LauncherArgs the
+	// Launcher is a launcher the agent starts through, one of Launchers, and LauncherArgs the
 	// words that go to it straight after the agent's kind: Launcher "dari" with LauncherArgs ["--local"]
 	// runs `dari pi --local`. Each word is one argument as written; nothing in them is expanded or split.
 	Launcher     string   `json:"launcher,omitempty"`
@@ -65,11 +61,6 @@ func (o StartOptions) AppearWithin() time.Duration {
 		return 0
 	}
 	return *o.Timeout
-}
-
-// At is where in the multiplexer the options open the agent.
-func (o StartOptions) At() agents.Placement {
-	return agents.Placement{Session: o.Session, Window: o.Window, Pane: o.Pane}
 }
 
 // StartRequest is the input of `start`: an agent to start on another machine.
@@ -92,7 +83,7 @@ type StartRequest struct {
 
 // StartResult is what a remote start returns.
 type StartResult struct {
-	agents.WorktreeResult
+	WorktreeResult
 	// ID is the new agent's org ID, like laptop/cc-1234abcd; empty when it did not appear in time.
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status"`
@@ -131,31 +122,10 @@ type LocalStart struct {
 	// AllowedRepos, when set, are the only repositories a hire may start in a worktree of.
 	AllowedRepos []string             `json:"allowed_repos,omitempty"`
 	HireScope    *AuthorizedHireStart `json:"hire_scope,omitempty"`
-	allowRepo    func(string) error
+	// AllowRepo says why a worktree may not be made in the repository at a path; nil lets any. The machine
+	// sets it itself, as it does Unattended.
+	AllowRepo func(string) error `json:"-"`
 	StartOptions
-}
-
-// unattendedFlags start a harness so that it runs its tools without asking: the first is the flag given,
-// unless the command line already has one of them. A harness not here has no such prompt, or no flag for it.
-var unattendedFlags = map[string][]string{
-	"claude": {"--dangerously-skip-permissions", "--permission-mode"},
-	"codex":  {"--dangerously-bypass-approvals-and-sandbox", "--yolo"},
-}
-
-// unattended adds to args the flag that starts kind without permission prompts, where the command line
-// (its command, or its launcher's arguments, which go on to the agent) does not already choose how it asks.
-func unattended(kind, command string, launcherArgs, args []string) []string {
-	flags := unattendedFlags[kind]
-	if len(flags) == 0 {
-		return args
-	}
-	has := func(word string) bool {
-		return slices.ContainsFunc(flags, func(f string) bool { return word == f || strings.HasPrefix(word, f+"=") })
-	}
-	if slices.ContainsFunc(strings.Fields(command), has) || slices.ContainsFunc(launcherArgs, has) || slices.ContainsFunc(args, has) {
-		return args
-	}
-	return append(slices.Clone(args), flags[0])
 }
 
 // Starter is the optional part of a Local that starts agents.
@@ -163,7 +133,7 @@ type Starter interface {
 	Start(ctx context.Context, in LocalStart) (StartResult, error)
 }
 
-// Who may start agents on a machine (Shared.AllowStart): anyone in the org, the machines added by whoever
+// Who may start agents on a machine, as its allow-start list says: anyone in the org, the machines added by whoever
 // added it, or by name a machine (like "desk"), a person (their ID, like "u_1a2b3c"), or a hire
 // (its full ID, like "agent-ops/pi-1a2b3c4d"). StartNobody is
 // how a person says nobody; it is never in the list. A machine may be named like one of these words,
@@ -175,7 +145,7 @@ const (
 	startMachine = "machine:"
 )
 
-// StartMachine is how a machine is written in Shared.AllowStart: its name, or "machine:NAME" for one
+// StartMachine is how a machine is written in an allow-start list: its name, or "machine:NAME" for one
 // whose name is one of the list's own words.
 func StartMachine(name string) string {
 	if name == StartOrg || name == StartMine || name == StartNobody {
@@ -184,7 +154,7 @@ func StartMachine(name string) string {
 	return name
 }
 
-// StarterMachine is the machine an entry of Shared.AllowStart names, if it names one.
+// StarterMachine is the machine an entry of an allow-start list names, if it names one.
 func StarterMachine(who string) (string, bool) {
 	if name, ok := strings.CutPrefix(who, startMachine); ok {
 		return name, ValidMachineName(name)
@@ -198,7 +168,7 @@ func IsHireID(id string) bool {
 	return ok && IsAgentMachine(machine)
 }
 
-// ValidStarter reports whether who can be one of Shared.AllowStart.
+// ValidStarter reports whether who can be an entry of an allow-start list.
 func ValidStarter(who string) bool {
 	if who == StartOrg || who == StartMine || IsPersonID(who) || IsHireID(who) {
 		return true
@@ -244,123 +214,4 @@ func MayStart(allow []string, machine string, o *Origin) bool {
 		}
 	}
 	return false
-}
-
-// authorizeStart refuses whoever this machine does not let start agents on it. verb is what they asked to do,
-// start or stop: the one list decides both.
-func (s Shared) authorizeStart(o *Origin, verb string) error {
-	if len(s.AllowStart) == 0 {
-		return Errorf("forbidden", "%s does not let anyone %s agents on it (its owner can choose who may with `cdrop setup`)", s.Machine, verb)
-	}
-	if o == nil || o.Machine == "" && o.Person == "" {
-		return Errorf("forbidden", "only a machine or a person in the org can %s agents on %s", verb, s.Machine)
-	}
-	if !MayStart(s.AllowStart, s.Machine, o) {
-		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, cmp.Or(o.Machine, o.Person), verb)
-	}
-	return nil
-}
-
-// Start starts an agent here, if the machine that asks is one this machine lets start agents: a started
-// agent runs a prompt with its permissions, so nobody may unless the machine's owner said so.
-func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
-	if err := s.authorizeStart(in.Origin, "start"); err != nil {
-		return StartResult{}, err
-	}
-	return s.start(ctx, in, nil)
-}
-
-func (s Shared) start(ctx context.Context, in LocalStart, scope *HireStartScope) (StartResult, error) {
-	starter, ok := s.Local.(Starter)
-	if !ok {
-		return StartResult{}, Errorf("unsupported", "%s cannot start agents", s.Machine)
-	}
-	// A hire starts agents only in the folders this machine's owner gave it, and with nobody
-	// at the terminal: an agent that stops to ask for permission there would wait for ever.
-	in.Unattended = IsAgentMachine(in.Origin.Machine)
-	if in.Unattended {
-		checkDir := func(dir string) (string, error) {
-			if scope == nil {
-				return s.startDir(in.Origin, dir)
-			}
-			if dir == "" && !scope.AllFolders {
-				dir = scope.Folders[0]
-			}
-			if dir == "" || scope.permits(dir) {
-				return dir, nil
-			}
-			return "", Errorf("folder", "the requested folder is outside the approved hire scope")
-		}
-		dir, err := checkDir(in.Dir)
-		if err != nil {
-			return StartResult{}, err
-		}
-		in.Dir = dir
-		if in.Worktree != nil {
-			in.allowRepo = func(root string) error {
-				if _, err := checkDir(root); err != nil {
-					return err
-				}
-				if len(in.AllowedRepos) > 0 {
-					remote, _ := folderOrigin(ctx, root)
-					repo := githubOrigin(remote)
-					if repo == "" || !slices.Contains(in.AllowedRepos, repo) {
-						return Errorf("forbidden", "the worktree origin must be an attached github.com repository")
-					}
-				}
-				return nil
-			}
-		}
-		if err := s.agentOptions(in.Origin, in.StartOptions, scope); err != nil {
-			return StartResult{}, err
-		}
-	}
-	return starter.Start(ctx, in)
-}
-
-// agentOptions refuses the options a hire may not start an agent with here. It picks
-// where in the multiplexer the agent opens, how long it waits, and a launcher by name, never a command
-// line: that runs whatever it says. Arguments of its own, which can take an agent outside the folders it
-// was given (another directory, another sandbox) or to another model, it gives only where the machine's
-// owner let it (`cdrop hire start-here NAME --args`). A start on local inference is held to that alone:
-// the launcher's flag and model, and nothing that could choose another model or provider.
-func (s Shared) agentOptions(origin *Origin, o StartOptions, scope *HireStartScope) error {
-	name := strings.TrimPrefix(origin.Machine, AgentPrefix)
-	if o.Command != "" {
-		return Errorf("forbidden", "a hire does not choose the command line an agent starts with on %s; it names a launcher (%s)", s.Machine, strings.Join(agents.Launchers, ", "))
-	}
-	if err := agents.ValidLauncher(o.Launcher, o.LauncherArgs); err != nil {
-		return Errorf("bad_request", "%v", err)
-	}
-	if flag, model, rest := agents.LocalInference(o.Launcher, o.LauncherArgs); flag != "" {
-		if len(rest) > 0 || len(o.Args) > 0 {
-			return Errorf("bad_request", "an agent started on local inference (%s %s%s) takes no other arguments from a hire: one could choose a hosted model or provider", o.Launcher, flag, prefixed(" ", model))
-		}
-		return nil
-	}
-	switch {
-	case len(o.LauncherArgs) == 0 && len(o.Args) == 0:
-		return nil
-	case scope != nil && !scope.Args:
-		return Errorf("forbidden", "the approved hire scope does not allow launch arguments")
-	case scope == nil && !s.startArgs(origin):
-		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop hire start-here %s --args`", s.Machine, name, name)
-	}
-	return nil
-}
-
-// startArgs reports whether the machine's owner let a hire give the agents it starts here
-// arguments of their own: by its full ID, or by its machine's name for the agent its name made (Origin.ByName).
-func (s Shared) startArgs(o *Origin) bool {
-	if s.StartArgs == nil {
-		return false
-	}
-	return o.Agent != "" && s.StartArgs(o.Agent) || o.ByName && s.StartArgs(o.Machine)
-}
-
-func prefixed(prefix, s string) string {
-	if s == "" {
-		return ""
-	}
-	return prefix + s
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"github.com/creack/pty"
 )
 
@@ -205,12 +206,6 @@ func pasted(text string) string {
 	}, strings.ReplaceAll(text, "\r\n", "\n")))
 }
 
-// RunsCommand reports whether text typed into an agent would run a command rather than say something.
-func RunsCommand(text string) bool {
-	text = strings.TrimSpace(text)
-	return text != "" && strings.ContainsRune("/!#", rune(text[0]))
-}
-
 // submit pastes a message into the input box on screen and sends it.
 func submit(ctx context.Context, term terminal, text string) error {
 	if err := term.paste(ctx, text); err != nil {
@@ -229,15 +224,15 @@ func submit(ctx context.Context, term terminal, text string) error {
 // means nothing was typed. A submit error must not fall back: the terminal may already have the text.
 func typeClaude(ctx context.Context, env *Env, s Session, text string) (fallback string, err error) {
 	text = pasted(text)
-	if s.Status != StatusIdle {
-		return FallbackClaudeNotIdle, nil
+	if s.Status != pool.StatusIdle {
+		return pool.FallbackClaudeNotIdle, nil
 	}
-	if text == "" || RunsCommand(text) {
-		return FallbackClaudeTextNotTypable, nil
+	if text == "" || pool.RunsCommand(text) {
+		return pool.FallbackClaudeTextNotTypable, nil
 	}
 	term := emptyBox(ctx, env, s)
 	if term == nil {
-		return FallbackClaudeInputUnavailable, nil
+		return pool.FallbackClaudeInputUnavailable, nil
 	}
 	defer term.close()
 	return "", submit(ctx, term, text)

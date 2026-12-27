@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/web"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -252,9 +253,9 @@ func TestTheConsoleShowsWhereAHireStartsAgents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		local := pool.Shared{Local: &fakeMachine{name: name}, All: true, Machine: name, AllowStart: who,
+		answers := local.Shared{Local: &fakeMachine{name: name}, All: true, Machine: name, AllowStart: who,
 			Folders: func() []string { return shared }, StartIn: func(who string) []string { return named[who] }}
-		go pool.Daemon{Membership: m, Local: local, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		go local.Daemon{Membership: m, Local: answers, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
 	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
 	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)

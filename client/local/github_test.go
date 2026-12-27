@@ -1,10 +1,10 @@
-package pool
+package local
 
 import (
 	"os/exec"
 	"testing"
 
-	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 func TestScopedWorktreeChecksLiveGitHubOrigin(t *testing.T) {
@@ -19,12 +19,12 @@ func TestScopedWorktreeChecksLiveGitHubOrigin(t *testing.T) {
 	git("init", "--quiet")
 	git("remote", "add", "origin", "git@github.com:Octo/Docs.git")
 	m := &starterStub{}
-	shared := Shared{Local: m, Machine: "desk", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{root} }}
-	in := LocalStart{Origin: &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0000000a"}, Dir: root, AllowedRepos: []string{"octo/docs"}, StartOptions: StartOptions{Worktree: &agents.WorktreeSpec{Detach: "HEAD"}}}
+	shared := Shared{Local: m, Machine: "desk", AllowStart: []string{pool.StartOrg}, StartIn: func(string) []string { return []string{root} }}
+	in := pool.LocalStart{Origin: &pool.Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0000000a"}, Dir: root, AllowedRepos: []string{"octo/docs"}, StartOptions: pool.StartOptions{Worktree: &pool.WorktreeSpec{Detach: "HEAD"}}}
 	if _, err := shared.Start(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
-	check := m.started[0].allowRepo
+	check := m.started[0].AllowRepo
 	if err := check(root); err != nil {
 		t.Fatal(err)
 	}

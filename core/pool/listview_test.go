@@ -2,20 +2,18 @@ package pool
 
 import (
 	"testing"
-
-	"contextdrop.dev/context-drop/client/agents"
 )
 
 // The asking machine's sessions join the org's before anything is picked, so a session the org has is
 // never taken for one it cannot reach, whatever the search or the status.
 func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
 	org := []Agent{
-		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
-		{ID: "devbox/pi-2", Machine: "devbox", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
+		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: StatusIdle, Name: "api"},
+		{ID: "devbox/pi-2", Machine: "devbox", Role: RoleMain, Status: StatusIdle, Name: "api"},
 	}
 	here := []Agent{
-		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
-		{ID: "laptop/pi-3", Machine: "laptop", Role: RoleMain, Status: agents.StatusWorking, Name: "api docs"},
+		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: StatusIdle, Name: "api"},
+		{ID: "laptop/pi-3", Machine: "laptop", Role: RoleMain, Status: StatusWorking, Name: "api docs"},
 	}
 	page := ListQuery{View: View{All: true, Search: []string{"api"}}}.Page(WithHere(Listing(org), Selector{}, "laptop", here))
 	got := map[string]bool{}

@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/spf13/cobra"
@@ -29,7 +28,7 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		if _, ok := harnessNames[kind]; !ok {
 			return "", fmt.Errorf("harness %q: use %s", in.Harness, series(harnessKinds, "or"))
 		}
-		if !agents.Named(in.Name) {
+		if !pool.HasName(in.Name) {
 			// The command asks for it only in a multiplexer; an agent says what its start is for wherever it opens.
 			return "", fmt.Errorf("start needs a name: %s, like \"Fix Login Redirect\"", nameHelp)
 		}

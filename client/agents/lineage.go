@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Lineage is a provider that can tell which sessions a session continues: the one it was forked
@@ -49,7 +51,7 @@ func AncestorIDs(providers []Provider, env *Env, s Session) []Link {
 	}
 	var links []Link
 	for _, a := range l.Ancestors(env, s) {
-		links = append(links, Link{ID: MakeID(s.Agent, a.NativeID), Fork: a.Fork})
+		links = append(links, Link{ID: pool.MakeID(s.Agent, a.NativeID), Fork: a.Fork})
 	}
 	return links
 }

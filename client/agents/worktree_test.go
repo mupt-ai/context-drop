@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Real git, local-only remotes, temp homes and a scripted multiplexer.
@@ -55,7 +57,7 @@ func (f treeFixture) git(t *testing.T, dir string, args ...string) string {
 	}
 	return out
 }
-func (f treeFixture) make(t *testing.T, s WorktreeSpec) checkout {
+func (f treeFixture) make(t *testing.T, s pool.WorktreeSpec) checkout {
 	t.Helper()
 	w, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: filepath.Join(f.repo, "sub"), Worktree: &s})
 	if err != nil {
@@ -73,15 +75,15 @@ func (f treeFixture) remove(t *testing.T, w checkout, force bool) {
 func TestWorktreeLocalModesAndRemoval(t *testing.T) {
 	f := treeRepo(t)
 	head := f.git(t, f.repo, "rev-parse", "HEAD")
-	w := f.make(t, WorktreeSpec{Branch: "track/one", Base: "HEAD"})
+	w := f.make(t, pool.WorktreeSpec{Branch: "track/one", Base: "HEAD"})
 	if w.dir != filepath.Join(w.Worktree, "sub") || f.git(t, w.dir, "branch", "--show-current") != "track/one" {
 		t.Fatalf("wrong checkout: %+v", w)
 	}
-	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &WorktreeSpec{Branch: "track/one"}}); err == nil {
+	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &pool.WorktreeSpec{Branch: "track/one"}}); err == nil {
 		t.Fatal("branch already checked out")
 	}
 	f.remove(t, w, false)
-	w = f.make(t, WorktreeSpec{Branch: "track/one"})
+	w = f.make(t, pool.WorktreeSpec{Branch: "track/one"})
 	if err := os.WriteFile(filepath.Join(w.dir, "untracked"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +95,7 @@ func TestWorktreeLocalModesAndRemoval(t *testing.T) {
 	if path, err := removeCheckout(t.Context(), f.env(), w.root, w.Worktree, true); err != nil || path != "" {
 		t.Fatalf("missing checkout: %s %v", path, err)
 	}
-	w = f.make(t, WorktreeSpec{Detach: head})
+	w = f.make(t, pool.WorktreeSpec{Detach: head})
 	if w.DetachedSHA != head || f.git(t, w.dir, "branch", "--show-current") != "" {
 		t.Fatal(w)
 	}
@@ -110,32 +112,32 @@ func TestWorktreeRemoteTrackingAndRefresh(t *testing.T) {
 	f.git(t, up, "clone", "--bare", f.repo, ".")
 	f.git(t, f.repo, "remote", "add", "origin", up)
 	f.git(t, up, "branch", "track/new", "main")
-	w := f.make(t, WorktreeSpec{Branch: "track/new"})
+	w := f.make(t, pool.WorktreeSpec{Branch: "track/new"})
 	if got := f.git(t, w.dir, "rev-parse", "--abbrev-ref", "@{u}"); got != "origin/track/new" {
 		t.Fatal(got)
 	}
 	f.remove(t, w, false)
 	f.git(t, f.repo, "remote", "add", "team", up)
-	w = f.make(t, WorktreeSpec{Detach: "team/main"})
+	w = f.make(t, pool.WorktreeSpec{Detach: "team/main"})
 	if w.DetachedSHA != f.git(t, up, "rev-parse", "main") {
 		t.Fatal(w)
 	}
 	f.remove(t, w, false)
-	w = f.make(t, WorktreeSpec{Branch: "fresh", Base: "team/main"})
+	w = f.make(t, pool.WorktreeSpec{Branch: "fresh", Base: "team/main"})
 	f.remove(t, w, false)
 	f.git(t, up, "branch", "-D", "track/new")
-	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &WorktreeSpec{Detach: "origin/track/new"}}); err == nil {
+	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &pool.WorktreeSpec{Detach: "origin/track/new"}}); err == nil {
 		t.Fatal("used stale tracking ref after fetch failed")
 	}
 }
 func TestInvalidWorktreeNeverOpensPane(t *testing.T) {
 	f := treeRepo(t)
-	for _, s := range []WorktreeSpec{{}, {Base: "main"}, {Branch: "new", Detach: "main"}, {Base: "main", Detach: "main"}, {Branch: "--orphan"}, {Branch: "@{-1}"}, {Branch: "x:y"}, {Detach: "-x"}, {Detach: "not-a-ref"}, {Branch: "main"}, {Branch: "new"}} {
-		if _, err := Launch(t.Context(), newEnvFor(f.fakeHost), []Provider{claudeProvider{}}, LaunchOptions{Kind: Claude, Dir: f.repo, Mux: MuxTmux, Worktree: &s}); err == nil {
+	for _, s := range []pool.WorktreeSpec{{}, {Base: "main"}, {Branch: "new", Detach: "main"}, {Base: "main", Detach: "main"}, {Branch: "--orphan"}, {Branch: "@{-1}"}, {Branch: "x:y"}, {Detach: "-x"}, {Detach: "not-a-ref"}, {Branch: "main"}, {Branch: "new"}} {
+		if _, err := Launch(t.Context(), newEnvFor(f.fakeHost), []Provider{claudeProvider{}}, LaunchOptions{Kind: pool.Claude, Dir: f.repo, Mux: pool.MuxTmux, Worktree: &s}); err == nil {
 			t.Fatalf("accepted %+v", s)
 		}
 	}
-	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: t.TempDir(), Worktree: &WorktreeSpec{Detach: "HEAD"}}); err == nil {
+	if _, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: t.TempDir(), Worktree: &pool.WorktreeSpec{Detach: "HEAD"}}); err == nil {
 		t.Fatal("non-repo accepted")
 	}
 	for _, cmd := range f.commands {
@@ -150,7 +152,7 @@ func TestInvalidWorktreeNeverOpensPane(t *testing.T) {
 
 func TestWorktreeRemovalRejectsReplacementAndForeignCheckout(t *testing.T) {
 	f := treeRepo(t)
-	w := f.make(t, WorktreeSpec{Detach: "HEAD"})
+	w := f.make(t, pool.WorktreeSpec{Detach: "HEAD"})
 	other := t.TempDir()
 	f.git(t, other, "clone", f.repo, ".")
 	f.git(t, other, "worktree", "add", "--detach", filepath.Join(other, "linked"), "HEAD")
@@ -185,7 +187,7 @@ func TestParallelDetachedWorktrees(t *testing.T) {
 	paths := make(chan string, 6)
 	for range 6 {
 		wg.Go(func() {
-			w, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &WorktreeSpec{Detach: "main"}})
+			w, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: f.repo, Worktree: &pool.WorktreeSpec{Detach: "main"}})
 			if err != nil {
 				t.Error(err)
 				return
@@ -237,9 +239,9 @@ func TestWorktreePaneFailureAndPendingOwnership(t *testing.T) {
 				}
 				return prev(a)
 			}
-			o := LaunchOptions{Kind: Claude, Dir: filepath.Join(f.repo, "sub"), Mux: MuxTmux, Worktree: &WorktreeSpec{Detach: "HEAD"}}
+			o := LaunchOptions{Kind: pool.Claude, Dir: filepath.Join(f.repo, "sub"), Mux: pool.MuxTmux, Worktree: &pool.WorktreeSpec{Detach: "HEAD"}}
 			if tc == "partial pane" {
-				o.Mux = MuxHerdr
+				o.Mux = pool.MuxHerdr
 			}
 			if tc == "journal error" {
 				f.write(".context-drop/launched.json", "malformed")
@@ -272,7 +274,7 @@ func TestWorktreePaneFailureAndPendingOwnership(t *testing.T) {
 					t.Fatal(res)
 				}
 			} else {
-				s = Session{ID: "late", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Cwd: paneDir}
+				s = Session{ID: "late", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Cwd: paneDir}
 				mismatch := s
 				mismatch.TTY = "wrong"
 				p, alive := f.env().Alive(t.Context(), s.PID)
@@ -321,7 +323,7 @@ func TestConcurrentWorktreeStartsCannotShareABranch(t *testing.T) {
 			<-start
 			e := f.env()
 			e.Run = execRunner // No fake-host mutex serializing git.
-			_, err := createCheckout(t.Context(), e, LaunchOptions{Dir: f.repo, Worktree: &WorktreeSpec{Branch: "busy"}})
+			_, err := createCheckout(t.Context(), e, LaunchOptions{Dir: f.repo, Worktree: &pool.WorktreeSpec{Branch: "busy"}})
 			results <- err
 		}()
 	}
@@ -347,7 +349,7 @@ func TestWorktreeMovedSubdirCannotEscape(t *testing.T) {
 	f.git(t, f.repo, "add", "sub")
 	f.git(t, f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "link")
 	f.git(t, f.repo, "switch", "main")
-	_, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: filepath.Join(f.repo, "sub"), Worktree: &WorktreeSpec{Detach: "link"}})
+	_, err := createCheckout(t.Context(), f.env(), LaunchOptions{Dir: filepath.Join(f.repo, "sub"), Worktree: &pool.WorktreeSpec{Detach: "link"}})
 	if err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatal(err)
 	}
@@ -405,15 +407,15 @@ func TestWorktreeNeedsProofOfExit(t *testing.T) {
 			e := h.env()
 			e.Signal = func(int, syscall.Signal) error { return nil }
 			_, _ = e.Procs(t.Context()) // Discovery saw the session's process.
-			r := launchRecord{Session: "pi-test", Agent: Pi, PID: 42, Started: tc.recorded, At: start,
-				Mux: MuxTmux, Pane: "%3", Worktree: "/managed/worktree"}
+			r := launchRecord{Session: "pi-test", Agent: pool.Pi, PID: 42, Started: tc.recorded, At: start,
+				Mux: pool.MuxTmux, Pane: "%3", Worktree: "/managed/worktree"}
 			if err := e.saveLaunch(r); err != nil {
 				t.Fatal(err)
 			}
 			e.Processes = func(context.Context) (map[int]Process, error) {
 				return map[int]Process{tc.now.PID: tc.now}, tc.scanErr
 			}
-			s := Session{ID: r.Session, Agent: Pi, PID: 42, StartedAt: start}
+			s := Session{ID: r.Session, Agent: pool.Pi, PID: 42, StartedAt: start}
 			action, err := Stop(t.Context(), e, s, StopOptions{RemoveWorktree: true, Force: true})
 			said := action.How
 			if err != nil {

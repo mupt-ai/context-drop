@@ -1,4 +1,4 @@
-package pool
+package local
 
 import (
 	"context"
@@ -7,15 +7,16 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A process stands for an agent only when it runs that one agent, in a terminal of its own.
 func TestAnAgentIsNamedByTheProcessThatHoldsItAlone(t *testing.T) {
 	p := &scanProvider{sessions: []agents.Session{
-		{ID: "cc-alone", Agent: agents.Claude, PID: 10, TTY: "ttys001"}, {ID: "cc-its-subagent", Agent: agents.Claude, PID: 10, TTY: "ttys001", Subagent: true, ParentID: "cc-alone"},
-		{ID: "pi-one", Agent: agents.Pi, PID: 20, TTY: "ttys002"}, {ID: "pi-two", Agent: agents.Pi, PID: 20, TTY: "ttys002"},
-		{ID: "oc-alone", Agent: agents.OpenCode, PID: 40, TTY: "ttys004"}, {ID: "cc-in-an-app", Agent: agents.Claude, PID: 50, App: "conductor"},
-		{ID: "cx-served", Agent: agents.Codex, PID: 30, TTY: "ttys003"}, {ID: "oc-nowhere", Agent: agents.OpenCode},
+		{ID: "cc-alone", Agent: pool.Claude, PID: 10, TTY: "ttys001"}, {ID: "cc-its-subagent", Agent: pool.Claude, PID: 10, TTY: "ttys001", Subagent: true, ParentID: "cc-alone"},
+		{ID: "pi-one", Agent: pool.Pi, PID: 20, TTY: "ttys002"}, {ID: "pi-two", Agent: pool.Pi, PID: 20, TTY: "ttys002"},
+		{ID: "oc-alone", Agent: pool.OpenCode, PID: 40, TTY: "ttys004"}, {ID: "cc-in-an-app", Agent: pool.Claude, PID: 50, App: "conductor"},
+		{ID: "cx-served", Agent: pool.Codex, PID: 30, TTY: "ttys003"}, {ID: "oc-nowhere", Agent: pool.OpenCode},
 	}}
 	m := scanMachine(p)
 	start := time.Unix(1000, 0)

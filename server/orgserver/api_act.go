@@ -12,13 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
 // The API's calls that do something: message, start, and stop an agent. Each needs a key made for it
 // (APIKey.Can), and then the machine decides, as it does for its org's other machines: whose messages it takes
-// (pool.Shared.Accept) and who starts agents on it (pool.Shared.AllowStart). The server vouches for the
+// (local.Shared.Accept) and who starts agents on it (local.Shared.AllowStart). The server vouches for the
 // person whose key it is.
 
 const (
@@ -163,26 +162,26 @@ func apiDelivery(raw json.RawMessage, own bool) (method, fallback string) {
 		return "", ""
 	}
 	switch sent.DeliveryMethod {
-	case agents.DeliveryClaudeTerminal, agents.DeliveryClaudePeerSocket, agents.DeliveryCodexSteer,
-		agents.DeliveryCodexQueue, agents.DeliveryPiSocket, agents.DeliveryPiTerminal,
-		agents.DeliveryOpenCodeAPI, agents.DeliveryAntigravityTerminal, agents.DeliveryT3Prompt:
+	case pool.DeliveryClaudeTerminal, pool.DeliveryClaudePeerSocket, pool.DeliveryCodexSteer,
+		pool.DeliveryCodexQueue, pool.DeliveryPiSocket, pool.DeliveryPiTerminal,
+		pool.DeliveryOpenCodeAPI, pool.DeliveryAntigravityTerminal, pool.DeliveryT3Prompt:
 		method = sent.DeliveryMethod
 	}
 	if !own {
 		return method, ""
 	}
 	switch method {
-	case agents.DeliveryClaudePeerSocket:
+	case pool.DeliveryClaudePeerSocket:
 		switch sent.FallbackReason {
-		case agents.FallbackClaudeNotIdle, agents.FallbackClaudeTextNotTypable, agents.FallbackClaudeInputUnavailable:
+		case pool.FallbackClaudeNotIdle, pool.FallbackClaudeTextNotTypable, pool.FallbackClaudeInputUnavailable:
 			fallback = sent.FallbackReason
 		}
-	case agents.DeliveryCodexQueue:
-		if sent.FallbackReason == agents.FallbackCodexSteerUnavailable {
+	case pool.DeliveryCodexQueue:
+		if sent.FallbackReason == pool.FallbackCodexSteerUnavailable {
 			fallback = sent.FallbackReason
 		}
-	case agents.DeliveryPiTerminal:
-		if sent.FallbackReason == agents.FallbackPiExtensionUnavailable {
+	case pool.DeliveryPiTerminal:
+		if sent.FallbackReason == pool.FallbackPiExtensionUnavailable {
 			fallback = sent.FallbackReason
 		}
 	}
@@ -270,7 +269,7 @@ type apiStart struct {
 
 // apiOpenIn are where an agent started through the API can open: nobody is at the machine, so only an app
 // that sends the prompt itself.
-var apiOpenIn = append(slices.Clone(agents.Multiplexers), "t3", agents.MuxDesktop)
+var apiOpenIn = append(slices.Clone(pool.Multiplexers), "t3", pool.MuxDesktop)
 
 // request is the start as machines take it, or what is wrong with it.
 func (in apiStart) request() (pool.StartRequest, string) {
@@ -279,15 +278,15 @@ func (in apiStart) request() (pool.StartRequest, string) {
 		return pool.StartRequest{}, fmt.Sprintf("prompt is what the agent is to do, at most %d KB", maxAPIText>>10)
 	case !pool.ValidMachineName(in.Machine) || pool.IsAgentMachine(in.Machine):
 		return pool.StartRequest{}, "machine is the ID of one of your org's machines"
-	case !slices.Contains(agents.Kinds, in.Harness):
-		return pool.StartRequest{}, "harness is one of " + strings.Join(agents.Kinds, ", ")
+	case !slices.Contains(pool.Kinds, in.Harness):
+		return pool.StartRequest{}, "harness is one of " + strings.Join(pool.Kinds, ", ")
 	case !path.IsAbs(in.Path):
 		return pool.StartRequest{}, "path is a folder on that machine, in full, such as /Users/ada/code/app"
 	case in.OpenIn != "" && !slices.Contains(apiOpenIn, in.OpenIn):
 		return pool.StartRequest{}, "open_in is one of " + strings.Join(apiOpenIn, ", ")
-	case !agents.StartsUnattended(in.Harness, in.OpenIn, in.Prompt):
+	case !pool.StartsUnattended(in.Harness, in.OpenIn, in.Prompt):
 		return pool.StartRequest{}, "open_in " + in.OpenIn + " starts claude and codex in t3, and codex in desktop"
-	case agents.LaunchApp(in.OpenIn) != "" && in.Branch != "":
+	case pool.LaunchApp(in.OpenIn) != "" && in.Branch != "":
 		return pool.StartRequest{}, "an agent started in an app takes no branch"
 	case in.Base != "" && in.Branch == "":
 		return pool.StartRequest{}, "base is what a new branch starts from, so it needs a branch"
@@ -295,12 +294,12 @@ func (in apiStart) request() (pool.StartRequest, string) {
 	req := pool.StartRequest{Machine: in.Machine, Kind: in.Harness, Dir: in.Path, Name: in.Name, Prompt: in.Prompt,
 		// Whoever may start agents there chose the folder, and nobody is at the terminal to say so again.
 		Trust: true, StartOptions: pool.StartOptions{In: in.OpenIn}}
-	if !agents.Named(req.Name) {
+	if !pool.HasName(req.Name) {
 		line, _, _ := strings.Cut(strings.TrimSpace(in.Prompt), "\n")
 		req.Name = clip(line, 60)
 	}
 	if in.Branch != "" {
-		req.Worktree = &agents.WorktreeSpec{Branch: in.Branch, Base: in.Base}
+		req.Worktree = &pool.WorktreeSpec{Branch: in.Branch, Base: in.Base}
 	}
 	return req, ""
 }

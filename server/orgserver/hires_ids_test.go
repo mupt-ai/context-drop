@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/hires"
 )
@@ -158,7 +157,7 @@ func TestAHireFromBeforeSessionsKeepsItsIDAndPassesItToNoOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := hires.Machine("ops") + "/" + agents.MakeID(agents.Pi, "agents/acme/ops")
+	legacy := hires.Machine("ops") + "/" + pool.MakeID(pool.Pi, "agents/acme/ops")
 	waitFor(t, "the hire under the ID its name made", func() bool {
 		res, err := o.c.Read(ctx, hires.Machine("ops"), pool.ReadOptions{})
 		return err == nil && res.Agent.ID == legacy

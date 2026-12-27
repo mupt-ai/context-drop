@@ -11,35 +11,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
-// WorktreeSpec selects a new checkout, never its path. Branch alone resumes a
-// branch; Branch and Base create one. Detach leaves HEAD at a commit instead.
-type WorktreeSpec struct {
-	Branch string `json:"branch,omitempty"`
-	Base   string `json:"base,omitempty"`
-	Detach string `json:"detach,omitempty"`
-}
-
-// WorktreeResult identifies the checkout a start actually created.
-type WorktreeResult struct {
-	Worktree    string `json:"worktree,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	DetachedSHA string `json:"detached_sha,omitempty"`
-}
-
-func (w WorktreeResult) Description() string {
-	if w.Worktree == "" {
-		return ""
-	}
-	if w.Branch != "" {
-		return fmt.Sprintf(", worktree %s (branch %s)", w.Worktree, w.Branch)
-	}
-	return fmt.Sprintf(", worktree %s (detached at %s)", w.Worktree, w.DetachedSHA)
-}
-
 type checkout struct {
-	WorktreeResult
+	pool.WorktreeResult
 	root, dir string
 }
 
@@ -57,7 +34,7 @@ func gitAt(ctx context.Context, e *Env, dir string, args ...string) (string, err
 
 // Validate literal names, not arbitrary rev-parse expressions. In particular
 // check-ref-format --branch would expand @{-1} if given the chance.
-func (s WorktreeSpec) validate(ctx context.Context, e *Env, dir string) error {
+func validateWorktree(ctx context.Context, e *Env, s pool.WorktreeSpec, dir string) error {
 	if (s.Branch == "") == (s.Detach == "") || s.Base != "" && s.Detach != "" {
 		return fmt.Errorf("worktree needs branch (with optional base) or detach, not both")
 	}
@@ -80,7 +57,7 @@ func (s WorktreeSpec) validate(ctx context.Context, e *Env, dir string) error {
 	return nil
 }
 
-func (s WorktreeSpec) addArgs(ctx context.Context, e *Env, root string) (before []string, ref string, err error) {
+func worktreeAddArgs(ctx context.Context, e *Env, s pool.WorktreeSpec, root string) (before []string, ref string, err error) {
 	ref = s.Base
 	if s.Detach != "" {
 		ref = s.Detach
@@ -233,7 +210,7 @@ func createCheckout(ctx context.Context, e *Env, opts LaunchOptions) (checkout, 
 	if !ok {
 		return w, fmt.Errorf("%s is not inside git root %s", dir, root)
 	}
-	if err := s.validate(ctx, e, root); err != nil {
+	if err := validateWorktree(ctx, e, *s, root); err != nil {
 		return w, err
 	}
 	lock, err := lockCheckout(ctx, e, root)
@@ -241,7 +218,7 @@ func createCheckout(ctx context.Context, e *Env, opts LaunchOptions) (checkout, 
 		return w, err
 	}
 	defer lock.Close()
-	flags, ref, err := s.addArgs(ctx, e, root)
+	flags, ref, err := worktreeAddArgs(ctx, e, *s, root)
 	if err != nil {
 		return w, err
 	}
@@ -264,7 +241,7 @@ func createCheckout(ctx context.Context, e *Env, opts LaunchOptions) (checkout, 
 	}
 	args := append([]string{"worktree", "add"}, flags...)
 	args = append(args, "--", path, ref)
-	w = checkout{WorktreeResult: WorktreeResult{Worktree: path, Branch: s.Branch}, root: root, dir: filepath.Join(path, rel)}
+	w = checkout{WorktreeResult: pool.WorktreeResult{Worktree: path, Branch: s.Branch}, root: root, dir: filepath.Join(path, rel)}
 	if _, err = gitAt(ctx, e, root, args...); err != nil { // Git can register a worktree even if a checkout hook fails.
 		if rm := os.Remove(path); rm != nil && !os.IsNotExist(rm) {
 			err = errors.Join(err, w.rollback(e))

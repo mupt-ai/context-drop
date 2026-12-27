@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -55,7 +54,7 @@ func (m treeMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartRes
 	if m.allowed != nil {
 		m.allowed <- in.AllowedRepos
 	}
-	return pool.StartResult{ID: "desk/cc-0000000a", WorktreeResult: agents.WorktreeResult{Worktree: "/managed/tree", DetachedSHA: "abc"}}, nil
+	return pool.StartResult{ID: "desk/cc-0000000a", WorktreeResult: pool.WorktreeResult{Worktree: "/managed/tree", DetachedSHA: "abc"}}, nil
 }
 
 func (m treeMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult, error) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/clikit"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
@@ -136,7 +137,7 @@ func readMachineState(f *machineFlags) (machineState, error) {
 	st.share = st.installed
 	if st.joined {
 		if home, err := localhome.Root(); err == nil {
-			shared, _ := pool.LoadFolders(home)
+			shared, _ := local.LoadFolders(home)
 			for _, f := range shared {
 				st.folders = append(st.folders, f.Path)
 			}
@@ -438,7 +439,7 @@ func (p *setupPlan) apply(report func(setupChange)) {
 		if foldersChange {
 			home, err := localhome.Ensure()
 			if err == nil {
-				err = pool.SetFolders(home, folders, time.Now())
+				err = local.SetFolders(home, folders, time.Now())
 			}
 			switch {
 			case err != nil:

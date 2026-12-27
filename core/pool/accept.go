@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/coder/websocket"
@@ -53,25 +54,9 @@ type Origin struct {
 	MemberSince string `json:"member_since,omitempty"`
 }
 
-// admits refuses a message the choice does not accept. machine is the receiving machine's name.
-func admits(accept, machine string, o *Origin) error {
-	switch accept {
-	case "", AcceptOrg:
-		return nil
-	case AcceptMine:
-		if o != nil && o.Machine != "" && (o.Machine == machine || o.SameOwner) {
-			return nil
-		}
-		if o != nil && o.Person != "" {
-			if o.SameOwner {
-				return nil
-			}
-			return Errorf("forbidden", "%s only accepts messages from the person who added it", machine)
-		}
-		return Errorf("forbidden", "%s only accepts messages from its owner's machines", machine)
-	}
-	return Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
-}
+// ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.
+// The error a daemon stops with for it is a *RemovedError.
+var ErrRevoked = errors.New("the org no longer accepts this machine")
 
 // CloseRemoved is the status the server closes a machine's connection with when the machine is taken
 // out of the org; the reason says by whom.

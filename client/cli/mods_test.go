@@ -154,9 +154,9 @@ func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
 	const a, b, unrelated = "01912345-0000-7000-8000-000000000001", "01912345-0000-7000-8000-000000000002", "01912345-0000-7000-8000-000000000003"
 	withSessions(t)
 	sessions := []agents.Session{
-		{Agent: agents.Codex, NativeID: a, PID: 42},
-		{Agent: agents.Codex, NativeID: b, PID: 42},
-		{Agent: agents.Codex, NativeID: unrelated, PID: 43},
+		{Agent: pool.Codex, NativeID: a, PID: 42},
+		{Agent: pool.Codex, NativeID: b, PID: 42},
+		{Agent: pool.Codex, NativeID: unrelated, PID: 43},
 	}
 	allProviders = func() []agents.Provider { return []agents.Provider{listedProvider{slices.Clone(sessions)}} }
 	baseEnv, basePID := newEnv, selfPID
@@ -174,7 +174,7 @@ func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
 		}
 		return env, err
 	}
-	want := func(thread string) string { return agents.MakeID(agents.Codex, thread) }
+	want := func(thread string) string { return pool.MakeID(pool.Codex, thread) }
 	t.Run("CLI", func(t *testing.T) {
 		t.Setenv("CODEX_THREAD_ID", a)
 		out, _, err := executeRoot(t, "call", "land-caller")

@@ -1,4 +1,4 @@
-package pool
+package local
 
 import (
 	"cmp"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // claudeLine is a line of a Claude Code transcript, as it writes them.
@@ -25,7 +26,7 @@ func claudeLine(n int, typ string, content any) string {
 	return string(raw) + "\n"
 }
 
-func kinds(events []Event) string {
+func kinds(events []pool.Event) string {
 	var out []string
 	for _, e := range events {
 		out = append(out, strings.TrimSuffix(e.Type+":"+cmp.Or(e.State, e.Text), ":"))
@@ -45,14 +46,14 @@ func TestAnAgentsEventsReadBothWaysAndAsTheyHappen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	long := strings.Repeat("é", eventsShown)
+	long := strings.Repeat("é", pool.EventTextShown)
 	write(claudeLine(1, "user", "fix it"),
 		claudeLine(2, "assistant", []any{map[string]any{"type": "thinking", "thinking": "hm"}}),
 		claudeLine(3, "assistant", []any{map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "npm test"}}}),
 		claudeLine(4, "user", []any{map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": long}}),
 		claudeLine(5, "assistant", []any{map[string]any{"type": "text", "text": "fixed"}}))
-	m := scanMachine(&scanProvider{sessions: []agents.Session{{ID: "cc-0000000a", Agent: agents.Claude, NativeID: "s1", Transcript: path}}})
-	read := func(in LocalEvents) EventsResult {
+	m := scanMachine(&scanProvider{sessions: []agents.Session{{ID: "cc-0000000a", Agent: pool.Claude, NativeID: "s1", Transcript: path}}})
+	read := func(in pool.LocalEvents) pool.EventsResult {
 		t.Helper()
 		in.ID = "cc-0000000a"
 		out, err := m.Events(context.Background(), in)
@@ -62,7 +63,7 @@ func TestAnAgentsEventsReadBothWaysAndAsTheyHappen(t *testing.T) {
 		return out
 	}
 
-	all := read(LocalEvents{})
+	all := read(pool.LocalEvents{})
 	if got := kinds(all.Events); got != "message:fix it tool:started tool:done message:fixed" || all.More {
 		t.Fatalf("events = %s, more %v", got, all.More)
 	}
@@ -70,24 +71,24 @@ func TestAnAgentsEventsReadBothWaysAndAsTheyHappen(t *testing.T) {
 	if call.Name != "Bash" || call.Input != `{"command":"npm test"}` || call.Call != result.Call || all.Events[0].From != "user" || all.Events[3].From != "self" {
 		t.Errorf("events = %+v", all.Events)
 	}
-	if !result.Cut || len(result.Output) > eventsShown || strings.Trim(result.Output, "é") != "" {
+	if !result.Cut || len(result.Output) > pool.EventTextShown || strings.Trim(result.Output, "é") != "" {
 		t.Errorf("a long output is %d bytes, cut %v", len(result.Output), result.Cut)
 	}
-	if got := read(LocalEvents{Full: true}).Events[2]; got.Cut || got.Output != long {
+	if got := read(pool.LocalEvents{Full: true}).Events[2]; got.Cut || got.Output != long {
 		t.Errorf("asked for in full, it is %d bytes", len(got.Output))
 	}
 
 	// Backward a page at a time, to the start.
-	last := read(LocalEvents{Limit: 2})
+	last := read(pool.LocalEvents{Limit: 2})
 	if got := kinds(last.Events); got != "tool:done message:fixed" || !last.More {
 		t.Errorf("the last page = %s, more %v", got, last.More)
 	}
-	if first := read(LocalEvents{Limit: 2, Before: last.Events[0].Seq}); kinds(first.Events) != "message:fix it tool:started" || first.More {
+	if first := read(pool.LocalEvents{Limit: 2, Before: last.Events[0].Seq}); kinds(first.Events) != "message:fix it tool:started" || first.More {
 		t.Errorf("the page before = %s, more %v", kinds(first.Events), first.More)
 	}
 
 	// From the start, and on from a place, waiting there for what comes next.
-	if got := read(LocalEvents{FromStart: true, Limit: 1}); kinds(got.Events) != "message:fix it" {
+	if got := read(pool.LocalEvents{FromStart: true, Limit: 1}); kinds(got.Events) != "message:fix it" {
 		t.Errorf("from the start = %s", kinds(got.Events))
 	}
 	go func() {
@@ -96,19 +97,19 @@ func TestAnAgentsEventsReadBothWaysAndAsTheyHappen(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		write(claudeLine(7, "user", "thanks"))
 	}()
-	next := read(LocalEvents{After: all.Next, WaitMS: 5000})
+	next := read(pool.LocalEvents{After: all.Next, WaitMS: 5000})
 	if kinds(next.Events) != "message:thanks" {
 		t.Errorf("next = %s", kinds(next.Events))
 	}
-	if again := read(LocalEvents{After: next.Next}); len(again.Events) != 0 || again.Next != next.Next {
+	if again := read(pool.LocalEvents{After: next.Next}); len(again.Events) != 0 || again.Next != next.Next {
 		t.Errorf("read again = %+v", again)
 	}
 }
 
 // An agent nobody has spoken to has no transcript yet, which is no error.
 func TestAnAgentWithNoTranscriptHasNoEvents(t *testing.T) {
-	m := scanMachine(&scanProvider{sessions: []agents.Session{{ID: "cc-0000000a", Agent: agents.Claude, NativeID: "s1"}}})
-	if out, err := m.Events(context.Background(), LocalEvents{ID: "cc-0000000a"}); err != nil || len(out.Events) != 0 || out.Events == nil {
+	m := scanMachine(&scanProvider{sessions: []agents.Session{{ID: "cc-0000000a", Agent: pool.Claude, NativeID: "s1"}}})
+	if out, err := m.Events(context.Background(), pool.LocalEvents{ID: "cc-0000000a"}); err != nil || len(out.Events) != 0 || out.Events == nil {
 		t.Errorf("events = %+v, %v", out, err)
 	}
 }
@@ -129,8 +130,8 @@ func TestAMessageSaysWhoItIsFromAndOnlyWhatTheySaid(t *testing.T) {
 		{"user", "", strings.ReplaceAll(line, "\n", " ") + "done", "agent", "desk/cx-00000001", "done"},
 		{"user", "", "[context-drop] From sam@example.com.  done", "user", "", "done"},
 	} {
-		e := Event{From: c.from, Agent: c.agent, Text: c.text}
-		e.unwrap()
+		e := pool.Event{From: c.from, Agent: c.agent, Text: c.text}
+		unwrap(&e)
 		if e.From != c.wantFrom || e.Agent != c.wantAgent || e.Text != c.want {
 			t.Errorf("%q from %s is %+v", c.text, c.from, e)
 		}

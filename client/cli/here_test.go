@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/spf13/cobra"
@@ -71,17 +72,17 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 		t.Fatalf("stdout %q, stderr %q: the one line goes to standard error", out, errOut)
 	}
 	// What is followed is this command's own process, and with it the agent's, once it has a session.
-	procs, _ := pool.LoadProcesses(home)
-	if !slices.ContainsFunc(procs, func(p pool.SharedProcess) bool { return p.PID == 900 }) {
+	procs, _ := local.LoadProcesses(home)
+	if !slices.ContainsFunc(procs, func(p local.SharedProcess) bool { return p.PID == 900 }) {
 		t.Fatalf("following %+v, want this command's own process among them", procs)
 	}
 
 	// Taking the session off stops following what started it, so it is not put back.
-	second := agents.MakeID(agents.Claude, "22222222-bbbb")
+	second := pool.MakeID(pool.Claude, "22222222-bbbb")
 	if out, _, err := executeRoot(t, "unshare", second); err != nil || !strings.HasPrefix(out, "Took "+second+" ") {
 		t.Fatalf("unshare: %q, %v", out, err)
 	}
-	if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+	if procs, _ := local.LoadProcesses(home); len(procs) != 0 {
 		t.Fatalf("still following %+v after unshare", procs)
 	}
 }
@@ -165,14 +166,14 @@ func serverHeld(t *testing.T, dir string, clients ...agents.Process) (*launch, *
 		Processes: func(context.Context) (map[int]agents.Process, error) { return procs, nil },
 		Cwds:      func(context.Context, []int) (map[int]string, error) { return cwds, nil },
 	}
-	l := &launch{kind: agents.Codex, home: t.TempDir(), dir: dir, at: time.Now(), before: map[string]bool{"cx-old": true}}
+	l := &launch{kind: pool.Codex, home: t.TempDir(), dir: dir, at: time.Now(), before: map[string]bool{"cx-old": true}}
 	return l, env
 }
 
 func threads(dir string, ids ...string) agents.Index {
 	var idx agents.Index
 	for _, id := range ids {
-		idx.Sessions = append(idx.Sessions, agents.Session{ID: id, Agent: agents.Codex, PID: 50, Cwd: dir, StartedAt: time.Now()})
+		idx.Sessions = append(idx.Sessions, agents.Session{ID: id, Agent: pool.Codex, PID: 50, Cwd: dir, StartedAt: time.Now()})
 	}
 	return idx
 }
@@ -191,7 +192,7 @@ func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
 	}
 	// Its first message creates a session, and a session elsewhere is someone else's.
 	idx := threads("/work/app", "cx-old", "cx-first")
-	idx.Sessions = append(idx.Sessions, agents.Session{ID: "cx-elsewhere", Agent: agents.Codex, PID: 50, Cwd: "/work/api", StartedAt: time.Now()})
+	idx.Sessions = append(idx.Sessions, agents.Session{ID: "cx-elsewhere", Agent: pool.Codex, PID: 50, Cwd: "/work/api", StartedAt: time.Now()})
 	if id := l.claim(ctx, env, idx, table); id != "cx-first" {
 		t.Fatalf("claimed %q, want cx-first", id)
 	}
@@ -199,7 +200,7 @@ func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
 		t.Fatalf("claimed %q, want cx-second", id)
 	}
-	list, _ := pool.LoadAdded(l.home)
+	list, _ := local.LoadAdded(l.home)
 	if len(list) != 2 || list[0].ID != "cx-first" || list[1].ID != "cx-second" {
 		t.Fatalf("added = %+v, want the two", list)
 	}
@@ -220,23 +221,23 @@ func TestAServerHeldAgentDoesNotClaimWhatWasTakenOffAsItClaimed(t *testing.T) {
 	}
 	// `unshare cx-first`, and then the agent's next conversation, before the next look.
 	live := func(string) bool { return true }
-	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+	if err := local.SaveShared(l.home, live, time.Now(), local.SharedChange{Remove: []string{"cx-first"}}); err != nil {
 		t.Fatal(err)
 	}
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id == "cx-second" {
 		t.Fatalf("claimed %q after cx-first was taken off", id)
 	}
-	if got := pool.AddedIDs(l.home)(); len(got) != 0 {
+	if got := local.AddedIDs(l.home)(); len(got) != 0 {
 		t.Fatalf("added %v after the unshare", got)
 	}
 	if !l.takenOff() {
 		t.Fatal("this command still shares after its session was taken off")
 	}
 	// A session sharing is for by hand is still added, with nothing taken off.
-	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: "cx-first"}}}); err != nil {
+	if err := local.SaveShared(l.home, live, time.Now(), local.SharedChange{Add: []local.AddedAgent{{ID: "cx-first"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-first" {
+	if got := local.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-first" {
 		t.Fatalf("a hand-added session: added %v", got)
 	}
 }
@@ -247,7 +248,7 @@ func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) 
 	ctx := context.Background()
 	l, env := serverHeld(t, "/work/app")
 	live := func(string) bool { return true }
-	if err := pool.SaveShared(l.home, live, l.at.Add(-time.Hour), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+	if err := local.SaveShared(l.home, live, l.at.Add(-time.Hour), local.SharedChange{Remove: []string{"cx-first"}}); err != nil {
 		t.Fatal(err)
 	}
 	table, _ := env.Procs(ctx)
@@ -273,7 +274,7 @@ func TestAServerHeldAgentClaimsANewConversationBesideOneItFoundByProcess(t *test
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
 		t.Fatalf("claimed %q, want cx-second", id)
 	}
-	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-second" {
+	if got := local.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-second" {
 		t.Fatalf("added %v, want only cx-second", got)
 	}
 }
@@ -291,7 +292,7 @@ func TestAServerHeldAgentGoesOnSharingWhenASessionItLeftIsTakenOff(t *testing.T)
 	if got := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); got != "cx-second" {
 		t.Fatalf("claimed %q, want cx-second", got)
 	}
-	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+	if err := local.SaveShared(l.home, live, time.Now(), local.SharedChange{Remove: []string{"cx-first"}}); err != nil {
 		t.Fatal(err)
 	}
 	if l.takenOff() {
@@ -300,10 +301,10 @@ func TestAServerHeldAgentGoesOnSharingWhenASessionItLeftIsTakenOff(t *testing.T)
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third"), table); id != "cx-third" {
 		t.Fatalf("claimed %q, want cx-third", id)
 	}
-	if got := pool.AddedIDs(l.home)(); !slices.Equal(got, []string{"cx-second", "cx-third"}) {
+	if got := local.AddedIDs(l.home)(); !slices.Equal(got, []string{"cx-second", "cx-third"}) {
 		t.Fatalf("added %v, want cx-second and cx-third", got)
 	}
-	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-third"}}); err != nil {
+	if err := local.SaveShared(l.home, live, time.Now(), local.SharedChange{Remove: []string{"cx-third"}}); err != nil {
 		t.Fatal(err)
 	}
 	if !l.takenOff() {
@@ -355,7 +356,7 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 	if id := l.claim(ctx, env, threads("/work/app", "cx-new"), table); id != "" {
 		t.Fatalf("claimed %q beside another Codex in the folder", id)
 	}
-	if got := pool.AddedIDs(l.home)(); len(got) != 0 {
+	if got := local.AddedIDs(l.home)(); len(got) != 0 {
 		t.Fatalf("added %v", got)
 	}
 	if why := l.whyNot(); !strings.Contains(why, "another Codex is open in this folder") || !strings.Contains(why, "cdrop share") {
@@ -370,7 +371,7 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 	if id := l.claim(ctx, env, threads("/work/app", "cx-new", "cx-later"), table); id != "cx-later" {
 		t.Fatalf("claimed %q, want cx-later", id)
 	}
-	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-later" {
+	if got := local.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-later" {
 		t.Fatalf("added %v, want only cx-later", got)
 	}
 
@@ -474,7 +475,7 @@ func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
 	}
 
 	// An agent that was gone at once (it printed its help) had no session to miss.
-	l := &launch{kind: agents.Claude, at: time.Now()}
+	l := &launch{kind: pool.Claude, at: time.Now()}
 	if why := l.whyNot(); why != "" {
 		t.Fatalf("whyNot right after launch = %q", why)
 	}
@@ -501,7 +502,7 @@ func TestOpenCodeStartedHereIsFollowedLikeTheRest(t *testing.T) {
 	if err != nil || len(*argv) != 1 || !strings.Contains(errOut, "This session will be shared with acme as laptop.") || strings.Contains(errOut, "Not shared") {
 		t.Fatalf("opencode: ran %q, stderr %q, %v", *argv, errOut, err)
 	}
-	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 1 || procs[0].PID != 900 {
+	if procs, _ := local.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 1 || procs[0].PID != 900 {
 		t.Fatalf("following %+v, want this command's process", procs)
 	}
 }
@@ -618,11 +619,11 @@ func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
 	agentRuns(t, 0, func() {
 		session = f.claudeUnder(t, 51, 901, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), session) {
+			if slices.Contains(local.AddedIDs(home)(), session) {
 				return
 			}
 		}
-		t.Errorf("the session was not added: %v", pool.AddedIDs(home)())
+		t.Errorf("the session was not added: %v", local.AddedIDs(home)())
 	})
 	_, errOut, err := executeRoot(t, through("dari", "claude")...)
 	if err != nil {
@@ -678,7 +679,7 @@ func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 	root := NewRootCommand(BuildInfo{})
 	for _, c := range root.Commands() {
 		for _, name := range append([]string{c.Name()}, c.Aliases...) {
-			if slices.Contains(agents.Kinds, name) || name == launchThrough {
+			if slices.Contains(pool.Kinds, name) || name == launchThrough {
 				continue
 			}
 			if !slices.Contains(agents.CLICommands, name) {
@@ -689,7 +690,7 @@ func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 }
 
 func TestNoModCanTakeAHarnesssName(t *testing.T) {
-	reserved, kinds := slices.Clone(mods.Reserved), slices.Clone(agents.Kinds)
+	reserved, kinds := slices.Clone(mods.Reserved), slices.Clone(pool.Kinds)
 	slices.Sort(reserved)
 	slices.Sort(kinds)
 	if !slices.Equal(reserved, kinds) {
@@ -719,17 +720,17 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		// The agent answers and exits; no daemon scans in that time.
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), session) {
+			if slices.Contains(local.AddedIDs(home)(), session) {
 				return
 			}
 		}
-		t.Errorf("the session was not added while its agent ran: added %v", pool.AddedIDs(home)())
+		t.Errorf("the session was not added while its agent ran: added %v", local.AddedIDs(home)())
 	})
 	if _, _, err := executeRoot(t, "claude", "-p", "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(pool.AddedIDs(home)(), session) {
-		t.Fatalf("after the run: added %v, want %s", pool.AddedIDs(home)(), session)
+	if !slices.Contains(local.AddedIDs(home)(), session) {
+		t.Fatalf("after the run: added %v, want %s", local.AddedIDs(home)(), session)
 	}
 }
 
@@ -755,22 +756,22 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		waitFor := func(id string) bool {
 			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-				if slices.Contains(pool.AddedIDs(home)(), id) {
+				if slices.Contains(local.AddedIDs(home)(), id) {
 					return true
 				}
 			}
 			return false
 		}
 		if !waitFor(first) {
-			t.Errorf("first session not added: %v", pool.AddedIDs(home)())
+			t.Errorf("first session not added: %v", local.AddedIDs(home)())
 			return
 		}
 		// `unshare`: the session goes, and every process above it is stopped following, as it records.
-		gone := func(pool.SharedProcess) bool { return true }
+		gone := func(local.SharedProcess) bool { return true }
 		f.mu.Lock()
-		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
+		stop := []local.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
 		f.mu.Unlock()
-		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil {
+		if err := local.SaveShared(home, func(string) bool { return true }, time.Now(), local.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil {
 			t.Error(err)
 		}
 		// Then a /clear: the same agent, a new session.
@@ -783,7 +784,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pool.AddedIDs(home)(); slices.Contains(got, next) || slices.Contains(got, first) {
+	if got := local.AddedIDs(home)(); slices.Contains(got, next) || slices.Contains(got, first) {
 		t.Fatalf("added %v after the run", got)
 	}
 	if !strings.HasSuffix(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.\n") {
@@ -822,14 +823,14 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 		time.Sleep(50 * time.Millisecond) // the first look has been, and found nothing
 		first = run("11111111-aaaa")
 		live := func(string) bool { return true }
-		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: first}}}); err != nil { // the daemon
+		if err := local.SaveShared(home, live, time.Now(), local.SharedChange{Add: []local.AddedAgent{{ID: first}}}); err != nil { // the daemon
 			t.Error(err)
 		}
-		gone := func(pool.SharedProcess) bool { return true }
+		gone := func(local.SharedProcess) bool { return true }
 		f.mu.Lock()
-		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
+		stop := []local.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
 		f.mu.Unlock()
-		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil { // unshare
+		if err := local.SaveShared(home, live, time.Now(), local.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil { // unshare
 			t.Error(err)
 		}
 		next = run("22222222-bbbb") // a /clear
@@ -839,7 +840,7 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pool.AddedIDs(home)(); slices.Contains(got, next) {
+	if got := local.AddedIDs(home)(); slices.Contains(got, next) {
 		t.Fatalf("%s shared after %s was taken off: added %v", next, first, got)
 	}
 	if strings.Contains(errOut, "Shared as") || !strings.Contains(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.") {
@@ -851,12 +852,12 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 // agent's next conversation is shared as with any other launch.
 func TestAHarnessStartedHereSharesAgainAfterAnEarlierUnshare(t *testing.T) {
 	f, home, run := launchedClaude(t, 5*time.Millisecond)
-	earlier := agents.MakeID(agents.Claude, "11111111-aaaa")
+	earlier := pool.MakeID(pool.Claude, "11111111-aaaa")
 	live := func(string) bool { return true }
-	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Add: []pool.AddedAgent{{ID: earlier}}}); err != nil {
+	if err := local.SaveShared(home, live, time.Now().Add(-time.Hour), local.SharedChange{Add: []local.AddedAgent{{ID: earlier}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Remove: []string{earlier}}); err != nil {
+	if err := local.SaveShared(home, live, time.Now().Add(-time.Hour), local.SharedChange{Remove: []string{earlier}}); err != nil {
 		t.Fatal(err)
 	}
 	_ = f
@@ -866,11 +867,11 @@ func TestAHarnessStartedHereSharesAgainAfterAnEarlierUnshare(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		next = run("22222222-bbbb") // then a /clear
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), next) {
+			if slices.Contains(local.AddedIDs(home)(), next) {
 				return
 			}
 		}
-		t.Errorf("%s not shared: added %v", next, pool.AddedIDs(home)())
+		t.Errorf("%s not shared: added %v", next, local.AddedIDs(home)())
 	})
 	_, errOut, err := executeRoot(t, "claude")
 	if err != nil {
@@ -901,26 +902,26 @@ func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
 	var session string
 	agentRuns(t, 0, func() {
 		// The old daemon's scan takes the entry away before the agent has a session.
-		dropped := func(p pool.SharedProcess) bool { return p.Launcher }
-		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Unfollow: dropped}); err != nil {
+		dropped := func(p local.SharedProcess) bool { return p.Launcher }
+		if err := local.SaveShared(home, func(string) bool { return true }, time.Now(), local.SharedChange{Unfollow: dropped}); err != nil {
 			t.Error(err)
 		}
 		// No check that the entry is gone: the launcher writes it back at its next look, which can come
 		// before any check here.
 		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), session) {
+			if slices.Contains(local.AddedIDs(home)(), session) {
 				return
 			}
 		}
-		t.Errorf("the session was not added after the entry was dropped: added %v", pool.AddedIDs(home)())
+		t.Errorf("the session was not added after the entry was dropped: added %v", local.AddedIDs(home)())
 	})
 	_, errOut, err := executeRoot(t, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(pool.AddedIDs(home)(), session) || !strings.Contains(errOut, "Shared as laptop/"+session) {
-		t.Fatalf("added %v, stderr %q; want %s shared and named", pool.AddedIDs(home)(), errOut, session)
+	if !slices.Contains(local.AddedIDs(home)(), session) || !strings.Contains(errOut, "Shared as laptop/"+session) {
+		t.Fatalf("added %v, stderr %q; want %s shared and named", local.AddedIDs(home)(), errOut, session)
 	}
 }
 
@@ -966,11 +967,11 @@ func TestAHarnessStartedHereLooksForItsSessionAtOnce(t *testing.T) {
 	f.mu.Unlock()
 	agentRuns(t, 0, func() {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), session) {
+			if slices.Contains(local.AddedIDs(home)(), session) {
 				return
 			}
 		}
-		t.Errorf("the first look did not add the session: added %v", pool.AddedIDs(home)())
+		t.Errorf("the first look did not add the session: added %v", local.AddedIDs(home)())
 	})
 	if _, _, err := executeRoot(t, "claude", "-p", "hi"); err != nil {
 		t.Fatal(err)
@@ -997,7 +998,7 @@ func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
 	if !strings.Contains(errOut, "Not shared: could not read when this command started") || strings.Contains(errOut, "will be shared") {
 		t.Fatalf("stderr = %q", errOut)
 	}
-	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
+	if procs, _ := local.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
 		t.Fatalf("following %+v with no start time to know the process by", procs)
 	}
 }
@@ -1014,7 +1015,7 @@ func TestCodexResumedHereOnTheManagedDaemonIsShared(t *testing.T) {
 	org := joinTeammate(t, server, token)
 
 	threadID := "01a23863-7edc-77c1-b234-c025e464361e"
-	sessionID := agents.MakeID(agents.Codex, threadID)
+	sessionID := pool.MakeID(pool.Codex, threadID)
 	old := time.Now().Add(-time.Hour)
 	rollout := f.path(filepath.Join(".codex", "sessions", "2026", "12", "02", "rollout-2026-12-02T11-00-00-"+threadID+".jsonl"))
 	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
@@ -1080,11 +1081,11 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 	f.mu.Unlock()
 	waitAdded := func(id string) {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), id) {
+			if slices.Contains(local.AddedIDs(home)(), id) {
 				return
 			}
 		}
-		t.Errorf("%s was not added: %v", id, pool.AddedIDs(home)())
+		t.Errorf("%s was not added: %v", id, local.AddedIDs(home)())
 	}
 	agentRuns(t, 0, func() {
 		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
@@ -1147,7 +1148,7 @@ func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
 	agentRuns(t, 0, func() {
 		// Long enough for several looks: the placeholder is added to the share list, and not named.
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), placeholder) {
+			if slices.Contains(local.AddedIDs(home)(), placeholder) {
 				break
 			}
 		}
@@ -1162,9 +1163,9 @@ func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		stable = agents.MakeID(agents.Pi, "pi-real-1")
+		stable = pool.MakeID(pool.Pi, "pi-real-1")
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), stable) {
+			if slices.Contains(local.AddedIDs(home)(), stable) {
 				return
 			}
 		}
@@ -1202,7 +1203,7 @@ func TestAHarnessStartedHereSaysAnUnsavedSessionHadNothingToShare(t *testing.T) 
 	f.mu.Unlock()
 	agentRuns(t, 0, func() {
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if slices.Contains(pool.AddedIDs(home)(), placeholder) {
+			if slices.Contains(local.AddedIDs(home)(), placeholder) {
 				time.Sleep(50 * time.Millisecond)
 				return
 			}
@@ -1248,16 +1249,16 @@ func TestUnshareStopsFollowingTheCommandThatStartedTheAgent(t *testing.T) {
 		t.Fatalf("unshare: %v\n%s", err, errOut)
 	}
 	f.mu.Lock()
-	launcher := pool.SharedProcess{PID: 900, Started: f.procs[900].Start, Added: time.Now().UTC()}
+	launcher := local.SharedProcess{PID: 900, Started: f.procs[900].Start, Added: time.Now().UTC()}
 	f.mu.Unlock()
-	var stopped *pool.StoppedError
-	if err := pool.FollowProcess(home, launcher); !errors.As(err, &stopped) || stopped.Session != id {
+	var stopped *local.StoppedError
+	if err := local.FollowProcess(home, launcher); !errors.As(err, &stopped) || stopped.Session != id {
 		t.Fatalf("FollowProcess of the launcher after unshare = %v, want it stopped by %s", err, id)
 	}
 	// Only the agent and the command that started it are recorded, not the shell or terminal above.
-	raw, _ := os.ReadFile(pool.AddedPath(home))
+	raw, _ := os.ReadFile(local.AddedPath(home))
 	var file struct {
-		Stopped []pool.SharedProcess `json:"stopped"`
+		Stopped []local.SharedProcess `json:"stopped"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
@@ -1293,7 +1294,7 @@ func quietHere(t *testing.T, follows func() bool) (home string, run func(native 
 			return
 		}
 		providers := allProviders()
-		if err := pool.Follow(ctx, env, providers, agents.Discover(ctx, env, providers), home, time.Now()); err != nil {
+		if err := local.Follow(ctx, env, providers, agents.Discover(ctx, env, providers), home, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}
@@ -1302,7 +1303,7 @@ func quietHere(t *testing.T, follows func() bool) (home string, run func(native 
 
 func waitAddedIn(home, id string, within time.Duration) bool {
 	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if slices.Contains(pool.AddedIDs(home)(), id) {
+		if slices.Contains(local.AddedIDs(home)(), id) {
 			return true
 		}
 	}
@@ -1318,7 +1319,7 @@ func TestAHarnessStartedHereLeavesFollowingToARunningDaemon(t *testing.T) {
 	agentRuns(t, 0, func() {
 		first = run("11111111-aaaa")
 		if !waitAddedIn(home, first, 5*time.Second) {
-			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			t.Errorf("%s was not added: %v", first, local.AddedIDs(home)())
 			return
 		}
 		daemonScan()                  // the daemon notes the agent's own process
@@ -1328,7 +1329,7 @@ func TestAHarnessStartedHereLeavesFollowingToARunningDaemon(t *testing.T) {
 		}
 		daemonScan()
 		if !waitAddedIn(home, second, time.Second) {
-			t.Errorf("the daemon did not add %s: %v", second, pool.AddedIDs(home)())
+			t.Errorf("the daemon did not add %s: %v", second, local.AddedIDs(home)())
 		}
 		time.Sleep(50 * time.Millisecond) // a quiet look reads what the daemon recorded
 	})
@@ -1352,21 +1353,21 @@ func TestAHarnessStartedHereLooksAgainWhenTheDaemonStops(t *testing.T) {
 	agentRuns(t, 0, func() {
 		first := run("11111111-aaaa")
 		if !waitAddedIn(home, first, 5*time.Second) {
-			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			t.Errorf("%s was not added: %v", first, local.AddedIDs(home)())
 			return
 		}
 		daemonScan()
 		running.Store(false)
 		second = run("22222222-bbbb") // /clear
 		if !waitAddedIn(home, second, 5*time.Second) {
-			t.Errorf("%s was not added after the daemon stopped: %v", second, pool.AddedIDs(home)())
+			t.Errorf("%s was not added after the daemon stopped: %v", second, local.AddedIDs(home)())
 		}
 	})
 	if _, _, err := executeRoot(t, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(pool.AddedIDs(home)(), second) {
-		t.Fatalf("added %v, want %s", pool.AddedIDs(home)(), second)
+	if !slices.Contains(local.AddedIDs(home)(), second) {
+		t.Fatalf("added %v, want %s", local.AddedIDs(home)(), second)
 	}
 }
 
@@ -1394,25 +1395,25 @@ func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
-			var procs []pool.SharedProcess
+			var procs []local.SharedProcess
 			if c.agent != "" {
-				procs = append(procs, pool.SharedProcess{PID: 51, Started: started, Session: c.agent})
+				procs = append(procs, local.SharedProcess{PID: 51, Started: started, Session: c.agent})
 			}
 			if c.launcher != "" {
-				procs = append(procs, pool.SharedProcess{PID: 900, Started: started, Session: c.launcher, Launcher: true})
+				procs = append(procs, local.SharedProcess{PID: 900, Started: started, Session: c.launcher, Launcher: true})
 			}
 			data, err := json.Marshal(map[string]any{
-				"agents":    []pool.AddedAgent{{ID: "cc-1", Added: at(1)}, {ID: "cc-2", Added: at(2)}, {ID: "cc-3", Added: at(3)}},
+				"agents":    []local.AddedAgent{{ID: "cc-1", Added: at(1)}, {ID: "cc-2", Added: at(2)}, {ID: "cc-3", Added: at(3)}},
 				"processes": procs,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(pool.AddedPath(home), data, 0o600); err != nil {
+			if err := os.WriteFile(local.AddedPath(home), data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
-				self: pool.SharedProcess{PID: 900, Started: started}}
+			l := &launch{kind: pool.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
+				self: local.SharedProcess{PID: 900, Started: started}}
 			l.saw(c.cur)
 			if got := l.quietLook(); got != c.want {
 				t.Fatalf("quietLook = %q, want %q", got, c.want)
@@ -1431,7 +1432,7 @@ type countingProvider struct {
 	scans int
 }
 
-func (p *countingProvider) Kind() string { return agents.Codex }
+func (p *countingProvider) Kind() string { return pool.Codex }
 func (p *countingProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1462,7 +1463,7 @@ func TestAServerHeldAgentClaimsFromTheDaemonsScan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(pool.ScanPath(l.home), data, 0o600); err != nil {
+		if err := os.WriteFile(local.ScanPath(l.home), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1477,7 +1478,7 @@ func TestAServerHeldAgentClaimsFromTheDaemonsScan(t *testing.T) {
 		t.Fatalf("from an old scan: claimed %q with %d scans of its own, want cx-second and one", id, codex.scans)
 	}
 	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third").Sessions
-	writeScan(time.Now(), []string{agents.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
+	writeScan(time.Now(), []string{pool.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
 	if id := followHereOnce(ctx, l); id != "cx-third" || codex.scans != 2 {
 		t.Fatalf("from a scan that could not read Codex: claimed %q with %d scans of its own, want cx-third and two", id, codex.scans)
 	}

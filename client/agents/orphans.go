@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Starter is the agent a start is for, when an agent asks for it: ID is its session on this machine, or
@@ -51,7 +53,7 @@ func (e *Env) launchOf(ctx context.Context, s Session) (launchRecord, bool, erro
 	}
 	for i := len(records) - 1; i >= 0; i-- {
 		r := records[i]
-		same := r.Session == s.ID || (r.Agent == Pi && s.Agent == Pi && r.Session != "")
+		same := r.Session == s.ID || (r.Agent == pool.Pi && s.Agent == pool.Pi && r.Session != "")
 		if r.Pane != "" && same && r.PID == s.PID && (r.Started.IsZero() || r.Started.Equal(p.Start)) {
 			return r, true, nil
 		}
@@ -148,7 +150,7 @@ func (r *Reaper) End(ctx context.Context, env *Env, idx Index) ([]Orphan, error)
 			continue
 		}
 		byID[s.ID] = s
-		if s.Agent == Pi && s.PID > 0 {
+		if s.Agent == pool.Pi && s.PID > 0 {
 			piByPID[s.PID] = s
 		}
 	}
@@ -164,11 +166,11 @@ func (r *Reaper) End(ctx context.Context, env *Env, idx Index) ([]Orphan, error)
 			continue
 		}
 		s, ok := byID[rec.Session]
-		if !ok && rec.Agent == Pi {
+		if !ok && rec.Agent == pool.Pi {
 			// Pi replaces its session ID while the same process runs.
 			s, ok = piByPID[rec.PID]
 		}
-		if !ok || s.PID != rec.PID || !runs(procs, s.PID, rec.Started) || s.Status != StatusIdle {
+		if !ok || s.PID != rec.PID || !runs(procs, s.PID, rec.Started) || s.Status != pool.StatusIdle {
 			continue
 		}
 		if handled[s.ID] {

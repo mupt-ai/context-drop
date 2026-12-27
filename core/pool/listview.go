@@ -5,8 +5,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/client/agents"
 )
 
 // ListCap is the most agents `cdrop list` prints. Past it, a search or a filter narrows the list first.
@@ -52,9 +50,9 @@ func AgentRow(a Agent) Row {
 // RecentWindow of now, then the other idle and the offline. Rows ranked below 3 are the ones list shows.
 func rank(r Row, now time.Time) int {
 	switch r.Status {
-	case agents.StatusBlocked:
+	case StatusBlocked:
 		return 0
-	case agents.StatusIdle:
+	case StatusIdle:
 		if !r.Active.IsZero() && now.Sub(r.Active) <= RecentWindow {
 			return 2
 		}

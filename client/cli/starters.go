@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
 )
@@ -25,11 +26,11 @@ func startFolders(who string) (named, shared []string) {
 	if err != nil {
 		return nil, nil
 	}
-	list, _ := pool.LoadFolders(home)
+	list, _ := local.LoadFolders(home)
 	for _, f := range list {
 		shared = append(shared, f.Path)
 	}
-	return pool.StartFolders(home)(who), shared
+	return local.StartFolders(home)(who), shared
 }
 
 // setStartFolders names the folders who may start agents in here; none forgets them. The daemon reads
@@ -39,7 +40,7 @@ func setStartFolders(who string, dirs []string) error {
 	if err != nil {
 		return err
 	}
-	return pool.SetStartFolders(home, who, dirs)
+	return local.SetStartFolders(home, who, dirs)
 }
 
 // startArgs reports whether who, a hire, may give the agents it starts here arguments of
@@ -49,7 +50,7 @@ func startArgs(who string) bool {
 	if err != nil {
 		return false
 	}
-	return pool.StartArgs(home)(who)
+	return local.StartArgs(home)(who)
 }
 
 // setStartArgs lets who give the agents it starts here arguments of their own, or with on false stops it.
@@ -59,7 +60,7 @@ func setStartArgs(who string, on bool) error {
 	if err != nil {
 		return err
 	}
-	return pool.SetStartArgs(home, who, on)
+	return local.SetStartArgs(home, who, on)
 }
 
 // letStart adds who to those this machine lets start agents on it, or with on false takes it out, and

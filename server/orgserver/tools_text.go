@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -156,9 +155,9 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 		}
 		group.total++
 		switch a.Status {
-		case agents.StatusWorking:
+		case pool.StatusWorking:
 			group.working++
-		case agents.StatusBlocked:
+		case pool.StatusBlocked:
 			group.blocked++
 		}
 		parts := []string{a.Address(), a.Kind, a.Status}

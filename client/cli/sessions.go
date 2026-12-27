@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
@@ -262,8 +263,8 @@ func newReadCommand() *cobra.Command {
 				if !cmd.Flags().Changed("messages") {
 					count = 40
 				}
-				if count < 1 || count > agents.MaxPeekLines {
-					return fmt.Errorf("--screen of an agent on another machine takes -n from 1 to %d", agents.MaxPeekLines)
+				if count < 1 || count > pool.MaxPeekLines {
+					return fmt.Errorf("--screen of an agent on another machine takes -n from 1 to %d", pool.MaxPeekLines)
 				}
 				client := pool.Client{Membership: m}
 				res, err := client.Peek(cmd.Context(), pool.PeekRequest{ID: args[0], Lines: pool.PeekLines(count)})
@@ -313,12 +314,12 @@ func newReadCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			msgs = agents.KeepLast(msgs, count, agents.IsMessage)
+			msgs = pool.KeepLast(msgs, count, agents.IsMessage)
 			if asJSON {
 				return writeJSONList(cmd.OutOrStdout(), msgs)
 			}
 			printReadHeader(cmd.OutOrStdout(), s.ID, s.Agent, s.Status, s.Cwd)
-			printEntries(cmd.OutOrStdout(), pool.FromMessages(msgs))
+			printEntries(cmd.OutOrStdout(), local.FromMessages(msgs))
 			return nil
 		},
 	}
@@ -544,7 +545,7 @@ func newSendCommand() *cobra.Command {
 					if all {
 						fmt.Fprintf(cmd.OutOrStdout(), "== %s\n", r.final.ID)
 					}
-					printEntries(cmd.OutOrStdout(), pool.FromMessages(r.msgs))
+					printEntries(cmd.OutOrStdout(), local.FromMessages(r.msgs))
 				}
 			}
 			if failed > 0 {

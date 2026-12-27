@@ -7,57 +7,16 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Desktop apps that host agent sessions. A session in one has no pane, so
 // Context Drop names the app instead.
 const (
-	// MuxDesktop is the `start --in` value that opens the agent's desktop app.
-	MuxDesktop = "desktop"
-
 	AppClaudeDesktop = "claude-desktop"
 	AppCodexDesktop  = "codex-desktop"
 )
-
-// LaunchApp names the app an `--in` value means: MuxDesktop for the agent's
-// own desktop app, AppT3Code, or AppConductor. It is "" for a multiplexer.
-func LaunchApp(in string) string {
-	switch strings.ToLower(strings.TrimSpace(in)) {
-	case MuxDesktop:
-		return MuxDesktop
-	case "t3", "t3code", AppT3Code, "t3 code":
-		return AppT3Code
-	case AppConductor:
-		return AppConductor
-	}
-	return ""
-}
-
-// AppStarts reports whether `start --in` an app can start kind. The apps run
-// many agents, but only these two are found and messaged once they are up.
-func AppStarts(kind string) bool { return kind == Claude || kind == Codex }
-
-// AppSendsPrompt reports whether starting kind in the app (a LaunchApp value)
-// with prompt needs nobody at the app: T3 Code starts a thread from its
-// command line, and the Codex desktop app runs a message queued for a thread
-// when asked to wake it. The Claude desktop app and Conductor only fill the
-// prompt in, and a person sends it.
-func AppSendsPrompt(kind, app, prompt string) bool {
-	switch app {
-	case AppT3Code:
-		return true
-	case MuxDesktop:
-		return kind == Codex && strings.TrimSpace(prompt) != ""
-	}
-	return false
-}
-
-// StartsUnattended reports whether an agent can be started `--in` in with nobody at the machine: in a
-// multiplexer, or in an app that sends the prompt itself. The others only fill it in for a person to send.
-func StartsUnattended(kind, in, prompt string) bool {
-	app := LaunchApp(in)
-	return app == "" || AppStarts(kind) && strings.TrimSpace(prompt) != "" && AppSendsPrompt(kind, app, prompt)
-}
 
 // ErrAppCannotSend is why an app that should have run a prompt by itself
 // could not be made to. Nothing has been started; starting again with
@@ -81,14 +40,14 @@ func codexDesktopProcess(command string) bool {
 func desktopURL(kind, dir, prompt string) (string, error) {
 	q := url.Values{}
 	switch kind {
-	case Claude:
+	case pool.Claude:
 		q.Set("folder", dir)
 		if prompt != "" {
 			q.Set("q", prompt)
 		}
 		q.Set("source", "context-drop")
 		return "claude://code/new?" + q.Encode(), nil
-	case Codex:
+	case pool.Codex:
 		q.Set("path", dir)
 		if prompt != "" {
 			q.Set("prompt", prompt)
@@ -113,7 +72,7 @@ func conductorURL(dir, prompt string) string {
 
 // DesktopApp is the app a kind's desktop sessions report.
 func DesktopApp(kind string) string {
-	if kind == Codex {
+	if kind == pool.Codex {
 		return AppCodexDesktop
 	}
 	return AppClaudeDesktop
@@ -130,23 +89,23 @@ func DesktopApp(kind string) string {
 // prompt). Conductor runs the agent in a new worktree, so its session is not
 // matched by directory.
 func LaunchInApp(ctx context.Context, newEnv func() (*Env, error), providers []Provider, opts LaunchOptions) (LaunchResult, error) {
-	if !AppStarts(opts.Kind) {
+	if !pool.AppStarts(opts.Kind) {
 		return LaunchResult{}, fmt.Errorf("%s cannot be started in an app; --in desktop, t3, and conductor start claude and codex", opts.Kind)
 	}
 	if !opts.At.IsZero() || strings.TrimSpace(opts.Command) != "" {
 		return LaunchResult{}, fmt.Errorf("--in %s takes no --session, --window, --pane, or --command", opts.Mux)
 	}
-	if opts.Mux == AppT3Code {
+	if opts.Mux == pool.AppT3Code {
 		return launchT3(ctx, newEnv, providers, opts)
 	}
 	if len(opts.Args) > 0 {
 		return LaunchResult{}, fmt.Errorf("--in %s takes no agent arguments", opts.Mux)
 	}
-	if !opts.ByHand && AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt) {
+	if !opts.ByHand && pool.AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt) {
 		return launchCodexDesktop(ctx, newEnv, providers, opts)
 	}
-	app, link, anyDir := AppConductor, conductorURL(opts.Dir, opts.Prompt), true
-	if opts.Mux != AppConductor {
+	app, link, anyDir := pool.AppConductor, conductorURL(opts.Dir, opts.Prompt), true
+	if opts.Mux != pool.AppConductor {
 		var err error
 		if link, err = desktopURL(opts.Kind, opts.Dir, opts.Prompt); err != nil {
 			return LaunchResult{}, err
@@ -163,7 +122,7 @@ func LaunchInApp(ctx context.Context, newEnv func() (*Env, error), providers []P
 	}
 	before := liveIDs(ctx, env, provider)
 	launchedAt := time.Now()
-	res := LaunchResult{Mux: opts.Mux, Pane: app, Command: link, Status: LaunchStarted}
+	res := LaunchResult{Mux: opts.Mux, Pane: app, Command: link, Status: pool.LaunchStarted}
 	if err := openURL(ctx, env, link, false); err != nil {
 		return res, fmt.Errorf("open the %s app: %w", AppLabel(app), err)
 	}
@@ -186,15 +145,15 @@ func launchCodexDesktop(ctx context.Context, newEnv func() (*Env, error), provid
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	provider, err := ProviderFor(providers, Codex)
+	provider, err := ProviderFor(providers, pool.Codex)
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	thread := Session{Agent: Codex, App: AppCodexDesktop, Cwd: opts.Dir}
-	if thread.NativeID, err = codexNewThread(ctx, env, env.codexBin(ctx, thread), opts.Dir, Title(Codex, opts.Dir, opts.Name)); err != nil {
+	thread := Session{Agent: pool.Codex, App: AppCodexDesktop, Cwd: opts.Dir}
+	if thread.NativeID, err = codexNewThread(ctx, env, env.codexBin(ctx, thread), opts.Dir, pool.Title(pool.Codex, opts.Dir, opts.Name)); err != nil {
 		return LaunchResult{}, fmt.Errorf("%w: %v", ErrAppCannotSend, err)
 	}
-	res := LaunchResult{Mux: MuxDesktop, Pane: thread.NativeID, Command: "codex://threads/wake/" + thread.NativeID, Status: LaunchStarted}
+	res := LaunchResult{Mux: pool.MuxDesktop, Pane: thread.NativeID, Command: "codex://threads/wake/" + thread.NativeID, Status: pool.LaunchStarted}
 	if _, err := provider.Send(ctx, env, thread, opts.Prompt, SendOptions{}); err != nil {
 		return res, fmt.Errorf("thread %s is made, but the Codex desktop app was not given its prompt: %w", thread.NativeID, err)
 	}
@@ -270,11 +229,11 @@ func awaitSession(ctx context.Context, newEnv func() (*Env, error), provider Pro
 			return res, err
 		}
 		if s, ok := pick(Discover(ctx, env, []Provider{provider}).Sessions); ok {
-			res.Session, res.Registered, res.Status = s, true, LaunchRegistered
+			res.Session, res.Registered, res.Status = s, true, pool.LaunchRegistered
 			return res, nil
 		}
 		if time.Now().After(deadline) {
-			res.Status = LaunchNotRegistered
+			res.Status = pool.LaunchNotRegistered
 			return res, nil
 		}
 	}

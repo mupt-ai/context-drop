@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -454,7 +455,7 @@ func TestSetupSaysSoWhenTheFoldersCannotBeSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A folder where the file belongs: nothing can be written there.
-	file := pool.AddedPath(filepath.Join(f.home, ".context-drop"))
+	file := local.AddedPath(filepath.Join(f.home, ".context-drop"))
 	os.RemoveAll(file)
 	if err := os.Mkdir(file, 0o755); err != nil {
 		t.Fatal(err)

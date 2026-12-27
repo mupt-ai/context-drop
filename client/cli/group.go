@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -54,8 +55,8 @@ func inPlace(s agents.Session, in string, at agents.Placement) bool {
 	if in == "" && at.IsZero() {
 		return true
 	}
-	switch app := agents.LaunchApp(in); {
-	case app == agents.MuxDesktop:
+	switch app := pool.LaunchApp(in); {
+	case app == pool.MuxDesktop:
 		return s.App != "" && at.IsZero()
 	case app != "":
 		return s.App == app && at.IsZero()

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // launchRecord remembers a pane `start` opened for a session, so `stop` can
@@ -143,7 +145,7 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 				if r.Session != s.ID {
 					// Pi can replace its session ID while the same process runs.
 					// After closing the pane, only a positive process identity proves a rename.
-					if r.Agent != Pi || s.Agent != Pi || !alive ||
+					if r.Agent != pool.Pi || s.Agent != pool.Pi || !alive ||
 						(r.Pane != "" && !inPane(r)) || (r.Pane == "" && r.Started.IsZero()) {
 						continue
 					}

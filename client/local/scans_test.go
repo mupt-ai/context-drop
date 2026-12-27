@@ -1,4 +1,4 @@
-package pool
+package local
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // scanProvider is a harness whose sessions are set by the test, and which counts its scans. A scan
@@ -21,7 +22,7 @@ type scanProvider struct {
 	gate     chan struct{}
 }
 
-func (*scanProvider) Kind() string { return agents.Pi }
+func (*scanProvider) Kind() string { return pool.Pi }
 func (p *scanProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
 	p.scans.Add(1)
 	if p.entered != nil {
@@ -47,7 +48,7 @@ func (*scanProvider) Send(context.Context, *agents.Env, agents.Session, string, 
 func (p *scanProvider) start(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.sessions = append(p.sessions, agents.Session{ID: id, Agent: agents.Pi, NativeID: id, Status: agents.StatusIdle})
+	p.sessions = append(p.sessions, agents.Session{ID: id, Agent: pool.Pi, NativeID: id, Status: pool.StatusIdle})
 }
 
 func scanMachine(p *scanProvider) Machine {
@@ -83,7 +84,7 @@ func TestRequestsShareTheScanThatIsRunning(t *testing.T) {
 			errs <- err
 		})
 		wg.Go(func() {
-			_, err := m.Read(context.Background(), LocalRead{ID: "pi-0000000a"})
+			_, err := m.Read(context.Background(), pool.LocalRead{ID: "pi-0000000a"})
 			errs <- err
 		})
 	}
@@ -111,14 +112,14 @@ func TestARequestLooksAgainForASessionTheScanMissed(t *testing.T) {
 	}
 	p.start("pi-0000000b")
 	shared := Shared{Local: m, Added: func() []string { return []string{"pi-0000000b"} }, Folders: func() []string { return nil }}
-	if _, err := shared.Read(context.Background(), LocalRead{ID: "pi-0000000b"}); err != nil {
+	if _, err := shared.Read(context.Background(), pool.LocalRead{ID: "pi-0000000b"}); err != nil {
 		t.Fatalf("a session started after the last scan: %v", err)
 	}
 	if n := p.scans.Load(); n != 2 {
 		t.Fatalf("%d scans, want 2: the first, and one look again", n)
 	}
-	var e *Error
-	if _, err := m.Read(context.Background(), LocalRead{ID: "pi-0000000c"}); !errors.As(err, &e) || e.Code != "not_found" {
+	var e *pool.Error
+	if _, err := m.Read(context.Background(), pool.LocalRead{ID: "pi-0000000c"}); !errors.As(err, &e) || e.Code != "not_found" {
 		t.Fatalf("a session that is not there: %v", err)
 	}
 	if n := p.scans.Load(); n != 3 {
@@ -138,7 +139,7 @@ func TestAScanOutlivesTheRequestThatStartedIt(t *testing.T) {
 		first <- err
 	}()
 	<-p.entered
-	second := make(chan []Agent, 1)
+	second := make(chan []pool.Agent, 1)
 	go func() {
 		list, _ := m.Agents(context.Background())
 		second <- list

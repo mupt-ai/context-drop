@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
@@ -99,11 +100,11 @@ func newMachinesSessionsCommand() *cobra.Command {
 // with nothing more said only when it is where the machine starts agents: sessions listed with --in, or on
 // a machine that starts Claude Code and Codex in an app, take --in.
 func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error {
-	word, start, with := agents.SessionWord(res.Mux), "cdrop start", "With no --session"
+	word, start, with := pool.SessionWord(res.Mux), "cdrop start", "With no --session"
 	head := fmt.Sprintf("%s starts agents in %s", machine, res.Mux)
-	if app := agents.LaunchApp(res.StartsIn); app != "" {
+	if app := pool.LaunchApp(res.StartsIn); app != "" {
 		label := agents.AppLabel(app)
-		if app == agents.MuxDesktop {
+		if app == pool.MuxDesktop {
 			label = "their desktop apps"
 		}
 		head = fmt.Sprintf("%s starts claude and codex in %s, with no sessions to name, and other agents in %s", machine, label, res.Mux)
@@ -125,14 +126,14 @@ func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error
 		}
 		fmt.Fprintf(out, "`%s --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.\n", start)
 	}
-	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, agents.DefaultPlace(res.Mux))
+	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, pool.DefaultPlace(res.Mux))
 	return err
 }
 
 // machineSessions lists the sessions of the multiplexer a machine starts agents in: this machine's from
 // here, as `cdrop start` would find them, and another's through the org. It returns the machine's name.
 func machineSessions(ctx context.Context, args []string, in string) (pool.SessionsResult, string, error) {
-	local := pool.Machine{Name: "this machine"}
+	local := local.Machine{Name: "this machine"}
 	if m, err := orgMembership(); err == nil {
 		local.Name = m.Machine
 		if len(args) == 1 && args[0] != m.Machine {

@@ -27,7 +27,7 @@ func TestHireScopeResolvesApprovedFolderButRejectsEscapingSymlinks(t *testing.T)
 		path string
 		want bool
 	}{{link, true}, {filepath.Join(link, "child"), true}, {filepath.Join(link, "escape"), false}, {outside, false}, {filepath.Join(link, "missing"), false}} {
-		if got := s.permits(tc.path); got != tc.want {
+		if got := s.Permits(tc.path); got != tc.want {
 			t.Errorf("permits(%q)=%v, want %v", tc.path, got, tc.want)
 		}
 	}

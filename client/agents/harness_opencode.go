@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // openCodeProvider talks to the OpenCode background service through
@@ -19,7 +21,7 @@ import (
 // started.
 type openCodeProvider struct{}
 
-func (openCodeProvider) Kind() string { return OpenCode }
+func (openCodeProvider) Kind() string { return pool.OpenCode }
 
 type openCodeSession struct {
 	ID       string `json:"id"`
@@ -202,13 +204,13 @@ func (p openCodeProvider) Discover(ctx context.Context, env *Env) ([]Session, er
 }
 
 func (openCodeProvider) session(oc openCodeSession, active map[string]json.RawMessage) Session {
-	status := StatusIdle
+	status := pool.StatusIdle
 	if _, ok := active[oc.ID]; ok {
-		status = StatusWorking
+		status = pool.StatusWorking
 	}
 	return Session{
-		ID:        MakeID(OpenCode, oc.ID),
-		Agent:     OpenCode,
+		ID:        pool.MakeID(pool.OpenCode, oc.ID),
+		Agent:     pool.OpenCode,
 		NativeID:  oc.ID,
 		Title:     oc.Title,
 		Cwd:       oc.Location.Directory,
@@ -274,7 +276,7 @@ func (p openCodeProvider) Send(ctx context.Context, env *Env, s Session, text st
 	if p.runningElsewhere(ctx, env, s.NativeID) {
 		body["resume"] = false
 	}
-	return delivery(DeliveryOpenCodeAPI, "", p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", body))
+	return delivery(pool.DeliveryOpenCodeAPI, "", p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", body))
 }
 
 // runningElsewhere reports whether a turn of the session is under way in a

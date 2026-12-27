@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 const trustScreen = " Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n"
@@ -87,7 +88,7 @@ func fakeMuxHost(t *testing.T, screen string) *[]string {
 
 func TestListShowsAndFiltersByPlace(t *testing.T) {
 	fakeMuxHost(t, "")
-	rexID, tmuxID := agents.MakeID(agents.Claude, "in-rex"), agents.MakeID(agents.Claude, "in-tmux")
+	rexID, tmuxID := pool.MakeID(pool.Claude, "in-rex"), pool.MakeID(pool.Claude, "in-tmux")
 
 	stdout, _, err := executeRoot(t, "list", "--all")
 	if err != nil || !strings.Contains(stdout, "WHERE") || !strings.Contains(stdout, "rex calm-prairie/reviewer") || !strings.Contains(stdout, "tmux work:2 %3") {
@@ -114,7 +115,7 @@ func TestListShowsAndFiltersByPlace(t *testing.T) {
 
 func TestReadScreenPrintsThePane(t *testing.T) {
 	commands := fakeMuxHost(t, "booting\n"+trustScreen)
-	stdout, _, err := executeRoot(t, "read", agents.MakeID(agents.Claude, "in-rex"), "--screen", "-n", "2")
+	stdout, _, err := executeRoot(t, "read", pool.MakeID(pool.Claude, "in-rex"), "--screen", "-n", "2")
 	if err != nil || stdout != " ❯ No, exit\n   Yes, I trust this folder\n" {
 		t.Fatalf("read --screen = %q, %v", stdout, err)
 	}
@@ -165,7 +166,7 @@ func TestStartCodexAtATrustPromptKeepsItsPrompt(t *testing.T) {
 
 func TestKeysRequiresAnExactID(t *testing.T) {
 	commands := fakeMuxHost(t, "")
-	id := agents.MakeID(agents.Claude, "in-rex")
+	id := pool.MakeID(pool.Claude, "in-rex")
 	for _, args := range [][]string{{"keys", id, "enter now"}, {"keys", "block:b1", "enter"}} {
 		if _, _, err := executeRoot(t, args...); err == nil {
 			t.Fatal(args)

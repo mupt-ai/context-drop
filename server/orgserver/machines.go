@@ -103,7 +103,7 @@ func allowStartSaid(header string) string {
 }
 
 // startable reports whether by, a machine, may start agents on m: it is m, or m's daemon lists it. It is
-// what m's daemon would decide (pool.Shared.Start), from the origin the server would vouch for.
+// what m's daemon would decide (local.Shared.Start), from the origin the server would vouch for.
 func startable(by string, machines []pool.MachineInfo, m pool.MachineInfo) bool {
 	if by == "" {
 		return false

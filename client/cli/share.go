@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
@@ -27,16 +28,16 @@ import (
 type network struct {
 	member pool.Membership
 	home   string
-	shared pool.Shared
+	shared local.Shared
 	// added is the added list as this command read it, with its own changes made to it: what the
-	// command shows. What it writes is change, applied to the file as it is then (pool.SaveShared).
-	added  []pool.AddedAgent
-	change pool.SharedChange
+	// command shows. What it writes is change, applied to the file as it is then (local.SaveShared).
+	added  []local.AddedAgent
+	change local.SharedChange
 	// unfollow are the PIDs of the agent processes this command stops following.
 	unfollow []int
 	// stop are those processes, with when each started, to stop following for as long as they run:
 	// the command that started the agent, if one did, does not follow itself again.
-	stop []pool.SharedProcess
+	stop []local.SharedProcess
 	// folders are the folders this machine shares, as absolute paths, with this command's own changes
 	// made to them (foldersChanged).
 	folders        []string
@@ -52,10 +53,10 @@ func readNetwork() (*network, error) {
 	if n.home, err = localhome.Ensure(); err != nil {
 		return n, err
 	}
-	if n.added, err = pool.LoadAdded(n.home); err != nil {
+	if n.added, err = local.LoadAdded(n.home); err != nil {
 		return n, err
 	}
-	shared, err := pool.LoadFolders(n.home)
+	shared, err := local.LoadFolders(n.home)
 	if err != nil {
 		return n, err
 	}
@@ -63,7 +64,7 @@ func readNetwork() (*network, error) {
 		n.folders = append(n.folders, f.Path)
 	}
 	flags, _ := installedShare()
-	n.shared = pool.Shared{All: flags.all, Machine: n.member.Machine, Added: n.ids, Folders: n.folderPaths}
+	n.shared = local.Shared{All: flags.all, Machine: n.member.Machine, Added: n.ids, Folders: n.folderPaths}
 	return n, nil
 }
 
@@ -72,7 +73,7 @@ func readNetwork() (*network, error) {
 func (n *network) folderPaths() []string {
 	var out []string
 	for _, dir := range n.folders {
-		out = append(out, pool.FolderPaths(dir)...)
+		out = append(out, local.FolderPaths(dir)...)
 	}
 	return out
 }
@@ -80,7 +81,7 @@ func (n *network) folderPaths() []string {
 // folderOf is the shared folder a directory is in, or "".
 func (n *network) folderOf(cwd string) string {
 	for _, dir := range n.folders {
-		if slices.ContainsFunc(pool.FolderPaths(dir), func(p string) bool { return pool.InFolder(cwd, p) }) {
+		if slices.ContainsFunc(local.FolderPaths(dir), func(p string) bool { return local.InFolder(cwd, p) }) {
 			return dir
 		}
 	}
@@ -89,9 +90,9 @@ func (n *network) folderOf(cwd string) string {
 
 // agentsIn counts the sessions working in a folder or below it.
 func agentsIn(dir string, sessions []agents.Session) int {
-	paths, count := pool.FolderPaths(dir), 0
+	paths, count := local.FolderPaths(dir), 0
 	for _, s := range sessions {
-		if slices.ContainsFunc(paths, func(p string) bool { return pool.InFolder(s.Cwd, p) }) {
+		if slices.ContainsFunc(paths, func(p string) bool { return local.InFolder(s.Cwd, p) }) {
 			count++
 		}
 	}
@@ -128,7 +129,7 @@ func (n *network) shareFolder(dir string) bool {
 
 func (n *network) unshareFolder(dir string) bool {
 	return n.setFolders(slices.DeleteFunc(slices.Clone(n.folders), func(have string) bool {
-		return slices.Contains(pool.FolderPaths(have), dir) || have == dir
+		return slices.Contains(local.FolderPaths(have), dir) || have == dir
 	}))
 }
 
@@ -175,16 +176,16 @@ func (n *network) ids() []string {
 	return ids
 }
 
-// by says why the org can reach a session: pool.SharedAdded, SharedFolder, SharedAll, or "".
+// by says why the org can reach a session: local.SharedAdded, SharedFolder, SharedAll, or "".
 func (n *network) by(s agents.Session) string {
-	return n.shared.SharedBy(pool.FromSession(n.member.Machine, s))
+	return n.shared.SharedBy(local.FromSession(n.member.Machine, s))
 }
 
 func (n *network) add(id string) bool {
 	if slices.Contains(n.ids(), id) {
 		return false
 	}
-	a := pool.AddedAgent{ID: id, Added: time.Now().UTC()}
+	a := local.AddedAgent{ID: id, Added: time.Now().UTC()}
 	n.added = append(n.added, a)
 	n.change.Add = append(n.change.Add, a)
 	return true
@@ -194,7 +195,7 @@ func (n *network) add(id string) bool {
 // forked is another session, shared or not on its own.
 func (n *network) remove(id string) bool {
 	before := len(n.added)
-	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id })
+	n.added = slices.DeleteFunc(n.added, func(a local.AddedAgent) bool { return a.ID == id })
 	if len(n.added) == before {
 		return false
 	}
@@ -208,7 +209,7 @@ func (n *network) following(ctx context.Context, env *agents.Env, idx agents.Ind
 		return
 	}
 	if proc, ok := agents.Holder(ctx, env, idx, s); ok {
-		n.change.Follow = append(n.change.Follow, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Session: s.ID})
+		n.change.Follow = append(n.change.Follow, local.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Session: s.ID})
 	}
 }
 
@@ -228,7 +229,7 @@ func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Ses
 		// terminal above them never do.
 		p := table[pid]
 		if _, launcher := agents.LauncherKind(p.Command); !p.Start.IsZero() && (pid == s.PID || launcher) {
-			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC(), Session: s.ID})
+			n.stop = append(n.stop, local.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC(), Session: s.ID})
 		}
 	}
 }
@@ -238,13 +239,13 @@ func (n *network) save(idx agents.Index) error {
 		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
 	}
 	if len(n.unfollow) > 0 {
-		n.change.Unfollow = func(p pool.SharedProcess) bool { return slices.Contains(n.unfollow, p.PID) }
+		n.change.Unfollow = func(p local.SharedProcess) bool { return slices.Contains(n.unfollow, p.PID) }
 		n.change.Stop = n.stop
 	}
 	if n.foldersChanged {
 		n.change.Folders = &n.folders
 	}
-	return pool.SaveShared(n.home, live, time.Now(), n.change)
+	return local.SaveShared(n.home, live, time.Now(), n.change)
 }
 
 // sharedAgent is one of this machine's agents on the org's network, as `share --json` prints it.
@@ -419,7 +420,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 			case !n.remove(s.ID) && n.by(s) == "":
 				fmt.Fprintf(out, "%s is not on %s's network.\n", where, org)
 			case n.by(s) != "":
-				if dir := n.folderOf(s.Cwd); n.by(s) == pool.SharedFolder && dir != "" {
+				if dir := n.folderOf(s.Cwd); n.by(s) == local.SharedFolder && dir != "" {
 					fmt.Fprintf(out, "%s is still on %s's network: this machine shares %s. `cdrop unshare %s` takes the folder off.\n", where, org, shortPath(dir), shortPath(dir))
 				} else {
 					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `cdrop setup` changes what it shares.\n", where, org)
@@ -567,10 +568,10 @@ func setAgentItem(it *checkItem, n *network, s agents.Session, added bool) {
 	note = append(note, shortPath(s.Cwd), s.Status)
 	it.checked, it.locked = added, false
 	switch n.by(s) {
-	case pool.SharedAll:
+	case local.SharedAll:
 		it.checked, it.locked = true, true
 		note = append(note, "every agent is shared")
-	case pool.SharedFolder:
+	case local.SharedFolder:
 		it.checked, it.locked = true, true
 		note = append(note, "its folder is shared")
 	}

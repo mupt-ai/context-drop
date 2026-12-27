@@ -10,10 +10,9 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/server/orgserver"
-
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Setup with nobody to ask: every answer is a flag, and it never waits for a key.
@@ -33,7 +32,7 @@ func daemonArgsIn(t *testing.T) string {
 // foldersIn are the folders the machine shares by hand, as shared.json holds them.
 func foldersIn(t *testing.T, f *fakeMachine) []string {
 	t.Helper()
-	list, err := pool.LoadFolders(filepath.Join(f.home, ".context-drop"))
+	list, err := local.LoadFolders(filepath.Join(f.home, ".context-drop"))
 	if err != nil {
 		t.Fatal(err)
 	}

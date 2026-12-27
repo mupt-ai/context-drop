@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -278,7 +277,7 @@ func apiStatus(status string) string {
 	if slices.Contains(apiStatuses, status) {
 		return status
 	}
-	return agents.StatusUnknown
+	return pool.StatusUnknown
 }
 
 // handleAgentEvents is `cdrop read --full` and `--follow`: an agent's events, as the API has them, for a

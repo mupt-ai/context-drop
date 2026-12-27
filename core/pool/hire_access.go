@@ -1,7 +1,6 @@
 package pool
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,7 +43,7 @@ func (s HireStartScope) Validate() bool {
 	return true
 }
 
-func (s HireStartScope) permits(path string) bool {
+func (s HireStartScope) Permits(path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
 	}
@@ -68,36 +67,4 @@ func (s HireStartScope) permits(path string) bool {
 		root, err := filepath.EvalSymlinks(folder)
 		return err == nil && within(root, real)
 	})
-}
-
-func validateHireStart(o *Origin, scope *AuthorizedHireStart) error {
-	if o == nil || !IsHireID(o.Agent) || !strings.HasPrefix(o.Agent, o.Machine+"/") || scope == nil || !scope.Validate() {
-		return Errorf("forbidden", "missing authenticated hire launch scope")
-	}
-	return nil
-}
-
-func (s Shared) startHire(ctx context.Context, in LocalStart) (StartResult, error) {
-	if err := validateHireStart(in.Origin, in.HireScope); err != nil {
-		return StartResult{}, err
-	}
-	return s.start(ctx, in, &in.HireScope.HireStartScope)
-}
-
-func (s Shared) hireStartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error) {
-	if err := validateHireStart(in.Origin, in.HireScope); err != nil {
-		return StartPlace{}, err
-	}
-	folders := in.HireScope.Folders
-	if in.HireScope.AllFolders {
-		folders = []string{"/"}
-	}
-	return StartPlace{Folders: folders, Named: true, FolderDetails: in.folderDetails(ctx, folders, statStartFolder)}, nil
-}
-
-func (s Shared) hireSessions(ctx context.Context, in LocalSessions) (SessionsResult, error) {
-	if err := validateHireStart(in.Origin, in.HireScope); err != nil {
-		return SessionsResult{}, err
-	}
-	return s.sessions(ctx, in)
 }

@@ -1,5 +1,6 @@
-// Package pool is the org-wide agent pool: the types every machine, the
-// server, and the CLI share, and the client the CLI uses to reach the server.
+// Package pool is the org-wide agent pool as it goes over the wire: the types and words every
+// machine, the server, and the CLI share, and the client the CLI uses to reach the server. What a
+// machine does to answer is in client/local, and what the server does in server/orgserver.
 // The JSON shapes here are the versioned contract of `--json` output.
 package pool
 

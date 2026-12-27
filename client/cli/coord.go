@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
@@ -182,7 +183,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 	for i, action := range waiting {
 		if action.Exited {
 			results[i].Stopped = true
-			results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
+			local.FinishWorktree(ctx, &results[i], env, action, o.removeWorktree, o.force)
 			delete(waiting, i)
 		}
 	}
@@ -196,7 +197,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 					delete(waiting, i)
 				} else if ended {
 					results[i].Stopped = true
-					results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
+					local.FinishWorktree(ctx, &results[i], env, action, o.removeWorktree, o.force)
 					delete(waiting, i)
 				}
 			}
@@ -237,7 +238,7 @@ func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf bool
 		switch {
 		case isSelf:
 			return agents.StopAction{}, fmt.Errorf("this may be your own session; pass --force to stop it")
-		case s.Status == agents.StatusWorking || s.Status == agents.StatusBlocked:
+		case s.Status == pool.StatusWorking || s.Status == pool.StatusBlocked:
 			return agents.StopAction{}, fmt.Errorf("is %s; pass --force to stop it anyway", s.Status)
 		}
 	}

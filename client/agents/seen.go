@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A message is delivered when the agent's harness accepts it, but the agent takes it in only later:
@@ -13,7 +15,7 @@ import (
 // Receiver is the session whose transcript a message sent to s lands in: a Claude Code subagent's
 // messages go to its parent (see Send).
 func Receiver(idx Index, s Session) Session {
-	if s.Subagent && s.Agent == Claude {
+	if s.Subagent && s.Agent == pool.Claude {
 		if p, ok := idx.Parent(s); ok {
 			return p
 		}

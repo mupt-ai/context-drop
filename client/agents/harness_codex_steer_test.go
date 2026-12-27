@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // steerServer is a Codex app-server whose thread runs the turns in turns,
@@ -91,15 +93,15 @@ func TestCodexSendSteersABusyTurnAndElseQueues(t *testing.T) {
 			server := &steerServer{turns: tc.turns, steer: tc.steer, failWrite: tc.unsent}
 			env := h.env()
 			env.CodexServer = func(context.Context, string, string, string) (Dialog, error) { return server, nil }
-			sent, err := codexProvider{}.Send(context.Background(), env, Session{Agent: Codex, NativeID: "th"}, "hi", SendOptions{})
+			sent, err := codexProvider{}.Send(context.Background(), env, Session{Agent: pool.Codex, NativeID: "th"}, "hi", SendOptions{})
 			if (err != nil) != tc.err {
 				t.Fatalf("err = %v", err)
 			}
 			var want Delivery
 			if !tc.err {
-				want = Delivery{Method: DeliveryCodexSteer}
+				want = Delivery{Method: pool.DeliveryCodexSteer}
 				if tc.queued {
-					want = Delivery{Method: DeliveryCodexQueue, FallbackReason: FallbackCodexSteerUnavailable}
+					want = Delivery{Method: pool.DeliveryCodexQueue, FallbackReason: pool.FallbackCodexSteerUnavailable}
 				}
 			}
 			if sent != want {

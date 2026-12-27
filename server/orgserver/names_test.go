@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/llm"
 )
@@ -46,7 +45,7 @@ func TestTheServersModelNamesAMachinesAgents(t *testing.T) {
 	if err != nil || name != "Slack read receipts" {
 		t.Fatalf("named %q, %v", name, err)
 	}
-	if len(asked) != 2 || asked[0]["content"] != agents.NameSystem || asked[1]["content"] != "what the agent is doing" {
+	if len(asked) != 2 || asked[0]["content"] != pool.NameSystem || asked[1]["content"] != "what the agent is doing" {
 		t.Fatalf("the model was asked %v", asked)
 	}
 }

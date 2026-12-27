@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -45,7 +46,7 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	desk.run(named("Ship it", "blocked", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go pool.Daemon{Membership: m, Local: pool.Shared{Local: desk, All: true, Machine: "desk", Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: m, Local: local.Shared{Local: desk, All: true, Machine: "desk", Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	approver := func(b *browser) APIKey {
 		var k APIKey
 		if code := b.call("POST", "keys?org=lab", true, map[string]any{"label": "approver", "can": canRead, "approve": true}, &k); code != http.StatusCreated || !k.Approve {

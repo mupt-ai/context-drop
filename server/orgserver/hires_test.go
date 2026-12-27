@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -1141,7 +1142,7 @@ func TestUnknownGitOriginsKeepTheGrantedPath(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	shared := pool.Shared{AllowStart: []string{pool.StartOrg}, Folders: func() []string { return []string{dir} }}
+	shared := local.Shared{AllowStart: []string{pool.StartOrg}, Folders: func() []string { return []string{dir} }}
 	for _, tc := range []struct{ name, git string }{
 		{"missing git", ""},
 		{"git error", "echo 'error: corrupt config' >&2; exit 2"},
@@ -1181,7 +1182,7 @@ func TestUnknownGitOriginsKeepTheGrantedPath(t *testing.T) {
 }
 
 type startPlacesMachine struct {
-	pool.Shared
+	local.Shared
 	place   pool.StartPlace
 	err     error
 	asks    atomic.Int32
@@ -1211,10 +1212,10 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		o.cancel = append(o.cancel, cancel)
-		go pool.Daemon{Membership: membership, Local: m, AllowStart: m.AllowStart, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		go local.Daemon{Membership: membership, Local: m, AllowStart: m.AllowStart, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 		return cancel
 	}
-	mini := &startPlacesMachine{Shared: pool.Shared{Machine: "mini",
+	mini := &startPlacesMachine{Shared: local.Shared{Machine: "mini",
 		Local: &fakeMachine{name: "mini", agents: []pool.Agent{
 			{ID: "mini/cc-00000001", Role: pool.RoleMain, Status: "idle", Cwd: "/shared/repo"},
 			{ID: "mini/cc-00000002", Role: pool.RoleSubagent, Status: "working", Cwd: "/shared/repo"},
@@ -1227,7 +1228,7 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 		}}}
 	join(mini, true)
 	machine := func(name string) *startPlacesMachine {
-		return &startPlacesMachine{Shared: pool.Shared{Machine: name, Local: &fakeMachine{name: name}, All: true}}
+		return &startPlacesMachine{Shared: local.Shared{Machine: name, Local: &fakeMachine{name: name}, All: true}}
 	}
 	legacy, hidden, denied, gone, unknown, empty, refused := machine("legacy"), machine("hidden"), machine("no-start"), machine("gone"),
 		machine("unknown"), machine("empty"), machine("refused")
@@ -1327,7 +1328,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	ctx := context.Background()
 	lets := func(name string, who ...string) *startingMachine {
 		m := &startingMachine{fakeMachine: &fakeMachine{name: name}}
-		o.joinAs(name, pool.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
+		o.joinAs(name, local.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
 		return m
 	}
 	desk, devbox, attic := lets("desk", ops), lets("devbox", pool.StartMine), lets("attic", pool.StartMachine(hires.Machine("ops")))
@@ -1410,8 +1411,8 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	letArgs := false
-	join := func(name string, local pool.Local) {
-		o.joinAs(name, pool.Shared{Local: local, All: true, Machine: name, AllowStart: []string{ops},
+	join := func(name string, answers pool.Local) {
+		o.joinAs(name, local.Shared{Local: answers, All: true, Machine: name, AllowStart: []string{ops},
 			StartIn:   func(string) []string { return []string{"/work"} },
 			StartArgs: func(who string) bool { mu.Lock(); defer mu.Unlock(); return letArgs && who == ops }})
 	}
@@ -1472,7 +1473,7 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	refused(`{`+base+`, "launcher": "dari", "launcher_args": "--local"}`, "cannot unmarshal")
 	refused(`{`+base+`, "launcher": "sh", "launcher_args": ["-c", "pi"]}`, `no launcher named "sh"`)
 	refused(`{`+base+`, "launcher_args": ["--local"]}`, "launcher arguments need a launcher")
-	// Arguments of its own are the owner's to let (pool.Shared.agentOptions has the rest of that say),
+	// Arguments of its own are the owner's to let (local.Shared.agentOptions has the rest of that say),
 	// and reach the machine each word as written.
 	mu.Lock()
 	letArgs = true

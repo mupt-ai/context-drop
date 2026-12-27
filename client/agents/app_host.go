@@ -6,21 +6,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-)
 
-// Apps that run agents for a person without a terminal of their own: they
-// start Claude Code through its SDK and Codex as an app-server, and show the
-// conversation in their own window. The agent underneath is the ordinary one,
-// with its usual files, so it is found, read, and messaged like any other.
-const (
-	AppConductor = "conductor"
-	AppT3Code    = "t3-code"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // knownHosts are the host apps named wherever they appear among a session's
 // ancestors, even past a terminal: T3 Code's server is often started from one
 // (`npx t3`), and both apps have terminals of their own.
-var knownHosts = map[string]bool{AppConductor: true, AppT3Code: true}
+var knownHosts = map[string]bool{pool.AppConductor: true, pool.AppT3Code: true}
 
 // hostApp names the app that runs the process pid, or "" for a process that
 // belongs to a terminal. A known host counts anywhere among the ancestors.
@@ -50,7 +43,7 @@ func hostApp(procs map[int]Process, pid int) string {
 // them from the session itself.
 func appOf(command string) string {
 	if strings.Contains(command, "/com.conductor.app/") {
-		return AppConductor
+		return pool.AppConductor
 	}
 	if before, _, ok := strings.Cut(command, ".app/Contents/"); ok {
 		name := before[strings.LastIndex(before, "/")+1:]
@@ -75,7 +68,7 @@ func appOf(command string) string {
 			break
 		}
 		if base := filepath.Base(word); base == "t3" || base == "t3code" {
-			return AppT3Code
+			return pool.AppT3Code
 		}
 	}
 	return ""

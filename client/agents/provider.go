@@ -45,24 +45,6 @@ type Delivery struct {
 	FallbackReason string
 }
 
-const (
-	DeliveryClaudeTerminal      = "claude_terminal"
-	DeliveryClaudePeerSocket    = "claude_peer_socket"
-	DeliveryCodexSteer          = "codex_steer"
-	DeliveryCodexQueue          = "codex_queue"
-	DeliveryPiSocket            = "pi_extension_socket"
-	DeliveryPiTerminal          = "pi_terminal"
-	DeliveryOpenCodeAPI         = "opencode_api"
-	DeliveryAntigravityTerminal = "antigravity_terminal"
-	DeliveryT3Prompt            = "t3_prompt"
-
-	FallbackClaudeNotIdle          = "claude_not_idle"
-	FallbackClaudeTextNotTypable   = "claude_text_not_typable"
-	FallbackClaudeInputUnavailable = "claude_input_unavailable"
-	FallbackCodexSteerUnavailable  = "codex_steer_unavailable"
-	FallbackPiExtensionUnavailable = "pi_extension_unavailable"
-)
-
 // delivery reports a method only if the send succeeded.
 func delivery(method, fallback string, err error) (Delivery, error) {
 	if err != nil {

@@ -1,47 +1,10 @@
 package agents
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-)
-
-// Agent kinds.
-const (
-	Claude   = "claude"
-	Codex    = "codex"
-	Pi       = "pi"
-	OpenCode = "opencode"
-	// Antigravity is Antigravity CLI, named for the `agy` command it runs as.
-	Antigravity = "agy"
-)
-
-// Kinds lists every supported agent kind in display order.
-var Kinds = []string{Claude, Codex, Pi, OpenCode, Antigravity}
-
-var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Antigravity: "ag"}
-
-// KindOf returns the kind of agent a session ID belongs to, from its prefix ("cc-…" is claude), or
-// "" when the prefix is not one of them.
-func KindOf(session string) string {
-	prefix, _, _ := strings.Cut(session, "-")
-	for kind, p := range idPrefix {
-		if p == prefix {
-			return kind
-		}
-	}
-	return ""
-}
-
-// Status values. Unknown means the agent's state could not be determined.
-const (
-	StatusIdle    = "idle"
-	StatusWorking = "working"
-	StatusBlocked = "blocked"
-	StatusUnknown = "unknown"
 )
 
 // Session is one live agent session or subagent.
@@ -99,35 +62,8 @@ type Message struct {
 	Trigger string `json:"trigger,omitempty"`
 }
 
-// KeepLast keeps the last n items that counts reports true for, with every item among and after them,
-// so the last n messages of a transcript keep the tool calls between them and the ones in progress.
-// n <= 0 keeps everything.
-func KeepLast[T any](items []T, n int, counts func(T) bool) []T {
-	if n <= 0 {
-		return items
-	}
-	for i := len(items) - 1; i >= 0; i-- {
-		if counts(items[i]) {
-			if n--; n == 0 {
-				return items[i:]
-			}
-		}
-	}
-	return items
-}
-
 // IsMessage reports whether m is a prompt or reply rather than a tool call or a compaction.
 func IsMessage(m Message) bool { return m.Role != "tool" && m.Role != "compacted" }
-
-// MakeID derives the stable short ID for an agent session.
-func MakeID(agent, nativeID string) string {
-	sum := sha256.Sum256([]byte(agent + ":" + nativeID))
-	prefix := idPrefix[agent]
-	if prefix == "" {
-		prefix = "xx"
-	}
-	return prefix + "-" + hex.EncodeToString(sum[:])[:8]
-}
 
 func subagentNativeID(parent, child string) string { return parent + "/" + child }
 

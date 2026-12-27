@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -95,12 +94,12 @@ func pageEvents(all []pool.Event, in pool.LocalEvents) pool.EventsResult {
 // eventsOf is a transcript as events, in an order that only grows at its end. An event is numbered by when it
 // happened, since the transcript a hire reads back is only its latest entries. While the hire is busy,
 // what may still change is held back: a reply being written, and everything after a tool still running.
-func eventsOf(msgs []agents.Message, busy bool) []pool.Event {
+func eventsOf(msgs []transcriptEntry, busy bool) []pool.Event {
 	// A full read starts wherever the window does. Entries of its first moment may be only the end of those
 	// that share it, which would be numbered differently once more fell out, so they are left out.
 	if len(msgs) >= transcriptEntries {
 		first := msgs[0].Time.UnixMilli()
-		msgs = msgs[max(0, slices.IndexFunc(msgs, func(m agents.Message) bool { return m.Time.UnixMilli() != first })):]
+		msgs = msgs[max(0, slices.IndexFunc(msgs, func(m transcriptEntry) bool { return m.Time.UnixMilli() != first })):]
 	}
 	var out []pool.Event
 	var last, same int64
@@ -119,17 +118,17 @@ func eventsOf(msgs []agents.Message, busy bool) []pool.Event {
 		}
 		e := pool.Event{Seq: at*1000 + same*2, At: stamp(m.Time)}
 		switch {
-		case m.Tool != nil:
+		case m.Role == "tool":
 			call := e
-			call.Type, call.Call, call.Name, call.State, call.Input = pool.EventTool, "t"+strconv.FormatInt(e.Seq, 10), m.Tool.Name, "started", m.Tool.Input
+			call.Type, call.Call, call.Name, call.State, call.Input = pool.EventTool, "t"+strconv.FormatInt(e.Seq, 10), m.Name, "started", m.Input
 			out = append(out, call)
 			// Words after a call mean it is over, whatever it answered.
-			if busy && m.Tool.Result == "" && !m.Tool.Failed && lastWords < i {
+			if busy && m.Result == "" && !m.Failed && lastWords < i {
 				return out
 			}
 			done := call
-			done.Seq, done.Input, done.State, done.Output = call.Seq+1, "", "done", m.Tool.Result
-			if m.Tool.Failed {
+			done.Seq, done.Input, done.State, done.Output = call.Seq+1, "", "done", m.Result
+			if m.Failed {
 				done.State = "failed"
 			}
 			out = append(out, done)

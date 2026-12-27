@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -27,7 +28,7 @@ func ownedMini(t *testing.T) (o *staffed, ops string, mini *startingMachine) {
 	o.people(t)
 	ops = o.ops(t)
 	mini = &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
-	o.joinAs("mini", pool.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{ops}, StartIn: func(string) []string { return []string{"/work"} }})
+	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{ops}, StartIn: func(string) []string { return []string{"/work"} }})
 	if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'mini', 'u_ada')`); err != nil {
 		t.Fatal(err)
 	}
@@ -362,9 +363,9 @@ func TestHireStartsWithBoundRequester(t *testing.T) {
 	adaCos := o.create(t, o.c, hires.Settings{Name: "ada-cos", People: hires.PeopleOrg, Machines: []string{hires.All}})
 
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
-	o.joinAs("mini", pool.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
+	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
 	bobbox := &startingMachine{fakeMachine: &fakeMachine{name: "bobbox"}}
-	o.joinAs("bobbox", pool.Shared{Local: bobbox, All: true, Machine: "bobbox", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
+	o.joinAs("bobbox", local.Shared{Local: bobbox, All: true, Machine: "bobbox", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
 	for _, row := range []struct{ machine, user string }{{"mini", "u_ada"}, {"bobbox", "u_bob"}} {
 		if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, row.machine, row.user); err != nil {
 			t.Fatal(err)

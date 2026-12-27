@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
@@ -249,8 +249,8 @@ func (o *org) join(local *fakeMachine) pool.Client {
 	return o.joinAs(local.name, local)
 }
 
-// joinAs joins a machine whose daemon answers with local.
-func (o *org) joinAs(name string, local pool.Local) pool.Client {
+// joinAs joins a machine whose daemon answers with answers.
+func (o *org) joinAs(name string, answers pool.Local) pool.Client {
 	o.t.Helper()
 	m, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, name)
 	if err != nil {
@@ -258,7 +258,7 @@ func (o *org) joinAs(name string, local pool.Local) pool.Client {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o.cancel = append(o.cancel, cancel)
-	go pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: m, Local: answers, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	return pool.Client{Membership: m}
 }
 
@@ -461,7 +461,7 @@ func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.Sta
 }
 
 func (f *startingMachine) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
-	return pool.SessionsResult{Mux: "tmux", Sessions: []agents.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
+	return pool.SessionsResult{Mux: "tmux", Sessions: []pool.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
 }
 
 func (f *startingMachine) starts() int {

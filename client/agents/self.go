@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // ErrNoSelf means the calling process does not run under any live session.
@@ -37,7 +39,7 @@ func SelfProviders(ctx context.Context, env *Env, providers []Provider, pid int)
 		}
 		pid = p.PPID
 	}
-	return slices.DeleteFunc(slices.Clone(providers), func(p Provider) bool { return p.Kind() == OpenCode })
+	return slices.DeleteFunc(slices.Clone(providers), func(p Provider) bool { return p.Kind() == pool.OpenCode })
 }
 
 // Self finds the live top-level session that process pid runs under: the
@@ -90,7 +92,7 @@ func SelfCandidates(ctx context.Context, env *Env, idx Index, pid int) ([]Sessio
 		if found := byPID[pid]; len(found) > 0 {
 			if thread != "" && len(found) > 1 {
 				for _, s := range found {
-					if s.Agent == Codex && s.NativeID == thread {
+					if s.Agent == pool.Codex && s.NativeID == thread {
 						return []Session{s}, nil
 					}
 				}
@@ -106,7 +108,7 @@ func SelfCandidates(ctx context.Context, env *Env, idx Index, pid int) ([]Sessio
 			// one of them, but it cannot be told which.
 			var found []Session
 			for _, s := range idx.Sessions {
-				if s.Agent == OpenCode && !s.Subagent {
+				if s.Agent == pool.OpenCode && !s.Subagent {
 					found = append(found, s)
 				}
 			}

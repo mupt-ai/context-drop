@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Providers returns every built-in provider.
@@ -45,10 +47,10 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	for i := range idx.Sessions {
 		s := &idx.Sessions[i]
 		if s.ID == "" {
-			s.ID = MakeID(s.Agent, s.NativeID)
+			s.ID = pool.MakeID(s.Agent, s.NativeID)
 		}
 		if s.Status == "" {
-			s.Status = StatusUnknown
+			s.Status = pool.StatusUnknown
 		}
 	}
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
@@ -115,10 +117,10 @@ func LauncherKind(command string) (kind string, ok bool) {
 	if len(words) < 2 || commandBase(command) != "cdrop" {
 		return "", false
 	}
-	if slices.Contains(Kinds, words[1]) {
+	if slices.Contains(pool.Kinds, words[1]) {
 		return words[1], true
 	}
-	if len(words) > 2 && slices.Contains(Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
+	if len(words) > 2 && slices.Contains(pool.Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
 		return words[2], true
 	}
 	return "", false
@@ -128,7 +130,7 @@ func LauncherKind(command string) (kind string, ok bool) {
 // session's subagents directly after it.
 func sortSessions(sessions []Session) {
 	rank := map[string]int{}
-	for i, k := range Kinds {
+	for i, k := range pool.Kinds {
 		rank[k] = i
 	}
 	parentKey := func(s Session) string {
@@ -176,10 +178,10 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	}
 	text = opts.withSender(text)
 	if asleep(s) {
-		sent, err := delivery(DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
+		sent, err := delivery(pool.DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
 		return s, sent, err
 	}
-	if s.Subagent && s.Agent == Claude {
+	if s.Subagent && s.Agent == pool.Claude {
 		parent, ok := idx.Parent(s)
 		if !ok {
 			return s, Delivery{}, fmt.Errorf("parent session of %s is not live", s.ID)
@@ -254,7 +256,7 @@ func followSession(idx Index, target Session) (Session, bool) {
 // Unsettled reports whether s has an ID that will change: a Pi session started without the Context
 // Drop extension is named by its process ("pid-…") until its first message makes it write a session file.
 func Unsettled(s Session) bool {
-	return s.Agent == Pi && strings.HasPrefix(s.NativeID, "pid-")
+	return s.Agent == pool.Pi && strings.HasPrefix(s.NativeID, "pid-")
 }
 
 // Settle returns s as it is once its ID is stable. A Pi session started
@@ -334,8 +336,8 @@ func WaitForReply(ctx context.Context, newEnv func() (*Env, error), providers []
 				for _, m := range fresh[1:] {
 					replied = replied || m.Role == "assistant"
 				}
-				settled := current.Status == StatusIdle || current.Status == StatusBlocked ||
-					(current.Status == StatusUnknown && stableCount >= 3)
+				settled := current.Status == pool.StatusIdle || current.Status == pool.StatusBlocked ||
+					(current.Status == pool.StatusUnknown && stableCount >= 3)
 				if replied && settled {
 					return fresh, current, nil
 				}

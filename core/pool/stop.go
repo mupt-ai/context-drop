@@ -2,10 +2,7 @@ package pool
 
 import (
 	"context"
-	"errors"
 	"time"
-
-	"contextdrop.dev/context-drop/client/agents"
 )
 
 // CodeUncommitted is the code of an Error for an agent not stopped, since its worktree has work that is not
@@ -24,11 +21,11 @@ const (
 
 // StopWaitFor is how long the server waits for a machine to stop an agent that gets timeout to end.
 func StopWaitFor(timeout *time.Duration) time.Duration {
-	return stopTimeout(timeout) + 30*time.Second
+	return StopTimeout(timeout) + 30*time.Second
 }
 
-// stopTimeout is how long an agent gets to end: the time named, within MaxStopTimeout, or StopWait.
-func stopTimeout(timeout *time.Duration) time.Duration {
+// StopTimeout is how long an agent gets to end: the time named, within MaxStopTimeout, or StopWait.
+func StopTimeout(timeout *time.Duration) time.Duration {
 	if timeout == nil {
 		return StopWait
 	}
@@ -64,15 +61,6 @@ type StopResult struct {
 	WorktreeError   string `json:"worktree_error,omitempty"`
 }
 
-// FinishWorktree records a separate outcome: cleanup failure does not undo a stop.
-func (r *StopResult) FinishWorktree(ctx context.Context, e *agents.Env, action agents.StopAction, remove, force bool) {
-	path, err := action.FinishWorktree(ctx, e, remove, force)
-	r.WorktreeRemoved = path
-	if err != nil {
-		r.WorktreeError = err.Error()
-	}
-}
-
 // CleanupText says what became of the agent's worktree, to follow what was said of the stop; "" for none.
 func (r StopResult) CleanupText() string {
 	if r.WorktreeRemoved != "" {
@@ -106,82 +94,4 @@ type LocalStop struct {
 // Stopper is the optional part of a Local that stops agents.
 type Stopper interface {
 	Stop(ctx context.Context, in LocalStop) (StopResult, error)
-}
-
-// Stop stops a shared agent here, if the machine that asks is one this machine lets start agents: whoever
-// may start an agent may end one, and nobody else.
-func (s Shared) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
-	if err := s.authorizeStart(in.Origin, "stop"); err != nil {
-		return StopResult{}, err
-	}
-	if err := s.admit(ctx, in.ID); err != nil {
-		return StopResult{}, err
-	}
-	stopper, ok := s.Local.(Stopper)
-	if !ok {
-		return StopResult{}, Errorf("unsupported", "%s cannot stop agents", s.Machine)
-	}
-	return stopper.Stop(ctx, in)
-}
-
-// stopPoll is how often Stop looks for a stopped agent to be gone.
-var stopPoll = 250 * time.Millisecond
-
-// Stop stops a session on this machine as `cdrop stop` does there, and waits for it to end. A session
-// that is working or blocked is refused without Force, and a subagent always.
-func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
-	env, _, idx, err := m.discover(ctx)
-	if err != nil {
-		return StopResult{}, err
-	}
-	s, err := resolve(idx, in.ID)
-	if err != nil {
-		return StopResult{}, err
-	}
-	out := StopResult{ID: m.Name + "/" + s.ID}
-	if !in.Force && (s.Status == agents.StatusWorking || s.Status == agents.StatusBlocked) {
-		return out, Errorf("busy", "is %s; pass --force to stop it anyway", s.Status)
-	}
-	action, err := agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force})
-	out.How = action.How
-	if errors.Is(err, agents.ErrUncommitted) {
-		return out, Errorf(CodeUncommitted, "%v", err)
-	}
-	if errors.Is(err, agents.ErrLeftUncommitted) {
-		// It ended by itself. Only its checkout is left.
-		out.How, out.Stopped, out.WorktreeError = "process already exited", true, err.Error()
-		return out, nil
-	}
-	if err != nil {
-		return out, Errorf("stop_failed", "%v", err)
-	}
-	if action.Exited {
-		out.Stopped = true
-		out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
-		return out, nil
-	}
-	deadline := time.Now().Add(stopTimeout(in.Timeout))
-	for {
-		scan, _, idx, err := m.discover(ctx)
-		if err != nil {
-			return out, err
-		}
-		ended, err := action.Ended(ctx, scan, idx, s.ID)
-		if err != nil {
-			return out, err
-		}
-		if ended {
-			out.Stopped = true
-			out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
-			return out, nil
-		}
-		if time.Now().After(deadline) {
-			return out, nil
-		}
-		select {
-		case <-ctx.Done():
-			return out, ctx.Err()
-		case <-time.After(stopPoll):
-		}
-	}
 }

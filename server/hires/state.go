@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -219,7 +218,7 @@ func (c hire) session(org string) string {
 	if c.Session != "" {
 		return c.Session
 	}
-	return agents.MakeID(agents.Pi, Name+"/"+org+"/"+c.Name)
+	return pool.MakeID(pool.Pi, Name+"/"+org+"/"+c.Name)
 }
 
 // id is the hire's full agent ID, which stays its own: an answer or a route to it reaches nothing
@@ -251,7 +250,7 @@ func (c hire) matchesHost(fingerprint string) bool {
 }
 
 // newSession makes a hire's session.
-func newSession() string { return agents.MakeID(agents.Pi, newID()) }
+func newSession() string { return pool.MakeID(pool.Pi, newID()) }
 
 // logName is the log a hire's conversation is kept in, apart from the org's state so that reading its
 // hires does not read their conversations. Each has a log of its own, which one made again under its

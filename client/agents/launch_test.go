@@ -3,10 +3,14 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // launchHost fakes a multiplexer whose launch command starts a Claude Code
@@ -41,13 +45,13 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 		wantShell bool   // herdr runs the agent through the pane's shell
 	}{
 		{
-			mux:      MuxTmux,
+			mux:      pool.MuxTmux,
 			create:   func(a []string) []byte { return when(a[0] == "tmux" && a[1] == "new-session", "%7\n") },
 			wantPane: "%7",
 			wantCmd:  "tmux new-session -d -s context-drop -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus",
 		},
 		{
-			mux: MuxHerdr,
+			mux: pool.MuxHerdr,
 			create: func(a []string) []byte {
 				return when(a[0] == "herdr" && a[1] == "tab", `{"result":{"root_pane":{"pane_id":"w1:p9"}}}`)
 			},
@@ -57,7 +61,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 		},
 		{
 			// herdr with no workspace has no tab to give: the agent gets a workspace called context-drop.
-			mux: MuxHerdr,
+			mux: pool.MuxHerdr,
 			create: func(a []string) []byte {
 				switch strings.Join(a[:3], " ") {
 				case "herdr workspace list":
@@ -73,7 +77,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 		},
 		{
 			// Like tmux, rex with no session for the agent gets one called context-drop.
-			mux: MuxRex,
+			mux: pool.MuxRex,
 			create: func(a []string) []byte {
 				if a[0] != "rex" {
 					return nil
@@ -91,13 +95,13 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 		t.Run(c.mux, func(t *testing.T) {
 			h, dir := launchHost(t, c.mux, c.create)
 			res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-				Kind: Claude, Dir: dir, Name: "claude-x", Mux: c.mux, Command: "dari {agent}", Args: []string{"--model", "opus"},
+				Kind: pool.Claude, Dir: dir, Name: "claude-x", Mux: c.mux, Command: "dari {agent}", Args: []string{"--model", "opus"},
 				Timeout: 5 * time.Second, Interval: time.Millisecond,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !res.Registered || res.Session.ID != MakeID(Claude, "launched") || res.Pane != c.wantPane || res.Mux != c.mux {
+			if !res.Registered || res.Session.ID != pool.MakeID(pool.Claude, "launched") || res.Pane != c.wantPane || res.Mux != c.mux {
 				t.Fatalf("result = %+v", res)
 			}
 			want := strings.ReplaceAll(c.wantCmd, "DIR", dir)
@@ -125,7 +129,7 @@ func TestLaunchReportsUnregisteredAgentAfterTimeout(t *testing.T) {
 	h := newFakeHost(t)
 	h.respond = func(args []string) ([]byte, error) { return []byte("%3\n"), nil }
 	res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: Claude, Dir: t.TempDir(), Name: "x", Mux: MuxTmux, Timeout: 20 * time.Millisecond, Interval: time.Millisecond,
+		Kind: pool.Claude, Dir: t.TempDir(), Name: "x", Mux: pool.MuxTmux, Timeout: 20 * time.Millisecond, Interval: time.Millisecond,
 	})
 	if err != nil || res.Registered || res.Pane != "%3" {
 		t.Fatalf("res=%+v err=%v", res, err)
@@ -140,42 +144,42 @@ func TestAgentArgv(t *testing.T) {
 		opts LaunchOptions
 		want string
 	}{
-		{LaunchOptions{Kind: Codex}, "codex"},
-		{LaunchOptions{Kind: Pi, Command: "dari {agent}"}, "dari|pi"},
-		{LaunchOptions{Kind: Claude, Command: `env FOO='a b' claude`, Args: []string{"--x"}}, "env|FOO=a b|claude|--x"},
-		{LaunchOptions{Kind: OpenCode, Prompt: "fix it"}, "opencode|--prompt|fix it"},
+		{LaunchOptions{Kind: pool.Codex}, "codex"},
+		{LaunchOptions{Kind: pool.Pi, Command: "dari {agent}"}, "dari|pi"},
+		{LaunchOptions{Kind: pool.Claude, Command: `env FOO='a b' claude`, Args: []string{"--x"}}, "env|FOO=a b|claude|--x"},
+		{LaunchOptions{Kind: pool.OpenCode, Prompt: "fix it"}, "opencode|--prompt|fix it"},
 		// Codex makes its session from its first message too, and takes that as its last argument.
-		{LaunchOptions{Kind: Codex, Prompt: "fix it"}, "codex|--|fix it"},
-		{LaunchOptions{Kind: Codex, Prompt: "fix it", ReplyTo: replyTo}, "codex|--|" + remote},
-		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it", ReplyTo: replyTo}, "dari|codex|--local|--|" + remote},
-		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it", ReplyTo: replyTo}, "codex|resume|--last"},
-		{LaunchOptions{Kind: Codex, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "codex|--model|fast|--|fix it"},
+		{LaunchOptions{Kind: pool.Codex, Prompt: "fix it"}, "codex|--|fix it"},
+		{LaunchOptions{Kind: pool.Codex, Prompt: "fix it", ReplyTo: replyTo}, "codex|--|" + remote},
+		{LaunchOptions{Kind: pool.Codex, Launcher: pool.Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it", ReplyTo: replyTo}, "dari|codex|--local|--|" + remote},
+		{LaunchOptions{Kind: pool.Codex, Args: []string{"resume", "--last"}, Prompt: "fix it", ReplyTo: replyTo}, "codex|resume|--last"},
+		{LaunchOptions{Kind: pool.Codex, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "codex|--model|fast|--|fix it"},
 		// A prompt that is one of Codex's own words, or looks like a flag, is still the prompt.
-		{LaunchOptions{Kind: Codex, Prompt: "help"}, "codex|--|help"},
-		{LaunchOptions{Kind: Codex, Prompt: "--version"}, "codex|--|--version"},
+		{LaunchOptions{Kind: pool.Codex, Prompt: "help"}, "codex|--|help"},
+		{LaunchOptions{Kind: pool.Codex, Prompt: "--version"}, "codex|--|--version"},
 		// A Codex command of its own reads a trailing word as its own argument, so the prompt is sent later.
-		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it"}, "codex|resume|--last"},
+		{LaunchOptions{Kind: pool.Codex, Args: []string{"resume", "--last"}, Prompt: "fix it"}, "codex|resume|--last"},
 		// Antigravity starts a conversation from its first message too, and takes it as --prompt-interactive,
 		// except for a command of its own or a flag that runs one prompt and exits.
-		{LaunchOptions{Kind: Antigravity, Prompt: "fix it"}, "agy|--prompt-interactive|fix it"},
-		{LaunchOptions{Kind: Antigravity, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "agy|--model|fast|--prompt-interactive|fix it"},
-		{LaunchOptions{Kind: Antigravity, Args: []string{"conversations", "list"}, Prompt: "fix it"}, "agy|conversations|list"},
-		{LaunchOptions{Kind: Antigravity, Args: []string{"--print=yes"}, Prompt: "fix it"}, "agy|--print=yes"},
+		{LaunchOptions{Kind: pool.Antigravity, Prompt: "fix it"}, "agy|--prompt-interactive|fix it"},
+		{LaunchOptions{Kind: pool.Antigravity, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "agy|--model|fast|--prompt-interactive|fix it"},
+		{LaunchOptions{Kind: pool.Antigravity, Args: []string{"conversations", "list"}, Prompt: "fix it"}, "agy|conversations|list"},
+		{LaunchOptions{Kind: pool.Antigravity, Args: []string{"--print=yes"}, Prompt: "fix it"}, "agy|--print=yes"},
 		// Claude Code makes its session as it starts, so the prompt is sent to it.
-		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
+		{LaunchOptions{Kind: pool.Claude, Prompt: "fix it"}, "claude"},
 		// A launcher comes first, then the kind, then its own flags (Dari reads --local only straight after
 		// the kind), then the agent's arguments. Every word stays one argument, as written: a space, a quote,
 		// a $, or a ; in one is never split, expanded, or run.
-		{LaunchOptions{Kind: Pi, Launcher: Dari, LauncherArgs: []string{"--local"}}, "dari|pi|--local"},
-		{LaunchOptions{Kind: Pi, Launcher: Dari, LauncherArgs: []string{"--private", "inkling-2-mini"}, Args: []string{"--name", `it's "$HOME"; rm -rf ~`}},
+		{LaunchOptions{Kind: pool.Pi, Launcher: pool.Dari, LauncherArgs: []string{"--local"}}, "dari|pi|--local"},
+		{LaunchOptions{Kind: pool.Pi, Launcher: pool.Dari, LauncherArgs: []string{"--private", "inkling-2-mini"}, Args: []string{"--name", `it's "$HOME"; rm -rf ~`}},
 			`dari|pi|--private|inkling-2-mini|--name|it's "$HOME"; rm -rf ~`},
-		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it"}, "dari|codex|--local|--|fix it"},
-		{LaunchOptions{Kind: Claude, Launcher: Dari}, "dari|claude"},
+		{LaunchOptions{Kind: pool.Codex, Launcher: pool.Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it"}, "dari|codex|--local|--|fix it"},
+		{LaunchOptions{Kind: pool.Claude, Launcher: pool.Dari}, "dari|claude"},
 		// The launcher passes its words past its own flags on to the agent, so they say whether the prompt
 		// goes on the command line as much as the agent's own arguments do.
-		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"resume", "--last"}, Prompt: "fix it"}, "dari|codex|resume|--last"},
-		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local", "inkling-2-mini", "resume"}, Prompt: "fix it"}, "dari|codex|--local|inkling-2-mini|resume"},
-		{LaunchOptions{Kind: Antigravity, Launcher: Dari, LauncherArgs: []string{"-p"}, Prompt: "fix it"}, "dari|agy|-p"},
+		{LaunchOptions{Kind: pool.Codex, Launcher: pool.Dari, LauncherArgs: []string{"resume", "--last"}, Prompt: "fix it"}, "dari|codex|resume|--last"},
+		{LaunchOptions{Kind: pool.Codex, Launcher: pool.Dari, LauncherArgs: []string{"--local", "inkling-2-mini", "resume"}, Prompt: "fix it"}, "dari|codex|--local|inkling-2-mini|resume"},
+		{LaunchOptions{Kind: pool.Antigravity, Launcher: pool.Dari, LauncherArgs: []string{"-p"}, Prompt: "fix it"}, "dari|agy|-p"},
 	}
 	for _, c := range cases {
 		argv, err := agentArgv(env, c.opts)
@@ -186,13 +190,13 @@ func TestAgentArgv(t *testing.T) {
 	if _, err := agentArgv(env, LaunchOptions{Kind: "hermes"}); err == nil {
 		t.Error("unsupported agent accepted")
 	}
-	if _, err := agentArgv(env, LaunchOptions{Kind: Claude, Command: `claude "open`}); err == nil {
+	if _, err := agentArgv(env, LaunchOptions{Kind: pool.Claude, Command: `claude "open`}); err == nil {
 		t.Error("unterminated quote accepted")
 	}
 	for _, bad := range []LaunchOptions{
-		{Kind: Pi, Launcher: Dari, Command: "dari {agent}"},
-		{Kind: Pi, Launcher: "sh", LauncherArgs: []string{"-c", "pi"}},
-		{Kind: Pi, LauncherArgs: []string{"--local"}},
+		{Kind: pool.Pi, Launcher: pool.Dari, Command: "dari {agent}"},
+		{Kind: pool.Pi, Launcher: "sh", LauncherArgs: []string{"-c", "pi"}},
+		{Kind: pool.Pi, LauncherArgs: []string{"--local"}},
 	} {
 		if argv, err := agentArgv(env, bad); err == nil {
 			t.Errorf("agentArgv(%+v) = %q, want it refused", bad, argv)
@@ -262,7 +266,7 @@ func TestPickLaunchedNeverClaimsAnOlderSession(t *testing.T) {
 		{"several without start times wait for more evidence", []Session{undated, undated2}, ""},
 	}
 	for _, c := range cases {
-		got, ok := pickLaunched(context.Background(), env, tmuxMux{}, c.fresh, Location{Mux: MuxTmux, Pane: "%1"}, launched)
+		got, ok := pickLaunched(context.Background(), env, tmuxMux{}, c.fresh, Location{Mux: pool.MuxTmux, Pane: "%1"}, launched)
 		if (c.want == "") == ok || (ok && got.ID != c.want) {
 			t.Errorf("%s: got %q ok=%v, want %q", c.name, got.ID, ok, c.want)
 		}
@@ -271,13 +275,13 @@ func TestPickLaunchedNeverClaimsAnOlderSession(t *testing.T) {
 
 func TestSettleWaitsForPiSessionFileID(t *testing.T) {
 	polls := 0
-	start := Session{ID: MakeID(Pi, "pid-77-100"), Agent: Pi, NativeID: "pid-77-100", PID: 77, StartedAt: time.Unix(100, 0)}
+	start := Session{ID: pool.MakeID(pool.Pi, "pid-77-100"), Agent: pool.Pi, NativeID: "pid-77-100", PID: 77, StartedAt: time.Unix(100, 0)}
 	got := Settle(context.Background(), func() (*Env, error) { return &Env{}, nil }, []Provider{renamingProvider{&polls}}, start, 5*time.Second, time.Millisecond)
 	if got.NativeID != "file-session" {
 		t.Fatalf("settled = %+v", got)
 	}
 	// Sessions whose ID never changes are returned as is, without polling.
-	claude := Session{ID: "cc-1", Agent: Claude, NativeID: "abc"}
+	claude := Session{ID: "cc-1", Agent: pool.Claude, NativeID: "abc"}
 	if got := Settle(context.Background(), func() (*Env, error) { t.Fatal("polled"); return nil, nil }, nil, claude, time.Second, 0); got.ID != "cc-1" {
 		t.Fatalf("claude = %+v", got)
 	}
@@ -304,9 +308,9 @@ func TestLaunchKeepsStartupErrorAfterPaneExits(t *testing.T) {
 			return nil, nil
 		}
 		res, err := Launch(t.Context(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-			Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test", Timeout: 2 * interval, Interval: interval,
+			Kind: pool.Claude, Mux: pool.MuxTmux, Dir: t.TempDir(), Name: "Test", Timeout: 2 * interval, Interval: interval,
 		})
-		if err != nil || closedReads == 0 || res.Status != LaunchNotRegistered || res.Screen != "unsupported model" {
+		if err != nil || closedReads == 0 || res.Status != pool.LaunchNotRegistered || res.Screen != "unsupported model" {
 			t.Fatalf("reads after exit=%d res=%+v err=%v", closedReads, res, err)
 		}
 	})
@@ -347,7 +351,7 @@ func TestLaunchWaitsForAnAgentBeingReinstalled(t *testing.T) {
 					return env, nil
 				}
 				if _, err := Launch(t.Context(), newEnv, []Provider{claudeProvider{}}, LaunchOptions{
-					Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test",
+					Kind: pool.Claude, Mux: pool.MuxTmux, Dir: t.TempDir(), Name: "Test",
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -371,14 +375,103 @@ func (p *launchRecipient) Send(_ context.Context, _ *Env, _ Session, text string
 
 func TestPostLaunchPromptHasOneSender(t *testing.T) {
 	env := newFakeHost(t).env()
-	opts := LaunchOptions{Kind: Claude, Prompt: "fix it", ReplyTo: "agent-ops"}
+	opts := LaunchOptions{Kind: pool.Claude, Prompt: "fix it", ReplyTo: "agent-ops"}
 	if argv, err := agentArgv(env, opts); err != nil || strings.Join(argv, "|") != "claude" {
 		t.Fatalf("launch argv = %q, %v", argv, err)
 	}
 	p := &launchRecipient{}
 	sender := SendOptions{From: "host", ReplyTo: opts.ReplyTo}
-	_, _, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
+	_, _, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: pool.Claude}, opts.Prompt, sender)
 	if err != nil || p.text != SenderLine(sender)+"\n\nfix it" {
 		t.Fatalf("post-launch delivery = %q, %v", p.text, err)
+	}
+}
+
+// What a multiplexer is told to call the agent's tab is the title, taken literally, and only a tab the start
+// made is named: a split leaves the window it opens in as it is.
+func TestLaunchTitlesTheTabItOpens(t *testing.T) {
+	cases := []struct {
+		name, mux, given string
+		at               Placement
+		reply            func(cmd string) string
+		want, never      []string // commands, with DIR for the directory
+	}{
+		{
+			name: "tmux reads no format in the name", mux: pool.MuxTmux, given: "#{session_name} fix", at: Placement{Session: "work"},
+			reply: func(string) string { return "%9\twork\t3\n" },
+			want:  []string{"tmux new-window -t work: -n ##{session_name} fix -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
+		},
+		{
+			name: "with no name, the harness and folder", mux: pool.MuxTmux, at: Placement{Session: "work"},
+			reply: func(string) string { return "%9\twork\t3\n" },
+			want:  []string{"tmux new-window -t work: -n claude-billing -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
+		},
+		{
+			name: "a rex window rex made", mux: pool.MuxRex, given: "Fix login", at: Placement{Session: "work"},
+			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
+			want:  []string{"rex run -s work --cwd DIR --label Fix login --json -- claude", "rex window rename -s work window:w Fix login"},
+		},
+		{
+			name: "but not the rex window a split goes into", mux: pool.MuxRex, given: "Fix login", at: Placement{Session: "work", Pane: "editor"},
+			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
+			want:  []string{"rex run -s work -b editor --split right --cwd DIR --label Fix login --json -- claude"},
+			never: []string{"rex window rename -s work window:w Fix login"},
+		},
+		{
+			name: "nor the rex window a split by window goes into", mux: pool.MuxRex, given: "Fix login", at: Placement{Session: "work", Window: "editor"},
+			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
+			want:  []string{"rex run -s work -w editor --split right --cwd DIR --label Fix login --json -- claude"},
+			never: []string{"rex window rename -s work window:w Fix login"},
+		},
+		{
+			name: "a rex session made for it labels its window and block", mux: pool.MuxRex, given: "Fix login",
+			reply: func(cmd string) string {
+				if strings.Contains(cmd, " ls --json") {
+					return `{"sessions":[]}`
+				}
+				return `{"session_id":"session:s","initial_windows":[{"window_id":"window:w","block_ids":["block:b"]}]}`
+			},
+			want: []string{"rex new context-drop --cwd DIR --window Fix login --json -- claude", "rex block rename -s session:s block:b Fix login"},
+		},
+		{
+			name: "a herdr tab", mux: pool.MuxHerdr, given: "-x Fix\u202elogin",
+			reply: func(cmd string) string {
+				if strings.HasPrefix(cmd, "herdr workspace list") {
+					return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"}]}}`
+				}
+				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
+			},
+			want: []string{"herdr tab create --cwd DIR --label x Fixlogin", "herdr pane run w1:p3 exec claude"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+			h.respond = func(args []string) ([]byte, error) { return []byte(c.reply(strings.Join(args, " "))), nil }
+			dir := filepath.Join(t.TempDir(), "billing")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+				Kind: pool.Claude, Dir: dir, Name: c.given, Mux: c.mux, At: c.at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ran := map[string]bool{}
+			for _, cmd := range h.commands {
+				ran[strings.ReplaceAll(strings.Join(cmd, " "), dir, "DIR")] = true
+			}
+			for _, w := range c.want {
+				if !ran[w] {
+					t.Errorf("missing %q in %q", w, h.commands)
+				}
+			}
+			for _, n := range c.never {
+				if ran[n] {
+					t.Errorf("ran %q", n)
+				}
+			}
+		})
 	}
 }

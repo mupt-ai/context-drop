@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A rollout is read again once it changes, and only then.
@@ -27,17 +29,17 @@ func TestACodexRolloutIsReadAgainWhenItChanges(t *testing.T) {
 
 	write(meta+ask+started, t0)
 	payload, status, updated, asked := codexReadRollout(path)
-	if str(payload, "cwd") != "/work" || status != StatusWorking || !updated.Equal(t0) || asked.IsZero() {
+	if str(payload, "cwd") != "/work" || status != pool.StatusWorking || !updated.Equal(t0) || asked.IsZero() {
 		t.Fatalf("first read: %v %q %v %v", payload, status, updated, asked)
 	}
 	// Changed under the same size and time, it is not read again: what was read before is kept.
 	write(meta+ask+done[:len(started)], t0)
-	if _, status, _, _ := codexReadRollout(path); status != StatusWorking {
+	if _, status, _, _ := codexReadRollout(path); status != pool.StatusWorking {
 		t.Fatalf("read again though its size and time did not change: %q", status)
 	}
 	// Written to, it is.
 	write(meta+ask+started+done, t0.Add(time.Second))
-	if _, status, updated, _ := codexReadRollout(path); status != StatusIdle || !updated.Equal(t0.Add(time.Second)) {
+	if _, status, updated, _ := codexReadRollout(path); status != pool.StatusIdle || !updated.Equal(t0.Add(time.Second)) {
 		t.Fatalf("after the turn ended: %q %v", status, updated)
 	}
 }

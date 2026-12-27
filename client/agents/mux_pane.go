@@ -4,31 +4,18 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 const (
-	DefaultPeekLines = 50
-	MaxPeekLines     = 200
 	peekBytes        = 16 << 10
 	startScreenLines = 15
 	startScreenBytes = 4 << 10
 )
-
-// The public keys are exact names. Internal delivery also uses alt+m.
-var paneKeys = []string{"enter", "escape", "up", "down", "tab", "ctrl+c", "shift+left", "shift+right", "ctrl+]"}
-
-func PaneKeys() []string { return slices.Clone(paneKeys) }
-
-func ValidatePaneKey(key string) error {
-	if !slices.Contains(paneKeys, key) {
-		return fmt.Errorf("key must be one of %s", strings.Join(paneKeys, ", "))
-	}
-	return nil
-}
 
 // livePane resolves the current process, even when the session has an older saved Location.
 func livePane(ctx context.Context, env *Env, s Session) (Location, error) {
@@ -44,8 +31,8 @@ func livePane(ctx context.Context, env *Env, s Session) (Location, error) {
 }
 
 func Peek(ctx context.Context, env *Env, s Session, lines int) (string, error) {
-	if lines < 1 || lines > MaxPeekLines {
-		return "", fmt.Errorf("lines must be between 1 and %d", MaxPeekLines)
+	if lines < 1 || lines > pool.MaxPeekLines {
+		return "", fmt.Errorf("lines must be between 1 and %d", pool.MaxPeekLines)
 	}
 	at, err := livePane(ctx, env, s)
 	if err != nil {
@@ -59,7 +46,7 @@ func Peek(ctx context.Context, env *Env, s Session, lines int) (string, error) {
 }
 
 func Press(ctx context.Context, env *Env, s Session, key string) error {
-	if err := ValidatePaneKey(key); err != nil {
+	if err := pool.ValidatePaneKey(key); err != nil {
 		return err
 	}
 	at, err := livePane(ctx, env, s)

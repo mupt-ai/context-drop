@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -18,7 +19,7 @@ func TestAKeyAsksAgentsReadsTheirScreensAndListsPeople(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go pool.Daemon{Membership: m, Local: pool.Shared{Local: box, All: true, Machine: "box", Accept: pool.AcceptMine}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
+	go local.Daemon{Membership: m, Local: local.Shared{Local: box, All: true, Machine: "box", Accept: pool.AcceptMine}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
 	see, message := l.makeKeyTo(l.ada, "see", canRead).Key, l.makeKeyTo(l.ada, "message", canMessage).Key
 	path := "/v1/agents/" + l.idOn(see, "box")
 

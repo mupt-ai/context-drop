@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/client/update"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
@@ -371,7 +372,7 @@ func newDaemonCommand() *cobra.Command {
 				log.Info("sharing added agents and agents in shared folders (cdrop share)", "accept", accept)
 			}
 			// One scan at a time, shared by the daemon's reports and the requests it answers.
-			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Scans: &pool.Scans{Reuse: daemonScanEvery / 2}}
+			machine := local.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Scans: &local.Scans{Reuse: daemonScanEvery / 2}}
 			if who := share.starters(); len(who) > 0 {
 				log.Info("letting others start agents here", "who", strings.Join(who, ","))
 				// The daemon keeps the machine connected whatever the config says: one it cannot read leaves
@@ -385,7 +386,7 @@ func newDaemonCommand() *cobra.Command {
 					machine.LaunchCommands = cfg.LaunchCommands
 				}
 			}
-			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters(), StartIn: pool.StartFolders(root), StartArgs: pool.StartArgs(root)}
+			shared := local.Shared{Local: machine, All: share.all, Folders: local.AddedFolders(root), Added: local.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters(), StartIn: local.StartFolders(root), StartArgs: local.StartArgs(root)}
 			// run ends with ctx, or when a new release is installed and the daemon restarts onto it.
 			run, restart := context.WithCancel(ctx)
 			defer restart()
@@ -400,7 +401,7 @@ func newDaemonCommand() *cobra.Command {
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
 			go endOrphans(run, log)
-			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering, ScanEvery: daemonScanEvery}.Run(run)
+			err = local.Daemon{Membership: m, Local: shared, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering, ScanEvery: daemonScanEvery}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {
 				// The service manager restarts a daemon that exits, which would only be refused again: say
@@ -579,8 +580,8 @@ func (f orgFlags) selector(filter sessionFilter) (pool.Selector, error) {
 }
 
 // here is this machine, for the calls that reach its own sessions without the server.
-func here(m pool.Membership) pool.Machine {
-	return pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}
+func here(m pool.Membership) local.Machine {
+	return local.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}
 }
 
 // mine is this machine's sessions, when sel can select them. What this machine cannot find out about
@@ -790,7 +791,7 @@ func printEntries(w io.Writer, entries []pool.Entry) {
 func printReadHeader(w io.Writer, id, kind, status, cwd string) {
 	p := paintFor(w)
 	parts := []string{p.bold(id), kind}
-	if status != "" && status != agents.StatusUnknown {
+	if status != "" && status != pool.StatusUnknown {
 		parts = append(parts, p.status(status))
 	}
 	if cwd != "" {
@@ -892,7 +893,7 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 			}
 			status := res.Agent.Status
 			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
-			if reply, ok := pool.ReplyAfter(res.Entries, text, prior); ok && settled {
+			if reply, ok := local.ReplyAfter(res.Entries, text, prior); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
 				printEntries(w, reply)
 				return nil

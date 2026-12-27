@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -245,7 +244,7 @@ func (e *Ext) agentIcon(ctx context.Context, org, agent string) string {
 	if !ok {
 		return ""
 	}
-	if icon := e.iconURL(agents.KindOf(session)); icon != "" {
+	if icon := e.iconURL(pool.KindOf(session)); icon != "" {
 		return icon
 	}
 	return e.host.MachinePhoto(org, machine)
@@ -275,7 +274,7 @@ func agentUsername(name, agent string) string {
 	machine, session, ok := pool.SplitID(agent)
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
-		name = strings.TrimSpace(agents.KindOf(session) + " " + session)
+		name = strings.TrimSpace(pool.KindOf(session) + " " + session)
 	}
 	if ok && !pool.IsAgentMachine(machine) && !strings.HasSuffix(name, "("+machine+")") {
 		suffix := " (" + machine + ")"

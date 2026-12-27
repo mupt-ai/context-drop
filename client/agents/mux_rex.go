@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // rexMux drives Rex through the rex CLI. Discovery passes --autostart=false so
@@ -42,10 +44,6 @@ func rexScope(args []string, session string) []string {
 	}
 	return args
 }
-
-// rexDefaultSession holds the agents started with no place named that no other session is the place for, as
-// tmuxDefaultSession does in tmux.
-const rexDefaultSession = "context-drop"
 
 func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error) {
 	session, name := at.Session, at.Session
@@ -82,7 +80,7 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 	if json.Unmarshal(out, &created) != nil || len(created.BlockIDs) == 0 {
 		return Location{}, fmt.Errorf("rex did not report the new block: %s", oneLine(string(out), 200))
 	}
-	loc := Location{Mux: MuxRex, Session: name, Window: created.WindowID, Pane: created.BlockIDs[0], Label: label, scope: session}
+	loc := Location{Mux: pool.MuxRex, Session: name, Window: created.WindowID, Pane: created.BlockIDs[0], Label: label, scope: session}
 	if loc.scope == "" || loc.Window == "" {
 		// Rex only finds a block outside the caller's session with -s, so
 		// look up where a split placed by window or block alone landed. A split
@@ -100,23 +98,23 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 }
 
 // rexHome picks the session for an agent started in dir with no place named: the one labelled like the
-// folder (folderNames), else the caller's own, else rexDefaultSession, which comes back without an ID when
+// folder (folderNames), else the caller's own, else pool.DefaultSession, which comes back without an ID when
 // it has yet to be made. Not ok leaves the choice to Rex, which has one only for a caller inside a block:
 // asked by anything else, such as the daemon that starts the agents the org asks for, it refuses as soon as
 // there is more than one session to choose from.
-func rexHome(ctx context.Context, env *Env, dir string) (MuxSession, bool, error) {
+func rexHome(ctx context.Context, env *Env, dir string) (pool.MuxSession, bool, error) {
 	inBlock := env.Getenv("REX_BLOCK") != ""
 	sessions, err := rexMux{}.sessions(ctx, env)
 	if err != nil {
 		if inBlock {
-			return MuxSession{}, false, nil
+			return pool.MuxSession{}, false, nil
 		}
-		return MuxSession{}, false, fmt.Errorf("list the rex sessions: %w", err)
+		return pool.MuxSession{}, false, fmt.Errorf("list the rex sessions: %w", err)
 	}
-	labelled := func(label string) (MuxSession, bool) {
-		i := slices.IndexFunc(sessions, func(s MuxSession) bool { return strings.EqualFold(s.Name, label) })
+	labelled := func(label string) (pool.MuxSession, bool) {
+		i := slices.IndexFunc(sessions, func(s pool.MuxSession) bool { return strings.EqualFold(s.Name, label) })
 		if i < 0 {
-			return MuxSession{}, false
+			return pool.MuxSession{}, false
 		}
 		return sessions[i], true
 	}
@@ -126,12 +124,12 @@ func rexHome(ctx context.Context, env *Env, dir string) (MuxSession, bool, error
 		}
 	}
 	if inBlock {
-		return MuxSession{}, false, nil
+		return pool.MuxSession{}, false, nil
 	}
-	if s, ok := labelled(rexDefaultSession); ok {
+	if s, ok := labelled(pool.DefaultSession); ok {
 		return s, true, nil
 	}
-	return MuxSession{Name: rexDefaultSession}, true, nil
+	return pool.MuxSession{Name: pool.DefaultSession}, true, nil
 }
 
 // rexNew makes a session whose first window runs argv.
@@ -151,14 +149,14 @@ func rexNew(ctx context.Context, env *Env, session, dir, label string, argv []st
 	if json.Unmarshal(out, &created) != nil || len(created.Windows) == 0 || len(created.Windows[0].BlockIDs) == 0 {
 		return Location{}, fmt.Errorf("rex did not report the new session's block: %s", oneLine(string(out), 200))
 	}
-	loc := Location{Mux: MuxRex, Session: session, Window: created.Windows[0].WindowID, Pane: created.Windows[0].BlockIDs[0], Label: label, scope: created.SessionID}
+	loc := Location{Mux: pool.MuxRex, Session: session, Window: created.Windows[0].WindowID, Pane: created.Windows[0].BlockIDs[0], Label: label, scope: created.SessionID}
 	// `rex new` labels the window; the block is told apart by its own label, as one `rex run` opens is.
 	_, _ = env.Run(ctx, nil, rex, "block", "rename", "-s", loc.scope, loc.Pane, label)
 	return loc, nil
 }
 
 // sessions lists Rex's sessions, and like discovery starts no server to do it: one that is not running has none.
-func (rexMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
+func (rexMux) sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error) {
 	out, err := env.Run(ctx, nil, env.rexBin(), "--autostart=false", "--timeout=3s", "ls", "--json")
 	if err != nil {
 		if strings.Contains(err.Error(), "no Rex server is running") {
@@ -170,9 +168,9 @@ func (rexMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
 	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, fmt.Errorf("rex ls: %w", err)
 	}
-	sessions := make([]MuxSession, len(list.Sessions))
+	sessions := make([]pool.MuxSession, len(list.Sessions))
 	for i, s := range list.Sessions {
-		sessions[i] = MuxSession{Name: s.Label, ID: s.SessionID}
+		sessions[i] = pool.MuxSession{Name: s.Label, ID: s.SessionID}
 	}
 	return sessions, nil
 }
@@ -191,7 +189,7 @@ func rexFind(ctx context.Context, env *Env, block string) (Location, bool) {
 	for _, s := range sessions.Sessions {
 		for _, b := range rexBlocks(ctx, env, s.SessionID) {
 			if b.BlockID == block {
-				return Location{Mux: MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, scope: s.SessionID}, true
+				return Location{Mux: pool.MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, scope: s.SessionID}, true
 			}
 		}
 	}
@@ -312,7 +310,7 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 			panes = rexScanEach(ctx, e)
 		}
 		for _, p := range panes {
-			loc := Location{Mux: MuxRex, Session: firstNonEmpty(p.Session, p.SessionID), Window: p.WindowID, Pane: p.BlockID, Label: p.Label,
+			loc := Location{Mux: pool.MuxRex, Session: firstNonEmpty(p.Session, p.SessionID), Window: p.WindowID, Pane: p.BlockID, Label: p.Label,
 				scope: p.SessionID, aliases: [3][]string{{p.SessionID}, nil, nil}}
 			for _, pid := range []int{p.Child, p.Foreground} {
 				if pid > 0 {

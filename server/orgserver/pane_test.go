@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -32,9 +33,9 @@ func (m *paneMachine) Start(context.Context, pool.LocalStart) (pool.StartResult,
 func TestPaneCallsThroughOrg(t *testing.T) {
 	o := newOrg(t)
 	const id = "box/cc-00000001"
-	local := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Cwd: "/work"}}}}
+	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Cwd: "/work"}}}}
 	const me = "agent-ops/pi-00112233"
-	shared := pool.Shared{Local: local, Machine: "box", AllowStart: []string{"desk", me}, Folders: func() []string { return []string{"/work"} }}
+	shared := local.Shared{Local: box, Machine: "box", AllowStart: []string{"desk", me}, Folders: func() []string { return []string{"/work"} }}
 	o.joinAs("box", shared)
 	desk := o.join(&fakeMachine{name: "desk"})
 	other := o.join(&fakeMachine{name: "other"})
@@ -98,10 +99,10 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 	if _, err := call(caller, "peek_pane", param); err == nil {
 		t.Fatal("read outside machine grant")
 	}
-	local.mu.Lock()
-	defer local.mu.Unlock()
-	if len(local.pressed) != 2 || local.pressed[0].Origin.Machine != "desk" || local.pressed[1].Origin.Agent != me {
-		t.Fatalf("pressed: %+v", local.pressed)
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	if len(box.pressed) != 2 || box.pressed[0].Origin.Machine != "desk" || box.pressed[1].Origin.Agent != me {
+		t.Fatalf("pressed: %+v", box.pressed)
 	}
 }
 
@@ -110,7 +111,7 @@ func TestKeysOnlyGrantCannotListSessions(t *testing.T) {
 	ops := o.create(t, o.c, hires.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
 	const id = "box/cc-00000001"
 	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Role: pool.RoleMain, Status: "idle"}}}}
-	o.joinAs("box", pool.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})
+	o.joinAs("box", local.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})
 	waitFor(t, "the shared agent", func() bool {
 		for _, a := range o.server.agents("acme") {
 			if a.ID == id {

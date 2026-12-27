@@ -2,84 +2,8 @@ package pool
 
 import (
 	"cmp"
-	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/client/agents"
 )
-
-// FromSession describes a local session as an org agent on machine.
-func FromSession(machine string, s agents.Session) Agent {
-	a := Agent{
-		ID:         machine + "/" + s.ID,
-		Machine:    machine,
-		Kind:       s.Agent,
-		Role:       RoleMain,
-		Status:     s.Status,
-		Cwd:        s.Cwd,
-		Name:       cmp.Or(s.Name, s.Title),
-		StartedAt:  stamp(s.StartedAt),
-		LastActive: stamp(s.UpdatedAt),
-	}
-	if s.Subagent {
-		a.Role = RoleSubagent
-		a.Root = machine + "/" + s.ParentID
-		a.Parent = a.Root
-		a.AgentType = s.Title
-		a.Name = s.Name
-	}
-	switch {
-	case s.Location != nil && s.Location.Mux != "":
-		l := s.Location
-		a.Location = &Location{Mux: l.Mux, Session: named(l.Session, ""), Window: named(l.Window, ""), Pane: named(l.Pane, l.Label)}
-		a.LocationLabel = l.String()
-	case s.App != "":
-		a.Location = &Location{App: strings.TrimSuffix(s.App, "-desktop")}
-		a.LocationLabel = agents.AppLabel(s.App)
-	case s.TTY != "":
-		a.Location = &Location{Terminal: true}
-	}
-	return a
-}
-
-func named(id, label string) *Named {
-	if id == "" {
-		return nil
-	}
-	return &Named{ID: id, Label: label}
-}
-
-func stamp(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
-
-// FromMessages turns a transcript into entries.
-func FromMessages(msgs []agents.Message) []Entry {
-	entries := make([]Entry, 0, len(msgs))
-	for _, m := range msgs {
-		e := Entry{Text: m.Text, Time: stamp(m.Time)}
-		switch m.Role {
-		case "user", "assistant", "recap", "error":
-			e.Type = m.Role
-		case "tool":
-			if m.Tool == nil {
-				continue
-			}
-			e = Entry{Type: "tool", Time: e.Time, Name: m.Tool.Name, Input: m.Tool.Input, Result: m.Tool.Result, Failed: m.Tool.Failed}
-		case "compacted":
-			e = Entry{Type: "compacted", Trigger: m.Trigger, Summary: m.Text, Time: e.Time}
-		case "system":
-			continue
-		default:
-			e.Type = "assistant"
-		}
-		entries = append(entries, e)
-	}
-	return entries
-}
 
 // Narrow applies read options to a whole transcript: the current context run
 // unless All, then only entries after the cursor, then the last N messages
@@ -111,7 +35,7 @@ func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 		}
 		entries = kept
 	}
-	entries = agents.KeepLast(entries, opts.Last, func(e Entry) bool { return e.Type != "tool" && e.Type != "compacted" })
+	entries = KeepLast(entries, opts.Last, func(e Entry) bool { return e.Type != "tool" && e.Type != "compacted" })
 	if opts.Tools > 0 {
 		entries = CollapseTools(entries, opts.Tools)
 	}
@@ -153,4 +77,21 @@ func CollapseTools(entries []Entry, keep int) []Entry {
 		i = j
 	}
 	return out
+}
+
+// KeepLast keeps the last n items that counts reports true for, with every item among and after them,
+// so the last n messages of a transcript keep the tool calls between them and the ones in progress.
+// n <= 0 keeps everything.
+func KeepLast[T any](items []T, n int, counts func(T) bool) []T {
+	if n <= 0 {
+		return items
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if counts(items[i]) {
+			if n--; n == 0 {
+				return items[i:]
+			}
+		}
+	}
+	return items
 }

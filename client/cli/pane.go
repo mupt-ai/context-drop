@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
@@ -29,7 +29,7 @@ func newKeysCommand() *cobra.Command {
 		Use: "keys <id> <key>", Short: "Press one control key in an agent's terminal", Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := pool.KeysRequest{ID: args[0], Key: args[1]}
-			if err := agents.ValidatePaneKey(in.Key); err != nil {
+			if err := pool.ValidatePaneKey(in.Key); err != nil {
 				return err
 			}
 			client, err := paneClient(in.ID)
@@ -39,7 +39,7 @@ func newKeysCommand() *cobra.Command {
 			if client != nil {
 				err = client.Keys(cmd.Context(), in)
 			} else {
-				err = (pool.Machine{NewEnv: newEnv, Providers: allProviders}).Keys(cmd.Context(), pool.LocalKeys{KeysRequest: in})
+				err = (local.Machine{NewEnv: newEnv, Providers: allProviders}).Keys(cmd.Context(), pool.LocalKeys{KeysRequest: in})
 			}
 			if err != nil {
 				return err

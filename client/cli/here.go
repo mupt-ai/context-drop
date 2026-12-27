@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
@@ -72,7 +73,7 @@ var runForeground = func(ctx context.Context, argv []string) (int, error) {
 // mod cannot take one of their names.
 func newHereCommands() []*cobra.Command {
 	var out []*cobra.Command
-	for _, kind := range agents.Kinds {
+	for _, kind := range pool.Kinds {
 		name := harnessNames[kind]
 		out = append(out, &cobra.Command{
 			Use:   kind + " [ARGS...]",
@@ -104,8 +105,8 @@ func newHereCommands() []*cobra.Command {
 		DisableFlagParsing: true,
 		Args:               cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !slices.Contains(agents.Kinds, args[1]) {
-				return fmt.Errorf("unsupported agent %q (want %s)", args[1], strings.Join(agents.Kinds, ", "))
+			if !slices.Contains(pool.Kinds, args[1]) {
+				return fmt.Errorf("unsupported agent %q (want %s)", args[1], strings.Join(pool.Kinds, ", "))
 			}
 			return runHere(cmd, args[1], args[0], args[2:])
 		},
@@ -123,7 +124,7 @@ const launchThrough = "_through"
 // an agent's name; anything else is returned as it is. A program on PATH comes before a mod of the
 // same name, which `cdrop call NAME` still reaches.
 func LaunchThroughArgs(root *cobra.Command, args []string) []string {
-	if len(args) < 2 || strings.HasPrefix(args[0], "-") || args[0] == "help" || !slices.Contains(agents.Kinds, args[1]) {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || args[0] == "help" || !slices.Contains(pool.Kinds, args[1]) {
 		return args
 	}
 	for _, c := range root.Commands() {
@@ -148,11 +149,11 @@ func CommandArgs(root *cobra.Command, args []string) []string {
 
 func hereExample(kind string) string {
 	switch kind {
-	case agents.Claude:
+	case pool.Claude:
 		return "--continue --fork-session"
-	case agents.Codex:
+	case pool.Codex:
 		return "resume --last"
-	case agents.Antigravity:
+	case pool.Antigravity:
 		return "--continue"
 	}
 	return "'Fix the failing tests'"
@@ -216,12 +217,12 @@ func runHere(cmd *cobra.Command, kind, through string, args []string) error {
 
 // shareHere gets ready to put the agent about to start on the org's network, and says so in one line
 // on standard error, where it stays out of output that is piped or saved. The agent has no session
-// yet, so what is noted is this process: a session that runs under it is added (pool.Follow), by
+// yet, so what is noted is this process: a session that runs under it is added (local.Follow), by
 // followHere first and by the daemon from then on. A harness that keeps its sessions in a server has
 // none under this process; followHere finds those another way (launch.claim). Nothing here stops the
 // agent from starting. It returns the Context Drop home and this machine's name in the org when the
 // agent's session is to be shared.
-func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, self pool.SharedProcess, shared bool) {
+func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, self local.SharedProcess, shared bool) {
 	errOut := cmd.ErrOrStderr()
 	m, isJoined, err := joined()
 	switch {
@@ -241,8 +242,8 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine 
 		if !ok || proc.Start.IsZero() {
 			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
 		} else {
-			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Agent: kind}
-			err = pool.FollowProcess(home, self)
+			self = local.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Agent: kind}
+			err = local.FollowProcess(home, self)
 		}
 	}
 	if err != nil {
@@ -269,7 +270,7 @@ var (
 )
 
 // hereDaemonFollows reports whether this machine's daemon is running, and so scans its agents and
-// follows their sessions (pool.Follow) without this command. A seam for tests.
+// follows their sessions (local.Follow) without this command. A seam for tests.
 var hereDaemonFollows = func() bool {
 	st, ok, err := readService()
 	return err == nil && ok && st.Running
@@ -340,7 +341,7 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 	}
 }
 
-// followHereOnce runs pool.Follow over every harness's sessions (so an agent of another harness
+// followHereOnce runs local.Follow over every harness's sessions (so an agent of another harness
 // between this command and a session still ends the walk up from that session), and returns the
 // session of the agent this command started, once it is added; "" until then. That is the session running under this command,
 // or, for a harness that keeps its sessions in a server, the one this launch claims.
@@ -353,9 +354,9 @@ func followHereOnce(ctx context.Context, l *launch) string {
 var hereScanMaxAge = 6 * time.Second
 
 // followHereLook is followHereOnce. With fromScan, a server-held agent's look takes its sessions from
-// the daemon's last scan (pool.LoadScan), when that is recent, instead of scanning the machine: the
+// the daemon's last scan (local.LoadScan), when that is recent, instead of scanning the machine: the
 // command makes such a look for as long as its agent runs, and the daemon has just scanned the same
-// sessions. The daemon has then also followed the added ones (pool.Follow), so the look leaves that to
+// sessions. The daemon has then also followed the added ones (local.Follow), so the look leaves that to
 // it. Without a recent scan, or without fromScan, it scans for itself as before.
 func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	env, err := newEnv()
@@ -376,7 +377,7 @@ func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	var idx agents.Index
 	scanned := false
 	if fromScan && agents.ServerHeld(l.kind) {
-		idx, scanned = pool.LoadScan(l.home, l.kind, hereScanMaxAge, time.Now())
+		idx, scanned = local.LoadScan(l.home, l.kind, hereScanMaxAge, time.Now())
 	}
 	if !scanned {
 		idx = agents.Discover(ctx, env, providers)
@@ -408,8 +409,8 @@ func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	}
 	// Following this command again changes nothing unless an `unshare` has stopped it, which it says.
 	if l.self.PID != 0 {
-		if err := pool.FollowProcess(l.home, l.self); err != nil {
-			var stopped *pool.StoppedError
+		if err := local.FollowProcess(l.home, l.self); err != nil {
+			var stopped *local.StoppedError
 			if errors.As(err, &stopped) {
 				// `unshare` took off a session of this agent and stopped following this command.
 				l.mu.Lock()
@@ -422,10 +423,10 @@ func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 			return ""
 		}
 	}
-	if !scanned && pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
+	if !scanned && local.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
 		return ""
 	}
-	added := pool.AddedIDs(l.home)()
+	added := local.AddedIDs(l.home)()
 	for _, s := range own.Sessions {
 		if s.Subagent || !slices.Contains(added, s.ID) || !runsUnder(table, s.PID, self) {
 			continue
@@ -466,7 +467,7 @@ func runsUnder(table map[int]agents.Process, pid, ancestor int) bool {
 type launch struct {
 	kind, home, dir string
 	// self is this command's entry in shared.json, which the agent it starts is shared through.
-	self pool.SharedProcess
+	self local.SharedProcess
 	at   time.Time
 	// before are the sessions that are not this agent's to claim: those of its kind that were there
 	// already, and any that appeared while it could not be told whose they were.
@@ -516,11 +517,11 @@ func (l *launch) quietLook() string {
 	if l.takenOff() {
 		return ""
 	}
-	procs, err := pool.LoadProcesses(l.home)
+	procs, err := local.LoadProcesses(l.home)
 	if err != nil {
 		return ""
 	}
-	added, err := pool.LoadAdded(l.home)
+	added, err := local.LoadAdded(l.home)
 	if err != nil {
 		return ""
 	}
@@ -593,7 +594,7 @@ func (l *launch) takenOff(now ...string) bool {
 	if len(ids) == 0 {
 		return false
 	}
-	removed, err := pool.LoadRemoved(l.home)
+	removed, err := local.LoadRemoved(l.home)
 	if err != nil {
 		l.off = true
 		return true
@@ -691,17 +692,17 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
 	}
 	// It is added beside the one before, as a session of its own.
-	add := pool.AddedAgent{ID: id, Added: time.Now().UTC()}
+	add := local.AddedAgent{ID: id, Added: time.Now().UTC()}
 	// KeepRemoved, beside the session the agent was on: an `unshare` of that one which lands between
 	// the look at what was taken off and this save is not undone by it.
-	change := pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}
+	change := local.SharedChange{Add: []local.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}
 	if last != "" {
 		change.Beside = []string{last}
 	}
-	if pool.SaveShared(l.home, live, time.Now(), change) != nil {
+	if local.SaveShared(l.home, live, time.Now(), change) != nil {
 		return last
 	}
-	if !slices.Contains(pool.AddedIDs(l.home)(), id) {
+	if !slices.Contains(local.AddedIDs(l.home)(), id) {
 		// Not added: a person took it, or the session the agent was on, off the network. (claim holds l.mu.)
 		l.off = true
 		if l.offID == "" {
@@ -838,7 +839,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 		}
 	}
 	for i, word := range args[1:] {
-		if !slices.Contains(agents.Kinds, word) {
+		if !slices.Contains(pool.Kinds, word) {
 			continue
 		}
 		typed := strings.Join(args[:i+2], " ")

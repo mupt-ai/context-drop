@@ -17,6 +17,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -224,9 +225,9 @@ var newUploadToken = func() (string, error) {
 // installed app. hint is set when an app is among them.
 func launchChoices() (labels, values []string, hint string) {
 	labels, values = []string{"Whichever I'm running in"}, []string{""}
-	for _, m := range agents.Multiplexers {
+	for _, m := range pool.Multiplexers {
 		if muxInstalled(m) {
-			labels = append(labels, map[string]string{agents.MuxTmux: "tmux window", agents.MuxHerdr: "herdr tab", agents.MuxRex: "Rex block"}[m])
+			labels = append(labels, map[string]string{pool.MuxTmux: "tmux window", pool.MuxHerdr: "herdr tab", pool.MuxRex: "Rex block"}[m])
 			values = append(values, m)
 		}
 	}
@@ -247,7 +248,7 @@ func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 		return curIn, curCmd, err
 	}
 	in := values[i]
-	if agents.LaunchApp(in) != "" {
+	if pool.LaunchApp(in) != "" {
 		// An app starts the agent itself; the command only matters for agents that open in a multiplexer.
 		return in, curCmd, nil
 	}
@@ -285,17 +286,17 @@ var launchApps = []struct {
 	in, label string
 	installed func() bool
 }{
-	{agents.MuxDesktop, "The Claude or Codex desktop app", func() bool {
+	{pool.MuxDesktop, "The Claude or Codex desktop app", func() bool {
 		return anyInstalled("/Applications/Claude.app/Contents/MacOS/Claude", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "/Applications/Codex.app/Contents/MacOS/Codex")
 	}},
-	{agents.AppT3Code, "T3 Code thread", func() bool {
+	{pool.AppT3Code, "T3 Code thread", func() bool {
 		if bin := getenv("CONTEXT_DROP_T3_BIN"); bin != "" {
 			return anyInstalled(bin)
 		}
 		home, _ := userHome()
 		return anyInstalled(filepath.Join(cmp.Or(getenv("T3CODE_HOME"), filepath.Join(home, ".t3")), "bin", "t3"), "t3")
 	}},
-	{agents.AppConductor, "Conductor workspace", func() bool {
+	{pool.AppConductor, "Conductor workspace", func() bool {
 		return anyInstalled("/Applications/Conductor.app/Contents/MacOS/Conductor")
 	}},
 }
@@ -315,7 +316,7 @@ func muxInstalled(m string) bool {
 		return err == nil
 	}
 	switch m {
-	case agents.MuxRex:
+	case pool.MuxRex:
 		if getenv("REX_BIN_DIR") != "" {
 			return true
 		}

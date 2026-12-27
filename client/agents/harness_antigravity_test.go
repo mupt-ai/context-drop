@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/pool"
 	_ "modernc.org/sqlite"
 )
 
@@ -112,7 +113,7 @@ func TestAntigravityMessagesReadPromptsRepliesAndToolCalls(t *testing.T) {
 		agyStep{agyUser, agyDone, agyUserStep("list the files")},
 		agyStep{agyReply, agyDone, agyReplyStep("Listing.", "call_9", "run_command", `{"CommandLine":"ls"}`)},
 		agyStep{agyTool, agyDone, pbVarintField(1, 7)})
-	msgs, err := antigravityProvider{}.Transcript(context.Background(), nil, Session{Agent: Antigravity, Transcript: path})
+	msgs, err := antigravityProvider{}.Transcript(context.Background(), nil, Session{Agent: pool.Antigravity, Transcript: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,12 +142,12 @@ func TestAntigravityStatusIsItsRunsStateAndBlockedAtAPrompt(t *testing.T) {
 		want  string
 	}{
 		// Between two steps of a turn none is unfinished: only the run says the turn goes on.
-		{"between steps of a turn", running, []agyStep{prompt, reply, done}, StatusWorking},
-		{"asking to use a tool", running, []agyStep{prompt, reply, asking}, StatusBlocked},
-		{"a new turn after one that stopped while asking", running, []agyStep{prompt, reply, asking, prompt, reply}, StatusWorking},
-		{"turn over", idle, []agyStep{prompt, reply, done, reply}, StatusIdle},
-		{"stopped while asking", idle, []agyStep{prompt, reply, asking}, StatusIdle},
-		{"no summary yet", "", []agyStep{prompt}, StatusUnknown},
+		{"between steps of a turn", running, []agyStep{prompt, reply, done}, pool.StatusWorking},
+		{"asking to use a tool", running, []agyStep{prompt, reply, asking}, pool.StatusBlocked},
+		{"a new turn after one that stopped while asking", running, []agyStep{prompt, reply, asking, prompt, reply}, pool.StatusWorking},
+		{"turn over", idle, []agyStep{prompt, reply, done, reply}, pool.StatusIdle},
+		{"stopped while asking", idle, []agyStep{prompt, reply, asking}, pool.StatusIdle},
+		{"no summary yet", "", []agyStep{prompt}, pool.StatusUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := agyHome(t, "conv", tc.run, tc.steps...)
@@ -193,10 +194,10 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	s := sessions[0]
-	if s.NativeID != id || s.PID != 4242 || s.Cwd != "/work/repo" || s.Title != "hello" || s.Status != StatusWorking {
+	if s.NativeID != id || s.PID != 4242 || s.Cwd != "/work/repo" || s.Title != "hello" || s.Status != pool.StatusWorking {
 		t.Fatalf("session = %+v", s)
 	}
-	if !strings.HasPrefix(s.ID, "ag-") || KindOf(s.ID) != Antigravity {
+	if !strings.HasPrefix(s.ID, "ag-") || pool.KindOf(s.ID) != pool.Antigravity {
 		t.Fatalf("id = %q", s.ID)
 	}
 }
@@ -205,8 +206,8 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 // to end; an agent at a permission prompt is not typed into at all.
 func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
 	h := newFakeHost(t)
-	pane := &Location{Mux: MuxTmux, Pane: "%4"}
-	if _, err := (antigravityProvider{}).Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusWorking, Location: pane}, "hi", SendOptions{}); err != nil {
+	pane := &Location{Mux: pool.MuxTmux, Pane: "%4"}
+	if _, err := (antigravityProvider{}).Send(context.Background(), h.env(), Session{ID: "ag-1", Status: pool.StatusWorking, Location: pane}, "hi", SendOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var keys []string
@@ -218,7 +219,7 @@ func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
 	}
 
 	h.commands = nil
-	_, err := antigravityProvider{}.Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusBlocked, Location: pane}, "1", SendOptions{})
+	_, err := antigravityProvider{}.Send(context.Background(), h.env(), Session{ID: "ag-1", Status: pool.StatusBlocked, Location: pane}, "1", SendOptions{})
 	if err == nil || len(h.commands) != 0 {
 		t.Fatalf("typed %q into a permission prompt (err %v)", h.commands, err)
 	}

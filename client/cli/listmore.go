@@ -7,13 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
 // listStatuses are what --status takes: an agent's statuses, as the API has them.
-var listStatuses = []string{agents.StatusBlocked, agents.StatusWorking, agents.StatusIdle, agents.StatusUnknown, pool.StatusOffline}
+var listStatuses = []string{pool.StatusBlocked, pool.StatusWorking, pool.StatusIdle, pool.StatusUnknown, pool.StatusOffline}
 
 func checkStatuses(statuses []string) error {
 	for _, s := range statuses {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
@@ -65,7 +66,7 @@ func TestListFiltersByTheAppHostingASession(t *testing.T) {
 		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/work","status":"idle"}`, pid, native)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = agents.MakeID(agents.Claude, native)
+		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = pool.MakeID(pool.Claude, native)
 	}
 	for in, want := range map[string][]string{"t3": {ids["t3"]}, "conductor": {ids["conductor"]}, "desktop": {ids["t3"], ids["conductor"]}} {
 		out, _, err := executeRoot(t, "list", "--all", "--local", "--in", in)
@@ -136,7 +137,7 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	defer r.mu.Unlock()
 	r.started = append(r.started, in)
 	// As the machine does, it counts what already holds the prompt before the prompt goes.
-	prior := pool.CountSent(r.entries, in.Prompt)
+	prior := local.CountSent(r.entries, in.Prompt)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		r.mu.Lock()
@@ -147,16 +148,16 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
 			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
-	return pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
+	return pool.StartResult{ID: "devbox/cx-00000003", Status: pool.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
 		// With none named, the machine picks the session and says which.
 		Session: cmp.Or(in.Session, "context-drop")}, nil
 }
 
 func (r *startingRemote) Sessions(_ context.Context, in pool.LocalSessions) (pool.SessionsResult, error) {
 	if in.In == "rex" {
-		return pool.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
+		return pool.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []pool.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
 	}
-	return pool.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
+	return pool.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []pool.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
 }
 
 func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
@@ -182,12 +183,12 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		{Type: "user", Text: "fix the build", Time: earlier.Format(time.RFC3339Nano)},
 		{Type: "assistant", Text: "old answer", Time: earlier.Add(time.Second).Format(time.RFC3339Nano)},
 	}}}
-	for name, local := range map[string]pool.Local{"devbox": devbox, "mini": &remoteMachine{}} {
+	for name, answers := range map[string]pool.Local{"devbox": devbox, "mini": &remoteMachine{}} {
 		m, err := pool.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		go pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		go local.Daemon{Membership: m, Local: answers, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
 	if _, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
@@ -209,7 +210,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("start = %q, %v\n%s", id, err, said)
 	}
 	appear := 2 * time.Minute
-	want := pool.StartOptions{Worktree: &agents.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
+	want := pool.StartOptions{Worktree: &pool.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
 	devbox.mu.Lock()
 	started := devbox.started
 	devbox.mu.Unlock()

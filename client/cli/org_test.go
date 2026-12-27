@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"github.com/spf13/cobra"
@@ -118,7 +119,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := &remoteMachine{}
-	go pool.Daemon{Membership: devbox, Local: remote, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: devbox, Local: remote, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 
 	out, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token)
 	if err != nil || !strings.Contains(out, "Joined acme as laptop") {
@@ -307,7 +308,7 @@ func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == "devbox" {
-			go pool.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, AllowStart: []string{"laptop"}, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+			go local.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, AllowStart: []string{"laptop"}, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 		}
 	}
 	var list []pool.MachineInfo

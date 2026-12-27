@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -101,7 +100,7 @@ type apiAgent struct {
 }
 
 // apiStatuses are an agent's statuses, in the order a list has them: who needs someone, then who is busy.
-var apiStatuses = []string{agents.StatusBlocked, agents.StatusWorking, agents.StatusIdle, agents.StatusUnknown, pool.StatusOffline}
+var apiStatuses = []string{pool.StatusBlocked, pool.StatusWorking, pool.StatusIdle, pool.StatusUnknown, pool.StatusOffline}
 
 func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c apiCaller) {
 	list, err := s.store.Machines(c.org)
@@ -236,11 +235,11 @@ func (s *Server) handleAPIPeople(w http.ResponseWriter, r *http.Request, c apiCa
 // handleAPIScreen is the last lines of the terminal an agent runs in, which shows what never reaches its
 // transcript.
 func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	lines := agents.DefaultPeekLines
+	lines := pool.DefaultPeekLines
 	if v := r.URL.Query().Get("lines"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > agents.MaxPeekLines {
-			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("lines is 1 to %d", agents.MaxPeekLines))
+		if err != nil || n < 1 || n > pool.MaxPeekLines {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("lines is 1 to %d", pool.MaxPeekLines))
 			return
 		}
 		lines = n

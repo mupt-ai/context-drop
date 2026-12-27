@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
@@ -457,10 +458,10 @@ func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		local := &startingMachine{fakeMachine: &fakeMachine{name: name}}
+		fake := &startingMachine{fakeMachine: &fakeMachine{name: name}}
 		mine := []string{pool.StartMine}
-		go pool.Daemon{Membership: m, Local: pool.Shared{Local: local, All: true, Machine: name, AllowStart: mine}, AllowStart: mine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
-		return local, pool.Client{Membership: m}
+		go local.Daemon{Membership: m, Local: local.Shared{Local: fake, All: true, Machine: name, AllowStart: mine}, AllowStart: mine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		return fake, pool.Client{Membership: m}
 	}
 	mini, miniClient := joinStarting("mini")
 	_, spareClient := joinStarting("spare")

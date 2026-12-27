@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // T3 Code runs each thread's agent only while it works and for a couple of
@@ -20,7 +22,7 @@ import (
 // reach one whose process has ended.
 
 // t3Providers are T3 Code's names for the agents Context Drop starts in it.
-var t3Providers = map[string]string{Claude: "claudeAgent", Codex: "codex"}
+var t3Providers = map[string]string{pool.Claude: "claudeAgent", pool.Codex: "codex"}
 
 // deliveryT3 is the Delivery of a thread reached through T3 Code.
 const deliveryT3 = "t3 code thread"
@@ -141,7 +143,7 @@ func launchT3(ctx context.Context, newEnv func() (*Env, error), providers []Prov
 		if !hasFlag(rest, "--title") {
 			// Without it T3 Code titles the thread with the prompt's first line. --generate-title shows this
 			// one until its own is ready.
-			argv = append(argv, "--title", Title(opts.Kind, opts.Dir, opts.Name))
+			argv = append(argv, "--title", pool.Title(opts.Kind, opts.Dir, opts.Name))
 		}
 		argv = append(argv, rest...)
 		argv = append(argv, opts.Dir, "-")
@@ -168,10 +170,10 @@ func launchT3(ctx context.Context, newEnv func() (*Env, error), providers []Prov
 	if err := json.Unmarshal(out, &started); err != nil || started.ThreadID == "" {
 		return LaunchResult{}, fmt.Errorf("T3 Code started a thread but did not say which: %s", oneLine(string(out), 200))
 	}
-	res := LaunchResult{Mux: AppT3Code, Pane: started.ThreadID, Command: ShellJoin(argv), Status: LaunchStarted}
+	res := LaunchResult{Mux: pool.AppT3Code, Pane: started.ThreadID, Command: ShellJoin(argv), Status: pool.LaunchStarted}
 	// With --worktree the agent runs in a checkout T3 Code makes, not in the project folder.
 	worktree := slices.ContainsFunc(rest, func(a string) bool { return a == "--worktree" || strings.HasPrefix(a, "--worktree=") })
-	res, err = awaitInApp(ctx, newEnv, provider, opts, res, AppT3Code, before, launchedAt, worktree)
+	res, err = awaitInApp(ctx, newEnv, provider, opts, res, pool.AppT3Code, before, launchedAt, worktree)
 	if err == nil && res.Registered {
 		res.Session.HostThread = started.ThreadID
 		// Remember the thread, so the session can be reached once T3 Code ends its process.
@@ -233,7 +235,7 @@ func (e *Env) rememberThread(s Session) error {
 				kept = append(kept, r)
 			}
 		}
-		records = append(kept, hostedThread{Session: s.ID, Agent: s.Agent, NativeID: s.NativeID, App: firstNonEmpty(s.App, AppT3Code),
+		records = append(kept, hostedThread{Session: s.ID, Agent: s.Agent, NativeID: s.NativeID, App: firstNonEmpty(s.App, pool.AppT3Code),
 			Thread: s.HostThread, Cwd: s.Cwd, Name: s.Name, Title: s.Title, Transcript: s.Transcript, StartedAt: s.StartedAt, At: now})
 		if len(records) > maxHosted {
 			records = records[len(records)-maxHosted:]
@@ -287,7 +289,7 @@ func addHosted(env *Env, providers []Provider, sessions []Session) []Session {
 			sessions[i].HostThread = r.Thread
 			continue
 		}
-		s := Session{ID: r.Session, Agent: r.Agent, NativeID: r.NativeID, Name: r.Name, Title: r.Title, Cwd: r.Cwd, Status: StatusIdle,
+		s := Session{ID: r.Session, Agent: r.Agent, NativeID: r.NativeID, Name: r.Name, Title: r.Title, Cwd: r.Cwd, Status: pool.StatusIdle,
 			StartedAt: r.StartedAt, UpdatedAt: r.At, Transcript: r.Transcript, Delivery: deliveryT3, App: r.App, HostThread: r.Thread}
 		if info, err := os.Stat(r.Transcript); err == nil {
 			s.UpdatedAt = info.ModTime()
@@ -299,3 +301,13 @@ func addHosted(env *Env, providers []Provider, sessions []Session) []Session {
 
 // asleep reports whether s is a remembered thread with no process running it.
 func asleep(s Session) bool { return s.HostThread != "" && s.PID <= 0 }
+
+// hasFlag reports whether args hold one of flags, alone or as flag=value, before any "--" ends them.
+func hasFlag(args []string, flags ...string) bool {
+	if end := slices.Index(args, "--"); end >= 0 {
+		args = args[:end]
+	}
+	return slices.ContainsFunc(args, func(a string) bool {
+		return slices.ContainsFunc(flags, func(f string) bool { return a == f || strings.HasPrefix(a, f+"=") })
+	})
+}

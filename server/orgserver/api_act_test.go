@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -69,8 +70,8 @@ func (l lab) work(b *browser, name, accept string, allow ...string) *workMachine
 	w.run(named("Fix the tests on "+name, "idle", agent(name, "cc-00000001", "/app", pool.RoleMain, "", "")))
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
-	shared := pool.Shared{Local: w, All: true, Machine: name, Accept: accept, AllowStart: allow}
-	go pool.Daemon{Membership: m, Local: shared, Accept: accept, AllowStart: allow, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	shared := local.Shared{Local: w, All: true, Machine: name, Accept: accept, AllowStart: allow}
+	go local.Daemon{Membership: m, Local: shared, Accept: accept, AllowStart: allow, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	return w
 }
 
@@ -241,7 +242,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	input.Store("❯ ")
 	var enters atomic.Int32
 	var failSubmit atomic.Bool
-	local := pool.Machine{Name: machine, NewEnv: func() (*agents.Env, error) {
+	all := local.Machine{Name: machine, NewEnv: func() (*agents.Env, error) {
 		return &agents.Env{
 			Home: home, Getenv: func(string) string { return "" },
 			Processes: func(context.Context) (map[int]agents.Process, error) {
@@ -268,8 +269,8 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 			},
 		}, nil
 	}}
-	shared := pool.Shared{Local: local, All: true, Machine: machine, Accept: pool.AcceptOrg}
-	go pool.Daemon{Membership: membership, Local: shared, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
+	shared := local.Shared{Local: all, All: true, Machine: machine, Accept: pool.AcceptOrg}
+	go local.Daemon{Membership: membership, Local: shared, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
 	owner := l.makeKeyTo(l.ada, "owner", canMessage).Key
 	guest := l.makeKeyTo(l.bob, "guest", canMessage).Key
 	id := l.idOn(owner, machine)

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/hires"
 )
@@ -40,7 +41,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
-	go (pool.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: pool.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
+	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
 	var st hires.Status
 	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right", People: hires.PeopleOrg}, &st); code != 201 {

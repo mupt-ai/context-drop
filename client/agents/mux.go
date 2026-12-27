@@ -9,18 +9,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
-)
 
-// Multiplexers Context Drop can start agents in, locate them in, and type into.
-const (
-	MuxTmux  = "tmux"
-	MuxHerdr = "herdr"
-	MuxRex   = "rex"
+	"contextdrop.dev/context-drop/core/pool"
 )
-
-// Multiplexers lists the supported multiplexers, in the order a process is
-// looked up in them (innermost first: a tmux running inside a rex block wins).
-var Multiplexers = []string{MuxTmux, MuxHerdr, MuxRex}
 
 // Placement says where to open a new pane, in each multiplexer's own terms:
 //
@@ -41,74 +32,22 @@ type Placement struct {
 // IsZero reports whether no place is named.
 func (p Placement) IsZero() bool { return p.Session == "" && p.Window == "" && p.Pane == "" }
 
-// MuxSession is a place a Placement's Session can name: a tmux or rex session, or a herdr workspace.
-type MuxSession struct {
-	// Name is what people call it: a tmux session's name, or a rex session's or herdr workspace's label.
-	Name string `json:"name,omitempty"`
-	ID   string `json:"id,omitempty"`
-}
-
-// SessionWord is what a multiplexer calls the place a Placement's Session names.
-func SessionWord(mux string) string {
-	if mux == MuxHerdr {
-		return "workspace"
-	}
-	return "session"
-}
-
-// DefaultPlace says, to finish a sentence, where a multiplexer opens an agent that is started with no place named.
-func DefaultPlace(mux string) string {
-	switch mux {
-	case MuxTmux:
-		return "a new window of the session " + tmuxDefaultSession + ", which is made when there is none"
-	case MuxRex:
-		return "a new window of the session labelled like the folder the agent starts in (or a folder above it, or the repository its git worktree belongs to); " +
-			"with no such session, of the starter's own when it runs in a rex block, and otherwise of the session " + rexDefaultSession + ", which is made when there is none"
-	}
-	return "a new tab of herdr's active workspace, or of a workspace " + herdrDefaultWorkspace + ", which is made when herdr has none"
-}
-
 // Where names a pane and the session it is in, like "rex session context-drop, pane block:1".
 func Where(mux, session, pane string) string {
 	if session == "" {
 		return mux + " pane " + pane
 	}
-	return fmt.Sprintf("%s %s %s, pane %s", mux, SessionWord(mux), session, pane)
+	return fmt.Sprintf("%s %s %s, pane %s", mux, pool.SessionWord(mux), session, pane)
 }
 
 // Sessions lists the sessions of a multiplexer (herdr: its workspaces), which `start --session` opens a
 // new window in. It starts no server: a multiplexer that is not running has none.
-func Sessions(ctx context.Context, env *Env, mux string) ([]MuxSession, error) {
+func Sessions(ctx context.Context, env *Env, mux string) ([]pool.MuxSession, error) {
 	m, err := muxFor(mux)
 	if err != nil {
 		return nil, err
 	}
 	return m.sessions(ctx, env)
-}
-
-// SessionNames lists sessions for a sentence, each by its name. One with no name goes by its ID, and ones
-// that share a name (rex labels and herdr's can repeat) get their IDs beside it, since only the ID tells
-// them apart.
-func SessionNames(sessions []MuxSession) string {
-	names := make([]string, len(sessions))
-	for i, s := range sessions {
-		names[i] = firstNonEmpty(s.Name, s.ID)
-		if s.Name != "" && s.ID != "" && len(sessionsNamed(sessions, s.Name)) > 1 {
-			names[i] = fmt.Sprintf("%s (%s)", s.Name, s.ID)
-		}
-	}
-	return strings.Join(names, ", ")
-}
-
-// sessionsNamed are the sessions that go by a name, whatever its case.
-func sessionsNamed(sessions []MuxSession, name string) []MuxSession {
-	var out []MuxSession
-	for _, s := range sessions {
-		if strings.EqualFold(s.Name, name) {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // noSuchSession is why opening a pane in a named session failed, when the reason is that the multiplexer
@@ -119,13 +58,13 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 	if err != nil {
 		return failure
 	}
-	if same := sessionsNamed(sessions, session); len(same) > 1 {
+	if same := pool.SessionsNamed(sessions, session); len(same) > 1 {
 		ids := make([]string, len(same))
 		for i, s := range same {
 			ids[i] = s.ID
 		}
 		// The failure may have another cause than the name, so it is still told.
-		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), SessionWord(mux), session, strings.Join(ids, " or "), failure)
+		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), pool.SessionWord(mux), session, strings.Join(ids, " or "), failure)
 	}
 	for _, s := range sessions {
 		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
@@ -133,11 +72,11 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 			return failure
 		}
 	}
-	word := SessionWord(mux)
+	word := pool.SessionWord(mux)
 	if len(sessions) == 0 {
 		return fmt.Errorf("%s has no %s %q: it has none at all; leave the %s out and one is picked", mux, word, session, word)
 	}
-	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, SessionNames(sessions), word)
+	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, pool.SessionNames(sessions), word)
 }
 
 // folderNames are the names a folder goes by, nearest first: its own and those of the folders above it,
@@ -210,9 +149,9 @@ func (l Location) String() string {
 	switch l.Mux {
 	case "":
 		return ""
-	case MuxTmux:
+	case pool.MuxTmux:
 		return fmt.Sprintf("tmux %s:%s %s", l.Session, l.Window, l.Pane)
-	case MuxRex:
+	case pool.MuxRex:
 		return "rex " + strings.Trim(l.Session+"/"+firstNonEmpty(l.Label, shortRexID(l.Pane)), "/")
 	}
 	return l.Mux + " " + l.Pane
@@ -264,7 +203,7 @@ type multiplexer interface {
 	// open starts argv in a new pane at the placement.
 	open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error)
 	// sessions lists the places a Placement's Session can name, without starting a server.
-	sessions(ctx context.Context, env *Env) ([]MuxSession, error)
+	sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error)
 	// locate finds the pane that runs pid (or owns tty).
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture requests recent screen text. Some multiplexers return additional history.
@@ -278,7 +217,7 @@ type multiplexer interface {
 	close(ctx context.Context, env *Env, at Location) error
 }
 
-var muxes = map[string]multiplexer{MuxTmux: tmuxMux{}, MuxHerdr: herdrMux{}, MuxRex: rexMux{}}
+var muxes = map[string]multiplexer{pool.MuxTmux: tmuxMux{}, pool.MuxHerdr: herdrMux{}, pool.MuxRex: rexMux{}}
 
 func muxFor(name string) (multiplexer, error) {
 	if m, ok := muxes[name]; ok {
@@ -289,7 +228,7 @@ func muxFor(name string) (multiplexer, error) {
 
 // locate finds the pane that runs pid in any multiplexer.
 func locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool) {
-	for _, name := range Multiplexers {
+	for _, name := range pool.Multiplexers {
 		if loc, ok := muxes[name].locate(ctx, env, pid, tty); ok {
 			return loc, true
 		}
@@ -349,7 +288,7 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 // mid-turn rather than hold it until the turn ends. It pastes nothing while s
 // waits at a permission prompt, where the keys would answer the prompt.
 func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
-	if s.Status == StatusBlocked {
+	if s.Status == pool.StatusBlocked {
 		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
 	}
 	m, err := muxFor(s.Location.Mux)

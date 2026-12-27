@@ -3,26 +3,28 @@ package agents
 import (
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 func TestMakeIDIsStableAndAgentScoped(t *testing.T) {
-	a := MakeID(Claude, "a1a82499-7882-4527-ab39-ff9522739499")
-	if a != MakeID(Claude, "a1a82499-7882-4527-ab39-ff9522739499") {
+	a := pool.MakeID(pool.Claude, "a1a82499-7882-4527-ab39-ff9522739499")
+	if a != pool.MakeID(pool.Claude, "a1a82499-7882-4527-ab39-ff9522739499") {
 		t.Fatal("same session produced different IDs")
 	}
 	if !strings.HasPrefix(a, "cc-") || len(a) != len("cc-")+8 {
 		t.Fatalf("id = %q", a)
 	}
-	if a == MakeID(Codex, "a1a82499-7882-4527-ab39-ff9522739499") {
+	if a == pool.MakeID(pool.Codex, "a1a82499-7882-4527-ab39-ff9522739499") {
 		t.Fatal("different agents must not share IDs")
 	}
 }
 
 func TestResolve(t *testing.T) {
 	idx := Index{Sessions: []Session{
-		{ID: "cc-11111111", Agent: Claude, NativeID: "abc-1", Name: "alpha"},
-		{ID: "cc-11112222", Agent: Claude, NativeID: "abd-2"},
-		{ID: "cx-33333333", Agent: Codex, NativeID: "zzz/child-9", Subagent: true},
+		{ID: "cc-11111111", Agent: pool.Claude, NativeID: "abc-1", Name: "alpha"},
+		{ID: "cc-11112222", Agent: pool.Claude, NativeID: "abd-2"},
+		{ID: "cx-33333333", Agent: pool.Codex, NativeID: "zzz/child-9", Subagent: true},
 	}}
 	cases := map[string]string{
 		"cc-11111111": "cc-11111111", // exact ID
@@ -46,8 +48,8 @@ func TestResolve(t *testing.T) {
 }
 
 func TestKindOfASessionIDComesFromItsPrefix(t *testing.T) {
-	for id, want := range map[string]string{"cc-1b09be6d": Claude, "cx-00000001": Codex, "pi-00000001": Pi, "oc-00000001": OpenCode, "zz-00000001": "", "": ""} {
-		if got := KindOf(id); got != want {
+	for id, want := range map[string]string{"cc-1b09be6d": pool.Claude, "cx-00000001": pool.Codex, "pi-00000001": pool.Pi, "oc-00000001": pool.OpenCode, "zz-00000001": "", "": ""} {
+		if got := pool.KindOf(id); got != want {
 			t.Errorf("KindOf(%q) = %q, want %q", id, got, want)
 		}
 	}

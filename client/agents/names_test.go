@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // An agent with no name of its own, or one its program made up from the directory, is named for what
@@ -16,16 +18,16 @@ import (
 func TestAgentsAreNamedForWhatTheyAreDoing(t *testing.T) {
 	runs := t.TempDir()
 	// A Claude Code that keeps what each run was given, and answers the way small models do.
-	env := fakeCLIs(t, map[string]string{Claude: `{ for a in "$@"; do printf '%s\n' "$a"; done; cat; } > "$(mktemp "` + runs + `/run.XXXXXX")"
+	env := fakeCLIs(t, map[string]string{pool.Claude: `{ for a in "$@"; do printf '%s\n' "$a"; done; cat; } > "$(mktemp "` + runs + `/run.XXXXXX")"
 printf '\n"Slack read receipts."\n'`})
 	env.Home = t.TempDir()
 	start := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	p := &fakeTranscript{kind: Claude,
+	p := &fakeTranscript{kind: pool.Claude,
 		msgs: []Message{{Role: "user", Text: "show when people on Slack have read what an agent sent"}, {Role: "assistant", Text: "Looking at the events handler."}},
 		sessions: []Session{
-			{ID: "cc-00000001", Agent: Claude, NativeID: "one", Name: "context-drop-8d", derivedName: true, UpdatedAt: start},
-			{ID: "cc-00000002", Agent: Claude, NativeID: "two", UpdatedAt: start},
-			{ID: "cc-00000003", Agent: Claude, NativeID: "three", Name: "release checklist", UpdatedAt: start},
+			{ID: "cc-00000001", Agent: pool.Claude, NativeID: "one", Name: "context-drop-8d", derivedName: true, UpdatedAt: start},
+			{ID: "cc-00000002", Agent: pool.Claude, NativeID: "two", UpdatedAt: start},
+			{ID: "cc-00000003", Agent: pool.Claude, NativeID: "three", Name: "release checklist", UpdatedAt: start},
 		}}
 	namer := Namer{NewEnv: func() (*Env, error) { return env, nil }, Providers: func() []Provider { return []Provider{p} }}
 	pass := func() {
@@ -118,10 +120,10 @@ func TestANameIsReadFromTheStartAndEndOfATranscript(t *testing.T) {
 // programs installed here do.
 func TestTheOrgServerNamesAgentsWhenItCan(t *testing.T) {
 	runs := t.TempDir()
-	env := fakeCLIs(t, map[string]string{Claude: `cat > "$(mktemp "` + runs + `/run.XXXXXX")"; echo "Named here"`})
+	env := fakeCLIs(t, map[string]string{pool.Claude: `cat > "$(mktemp "` + runs + `/run.XXXXXX")"; echo "Named here"`})
 	env.Home = t.TempDir()
-	p := &fakeTranscript{kind: Claude, msgs: []Message{{Role: "user", Text: "redesign the billing page"}},
-		sessions: []Session{{ID: "cc-00000001", Agent: Claude, NativeID: "one", UpdatedAt: time.Now()}}}
+	p := &fakeTranscript{kind: pool.Claude, msgs: []Message{{Role: "user", Text: "redesign the billing page"}},
+		sessions: []Session{{ID: "cc-00000001", Agent: pool.Claude, NativeID: "one", UpdatedAt: time.Now()}}}
 	var prompts []string
 	server := func(_ context.Context, prompt string) (string, error) {
 		prompts = append(prompts, prompt)

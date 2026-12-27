@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	modsserver "contextdrop.dev/context-drop/mods/service"
 )
@@ -172,7 +173,7 @@ func TestACallFollowsAMachineThatReconnectedToAnotherServer(t *testing.T) {
 	now := &fakeMachine{name: "laptop", agents: old.agents}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go pool.Daemon{Membership: on(cl, b).Membership, Local: now, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: on(cl, b).Membership, Local: now, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	waitFor(t, "B to hold the laptop", func() bool { s, ok, _ := a.server.store.Where("acme", "laptop"); return ok && s == b.server.ID })
 
 	if _, err := cl.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: "laptop/cc-00000001"}, Text: "hi"}); err != nil {

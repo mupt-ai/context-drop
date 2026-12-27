@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // printsItsRun is an agent CLI that prints where it ran, its arguments, and its input.
@@ -84,12 +86,12 @@ out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
 		session Session
 		want    []string
 	}{
-		Claude: {printsItsRun, Session{ID: "cc-1a2b3c4d", NativeID: "0000-claude"},
+		pool.Claude: {printsItsRun, Session{ID: "cc-1a2b3c4d", NativeID: "0000-claude"},
 			[]string{"--resume\n0000-claude\n--fork-session", "--no-session-persistence", "--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config"}},
-		Codex: {codex, Session{ID: "cx-1a2b3c4d", NativeID: "0000-codex", Subagent: true},
+		pool.Codex: {codex, Session{ID: "cx-1a2b3c4d", NativeID: "0000-codex", Subagent: true},
 			[]string{"exec\nfork\n0000-codex\n--ephemeral", `sandbox_mode="read-only"`, `approval_policy="never"`, "notify=[]", "features.apps=false",
 				"mcp_servers.browser.enabled=false", `mcp_servers."my server".enabled=false`}},
-		Pi: {printsItsRun, Session{ID: "pi-1a2b3c4d", Transcript: "/sessions/one.jsonl"},
+		pool.Pi: {printsItsRun, Session{ID: "pi-1a2b3c4d", Transcript: "/sessions/one.jsonl"},
 			[]string{"--fork\n/sessions/one.jsonl", "--no-mcp", "--tools\nread,grep,find,ls", "--session-dir\n"}},
 	} {
 		t.Run(kind, func(t *testing.T) {
@@ -108,14 +110,14 @@ out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
 
 // OpenCode answers from a session's context through its own service, for a subagent too.
 func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
-	env := fakeCLIs(t, map[string]string{OpenCode: "exit 1"})
+	env := fakeCLIs(t, map[string]string{pool.OpenCode: "exit 1"})
 	var ran []string
 	env.Run = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 		ran = append([]string{filepath.Base(name)}, args...)
 		return []byte(`{"data":{"text":" It does. "}}`), nil
 	}
-	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1", Subagent: true}
-	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "alex"})
+	s := Session{ID: "oc-1a2b3c4d", Agent: pool.OpenCode, NativeID: "ses_1", Subagent: true}
+	got, err := Ask(context.Background(), env, said(pool.OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "alex"})
 	if err != nil || got != "It does." {
 		t.Fatalf("answer = %q, %v", got, err)
 	}
@@ -139,8 +141,8 @@ func TestAskFindsOpenCodeOffThePath(t *testing.T) {
 			return []byte(`{"data":{"text":"It does."}}`), nil
 		},
 	}
-	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1"}
-	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{})
+	s := Session{ID: "oc-1a2b3c4d", Agent: pool.OpenCode, NativeID: "ses_1"}
+	got, err := Ask(context.Background(), env, said(pool.OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{})
 	if err != nil || got != "It does." || len(ran) == 0 || ran[0] != "/Users/x/.opencode/bin/opencode" {
 		t.Fatalf("answer = %q, %v; ran %v", got, err, ran)
 	}
@@ -175,30 +177,30 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 		not     []string
 	}{
 		"a Claude Code subagent": {
-			map[string]string{Claude: printsItsRun}, Session{Agent: Claude, NativeID: "0000-claude/agent-1", Subagent: true},
+			map[string]string{pool.Claude: printsItsRun}, Session{Agent: pool.Claude, NativeID: "0000-claude/agent-1", Subagent: true},
 			[]string{"--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config", "--no-session-persistence", "--model\n" + askModel}, []string{"--resume"},
 		},
 		"a Claude Code session whose copy fails": {
-			map[string]string{Claude: failsToCopy("--fork-session")}, Session{Agent: Claude, NativeID: "0000-claude"},
+			map[string]string{pool.Claude: failsToCopy("--fork-session")}, Session{Agent: pool.Claude, NativeID: "0000-claude"},
 			[]string{"--model\n" + askModel}, []string{"--resume"},
 		},
 		"a Codex thread whose copy fails": {
-			map[string]string{Codex: writes(failsToCopy("fork"))}, Session{Agent: Codex, NativeID: "0000-codex"},
+			map[string]string{pool.Codex: writes(failsToCopy("fork"))}, Session{Agent: pool.Codex, NativeID: "0000-codex"},
 			[]string{"exec\n--ephemeral", `sandbox_mode="read-only"`}, nil,
 		},
 		// Antigravity cannot run without the MCP servers it is set up with, so it does not answer, even for
 		// its own session.
 		"an Antigravity session": {
-			map[string]string{Antigravity: printsItsRun, Pi: printsItsRun}, Session{Agent: Antigravity, NativeID: "0000-agy"},
+			map[string]string{pool.Antigravity: printsItsRun, pool.Pi: printsItsRun}, Session{Agent: pool.Antigravity, NativeID: "0000-agy"},
 			[]string{"-p\n--session-dir", "--no-mcp"}, []string{"--mode"},
 		},
 		// A machine answers with whichever program it has: no one kind has to be installed.
 		"an OpenCode session whose service cannot answer": {
-			map[string]string{Codex: writes(printsItsRun)}, Session{Agent: OpenCode, NativeID: "ses_1"},
+			map[string]string{pool.Codex: writes(printsItsRun)}, Session{Agent: pool.OpenCode, NativeID: "ses_1"},
 			[]string{"exec\n--ephemeral"}, []string{"fork"},
 		},
 		"a Codex thread on a machine with only Pi": {
-			map[string]string{Pi: printsItsRun}, Session{Agent: Codex, NativeID: "0000-codex"},
+			map[string]string{pool.Pi: printsItsRun}, Session{Agent: pool.Codex, NativeID: "0000-codex"},
 			[]string{"-p\n--session-dir", "--no-mcp", "--tools\nread,grep,find,ls"}, []string{"--fork"},
 		},
 	} {
@@ -208,7 +210,7 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 				return nil, os.ErrNotExist // OpenCode's service is not there
 			}
 			s := tc.session
-			s.ID, s.Cwd, s.Status = "xx-1a2b3c4d", dir, StatusWorking
+			s.ID, s.Cwd, s.Status = "xx-1a2b3c4d", dir, pool.StatusWorking
 			providers := []Provider{fakeTranscript{kind: s.Agent, msgs: msgs}}
 			got, err := Ask(context.Background(), env, providers, s, "does parse() set stmt.sql_text?", SendOptions{ReplyTo: "laptop/cc-99999999"})
 			if err != nil {
@@ -233,8 +235,8 @@ func TestAskSaysWhyThereIsNoAnswer(t *testing.T) {
 	ctx := context.Background()
 	// Every run that was made and failed is named, with the last thing it said.
 	banner := `echo "OpenAI Codex v0.172.0 workdir: /work/app" >&2; `
-	failing := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && { echo '[]'; exit; }; ` + banner + `echo 'model not found' >&2; exit 1`, Claude: "exit 0"})
-	_, err := Ask(ctx, failing, said(Codex), Session{ID: "cx-3", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
+	failing := fakeCLIs(t, map[string]string{pool.Codex: `[ "$1" = mcp ] && { echo '[]'; exit; }; ` + banner + `echo 'model not found' >&2; exit 1`, pool.Claude: "exit 0"})
+	_, err := Ask(ctx, failing, said(pool.Codex), Session{ID: "cx-3", Agent: pool.Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
 	if err == nil {
 		t.Fatal("a failing run answered")
 	}
@@ -242,18 +244,18 @@ func TestAskSaysWhyThereIsNoAnswer(t *testing.T) {
 	lacks(t, err.Error(), "pi reading") // a program that is not installed was never run
 	// A Codex whose MCP servers cannot be listed is not run, since they could not be turned off.
 	ran := filepath.Join(t.TempDir(), "ran")
-	unlisted := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && { echo 'not logged in' >&2; exit 1; }; touch ` + ran})
-	_, err = Ask(ctx, unlisted, said(Codex), Session{ID: "cx-6", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
+	unlisted := fakeCLIs(t, map[string]string{pool.Codex: `[ "$1" = mcp ] && { echo 'not logged in' >&2; exit 1; }; touch ` + ran})
+	_, err = Ask(ctx, unlisted, said(pool.Codex), Session{ID: "cx-6", Agent: pool.Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
 	if _, statErr := os.Stat(ran); err == nil || statErr == nil {
 		t.Fatalf("a Codex whose MCP servers could not be listed ran: %v", err)
 	}
 	wants(t, err.Error(), "a copy of it: its MCP servers could not be listed to turn them off", "codex reading its transcript: its MCP servers could not be listed")
 	// With no program to run, it says so.
-	if _, err := Ask(ctx, fakeCLIs(t, nil), said(Codex), Session{ID: "cx-4", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{}); err == nil ||
+	if _, err := Ask(ctx, fakeCLIs(t, nil), said(pool.Codex), Session{ID: "cx-4", Agent: pool.Codex, NativeID: "0000-codex"}, "hi", SendOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "asking cx-4: none of codex, claude, pi is installed on its machine") {
 		t.Fatalf("with no program installed: %v", err)
 	}
-	if _, err := Ask(ctx, failing, []Provider{fakeTranscript{kind: Codex}}, Session{ID: "cx-5", Agent: Codex}, "hi", SendOptions{}); err == nil ||
+	if _, err := Ask(ctx, failing, []Provider{fakeTranscript{kind: pool.Codex}}, Session{ID: "cx-5", Agent: pool.Codex}, "hi", SendOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "no transcript yet") {
 		t.Fatalf("a session with no transcript: %v", err)
 	}
@@ -281,15 +283,15 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 			25: {PID: 25, PPID: 24, Command: "pi"},
 		}, nil
 	}}
-	found := fakeTranscript{kind: Claude, sessions: []Session{
-		{Agent: Claude, NativeID: "a claude", PID: 10},
-		{Agent: Claude, NativeID: "its copy", PID: 11},
-		{Agent: Pi, NativeID: "a copy of pi", PID: 12},
-		{Agent: Pi, NativeID: "a pi", PID: 14},
-		{Agent: Pi, NativeID: "a pi started here", PID: 21},
-		{Agent: Claude, NativeID: "a claude started here", PID: 23},
-		{Agent: Pi, NativeID: "a copy under cdrop", PID: 25},
-		{Agent: OpenCode, NativeID: "an opencode"}, // OpenCode's sessions have no process of their own
+	found := fakeTranscript{kind: pool.Claude, sessions: []Session{
+		{Agent: pool.Claude, NativeID: "a claude", PID: 10},
+		{Agent: pool.Claude, NativeID: "its copy", PID: 11},
+		{Agent: pool.Pi, NativeID: "a copy of pi", PID: 12},
+		{Agent: pool.Pi, NativeID: "a pi", PID: 14},
+		{Agent: pool.Pi, NativeID: "a pi started here", PID: 21},
+		{Agent: pool.Claude, NativeID: "a claude started here", PID: 23},
+		{Agent: pool.Pi, NativeID: "a copy under cdrop", PID: 25},
+		{Agent: pool.OpenCode, NativeID: "an opencode"}, // OpenCode's sessions have no process of their own
 	}}
 	var listed []string
 	for _, s := range Discover(context.Background(), env, []Provider{found}).Sessions {
@@ -317,7 +319,7 @@ func TestAskRefusesAnAgentOnLocalInference(t *testing.T) {
 		{"/bin/zsh", false},
 	} {
 		t.Run(tc.parent, func(t *testing.T) {
-			env := fakeCLIs(t, map[string]string{Pi: printsItsRun})
+			env := fakeCLIs(t, map[string]string{pool.Pi: printsItsRun})
 			env.Processes = func(context.Context) (map[int]Process, error) {
 				return map[int]Process{
 					1:   {PID: 1, Command: "launchd"},
@@ -326,8 +328,8 @@ func TestAskRefusesAnAgentOnLocalInference(t *testing.T) {
 					700: {PID: 700, PPID: 60, Command: "pi"},
 				}, nil
 			}
-			s := Session{ID: "pi-1a2b3c4d", Agent: Pi, Cwd: dir, PID: 700, Transcript: "/sessions/one.jsonl"}
-			got, err := Ask(context.Background(), env, said(Pi), s, "what changed?", SendOptions{})
+			s := Session{ID: "pi-1a2b3c4d", Agent: pool.Pi, Cwd: dir, PID: 700, Transcript: "/sessions/one.jsonl"}
+			got, err := Ask(context.Background(), env, said(pool.Pi), s, "what changed?", SendOptions{})
 			if tc.local {
 				if err == nil || !strings.Contains(err.Error(), "local model") || got != "" {
 					t.Fatalf("Ask = %q, %v; want it refused", got, err)

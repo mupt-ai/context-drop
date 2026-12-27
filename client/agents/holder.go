@@ -1,6 +1,10 @@
 package agents
 
-import "context"
+import (
+	"context"
+
+	"contextdrop.dev/context-drop/core/pool"
+)
 
 // Holder is the process to follow for a session a person shared: the agent's own process, when it
 // holds one conversation at a time. Whatever session that process holds next is the same agent
@@ -10,7 +14,7 @@ import "context"
 // that serves several sessions (a Codex app-server, OpenCode's service): the next session such a
 // process holds may be someone else's conversation.
 func Holder(ctx context.Context, env *Env, idx Index, s Session) (Process, bool) {
-	if s.Subagent || s.PID <= 0 || s.App != "" || s.Agent == OpenCode {
+	if s.Subagent || s.PID <= 0 || s.App != "" || s.Agent == pool.OpenCode {
 		return Process{}, false
 	}
 	proc, ok := env.Alive(ctx, s.PID)

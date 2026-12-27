@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // fakeCodexServer answers a Codex app-server's requests the way codex does:
@@ -102,7 +104,7 @@ func ranAll(h *fakeHost) []string {
 func TestACodexDesktopThreadIsTitledWithTheNameItWasGiven(t *testing.T) {
 	_, server, newEnv := codexDesktopHost(t)
 	if _, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
-		Kind: Codex, Dir: "/work/app", Name: "Fix login\nredirect", Mux: MuxDesktop, Prompt: "token=s3cret fix it",
+		Kind: pool.Codex, Dir: "/work/app", Name: "Fix login\nredirect", Mux: pool.MuxDesktop, Prompt: "token=s3cret fix it",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +116,12 @@ func TestACodexDesktopThreadIsTitledWithTheNameItWasGiven(t *testing.T) {
 func TestStartInTheCodexDesktopAppRunsThePromptWithNobodyAtTheApp(t *testing.T) {
 	h, server, newEnv := codexDesktopHost(t)
 	res, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
-		Kind: Codex, Dir: "/work/app", Mux: MuxDesktop, Prompt: "fix the build\nand push", Timeout: 5 * time.Second, Interval: time.Millisecond,
+		Kind: pool.Codex, Dir: "/work/app", Mux: pool.MuxDesktop, Prompt: "fix the build\nand push", Timeout: 5 * time.Second, Interval: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Registered || res.Session.ID != MakeID(Codex, "new-thread") || res.Session.App != AppCodexDesktop || res.Session.PID != 950 || res.Session.Cwd != "/work/app" {
+	if !res.Registered || res.Session.ID != pool.MakeID(pool.Codex, "new-thread") || res.Session.App != AppCodexDesktop || res.Session.PID != 950 || res.Session.Cwd != "/work/app" {
 		t.Fatalf("result = %+v", res)
 	}
 	// The thread is made and named before anything is queued for it, and the app is woken last, in the background.
@@ -146,7 +148,7 @@ func TestStartInTheCodexDesktopAppRunsThePromptWithNobodyAtTheApp(t *testing.T) 
 func TestStartInTheCodexDesktopAppLeavesThePromptToAPersonWhenItMust(t *testing.T) {
 	h, server, newEnv := codexDesktopHost(t)
 	server.noNames = true
-	opts := LaunchOptions{Kind: Codex, Dir: "/work/app", Mux: MuxDesktop, Prompt: "fix the build"}
+	opts := LaunchOptions{Kind: pool.Codex, Dir: "/work/app", Mux: pool.MuxDesktop, Prompt: "fix the build"}
 	if _, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, opts); !errors.Is(err, ErrAppCannotSend) {
 		t.Fatalf("an old codex: %v", err)
 	}
@@ -154,8 +156,8 @@ func TestStartInTheCodexDesktopAppLeavesThePromptToAPersonWhenItMust(t *testing.
 		t.Fatalf("after failing to make the thread, ran %q", got)
 	}
 	for name, opts := range map[string]LaunchOptions{
-		"by hand":   {Kind: Codex, Dir: "/work/app", Mux: MuxDesktop, Prompt: "fix the build", ByHand: true},
-		"no prompt": {Kind: Codex, Dir: "/work/app", Mux: MuxDesktop},
+		"by hand":   {Kind: pool.Codex, Dir: "/work/app", Mux: pool.MuxDesktop, Prompt: "fix the build", ByHand: true},
+		"no prompt": {Kind: pool.Codex, Dir: "/work/app", Mux: pool.MuxDesktop},
 	} {
 		h.commands = nil
 		if _, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, opts); err != nil {

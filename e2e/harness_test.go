@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
@@ -553,7 +554,7 @@ func (s *e2eStack) joinMachine(t *testing.T, inviteOrJoinToken, machineName stri
 		fm = newFakeLocalMachine(machineName, sessionIDs...)
 		dctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		go pool.Daemon{Membership: m, Local: fm, ScanEvery: 20 * time.Millisecond}.Run(dctx)
+		go local.Daemon{Membership: m, Local: fm, ScanEvery: 20 * time.Millisecond}.Run(dctx)
 		cl := pool.Client{Membership: m}
 		poll(t, 10*time.Second, machineName+" agents online", func() bool {
 			list, err := cl.List(context.Background(), pool.Selector{Machine: machineName})

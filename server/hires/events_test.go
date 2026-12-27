@@ -4,18 +4,17 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A follower goes on from the last event it has, so what comes later must come after it.
 func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 	at := func(s int) time.Time { return time.Date(2026, 1, 1, 0, 0, s, 0, time.UTC) }
-	tool := func(s int, result string) agents.Message {
-		return agents.Message{Role: "tool", Time: at(s), Tool: &agents.Tool{Name: "bash", Input: "ls", Result: result}}
+	tool := func(s int, result string) transcriptEntry {
+		return transcriptEntry{Role: "tool", Time: at(s), Name: "bash", Input: "ls", Result: result}
 	}
-	asked := agents.Message{Role: "user", Time: at(1), Text: "[2026-01-01 00:00 UTC] From Ada Lovelace.\n\nlist it"}
-	log := []agents.Message{asked, tool(2, ""), {Role: "assistant", Time: at(3), Text: "Loo"}}
+	asked := transcriptEntry{Role: "user", Time: at(1), Text: "[2026-01-01 00:00 UTC] From Ada Lovelace.\n\nlist it"}
+	log := []transcriptEntry{asked, tool(2, ""), {Role: "assistant", Time: at(3), Text: "Loo"}}
 
 	running := eventsOf(log[:2], true)
 	if len(running) != 2 || running[1].State != "started" {
@@ -51,13 +50,13 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 // A follower's place is an event's number, so it must not change as old entries leave what is read back.
 func TestAHiresEventNumbersSurviveTheWindowMoving(t *testing.T) {
 	at := func(ms int) time.Time { return time.UnixMilli(int64(1_700_000_000_000 + ms)) }
-	var log []agents.Message
+	var log []transcriptEntry
 	for i := range transcriptEntries + 3 {
 		// Pairs share a moment, as a reply and its tool call do.
-		log = append(log, agents.Message{Role: "assistant", Time: at(i / 2), Text: "a"},
-			agents.Message{Role: "tool", Time: at(i / 2), Tool: &agents.Tool{Name: "bash", Result: "ok"}})
+		log = append(log, transcriptEntry{Role: "assistant", Time: at(i / 2), Text: "a"},
+			transcriptEntry{Role: "tool", Time: at(i / 2), Name: "bash", Result: "ok"})
 	}
-	numbers := func(msgs []agents.Message) map[int64]string {
+	numbers := func(msgs []transcriptEntry) map[int64]string {
 		out := map[int64]string{}
 		for _, e := range eventsOf(msgs, false) {
 			out[e.Seq] = e.Type + e.State + e.Call

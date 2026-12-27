@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Approval is a permission prompt an agent waits at, as its screen has it. The screen is what is read
@@ -102,7 +104,7 @@ func tellInstead(ctx context.Context, env *Env, s Session, reason string) error 
 	clear := err == nil && readPrompt(screen) == nil
 	// Claude Code's box may hold a suggestion or someone's draft, which look the same. Neither is typed over:
 	// the reason goes over its socket, which answers no prompt, as it does when the screen cannot be read.
-	if s.Agent == Claude && !(clear && emptyInput.MatchString(lastLines(screen, inputLines))) {
+	if s.Agent == pool.Claude && !(clear && emptyInput.MatchString(lastLines(screen, inputLines))) {
 		_, err := (claudeProvider{}).Send(ctx, env, s, reason, SendOptions{})
 		return err
 	}
@@ -114,7 +116,7 @@ func tellInstead(ctx context.Context, env *Env, s Session, reason string) error 
 
 // promptOf reads the prompt off s's screen, and returns the terminal it was read from.
 func promptOf(ctx context.Context, env *Env, s Session) (*Approval, terminal, error) {
-	if s.Subagent || s.Agent != Claude && s.Agent != Codex && s.Agent != Antigravity {
+	if s.Subagent || s.Agent != pool.Claude && s.Agent != pool.Codex && s.Agent != pool.Antigravity {
 		return nil, nil, nil
 	}
 	term, err := terminalOf(ctx, env, s)

@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
@@ -239,27 +240,27 @@ func BuiltOn(t *testing.T, store *orgserver.Store, build string, exts ...sdk.Ext
 	return o
 }
 
-func (o *Org) Join(local *FakeMachine) pool.Client {
-	return o.JoinWith(local, pool.AcceptOrg)
+func (o *Org) Join(fake *FakeMachine) pool.Client {
+	return o.JoinWith(fake, pool.AcceptOrg)
 }
 
-func (o *Org) JoinWith(local *FakeMachine, accept string) pool.Client {
+func (o *Org) JoinWith(fake *FakeMachine, accept string) pool.Client {
 	o.T.Helper()
-	m, err := pool.Join(context.Background(), nil, o.Srv.URL, o.Token, local.Name)
+	m, err := pool.Join(context.Background(), nil, o.Srv.URL, o.Token, fake.Name)
 	if err != nil {
-		o.T.Fatalf("join %s: %v", local.Name, err)
+		o.T.Fatalf("join %s: %v", fake.Name, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o.cancel = append(o.cancel, cancel)
-	d := &pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond, Accept: accept}
+	d := &local.Daemon{Membership: m, Local: fake, ScanEvery: 20 * time.Millisecond, Accept: accept}
 	go func() { _ = d.Run(ctx) }()
-	WaitFor(o.T, "machine "+local.Name+" online", func() bool {
+	WaitFor(o.T, "machine "+fake.Name+" online", func() bool {
 		machines, err := (pool.Client{Membership: m}).Machines(context.Background())
 		if err != nil {
 			return false
 		}
 		for _, info := range machines {
-			if info.Name == local.Name && info.Online {
+			if info.Name == fake.Name && info.Online {
 				return true
 			}
 		}
@@ -546,23 +547,23 @@ func (l Lab) Invite(b *Browser) string {
 	return inv.Token
 }
 
-func (l Lab) Add(token string, local *FakeMachine, accept string) Daemon {
+func (l Lab) Add(token string, fake *FakeMachine, accept string) Daemon {
 	l.T.Helper()
-	m, err := pool.Join(context.Background(), nil, l.Srv.URL, token, local.Name)
+	m, err := pool.Join(context.Background(), nil, l.Srv.URL, token, fake.Name)
 	if err != nil {
-		l.T.Fatalf("join %s: %v", local.Name, err)
+		l.T.Fatalf("join %s: %v", fake.Name, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.T.Cleanup(cancel)
-	d := &pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond, Accept: accept}
+	d := &local.Daemon{Membership: m, Local: fake, ScanEvery: 20 * time.Millisecond, Accept: accept}
 	go func() { _ = d.Run(ctx) }()
-	WaitFor(l.T, "machine "+local.Name+" online", func() bool {
+	WaitFor(l.T, "machine "+fake.Name+" online", func() bool {
 		machines, err := (pool.Client{Membership: m}).Machines(context.Background())
 		if err != nil {
 			return false
 		}
 		for _, info := range machines {
-			if info.Name == local.Name && info.Online {
+			if info.Name == fake.Name && info.Online {
 				return true
 			}
 		}

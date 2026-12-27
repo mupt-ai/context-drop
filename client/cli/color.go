@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -56,11 +55,11 @@ func (p painter) status(s string) string {
 		return s
 	}
 	switch s {
-	case agents.StatusBlocked:
+	case pool.StatusBlocked:
 		return p.in(ansiYellow, "●") + " " + p.bold(s)
-	case agents.StatusWorking:
+	case pool.StatusWorking:
 		return p.cyan("●") + " " + s
-	case agents.StatusIdle, "online":
+	case pool.StatusIdle, "online":
 		return p.in(ansiGreen, "●") + " " + s
 	}
 	return p.dim("○ " + s)

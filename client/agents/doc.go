@@ -26,8 +26,8 @@
 //     and which session a process belongs to.
 //   - transcript.go: the messages of a Claude Code, Codex, Pi or Antigravity session, read by Dari's
 //     transcripts package, which knows their file formats.
-//   - files.go, tools.go, title.go, lockfile.go: reading session files, summarizing tool calls, tab titles,
-//     and JSON files changed under a lock.
+//   - files.go, tools.go, lockfile.go: reading session files, summarizing tool calls, and JSON files
+//     changed under a lock.
 //
 // A test sits beside the file it tests, under the same name. testkit_test.go holds what the tests share:
 // fakeHost, a machine made of maps, and the helpers that write its files. e2e_*_test.go run only when

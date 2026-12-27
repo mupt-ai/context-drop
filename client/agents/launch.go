@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // LaunchOptions describe a new agent to start in a multiplexer.
 type LaunchOptions struct {
-	Worktree *WorktreeSpec
+	Worktree *pool.WorktreeSpec
 	// AllowRepo checks the source checkout before any fetch or creation.
 	AllowRepo func(string) error
 	Kind      string
@@ -56,25 +58,11 @@ type LaunchOptions struct {
 	Interval time.Duration
 }
 
-// Launch statuses.
-const (
-	// LaunchRegistered: the agent appears in `cdrop list` and accepts messages.
-	LaunchRegistered = "registered"
-	// LaunchWaitingForTrust: the agent is waiting for its folder to be trusted.
-	LaunchWaitingForTrust = "waiting_for_trust"
-	// LaunchWaitingForSetup: the agent is at a login or other first-run screen.
-	LaunchWaitingForSetup = "waiting_for_setup"
-	// LaunchNotRegistered: the agent did not appear before the timeout.
-	LaunchNotRegistered = "not_registered"
-	// LaunchStarted: Launch did not wait.
-	LaunchStarted = "started"
-)
-
-var screenStatus = map[string]string{ScreenTrust: LaunchWaitingForTrust, ScreenSetup: LaunchWaitingForSetup}
+var screenStatus = map[string]string{ScreenTrust: pool.LaunchWaitingForTrust, ScreenSetup: pool.LaunchWaitingForSetup}
 
 // LaunchResult reports where the agent started and, once it registered, its session.
 type LaunchResult struct {
-	WorktreeResult
+	pool.WorktreeResult
 	Mux        string   `json:"mux"`
 	Pane       string   `json:"pane"`
 	Location   Location `json:"location"`
@@ -89,20 +77,20 @@ type LaunchResult struct {
 func DefaultMux(env *Env) (string, error) {
 	switch {
 	case env.Getenv("TMUX") != "":
-		return MuxTmux, nil
+		return pool.MuxTmux, nil
 	case env.Getenv("HERDR_ENV") == "1":
-		return MuxHerdr, nil
+		return pool.MuxHerdr, nil
 	case env.Getenv("REX_BLOCK") != "":
-		return MuxRex, nil
+		return pool.MuxRex, nil
 	}
 	if _, err := exec.LookPath(env.Bin("tmux")); err == nil {
-		return MuxTmux, nil
+		return pool.MuxTmux, nil
 	}
 	if _, err := exec.LookPath(env.Bin("herdr")); err == nil {
-		return MuxHerdr, nil
+		return pool.MuxHerdr, nil
 	}
 	if _, err := exec.LookPath(env.rexBin()); err == nil {
-		return MuxRex, nil
+		return pool.MuxRex, nil
 	}
 	return "", fmt.Errorf("no tmux, herdr, or rex found; install one or pass --in")
 }
@@ -114,12 +102,12 @@ func AgentArgv(env *Env, opts LaunchOptions) ([]string, error) { return agentArg
 // agentArgv builds the command that starts an agent.
 func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	switch opts.Kind {
-	case Claude, Codex, Pi, OpenCode, Antigravity:
+	case pool.Claude, pool.Codex, pool.Pi, pool.OpenCode, pool.Antigravity:
 	default:
-		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(Kinds, ", "))
+		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(pool.Kinds, ", "))
 	}
 	argv := []string{env.Bin(opts.Kind)}
-	if err := ValidLauncher(opts.Launcher, opts.LauncherArgs); err != nil {
+	if err := pool.ValidLauncher(opts.Launcher, opts.LauncherArgs); err != nil {
 		return nil, err
 	}
 	switch {
@@ -140,9 +128,9 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	argv = append(argv, opts.Args...)
 	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args)) {
 		switch opts.Kind {
-		case OpenCode:
+		case pool.OpenCode:
 			argv = append(argv, "--prompt")
-		case Antigravity:
+		case pool.Antigravity:
 			argv = append(argv, "--prompt-interactive")
 		default:
 			// After "--" the prompt is read as the prompt even when it is a word Codex knows as a
@@ -174,11 +162,11 @@ var agyOneShot = []string{"-p", "--print", "--prompt", "-i", "--prompt-interacti
 // session exists, or it reads its arguments another way.
 func PromptAtLaunch(kind string, args []string) bool {
 	switch kind {
-	case OpenCode:
+	case pool.OpenCode:
 		return true
-	case Codex:
+	case pool.Codex:
 		return len(args) == 0 || !slices.Contains(codexCommands, args[0])
-	case Antigravity:
+	case pool.Antigravity:
 		if len(args) > 0 && slices.Contains(agyCommands, args[0]) {
 			return false
 		}
@@ -237,8 +225,8 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	}
 	launchedAt := time.Now()
 
-	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: ShellJoin(argv), Status: LaunchStarted}
-	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
+	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: ShellJoin(argv), Status: pool.LaunchStarted}
+	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, pool.Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
 	// A startup error may disappear with the pane before the first registration poll.
 	var lastScreen string
@@ -328,17 +316,17 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			}
 			reported = waiting
 		case res.Registered && captureErr == nil:
-			res.Status = LaunchRegistered
+			res.Status = pool.LaunchRegistered
 			return res, nil
 		case res.Registered:
 			// The pane could not be read, so a dialog cannot be ruled out yet;
 			// keep checking, and settle for registered at the deadline.
-			res.Status = LaunchRegistered
+			res.Status = pool.LaunchRegistered
 		default:
-			res.Status = LaunchNotRegistered
+			res.Status = pool.LaunchNotRegistered
 		}
 		if time.Now().After(deadline) {
-			if !res.Registered && (res.Status == LaunchNotRegistered || res.Status == LaunchWaitingForSetup) {
+			if !res.Registered && (res.Status == pool.LaunchNotRegistered || res.Status == pool.LaunchWaitingForSetup) {
 				res.Screen = paneText(lastScreen, res.Pane, startScreenLines, startScreenBytes)
 			}
 			return res, nil

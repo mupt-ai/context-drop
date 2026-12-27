@@ -278,8 +278,7 @@ func (c Client) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	return out, c.Post(ctx, "ask", req, &out)
 }
 
-// NameRequest asks the org server's model to name an agent: Prompt is what the agent is doing (see
-// agents.Namer).
+// NameRequest asks the org server's model to name an agent: Prompt is what the agent is doing.
 type NameRequest struct {
 	Prompt string `json:"prompt"`
 }
@@ -420,3 +419,7 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 	}
 	return json.Unmarshal(raw, out)
 }
+
+// NameSystem is the namer's instructions, for the org server's model as for the programs here.
+const NameSystem = "You name coding agents, the way you would give a teammate a nickname for their job, so that " +
+	"someone glancing at a list of agents knows at once which is which and what each one is up to. You reply with the name alone."

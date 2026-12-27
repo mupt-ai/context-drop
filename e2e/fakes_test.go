@@ -580,7 +580,7 @@ func (f *fakeAgentsWorker) snapshotTurns() []workerTurnRecord {
 	return slices.Clone(f.turns)
 }
 
-// ── Fake Local Machine (pool.Local backed by real pool.Daemon WebSocket) ────
+// ── Fake Local Machine (pool.Local backed by real local.Daemon WebSocket) ────
 
 type deliveredMessage struct {
 	Session string

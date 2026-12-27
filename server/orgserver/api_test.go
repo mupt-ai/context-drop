@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -335,7 +334,7 @@ func TestTheAPIStartsInAppsThatNeedNobody(t *testing.T) {
 
 // With nothing to say, T3 Code has no first message to send.
 func TestAnAppNeedsAPromptToStartUnattended(t *testing.T) {
-	if agents.StartsUnattended(agents.Claude, "t3", " ") || !agents.StartsUnattended(agents.Claude, "tmux", "") {
+	if pool.StartsUnattended(pool.Claude, "t3", " ") || !pool.StartsUnattended(pool.Claude, "tmux", "") {
 		t.Error("an app without a prompt, or a terminal without one, is judged wrongly")
 	}
 }

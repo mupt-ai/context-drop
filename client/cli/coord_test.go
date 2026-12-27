@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
@@ -49,8 +50,8 @@ func newCoordHost(t *testing.T) *coordHost {
 	start := time.Date(2026, 11, 11, 9, 0, 0, 0, time.Local)
 	h := &coordHost{
 		repo: repo,
-		a:    agents.MakeID(agents.Pi, fmt.Sprintf("pid-42-%d", start.Unix())),
-		b:    agents.MakeID(agents.Pi, fmt.Sprintf("pid-43-%d", start.Unix())),
+		a:    pool.MakeID(pool.Pi, fmt.Sprintf("pid-42-%d", start.Unix())),
+		b:    pool.MakeID(pool.Pi, fmt.Sprintf("pid-43-%d", start.Unix())),
 		procs: map[int]agents.Process{
 			42:  {PID: 42, PPID: 1, TTY: "/dev/ttys001", Command: "pi", Start: start},
 			43:  {PID: 43, PPID: 1, TTY: "/dev/ttys002", Command: "pi", Start: start},
@@ -197,7 +198,7 @@ func (h *coordHost) startedFor(t *testing.T, id string, pid int, pane, by string
 		t.Fatal(err)
 	}
 	writeCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), []map[string]any{{
-		"session": id, "agent": agents.Pi, "pid": pid, "started": h.procs[pid].Start, "mux": agents.MuxTmux, "pane": pane,
+		"session": id, "agent": pool.Pi, "pid": pid, "started": h.procs[pid].Start, "mux": pool.MuxTmux, "pane": pane,
 		"at": time.Now(), "started_by": by,
 	}})
 }
@@ -293,7 +294,7 @@ func TestStopSignalsAllTargetsBeforeRemovingWorktree(t *testing.T) {
 	h := newCoordHost(t)
 	path := h.addWorktree(t)
 	start := h.procs[42].Start
-	exited := agents.Session{ID: "pi-exited", Agent: agents.Pi, PID: 44, StartedAt: start, Status: agents.StatusIdle}
+	exited := agents.Session{ID: "pi-exited", Agent: pool.Pi, PID: 44, StartedAt: start, Status: pool.StatusIdle}
 	providers := allProviders
 	allProviders = func() []agents.Provider {
 		return append(providers(), listedProvider{sessions: []agents.Session{exited}})
@@ -334,7 +335,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 			dir := os.Getenv("CONTEXT_DROP_HOME")
 			journal := filepath.Join(dir, "launched.json")
 			start := h.procs[43].Start
-			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agents.Pi, "started": start,
+			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": pool.Pi, "started": start,
 				"mux": "tmux", "pane": "%2", "worktree": path, "repo_root": h.repo, "at": start}})
 			piDir := filepath.Join(dir, "pi")
 			if err := os.Mkdir(piDir, 0700); err != nil {
@@ -367,7 +368,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 						if mode == "renamed Pi session" && closes == 1 {
 							writeCoordJSON(t, filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
 								"cwd": path, "status": "idle", "updatedAt": start.UnixMilli()})
-							retry = agents.MakeID(agents.Pi, "changed")
+							retry = pool.MakeID(pool.Pi, "changed")
 						}
 						return nil, nil
 					default:
@@ -417,7 +418,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 				// start, rather than treating the journal as a discovery source.
 				allProviders = func() []agents.Provider {
 					return []agents.Provider{listedProvider{sessions: []agents.Session{{
-						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+						ID: retry, Agent: pool.Pi, PID: 43, StartedAt: start, Status: pool.StatusIdle,
 					}}}}
 				}
 				if err := os.WriteFile(filepath.Join(path, "dirty"), []byte("unsaved"), 0600); err != nil {
@@ -434,7 +435,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 				}
 				allProviders = func() []agents.Provider {
 					return []agents.Provider{listedProvider{sessions: []agents.Session{{
-						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+						ID: retry, Agent: pool.Pi, PID: 43, StartedAt: start, Status: pool.StatusIdle,
 					}}}}
 				}
 				args = append(args, "--force")
@@ -490,14 +491,14 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 	defer cancel()
 	// The staged sessions run on devbox and vault; this command's machine, laptop, only asks.
 	shares := func(name string, allow ...string) pool.Local {
-		return pool.Shared{Local: pool.Machine{Name: name, NewEnv: newEnv, Providers: allProviders}, All: true, Machine: name, AllowStart: allow}
+		return local.Shared{Local: local.Machine{Name: name, NewEnv: newEnv, Providers: allProviders}, All: true, Machine: name, AllowStart: allow}
 	}
-	for name, local := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault")} {
+	for name, answers := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault")} {
 		m, err := pool.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		go pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		go local.Daemon{Membership: m, Local: answers, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
 	if _, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
@@ -546,11 +547,11 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 
 // The machine that stops an agent for another keeps the guards of a stop there.
 func TestStopForAnotherMachineKeepsTheGuards(t *testing.T) {
-	working := agents.Session{ID: "pi-0000000a", Agent: agents.Pi, NativeID: "a", Status: agents.StatusWorking}
-	blocked := agents.Session{ID: "pi-0000000b", Agent: agents.Pi, NativeID: "b", Status: agents.StatusBlocked}
-	sub := agents.Session{ID: "pi-0000000c", Agent: agents.Pi, NativeID: "c", Status: agents.StatusIdle, ParentID: working.ID, ParentNativeID: "a", Subagent: true}
+	working := agents.Session{ID: "pi-0000000a", Agent: pool.Pi, NativeID: "a", Status: pool.StatusWorking}
+	blocked := agents.Session{ID: "pi-0000000b", Agent: pool.Pi, NativeID: "b", Status: pool.StatusBlocked}
+	sub := agents.Session{ID: "pi-0000000c", Agent: pool.Pi, NativeID: "c", Status: pool.StatusIdle, ParentID: working.ID, ParentNativeID: "a", Subagent: true}
 	withSessions(t, working, blocked, sub)
-	devbox := pool.Shared{Local: here(pool.Membership{Machine: "devbox"}), All: true, Machine: "devbox", AllowStart: []string{pool.StartMine}}
+	devbox := local.Shared{Local: here(pool.Membership{Machine: "devbox"}), All: true, Machine: "devbox", AllowStart: []string{pool.StartMine}}
 	ctx := context.Background()
 	mine := &pool.Origin{Machine: "laptop", SameOwner: true}
 	code := func(in pool.LocalStop) string {

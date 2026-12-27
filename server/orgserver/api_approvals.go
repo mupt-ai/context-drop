@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -58,7 +57,7 @@ func (s *Server) handleAPIApprovals(w http.ResponseWriter, r *http.Request, c ap
 	// while it asks.
 	waiting := map[string][]pool.Agent{}
 	for _, a := range list {
-		may := a.Status == agents.StatusBlocked || a.Kind == agents.Codex && a.Status == agents.StatusWorking
+		may := a.Status == pool.StatusBlocked || a.Kind == pool.Codex && a.Status == pool.StatusWorking
 		if may && s.store.Owns(c.org, c.user, a.Machine) {
 			waiting[a.Machine] = append(waiting[a.Machine], a)
 		}
@@ -115,7 +114,7 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 	case len(in.Reason) > maxAPIText || !utf8.ValidString(in.Reason) || allow && in.Reason != "":
 		writeError(w, http.StatusBadRequest, "bad_request", "reason is what to tell the agent when you deny it")
 		return
-	case agents.RunsCommand(in.Reason):
+	case pool.RunsCommand(in.Reason):
 		// It is typed to the agent, where these would run a command.
 		writeError(w, http.StatusBadRequest, "bad_request", "reason cannot start with /, ! or #")
 		return

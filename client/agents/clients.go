@@ -3,12 +3,14 @@ package agents
 import (
 	"context"
 	"strings"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // ServerHeld reports whether a harness keeps its sessions in a background server and not in the
 // program a person types into: Codex's interface talks to its app-server, OpenCode's to its service.
 // Such a session is no child of whatever started the interface, so it cannot be found by its process.
-func ServerHeld(kind string) bool { return kind == Codex || kind == OpenCode }
+func ServerHeld(kind string) bool { return kind == pool.Codex || kind == pool.OpenCode }
 
 // ClientsIn returns the interfaces of a server-held harness that run in dir: the programs people type
 // into, not the server behind them. With exactly one in a directory, a session that appears there is
@@ -46,9 +48,9 @@ func ClientsIn(ctx context.Context, env *Env, kind, dir string) ([]Process, erro
 // isClient reports whether p is a harness's interface, as its provider tells one from its server.
 func isClient(kind string, p Process) bool {
 	switch kind {
-	case Codex:
+	case pool.Codex:
 		return commandBase(p.Command) == "codex" && p.TTY != "" && !strings.Contains(p.Command, " app-server")
-	case OpenCode:
+	case pool.OpenCode:
 		if !strings.HasPrefix(commandBase(p.Command), "opencode") {
 			return false
 		}

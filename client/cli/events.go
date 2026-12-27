@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -41,7 +42,7 @@ func agentEvents(ctx context.Context, target string) (string, eventsOf, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return s.ID, pool.Machine{NewEnv: newEnv, Providers: allProviders}.Events, nil
+	return s.ID, local.Machine{NewEnv: newEnv, Providers: allProviders}.Events, nil
 }
 
 // eventsWait is how long one call of --follow waits for something new.

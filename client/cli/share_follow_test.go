@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 )
 
@@ -40,7 +41,7 @@ func (f *fakeMachine) claudeUnder(t *testing.T, pid, parent int, native, cwd str
 	if err := os.WriteFile(path, reg, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return agents.MakeID(agents.Claude, native)
+	return pool.MakeID(pool.Claude, native)
 }
 
 func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
@@ -59,7 +60,7 @@ func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
 		t.Fatalf("share: %q, %v", out, err)
 	}
 	org.lists("laptop", "laptop/"+first)
-	if procs, err := pool.LoadProcesses(home); err != nil || len(procs) != 1 || procs[0].PID != 50 {
+	if procs, err := local.LoadProcesses(home); err != nil || len(procs) != 1 || procs[0].PID != 50 {
 		t.Fatalf("sharing a session follows its process: %+v, %v", procs, err)
 	}
 
@@ -75,7 +76,7 @@ func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
 		t.Fatalf("unshare: %q, %v", out, err)
 	}
 	org.lists("laptop")
-	if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+	if procs, _ := local.LoadProcesses(home); len(procs) != 0 {
 		t.Fatalf("still following %+v after unshare", procs)
 	}
 	third := f.claude(t, 50, "44444444-dddd", "/work/app")
@@ -96,13 +97,13 @@ func TestUnshareAllStopsFollowingEveryProcess(t *testing.T) {
 	if _, _, err := executeRoot(t, "share", a, b); err != nil {
 		t.Fatal(err)
 	}
-	if procs, _ := pool.LoadProcesses(home); len(procs) != 2 {
+	if procs, _ := local.LoadProcesses(home); len(procs) != 2 {
 		t.Fatalf("following %+v, want both agents' processes", procs)
 	}
 	if _, _, err := executeRoot(t, "unshare", "--all-agents"); err != nil {
 		t.Fatal(err)
 	}
-	if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+	if procs, _ := local.LoadProcesses(home); len(procs) != 0 {
 		t.Fatalf("following %+v after unshare --all-agents", procs)
 	}
 }
@@ -216,7 +217,7 @@ func TestUnsharingTheSessionAnAgentIsOnLeavesTheOthers(t *testing.T) {
 		t.Fatalf("unshare of the session it is on: %q, %v", out, err)
 	}
 	org.lists("laptop", "laptop/"+fork)
-	if got := pool.AddedIDs(home)(); !slices.Contains(got, first) || slices.Contains(got, second) {
+	if got := local.AddedIDs(home)(); !slices.Contains(got, first) || slices.Contains(got, second) {
 		t.Fatalf("added = %v, want the first session still added and the second not", got)
 	}
 

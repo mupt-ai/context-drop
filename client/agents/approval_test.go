@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 const claudePrompt = `⏺ Running the tests
@@ -140,7 +142,7 @@ func TestAReasonReachesAClaudeWhoseBoxHasText(t *testing.T) {
 	}
 	defer func(was time.Duration) { afterDenial = was }(afterDenial)
 	afterDenial = time.Millisecond
-	s := Session{Agent: Claude, ID: "cc-1", PID: 7, job: "j", socket: socket}
+	s := Session{Agent: pool.Claude, ID: "cc-1", PID: 7, job: "j", socket: socket}
 	if err := Decide(context.Background(), env, s, readPrompt(claudePrompt).ID, false, "not that one"); err != nil {
 		t.Fatal(err)
 	}
