@@ -42,14 +42,20 @@ type Machine struct {
 	Scans *Scans
 }
 
-func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
-	newEnv, providers := m.NewEnv, m.Providers
+// sources are NewEnv and Providers, or the agents package's where they are not set.
+func (m Machine) sources() (newEnv func() (*agents.Env, error), providers func() []agents.Provider) {
+	newEnv, providers = m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv
 	}
 	if providers == nil {
 		providers = agents.Providers
 	}
+	return newEnv, providers
+}
+
+func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
+	newEnv, providers := m.sources()
 	env, err := newEnv()
 	if err != nil {
 		return nil, nil, agents.Index{}, err

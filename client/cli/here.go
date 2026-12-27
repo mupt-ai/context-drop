@@ -406,9 +406,7 @@ func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	if l.takenOff(under...) {
 		return ""
 	}
-	// This command's entry, written again: a daemon from v0.19.0 removes one written while it scans,
-	// taking it for a process that has ended. Writing it back before this look's Follow keeps the
-	// agent's session shared whichever daemon runs.
+	// Following this command again changes nothing unless an `unshare` has stopped it, which it says.
 	if l.self.PID != 0 {
 		if err := pool.FollowProcess(l.home, l.self); err != nil {
 			var stopped *pool.StoppedError

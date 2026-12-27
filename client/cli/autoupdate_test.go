@@ -167,7 +167,7 @@ func TestTheDaemonRestartsOntoAnUpdateBetweenCalls(t *testing.T) {
 func TestRestartIntoRunsTheNewBinaryWithTheDaemonsArguments(t *testing.T) {
 	oldExec, oldArgs := execBinary, os.Args
 	t.Cleanup(func() { execBinary, os.Args = oldExec, oldArgs })
-	os.Args = []string{"/usr/local/bin/context-drop", "daemon", "--accept", "mine", "--allow-start", "org"}
+	os.Args = []string{"/usr/local/bin/cdrop", "daemon", "--accept", "mine", "--allow-start", "org"}
 	t.Setenv("CONTEXT_DROP_HOME", "/somewhere")
 	var gotBin string
 	var gotArgv, gotEnv []string
@@ -205,5 +205,25 @@ func TestUpdateCheckSaysWhyAutomaticUpdatesAreOff(t *testing.T) {
 	t.Setenv(update.AutoEnv, "0")
 	if off := autoUpdateOff(filepath.Join(t.TempDir(), "cdrop")); !strings.Contains(off, update.AutoEnv) {
 		t.Fatalf("autoUpdateOff = %q", off)
+	}
+}
+
+// An update where this user cannot write (a root-owned /usr/local/bin) changes nothing and gives the
+// installer command that does it as root.
+func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to any folder")
+	}
+	newFakeMachine(t, "linux")
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	bin := filepath.Join(dir, "cdrop")
+	os.WriteFile(bin, []byte("OLD"), 0o755)
+	os.Chmod(dir, 0o555)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	selfExe = func() (string, error) { return bin, nil }
+	_, _, err := executeRoot(t, "update", "--version", "v0.4.0")
+	want := "curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("err = %v, want it to end with %q", err, want)
 	}
 }

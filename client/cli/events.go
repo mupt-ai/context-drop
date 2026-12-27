@@ -1,9 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -27,11 +27,7 @@ func agentEvents(ctx context.Context, target string) (string, eventsOf, error) {
 		client := pool.Client{Membership: m}
 		return target, func(ctx context.Context, in pool.LocalEvents) (pool.EventsResult, error) {
 			var out pool.EventsResult
-			err := client.Post(ctx, "events", in, &out)
-			if errors.Is(err, pool.ErrUnsupported) {
-				err = errors.New("the org's server is too old for --full and --follow on another machine: update it")
-			}
-			return out, err
+			return out, client.Post(ctx, "events", in, &out)
 		}, nil
 	}
 	if isOrg {
@@ -86,10 +82,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 		}
 	}
 	if asJSON && !follow {
-		if events == nil {
-			events = []pool.Event{}
-		}
-		return writeJSON(w, events)
+		return writeJSONList(w, events)
 	}
 	// A tool's end does not always name it; its start, joined by Call, does.
 	names := map[string]string{}
@@ -156,7 +149,7 @@ func writeEvent(w io.Writer, e pool.Event) {
 	case pool.EventMessage:
 		head = map[string]string{"self": "assistant", "agent": "agent " + e.Agent}[e.From]
 		if head == "" {
-			head = firstNonEmptyString(e.From, e.Type)
+			head = cmp.Or(e.From, e.Type)
 		}
 	case pool.EventTool:
 		head, body = strings.Join(strings.Fields("tool "+e.Name+" "+e.State), " "), e.Input+e.Output

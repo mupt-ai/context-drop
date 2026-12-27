@@ -24,36 +24,6 @@ func paneClient(id string) (*pool.Client, error) {
 	return &pool.Client{Membership: m}, nil
 }
 
-func newPeekCommand() *cobra.Command {
-	var lines int
-	cmd := &cobra.Command{
-		Use: "peek <id> [--lines N]", Short: "Read the last lines of an agent's terminal", Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if lines < 1 || lines > agents.MaxPeekLines {
-				return fmt.Errorf("lines must be between 1 and %d", agents.MaxPeekLines)
-			}
-			in := pool.PeekRequest{ID: args[0], Lines: pool.PeekLines(lines)}
-			client, err := paneClient(in.ID)
-			if err != nil {
-				return err
-			}
-			var out pool.PeekResult
-			if client != nil {
-				out, err = client.Peek(cmd.Context(), in)
-			} else {
-				out, err = (pool.Machine{NewEnv: newEnv, Providers: allProviders}).Peek(cmd.Context(), in)
-			}
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), out.Screen)
-			return err
-		},
-	}
-	cmd.Flags().IntVar(&lines, "lines", agents.DefaultPeekLines, "number of screen lines (1 to 200)")
-	return cmd
-}
-
 func newKeysCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "keys <id> <key>", Short: "Press one control key in an agent's terminal", Args: cobra.ExactArgs(2),

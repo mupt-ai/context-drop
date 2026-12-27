@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -248,7 +249,7 @@ func (s *setupPages) welcome(first bool) (nav, error) {
 					has = append(has, partNames[st.Part])
 				}
 			}
-			rows = append(rows, [2]string{harnessNames[k], firstNonEmptyString(strings.Join(has, ", "), "not set up")})
+			rows = append(rows, [2]string{harnessNames[k], cmp.Or(strings.Join(has, ", "), "not set up")})
 		}
 		return table(rows, width)
 	}
@@ -332,7 +333,7 @@ func (s *setupPages) how(first bool) (nav, error) {
 				how = howNewOrg
 			}
 			if p.tailnet != nil && how != howInvite {
-				p.server = strings.TrimRight(firstNonEmptyString(p.tailnet.Server, p.server), "/")
+				p.server = strings.TrimRight(cmp.Or(p.tailnet.Server, p.server), "/")
 			}
 			p.how = how
 			return navNext, nil
@@ -484,7 +485,7 @@ func (s *setupPages) connect(first bool) (nav, error) {
 			case howNewOrg:
 				what = "Starting org " + p.org
 			case howTailnet:
-				what = "Joining " + firstNonEmptyString(p.joinOrg, "over your tailnet")
+				what = "Joining " + cmp.Or(p.joinOrg, "over your tailnet")
 			}
 			return withHint(append(pageHead(what, nil, width), asking), "", esc)
 		case req.Code == "":
@@ -714,7 +715,7 @@ func (s *setupPages) accept(first bool) (nav, error) {
 	n := s.t.run(page)
 	if n == navNext {
 		took := p.takesMessages()
-		p.share.accept, p.share.readOnly = choices[page.cursor], false
+		p.share.accept = choices[page.cursor]
 		// Messages without asking follows the answer when it changes whether the machine takes any, in
 		// place of what was checked for the other answer.
 		if p.takesMessages() != took {
@@ -787,7 +788,7 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 		}
 		machines = append(machines, info)
 		if id := info.AddedByID; id != "" && id != owner && s.people[id] == "" {
-			s.people[id] = firstNonEmptyString(info.AddedBy, id)
+			s.people[id] = cmp.Or(info.AddedBy, id)
 			people = append(people, id)
 		}
 	}
@@ -1114,11 +1115,9 @@ func (s *setupPages) apply(bool) (nav, error) {
 			// The folders, saved with no change to the daemon: the answer the folders page left already.
 		case c.Kind == "":
 			// Its sharing was on the pages before; a daemon left to run by hand says so in full.
-			text, _, _ := strings.Cut(c.Text, ", ")
-			if strings.HasPrefix(c.Text, "Daemon running") {
+			text := c.Text
+			if strings.HasPrefix(text, "Daemon running") {
 				text = "Running in the background"
-			} else {
-				text = c.Text
 			}
 			s.t.step("daemon", text)
 		default:
@@ -1192,7 +1191,7 @@ var askAgent = localAsk
 // the one running is not interrupted.
 func (s *setupPages) try(bool) (nav, error) {
 	agent := s.live()[0]
-	name := agentMark(agent.Agent) + firstNonEmptyString(agent.Name, agent.Title, agent.ID)
+	name := agentMark(agent.Agent) + cmp.Or(agent.Name, agent.Title, agent.ID)
 	page := &choicePage{title: "See it work?", across: true, esc: "skip",
 		details: []string{"Asks " + name + ansiGray + " what it is working on, without interrupting it."},
 		options: []option{{label: "Yes, ask it"}, {label: "Not now"}}}

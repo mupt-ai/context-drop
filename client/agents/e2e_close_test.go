@@ -53,10 +53,10 @@ func TestHelperTabsCloseEndToEnd(t *testing.T) {
 			sessions := filepath.Join(home, ".claude", "sessions")
 			agent := filepath.Join(bin, "claude")
 			script := "#!/bin/sh\n" +
-				"printf '{\"pid\":%d,\"sessionId\":\"helper-%d\",\"cwd\":\"%s\",\"status\":\"idle\"}' $$ $$ \"$(pwd -P)\" > " + shellJoin([]string{sessions}) + "/$$.json\n" +
+				"printf '{\"pid\":%d,\"sessionId\":\"helper-%d\",\"cwd\":\"%s\",\"status\":\"idle\"}' $$ $$ \"$(pwd -P)\" > " + ShellJoin([]string{sessions}) + "/$$.json\n" +
 				"echo \"ready pid=$$ cwd=$(pwd -P)\"\n" +
-				"while [ ! -e " + shellJoin([]string{ctl}) + "/exit-$$ ]; do sleep 0.1; done\n" +
-				"rm -f " + shellJoin([]string{sessions}) + "/$$.json\n"
+				"while [ ! -e " + ShellJoin([]string{ctl}) + "/exit-$$ ]; do sleep 0.1; done\n" +
+				"rm -f " + ShellJoin([]string{sessions}) + "/$$.json\n"
 			if err := os.WriteFile(agent, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -307,7 +307,7 @@ func TestHelperTabsCloseEndToEnd(t *testing.T) {
 			}
 
 			// An agent the person started in their own tab is ended by a signal, and their tab keeps its shell.
-			typeInto(person, shellJoin([]string{agent}))
+			typeInto(person, ShellJoin([]string{agent}))
 			var theirAgent Session
 			eventually(t, "the person's agent to register", func() bool {
 				env, _ := newEnv()

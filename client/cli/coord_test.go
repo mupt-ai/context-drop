@@ -471,7 +471,7 @@ func TestGroupsSkipEverySessionTheCallerMayBe(t *testing.T) {
 }
 
 // An agent on another machine is stopped by that machine, which takes it only from whoever it lets start
-// agents on it. devbox lets the org; vault lets nobody; mini runs a daemon from before the call.
+// agents on it. devbox lets the org; vault lets nobody.
 func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 	h := newCoordHost(t)
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
@@ -492,7 +492,7 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 	shares := func(name string, allow ...string) pool.Local {
 		return pool.Shared{Local: pool.Machine{Name: name, NewEnv: newEnv, Providers: allProviders}, All: true, Machine: name, AllowStart: allow}
 	}
-	for name, local := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault"), "mini": &remoteMachine{}} {
+	for name, local := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault")} {
 		m, err := pool.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
 			t.Fatal(err)
@@ -514,9 +514,6 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 
 	if _, stderr, err := stop("vault/" + h.b); err == nil || !strings.Contains(stderr, "vault does not let anyone stop agents on it") {
 		t.Fatalf("stop on a machine that lets nobody start agents: %q, %v", stderr, err)
-	}
-	if _, stderr, err := stop("mini/cx-00000003"); err == nil || !strings.Contains(stderr, "update cdrop on mini") {
-		t.Fatalf("stop on a daemon from before the call: %q, %v", stderr, err)
 	}
 	if _, _, err := stop("--all", "--machine", "devbox", "--in", "tmux"); err == nil || !strings.Contains(err.Error(), "narrow --all with --agent") {
 		t.Fatalf("a place on another machine: %v", err)
@@ -544,14 +541,6 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 	}
 	if strings.Join(h.signals, ",") != "terminated 43,terminated 42" {
 		t.Fatalf("signals = %q", h.signals)
-	}
-
-	// A server from before the call has no such endpoint.
-	old := httptest.NewServer(http.NotFoundHandler())
-	defer old.Close()
-	_, err = stopRemote(ctx, pool.Membership{Server: old.URL, Org: "acme", Machine: "laptop"}, pool.StopRequest{Target: pool.Selector{ID: "devbox/" + h.b}})
-	if err == nil || !strings.Contains(err.Error(), "update the server") {
-		t.Fatalf("stop through an old server: %v", err)
 	}
 }
 
@@ -615,10 +604,6 @@ func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, machine := range []string{"self", "remote"} {
-		out, _, err := executeRoot(t, "peek", machine+"/"+id)
-		if err != nil || out != "remote screen\n" {
-			t.Fatal(out, err)
-		}
 		if _, _, err := executeRoot(t, "keys", machine+"/"+id, "escape"); err != nil {
 			t.Fatal(err)
 		}
@@ -626,7 +611,6 @@ func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
 			t.Fatal("accepted Escape")
 		}
 	}
-	// `read --screen` reaches another machine's pane the way peek does.
 	if out, _, err := executeRoot(t, "read", "remote/"+id, "--screen"); err != nil || out != "remote screen\n" {
 		t.Fatal(out, err)
 	}
@@ -635,7 +619,7 @@ func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	if requests != 5 {
+	if requests != 3 {
 		t.Fatalf("%d requests", requests)
 	}
 }

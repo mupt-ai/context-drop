@@ -7,8 +7,7 @@ import (
 	"contextdrop.dev/context-drop/client/agents"
 )
 
-// The calls that ask a machine what its agents wait to be allowed to do, and answer one. A daemon from
-// before them answers unsupported.
+// The calls that ask a machine what its agents wait to be allowed to do, and answer one.
 const (
 	CallApprovals = "approvals"
 	CallDecide    = "decide"
@@ -42,7 +41,7 @@ type LocalDecide struct {
 	Origin *Origin `json:"origin,omitempty"`
 }
 
-// Approver is optional. Older machines and server-hosted agents have none.
+// Approver is optional: server-hosted agents have none.
 type Approver interface {
 	Approvals(context.Context, LocalApprovals) (ApprovalsResult, error)
 	Decide(context.Context, LocalDecide) error

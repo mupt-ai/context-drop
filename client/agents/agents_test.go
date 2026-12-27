@@ -108,7 +108,7 @@ func TestLauncherKindTellsALaunchFromAnotherCommand(t *testing.T) {
 	for command, want := range map[string]string{
 		"cdrop claude --resume x":            Claude,
 		"/opt/bin/cdrop codex":               Codex,
-		"context-drop pi -p hi":              Pi,
+		"cdrop pi -p hi":                     Pi,
 		"cdrop dari claude --continue":       Claude,
 		"/Users/u/.local/bin/cdrop dari agy": Antigravity,
 		"cdrop list":                         "",

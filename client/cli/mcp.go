@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -164,7 +165,7 @@ func sendTool(targets []sdk.SendTargetInfo) map[string]any {
 	if len(targets) > 0 {
 		var places, usages, idHints, replyHints, formats []string
 		for _, t := range targets {
-			place := firstNonEmptyString(t.Title, t.Name)
+			place := cmp.Or(t.Title, t.Name)
 			if t.SendWording != nil && t.SendWording.Place != "" {
 				place = t.SendWording.Place
 			}
@@ -283,11 +284,6 @@ func (s *mcpServer) fetchCatalog(ctx context.Context) (extensionCatalog, bool) {
 	var cat extensionCatalog
 	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(sdk.AudienceAgents)}, &cat)
 	if err != nil {
-		if errors.Is(err, pool.ErrUnsupported) {
-			empty := extensionCatalog{}
-			s.extCatalog.Store(&empty)
-			return empty, true
-		}
 		if was := s.extCatalog.Load(); was != nil {
 			return *was, false
 		}
@@ -298,7 +294,7 @@ func (s *mcpServer) fetchCatalog(ctx context.Context) (extensionCatalog, bool) {
 }
 
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
-	style, _ := orgStyle(ctx, s.client) // a server too old to say has none
+	style, _ := orgStyle(ctx, s.client)
 	cat, _ := s.fetchCatalog(ctx)
 
 	tools := make([]map[string]any, 0, len(builtinTools)+len(cat.Tools))
@@ -443,7 +439,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 	case "people":
 		var in struct{ Person string }
 		_ = json.Unmarshal(args, &in)
-		people, err := orgPeople(ctx, s.client.Membership, pool.PeopleRequest{Person: in.Person})
+		people, err := s.client.People(ctx, pool.PeopleRequest{Person: in.Person})
 		if err != nil {
 			return "", err
 		}
@@ -525,7 +521,7 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 		}
 		_ = json.Unmarshal(msg.Params, &p)
 		s.write(rpcMessage{ID: msg.ID, Result: map[string]any{
-			"protocolVersion": firstNonEmptyString(p.ProtocolVersion, "2025-06-18"),
+			"protocolVersion": cmp.Or(p.ProtocolVersion, "2025-06-18"),
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
 			"serverInfo":      map[string]any{"name": "context-drop", "version": "1"},
 			"instructions":    mcpInstructions,
@@ -565,8 +561,7 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 // connected extensions change, so each reaches running sessions within a minute without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
-		// A server with no mods, or too old to have a style, fails one of these every time; the rest
-		// are still watched. With all failing nothing is known, as when the server can't be reached.
+		// A server that runs no mods fails that one every time; the rest are still watched. With all failing nothing is known, as when the server can't be reached.
 		list, modsErr := listMods(ctx, s.client)
 		if modsErr == nil {
 			s.sawMods(list)

@@ -52,7 +52,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	now := started.Add(time.Hour)
 	live := func(string) bool { return true }
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, live, now); err != nil {
+	if err := SaveShared(home, live, now, SharedChange{Add: []AddedAgent{{ID: "cc-0000000a", Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveShared(home, live, now, SharedChange{Follow: []SharedProcess{{PID: 42, Started: started, Added: started}}}); err != nil {
@@ -72,7 +72,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 
 	// Saving the list again, as `share` does, keeps following the process.
 	list, _ := LoadAdded(home)
-	if err := SaveAdded(home, list, live, now); err != nil {
+	if err := SaveShared(home, live, now, SharedChange{Add: list}); err != nil {
 		t.Fatal(err)
 	}
 	if procs, err := LoadProcesses(home); err != nil || len(procs) != 1 || procs[0].PID != 42 {
@@ -168,7 +168,7 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	now := started.Add(time.Hour)
 	// Added by ID only, as before processes were followed, or resumed since in a new process.
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, func(string) bool { return true }, now); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, now, SharedChange{Add: []AddedAgent{{ID: "cc-0000000a", Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"})
@@ -188,7 +188,7 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 
 	// A session an app runs, or one of several a server holds, is shared by its ID alone.
 	home = t.TempDir()
-	if err := SaveAdded(home, []AddedAgent{{ID: "cx-0000000a", Added: started}}, func(string) bool { return true }, now); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, now, SharedChange{Add: []AddedAgent{{ID: "cx-0000000a", Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	server := followEnv(agents.Process{PID: 50, PPID: 1, Start: started, Command: "codex app-server --listen ws://127.0.0.1:1"})
@@ -291,7 +291,7 @@ func TestFollowAddsEachSessionAnAddedOneMovesOnTo(t *testing.T) {
 	live := func(native string, pid int) agents.Session {
 		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
 	}
-	if err := SaveAdded(home, []AddedAgent{{ID: id("first"), Added: started}}, func(string) bool { return true }, started); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, started, SharedChange{Add: []AddedAgent{{ID: id("first"), Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"}, agents.Process{PID: 43, PPID: 1, Start: started, Command: "claude"})
@@ -336,7 +336,7 @@ func TestSaveSharedKeepsWhatWasAddedSinceTheCommandReadTheFile(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	ended := func(string) bool { return false }
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: now}}, ended, now); err != nil {
+	if err := SaveShared(home, ended, now, SharedChange{Add: []AddedAgent{{ID: "cc-0000000a", Added: now}}}); err != nil {
 		t.Fatal(err)
 	}
 	// `share` has read [a]. Meanwhile the agent cleared, the daemon added b for it, and the agent ended.
@@ -388,7 +388,7 @@ func TestFollowDoesNotShareTheAgentsASharedAgentStarts(t *testing.T) {
 
 	// Under an agent a person shared: its own session, which is already added, and nothing below it.
 	home = t.TempDir()
-	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, func(string) bool { return true }, started); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, started, SharedChange{Add: []AddedAgent{{ID: "cc-0000000a", Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	for scan := 0; scan < 2; scan++ {
@@ -439,7 +439,7 @@ func TestFollowAddsASessionThroughOnesTheDaemonNeverSaw(t *testing.T) {
 	live := func(native string, pid int) agents.Session {
 		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
 	}
-	if err := SaveAdded(home, []AddedAgent{{ID: id("shared"), Added: now}}, func(string) bool { return true }, now); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, now, SharedChange{Add: []AddedAgent{{ID: id("shared"), Added: now}}}); err != nil {
 		t.Fatal(err)
 	}
 	// "between" was forked from "shared", then cleared into "g", between two scans.

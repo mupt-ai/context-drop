@@ -12,7 +12,7 @@ import (
 // Scans lets everything a daemon does share its scans of the machine: its own report every few
 // seconds, and each read, send, ask and seen it answers for the org. One scan runs at a time, and a
 // request that comes in while one runs waits for it, so a burst of requests costs one scan, not one
-// each: requests arriving faster than scans finish used to pile up without end (#168).
+// each.
 type Scans struct {
 	// Reuse is how long after a scan began its result still answers a request; zero is a second.
 	Reuse time.Duration

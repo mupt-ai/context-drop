@@ -43,7 +43,7 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 	}
 
 	// An org that hasn't said: agents are told the default, and `style` prints it.
-	out, said, err := executeRoot(t, "style")
+	out, said, err := executeRoot(t, "people", "style")
 	if err != nil || strings.TrimSpace(out) != pool.DefaultStyle || !strings.Contains(said, "hasn't said") {
 		t.Fatalf("style in an org that hasn't said: %q, %q, %v", out, said, err)
 	}
@@ -58,10 +58,10 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 		t.Fatalf("send, in an org that hasn't said, ends: %q", plain[max(0, len(plain)-120):])
 	}
 
-	if _, _, err := executeRoot(t, "style", "Two sentences.", "No headers."); err != nil {
+	if _, _, err := executeRoot(t, "people", "style", "Two sentences.", "No headers."); err != nil {
 		t.Fatal(err)
 	}
-	if out, _, err := executeRoot(t, "style"); err != nil || strings.TrimSpace(out) != "Two sentences. No headers." {
+	if out, _, err := executeRoot(t, "people", "style"); err != nil || strings.TrimSpace(out) != "Two sentences. No headers." {
 		t.Fatalf("style after setting it: %q, %v", out, err)
 	}
 	// The org's words take the default's place in the tool, and the rest of the tool stays.
@@ -77,12 +77,12 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 		}
 	}
 
-	for _, bad := range [][]string{{"style", ""}, {"style", "--reset", "Loud."}, {"style", strings.Repeat("x", pool.StyleMax+1)}} {
+	for _, bad := range [][]string{{"people", "style", ""}, {"people", "style", "--reset", "Loud."}, {"people", "style", strings.Repeat("x", pool.StyleMax+1)}} {
 		if _, _, err := executeRoot(t, bad...); err == nil {
-			t.Errorf("%q should fail", bad[:2])
+			t.Errorf("%q should fail", bad[2:])
 		}
 	}
-	if _, _, err := executeRoot(t, "style", "--reset"); err != nil {
+	if _, _, err := executeRoot(t, "people", "style", "--reset"); err != nil {
 		t.Fatal(err)
 	}
 	if got := sendAbout(t); got != plain {

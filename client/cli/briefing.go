@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
@@ -71,10 +73,6 @@ func newBriefingCommand() *cobra.Command {
 			return nil
 		},
 	}
-	// --cwd is what Pi's briefing extension from an earlier version passes; the briefing no longer
-	// depends on the directory.
-	cmd.Flags().String("cwd", "", "")
-	_ = cmd.Flags().MarkHidden("cwd")
 	cmd.Flags().StringVar(&as, "as", "", "print it in a harness's own form: antigravity")
 	cmd.Flags().BoolVar(&hook, "hook", false, "run as a harness's session-start hook: read its JSON from standard input, and never fail")
 	return cmd
@@ -96,7 +94,7 @@ func briefingFor(ctx context.Context, as string, hook bool, stdin io.Reader) str
 	if hook {
 		data, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
 		_ = json.Unmarshal(data, &in)
-		in.SessionID = firstNonEmptyString(in.SessionID, in.Conversation)
+		in.SessionID = cmp.Or(in.SessionID, in.Conversation)
 	}
 	env, _, idx, err := discover(ctx)
 	if err != nil {
@@ -134,19 +132,8 @@ func briefingHasTools(kind string) bool {
 	return err == nil
 }
 
-// briefingErr keeps a hook from failing its session: what was printed stands.
-func briefingErr(hook bool, err error) error {
-	if hook {
-		return nil
-	}
-	return err
-}
-
 // briefingCommand is the shell command a harness's session-start hook runs; before goes ahead of
 // --hook, for a harness that takes the briefing in its own form.
 func briefingCommand(exe string, before ...string) string {
-	if strings.ContainsAny(exe, " \t'\"\\$`") {
-		exe = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
-	}
-	return strings.Join(append(append([]string{exe, "briefing"}, before...), "--hook"), " ")
+	return agents.ShellJoin(slices.Concat([]string{exe, "briefing"}, before, []string{"--hook"}))
 }

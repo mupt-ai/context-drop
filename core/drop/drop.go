@@ -39,7 +39,6 @@ func NewID() (string, error) {
 }
 
 func ValidID(id string) bool {
-	// Older servers must reject private IDs even if they share this store.
 	return safeIDPattern.MatchString(strings.TrimPrefix(id, "p."))
 }
 

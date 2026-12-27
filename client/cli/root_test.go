@@ -41,7 +41,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"_through", "agy", "approvals", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "hire", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "opencode", "peek", "people", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
+	want := []string{"_through", "agy", "approvals", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "hire", "init", "invite", "join", "keys", "leave", "list", "machines", "mcp", "mods", "opencode", "people", "pi", "read", "send", "setup", "share", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -70,7 +70,7 @@ func TestHiddenCommandsStillRunAndHaveTheirNewNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"help", "reply", "peek", "keys", "join", "leave", "invite", "deploy", "style", "version"} {
+	for _, name := range []string{"help", "keys", "join", "leave", "invite", "deploy", "version"} {
 		if strings.Contains(root, "\n  "+name+" ") {
 			t.Errorf("help lists %s:\n%s", name, root)
 		}

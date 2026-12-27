@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,7 @@ import (
 	"contextdrop.dev/context-drop/client/agents"
 )
 
-// CallEvents asks a machine for what one of its agents has said and done. A daemon from before it answers
-// unsupported.
+// CallEvents asks a machine for what one of its agents has said and done.
 const CallEvents = "events"
 
 const (
@@ -244,14 +244,14 @@ func toEvent(e transcripts.Event, full bool) (ev Event, ok bool) {
 	case transcripts.KindToolCall:
 		ev.Type, ev.Call, ev.Name, ev.State, ev.Input = EventTool, e.Call, e.Tool, "started", cut(toolInput(e.Input))
 	case transcripts.KindToolResult:
-		ev.Type, ev.Call, ev.Name, ev.State, ev.Output = EventTool, e.Call, e.Tool, "done", cut(firstNonEmpty(e.Text, e.Error))
+		ev.Type, ev.Call, ev.Name, ev.State, ev.Output = EventTool, e.Call, e.Tool, "done", cut(cmp.Or(e.Text, e.Error))
 		if e.Failed {
 			ev.State = "failed"
 		}
 	case transcripts.KindCompaction:
 		ev.Type = EventCompaction
 	case transcripts.KindError:
-		ev.Type, ev.Text = EventError, firstNonEmpty(e.Text, e.Error)
+		ev.Type, ev.Text = EventError, cmp.Or(e.Text, e.Error)
 	default:
 		return ev, false
 	}

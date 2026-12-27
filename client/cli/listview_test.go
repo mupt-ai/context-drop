@@ -139,9 +139,8 @@ func TestListPastTheCapAsksForASearch(t *testing.T) {
 	}
 }
 
-// joinedWithDevbox joins this machine to an org whose other machine, devbox, runs these agents. With
-// old, the org's server is one from before it picked the agents `list` shows.
-func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) *orgserver.Store {
+// joinedWithDevbox joins this machine to an org whose other machine, devbox, runs these agents.
+func joinedWithDevbox(t *testing.T, devbox ...pool.Agent) *orgserver.Store {
 	t.Helper()
 	newFakeMachine(t, "darwin")
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
@@ -154,17 +153,7 @@ func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) *orgserver.S
 	}
 	mux := http.NewServeMux()
 	orgserver.New(store, "", nil).Register(mux)
-	var handler http.Handler = mux
-	if old {
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/list/view") {
-				http.NotFound(w, r)
-				return
-			}
-			mux.ServeHTTP(w, r)
-		})
-	}
-	srv := httptest.NewServer(handler)
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	if out, _, err := executeRoot(t, "setup", "--server", srv.URL, "--name", "laptop", "--invite", token, "--yes"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
@@ -192,32 +181,28 @@ func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) *orgserver.S
 	return store
 }
 
-func TestListInAnOrgShowsBusyAgentsWhateverTheServer(t *testing.T) {
-	for _, old := range []bool{false, true} {
-		t.Run(map[bool]string{false: "server picks", true: "old server"}[old], func(t *testing.T) {
-			joinedWithDevbox(t, old,
-				pool.Agent{ID: "pi-working", Status: agents.StatusWorking, Name: "api", LastActive: "2026-12-04T10:00:03Z"},
-				pool.Agent{ID: "pi-idlesub", Status: agents.StatusIdle, Name: "api tests", Root: "pi-working"},
-				pool.Agent{ID: "pi-idle", Status: agents.StatusIdle, Name: "docs", LastActive: "2026-12-04T10:00:02Z"},
-				pool.Agent{ID: "pi-blocked", Status: agents.StatusBlocked, Name: "deploy", LastActive: "2026-12-04T10:00:01Z"},
-				pool.Agent{ID: "pi-recent", Status: agents.StatusIdle, Name: "lint", LastActive: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)},
-			)
-			out, said, err := executeRoot(t, "list")
-			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-recent"; err != nil || got != want {
-				t.Fatalf("list = %q, want %q (%v)\n%s", got, want, err, out)
-			}
-			if !strings.Contains(said, "2 more are idle or offline; --all lists them.") {
-				t.Errorf("list did not say what it left out: %q", said)
-			}
-			out, _, err = executeRoot(t, "list", "--all")
-			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-idlesub devbox/pi-recent devbox/pi-idle"; err != nil || got != want {
-				t.Fatalf("list --all = %q, want %q (%v)\n%s", got, want, err, out)
-			}
-			out, _, err = executeRoot(t, "list", "-a", "devbox", "DOCS")
-			if got := strings.Join(listedIDs(out), " "); err != nil || got != "devbox/pi-idle" {
-				t.Fatalf("list -a devbox docs = %q (%v)\n%s", got, err, out)
-			}
-		})
+func TestListInAnOrgShowsBusyAgents(t *testing.T) {
+	joinedWithDevbox(t,
+		pool.Agent{ID: "pi-working", Status: agents.StatusWorking, Name: "api", LastActive: "2026-12-04T10:00:03Z"},
+		pool.Agent{ID: "pi-idlesub", Status: agents.StatusIdle, Name: "api tests", Root: "pi-working"},
+		pool.Agent{ID: "pi-idle", Status: agents.StatusIdle, Name: "docs", LastActive: "2026-12-04T10:00:02Z"},
+		pool.Agent{ID: "pi-blocked", Status: agents.StatusBlocked, Name: "deploy", LastActive: "2026-12-04T10:00:01Z"},
+		pool.Agent{ID: "pi-recent", Status: agents.StatusIdle, Name: "lint", LastActive: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)},
+	)
+	out, said, err := executeRoot(t, "list")
+	if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-recent"; err != nil || got != want {
+		t.Fatalf("list = %q, want %q (%v)\n%s", got, want, err, out)
+	}
+	if !strings.Contains(said, "2 more are idle or offline; --all lists them.") {
+		t.Errorf("list did not say what it left out: %q", said)
+	}
+	out, _, err = executeRoot(t, "list", "--all")
+	if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-idlesub devbox/pi-recent devbox/pi-idle"; err != nil || got != want {
+		t.Fatalf("list --all = %q, want %q (%v)\n%s", got, want, err, out)
+	}
+	out, _, err = executeRoot(t, "list", "-a", "devbox", "DOCS")
+	if got := strings.Join(listedIDs(out), " "); err != nil || got != "devbox/pi-idle" {
+		t.Fatalf("list -a devbox docs = %q (%v)\n%s", got, err, out)
 	}
 }
 
@@ -226,35 +211,28 @@ func TestListOfALargeOrgAsksForASearchAndTheServerSendsNoAgents(t *testing.T) {
 	for i := range pool.ListCap + 1 {
 		devbox = append(devbox, pool.Agent{ID: fmt.Sprintf("pi-%04d", i), Status: agents.StatusWorking, Name: fmt.Sprintf("task %d", i)})
 	}
-	for _, old := range []bool{false, true} {
-		t.Run(map[bool]string{false: "server picks", true: "old server"}[old], func(t *testing.T) {
-			joinedWithDevbox(t, old, devbox...)
-			if out, _, err := executeRoot(t, "list", "--json"); err == nil || !strings.Contains(err.Error(), "1001 agents match") {
-				t.Fatalf("list of %d agents: %v\n%.200s", len(devbox), err, out)
-			}
-			if out, _, err := executeRoot(t, "list", "pi-0042"); err != nil || strings.Join(listedIDs(out), " ") != "devbox/pi-0042" {
-				t.Fatalf("list pi-0042: %v\n%s", err, out)
-			}
-			if old {
-				return
-			}
-			// A server that picks sends none of them when there are too many.
-			m, err := membership()
-			if err != nil {
-				t.Fatal(err)
-			}
-			page, err := (pool.Client{Membership: m}).ListView(context.Background(), pool.ListQuery{Limit: pool.ListCap})
-			if err != nil || len(page.Agents) != 0 || page.Matched != pool.ListCap+1 {
-				t.Fatalf("ListView = %d agents, %d matched (%v)", len(page.Agents), page.Matched, err)
-			}
-		})
+	joinedWithDevbox(t, devbox...)
+	if out, _, err := executeRoot(t, "list", "--json"); err == nil || !strings.Contains(err.Error(), "1001 agents match") {
+		t.Fatalf("list of %d agents: %v\n%.200s", len(devbox), err, out)
+	}
+	if out, _, err := executeRoot(t, "list", "pi-0042"); err != nil || strings.Join(listedIDs(out), " ") != "devbox/pi-0042" {
+		t.Fatalf("list pi-0042: %v\n%s", err, out)
+	}
+	// The server sends none of them when there are too many.
+	m, err := membership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := (pool.Client{Membership: m}).ListView(context.Background(), pool.ListQuery{Limit: pool.ListCap})
+	if err != nil || len(page.Agents) != 0 || page.Matched != pool.ListCap+1 {
+		t.Fatalf("ListView = %d agents, %d matched (%v)", len(page.Agents), page.Matched, err)
 	}
 }
 
 func TestListStartedByJSONAndTable(t *testing.T) {
 	const main = "devbox/cc-00000001"
 	const starter = "laptop/cc-00000006"
-	store := joinedWithDevbox(t, false,
+	store := joinedWithDevbox(t,
 		pool.Agent{ID: "cc-00000001", Status: agents.StatusWorking},
 		pool.Agent{ID: "cx-00000002", Root: "cc-00000001", Status: agents.StatusWorking},
 		pool.Agent{ID: "cx-00000003", Status: agents.StatusIdle},
@@ -314,7 +292,7 @@ func TestListStartedByJSONAndTable(t *testing.T) {
 	}
 }
 
-func TestListStartedByRequiresOrgSupport(t *testing.T) {
+func TestListStartedByRequiresAnOrg(t *testing.T) {
 	original := membership
 	t.Cleanup(func() { membership = original })
 	membership = func() (pool.Membership, error) { return pool.Membership{}, pool.ErrNotJoined }
@@ -322,24 +300,5 @@ func TestListStartedByRequiresOrgSupport(t *testing.T) {
 		if _, _, err := executeRoot(t, append([]string{"list"}, args...)...); err == nil || !strings.Contains(err.Error(), "--started-by") {
 			t.Fatalf("list %v: %v", args, err)
 		}
-	}
-	for _, status := range []int{http.StatusNotFound, http.StatusOK} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !strings.HasSuffix(r.URL.Path, "/list/view") {
-					t.Errorf("unexpected fallback: %s", r.URL.Path)
-				}
-				w.WriteHeader(status)
-				fmt.Fprint(w, `{"agents":[{"id":"devbox/cc-00000001"}],"matched":1}`)
-			}))
-			defer srv.Close()
-			membership = func() (pool.Membership, error) {
-				return pool.Membership{Org: "acme", Server: srv.URL, Machine: "laptop"}, nil
-			}
-			out, _, err := executeRoot(t, "list", "--machine", "devbox", "--started-by", "laptop", "--json")
-			if err == nil || !strings.Contains(err.Error(), "update the org server") || strings.Contains(out, "cc-00000001") {
-				t.Fatalf("unsupported server: %q (%v)", out, err)
-			}
-		})
 	}
 }

@@ -3,15 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
-	"strings"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
-// orgStyle is how the org's owners said agents write to people; empty when they haven't, or when the
-// server is too old to say.
+// orgStyle is how the org's owners said agents write to people; empty when they haven't.
 func orgStyle(ctx context.Context, c pool.Client) (string, error) {
 	var res pool.StyleResult
 	err := c.Post(ctx, "style", pool.StyleRequest{}, &res)
@@ -54,15 +51,11 @@ func newStyleCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), text)
 				return nil
 			}
-			text := strings.Join(args, " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
+			text, err := messageText(cmd, args)
+			if err != nil {
+				return err
 			}
-			if text = strings.TrimSpace(text); text == "" && !reset {
+			if text == "" && !reset {
 				return fmt.Errorf("the style is empty; use --reset to go back to what agents are told otherwise")
 			}
 			var res pool.StyleResult

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,11 +145,10 @@ func forgetOrg(cmd *cobra.Command, done string) error {
 // added with `cdrop share`. The daemon takes all and accept as flags. The folders (dirs) are
 // setup's to choose and are kept in shared.json, where the daemon reads them on every scan.
 type shareFlags struct {
-	dirs     []string
-	all      bool
-	none     bool // only added agents: what a new machine does, said out loud to undo --share and --share-all
-	accept   string
-	readOnly bool // the older name for --accept none
+	dirs   []string
+	all    bool
+	none   bool // only added agents: what a new machine does, said out loud to undo --share and --share-all
+	accept string
 	// allowStart is who may start new agents here: pool.StartOrg, pool.StartMine, machine names, and
 	// people's IDs. Empty, or "nobody", is nobody.
 	allowStart []string
@@ -157,8 +157,6 @@ type shareFlags struct {
 func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.all, "share-all", false, "share every agent on this machine")
 	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
-	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
-	_ = cmd.Flags().MarkHidden("read-only")
 	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here, and stop the shared ones: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
 }
 
@@ -167,10 +165,7 @@ func (f shareFlags) set() bool { return len(f.dirs) > 0 || f.all || f.none }
 
 // acceptance is whose messages the shared agents take.
 func (f shareFlags) acceptance() string {
-	if f.readOnly {
-		return pool.AcceptNone
-	}
-	return firstNonEmptyString(f.accept, pool.AcceptOrg)
+	return cmp.Or(f.accept, pool.AcceptOrg)
 }
 
 func (f shareFlags) check() error {
@@ -179,9 +174,6 @@ func (f shareFlags) check() error {
 	}
 	if !pool.ValidAccept(f.acceptance()) {
 		return fmt.Errorf("--accept %q: use org, mine, or none", f.accept)
-	}
-	if f.readOnly && f.accept != pool.AcceptOrg && f.accept != pool.AcceptNone {
-		return fmt.Errorf("--read-only is --accept none; use one of them")
 	}
 	for _, who := range f.allowStart {
 		switch {
@@ -259,8 +251,6 @@ func shareFromArgs(args []string) shareFlags {
 		switch {
 		case args[i] == "--share-all":
 			f.all = true
-		case args[i] == "--read-only":
-			f.accept = pool.AcceptNone
 		case args[i] == "--allow-start" && i+1 < len(args):
 			i++
 			f.allowStart = strings.Split(args[i], ",")
@@ -373,7 +363,6 @@ func newDaemonCommand() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
-			migrateOnStart(log)
 			accept := share.acceptance()
 			switch {
 			case share.all:
@@ -614,25 +603,17 @@ func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]poo
 }
 
 // orgList prints the agents `list` shows across the org. The server picks them, so a large org sends
-// only those; a server older than that sends every agent, and they are picked here the same way.
+// only those.
 func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
 	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
-	client := pool.Client{Membership: m}
-	page, err := client.ListView(cmd.Context(), q)
-	if errors.Is(err, pool.ErrUnsupported) {
-		var shared []pool.Listed
-		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
-			page = q.Page(pool.WithHere(shared, q.Selector, m.Machine, q.Here))
-		}
-	}
+	page, err := (pool.Client{Membership: m}).ListView(cmd.Context(), q)
 	if err != nil {
 		return err
 	}
 	if page.Matched > pool.ListCap {
 		return errListTooLong(page.Matched)
 	}
-	// An older server ignores Statuses and Owner, so they are applied here too.
-	list, hidden := slices.DeleteFunc(page.Agents, func(a pool.Listed) bool { return !q.Keeps(a) }), page.Hidden
+	list, hidden := page.Agents, page.Hidden
 	if asJSON {
 		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return writeJSON(cmd.OutOrStdout(), list)
@@ -676,7 +657,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			cwd = shortPath(cwd)
 		}
 		row := []string{id, a.Kind, a.Status, ago(active), cwd,
-			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-")}
+			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), cmp.Or(a.LocationLabel, "-")}
 		if hasOwner {
 			owner := "-"
 			if a.Owner != nil {
@@ -759,7 +740,6 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 	return pool.SendResult{ID: m.Machine + "/" + target.ID, Delivered: true, Via: got.Delivery}, nil
 }
 
-// localAsk answers a question about a session on this machine from its transcript, the same way.
 // notAnAgent is what ask says of a target no agent here has, which may be meant for a person: a person is asked
 // with send, by their ID.
 func notAnAgent(target string, err error) error {
@@ -778,6 +758,8 @@ func notAPersonID(target string, err error) error {
 	return err
 }
 
+// localAsk answers a question about a session on this machine from its transcript, as the agent this
+// command runs under, if it runs under one, and tells the org's console, as `ask` does.
 func localAsk(ctx context.Context, session, question, from string) (string, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
@@ -936,9 +918,6 @@ func sendOnce(cmd *cobra.Command, target, text, from, key string) error {
 	out, err := (pool.Client{Membership: m}).Send(cmd.Context(), pool.SendRequest{Target: pool.Selector{ID: target}, Text: text, From: from, Agent: callerAgent(cmd.Context()), IdempotencyKey: key})
 	if err != nil {
 		return err
-	}
-	if !out.Idempotent {
-		sayWarning(cmd.ErrOrStderr(), "the org's server is too old to know --idempotency-key: the message was sent, and sending it again would deliver it twice")
 	}
 	for _, r := range out.Results {
 		if out.Duplicate {

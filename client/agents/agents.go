@@ -92,26 +92,19 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	if !ok {
 		return false
 	}
-	if !isCLI(parent.Command) {
+	if commandBase(parent.Command) != "cdrop" {
 		return false
 	}
 	_, launcher := LauncherKind(parent.Command)
 	return !launcher
 }
 
-// isCLI reports whether a command line is Context Drop's CLI. An install from before the rename may
-// still be run as context-drop.
-func isCLI(command string) bool {
-	base := commandBase(command)
-	return base == "cdrop" || base == "context-drop"
-}
-
 // CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
 // to start an agent through. The CLI's tests hold this to the commands it has.
 var CLICommands = []string{
-	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "people", "reply", "upload", "share", "unshare", "invite", "web",
+	"setup", "list", "ls", "read", "keys", "ask", "send", "start", "stop", "people", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "extension", "ext", "extensions", "deploy", "mods", "call", "update",
-	"style", "hire", "uninstall", "version", "whoami", "approvals", "mcp", "briefing", "help", "completion",
+	"hire", "uninstall", "version", "whoami", "approvals", "mcp", "briefing", "help", "completion",
 }
 
 // LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
@@ -119,7 +112,7 @@ var CLICommands = []string{
 // kind). Such a command follows itself, so the agent it starts is shared.
 func LauncherKind(command string) (kind string, ok bool) {
 	words := strings.Fields(command)
-	if len(words) < 2 || !isCLI(command) {
+	if len(words) < 2 || commandBase(command) != "cdrop" {
 		return "", false
 	}
 	if slices.Contains(Kinds, words[1]) {
@@ -159,14 +152,15 @@ func sortSessions(sessions []Session) {
 	})
 }
 
-// relayText wraps a message for a subagent that can only be reached through its parent.
-func relayText(s Session, text, how string) string {
+// relayText wraps a message for a Claude Code subagent, which can only be reached through its parent.
+func relayText(s Session, text string) string {
 	label := s.Name
 	if label == "" {
 		label = lastSegment(s.NativeID)
 	}
-	return fmt.Sprintf("[context-drop relay] The following message is for your subagent %q (id %s). %s Do not act on it yourself.\n\n%s",
-		label, lastSegment(s.NativeID), how, text)
+	id := lastSegment(s.NativeID)
+	return fmt.Sprintf("[context-drop relay] The following message is for your subagent %q (id %s). "+
+		"Forward it to that subagent with the SendMessage tool (to: %q). Do not act on it yourself.\n\n%s", label, id, id, text)
 }
 
 // Send delivers text to s and returns the receiving session and how it was reached. Claude
@@ -190,11 +184,7 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 		if !ok {
 			return s, Delivery{}, fmt.Errorf("parent session of %s is not live", s.ID)
 		}
-		how := "Forward it to that subagent."
-		if s.Agent == Claude {
-			how = fmt.Sprintf("Forward it to that subagent with the SendMessage tool (to: %q).", lastSegment(s.NativeID))
-		}
-		sent, err := p.Send(ctx, env, parent, relayText(s, text, how), opts)
+		sent, err := p.Send(ctx, env, parent, relayText(s, text), opts)
 		return parent, sent, err
 	}
 	sent, err := p.Send(ctx, env, s, text, opts)

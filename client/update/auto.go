@@ -22,7 +22,12 @@ const AutoEnv = "CONTEXT_DROP_AUTO_UPDATE"
 
 // EnvSetting reads AutoEnv: on, and whether it says anything.
 func EnvSetting() (on, set bool) {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(AutoEnv))) {
+	return ParseSwitch(os.Getenv(AutoEnv))
+}
+
+// ParseSwitch reads on or off, and whether s says either.
+func ParseSwitch(s string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "0", "false", "off", "no":
 		return false, true
 	case "1", "true", "on", "yes":
@@ -68,8 +73,7 @@ func Newer(release, current string) bool {
 // Update is a release Auto installed.
 type Update struct {
 	From, To string
-	// Path is the binary it installed, to run in place of this one: Target, or cdrop beside an install
-	// from before cdrop.
+	// Path is the binary it replaced (Target), to run in place of this one.
 	Path string
 }
 
@@ -133,11 +137,10 @@ func (a Auto) Check(ctx context.Context) (Update, bool, error) {
 	if !Newer(latest, a.Current) {
 		return Update{}, false, nil
 	}
-	res, err := install(ctx, a.client(), latest, a.Target, a.Verify)
-	if err != nil {
+	if err := install(ctx, a.client(), latest, a.Target, a.Verify); err != nil {
 		return Update{}, false, fmt.Errorf("installing %s: %w", latest, err)
 	}
-	return Update{From: a.Current, To: latest, Path: res.Path}, true, nil
+	return Update{From: a.Current, To: latest, Path: a.Target}, true, nil
 }
 
 // Run checks on the schedule until it installs a release or ctx ends, and reports the release. A binary

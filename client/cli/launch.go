@@ -1,12 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +106,7 @@ func newStartCommand() *cobra.Command {
 					}, wait, waitTimeout, asJSON)
 				}
 			}
-			abs, err := filepath.Abs(firstNonEmptyString(dir, "."))
+			abs, err := filepath.Abs(cmp.Or(dir, "."))
 			if err != nil {
 				return err
 			}
@@ -118,8 +118,8 @@ func newStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in = firstNonEmptyString(in, cfg.LaunchIn)
-			command = firstNonEmptyString(command, cfg.LaunchCommandFor(kind))
+			in = cmp.Or(in, cfg.LaunchIn)
+			command = cmp.Or(command, cfg.LaunchCommandFor(kind))
 			app := agents.LaunchApp(in)
 			if app != "" && !named && !agents.AppStarts(kind) {
 				// The apps start Claude Code and Codex only; any other agent opens in a multiplexer.
@@ -276,16 +276,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	if req.Dir != "" && !strings.HasPrefix(req.Dir, "/") {
 		return fmt.Errorf("--cwd must be an absolute path on %s", req.Machine)
 	}
-	asked := req.StartOptions.Names()
 	res, err := (pool.Client{Membership: m}).Start(cmd.Context(), req)
-	var perr *pool.Error
-	if len(asked) > 0 && errors.As(err, &perr) && perr.Code == "unsupported" {
-		// A daemon from before StartOptions refuses the call that carries them, and starts nothing.
-		return fmt.Errorf("%s runs a cdrop that cannot start agents with %s: update cdrop on %s", req.Machine, optionWords(asked), req.Machine)
-	}
-	if req.Worktree != nil && errors.Is(err, pool.ErrUnsupported) {
-		return fmt.Errorf("the org server cannot start an agent in a worktree; update the server")
-	}
 	if err != nil {
 		return err
 	}
@@ -314,14 +305,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		}
 		return nil
 	}
-	started := firstNonEmptyString(res.ID, req.Kind+" on "+req.Machine)
-	if missing := slices.DeleteFunc(asked, func(o string) bool { return slices.Contains(res.Applied, o) }); len(missing) > 0 {
-		// An older org server (or an older machine behind it) dropped them: the agent runs, but not as asked.
-		if err := printResult(); err != nil {
-			return err
-		}
-		return fmt.Errorf("started %s, but without %s: the org server or %s runs an older cdrop that drops them; update cdrop on %s, and the server", started, optionWords(missing), req.Machine, req.Machine)
-	}
+	started := cmp.Or(res.ID, req.Kind+" on "+req.Machine)
 	if req.Prompt != "" && !res.Sent {
 		if err := printResult(); err != nil {
 			return err
@@ -338,8 +322,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		// Every path reads with the count of what the session held before the prompt, never from zero
 		// alone: the machine counts it (res.Prior) right before it sends the prompt, fails the start if it
 		// cannot, and says when it cannot tell (PriorUnknown, a prompt on the command line of an agent
-		// whose session turned out to hold something from before the launch). A machine from before Prior takes no agent arguments, so its session is new,
-		// holds none, and zero is right.
+		// whose session turned out to hold something from before the launch).
 		if res.PriorUnknown {
 			if err := printResult(); err != nil {
 				return err
@@ -351,18 +334,6 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		}
 	}
 	return printResult()
-}
-
-// optionWords names start's options as its flags: --in, --command, ..., and agent arguments for args.
-func optionWords(names []string) string {
-	words := make([]string, len(names))
-	for i, n := range names {
-		words[i] = "--" + n
-		if n == "args" {
-			words[i] = "agent arguments"
-		}
-	}
-	return strings.Join(words, ", ")
 }
 
 // shareStarted puts a session start just made on the org's network.
@@ -521,13 +492,4 @@ func screenAdvice(screen string, trust bool) string {
 		return "waiting at a folder-trust prompt; answer it in the pane, or pass --trust"
 	}
 	return "waiting at a first-run " + screen + " screen (such as login); finish it in the pane"
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

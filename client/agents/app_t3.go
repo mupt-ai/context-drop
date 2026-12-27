@@ -168,7 +168,7 @@ func launchT3(ctx context.Context, newEnv func() (*Env, error), providers []Prov
 	if err := json.Unmarshal(out, &started); err != nil || started.ThreadID == "" {
 		return LaunchResult{}, fmt.Errorf("T3 Code started a thread but did not say which: %s", oneLine(string(out), 200))
 	}
-	res := LaunchResult{Mux: AppT3Code, Pane: started.ThreadID, Command: shellJoin(argv), Status: LaunchStarted}
+	res := LaunchResult{Mux: AppT3Code, Pane: started.ThreadID, Command: ShellJoin(argv), Status: LaunchStarted}
 	// With --worktree the agent runs in a checkout T3 Code makes, not in the project folder.
 	worktree := slices.ContainsFunc(rest, func(a string) bool { return a == "--worktree" || strings.HasPrefix(a, "--worktree=") })
 	res, err = awaitInApp(ctx, newEnv, provider, opts, res, AppT3Code, before, launchedAt, worktree)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,7 +235,7 @@ func parseLsof(out []byte) map[string][]int {
 			pid, _ = strconv.Atoi(line[1:])
 		case 'n':
 			name := line[1:]
-			if pid > 0 && !containsInt(result[name], pid) {
+			if pid > 0 && !slices.Contains(result[name], pid) {
 				result[name] = append(result[name], pid)
 			}
 		}
@@ -261,15 +262,6 @@ func lsofCwds(ctx context.Context, pids []int) (map[int]string, error) {
 		}
 	}
 	return result, nil
-}
-
-func containsInt(list []int, v int) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // commandBase returns the executable name of a process command line.

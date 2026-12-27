@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,7 @@ func newDeployCommand() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
-				firstNonEmptyString(strings.Join(res.Can, ", "), "nothing"), res.Name)
+				cmp.Or(strings.Join(res.Can, ", "), "nothing"), res.Name)
 			return nil
 		},
 	}
@@ -84,7 +85,7 @@ func newModsCommand() *cobra.Command {
 			}
 			t := newTable(cmd.OutOrStdout(), "MOD", "CAN", "REQUIRES", "AUTHOR", "DEPLOYED", "STORED", "DESCRIPTION")
 			for _, s := range list {
-				t.row(s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"), formatRequires(s.Requires), s.Author,
+				t.row(s.Name, cmp.Or(strings.Join(s.Can, ","), "-"), formatRequires(s.Requires), s.Author,
 					ago(s.Deployed), humanize.IBytes(uint64(s.Stored)), truncateRunes(s.Description, 60))
 			}
 			return t.flush()
@@ -197,7 +198,7 @@ func modHelp(cmd *cobra.Command, c pool.Client, name string) error {
 	for _, f := range fields {
 		fmt.Fprintf(cmd.OutOrStdout(), " [--%s %s]", f, schema.Properties[f].Type)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "\n\nBy %s, can: %s\n", s.Author, firstNonEmptyString(strings.Join(s.Can, ", "), "nothing"))
+	fmt.Fprintf(cmd.OutOrStdout(), "\n\nBy %s, can: %s\n", s.Author, cmp.Or(strings.Join(s.Can, ", "), "nothing"))
 	if req := formatRequires(s.Requires); req != "-" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Requires: %s\n", req)
 	}

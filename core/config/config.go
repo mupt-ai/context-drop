@@ -563,7 +563,6 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	return fallback, nil
 }
 
-// unquote accepts TOML-style basic ("...") and literal ('...') strings and bare values.
 // LoadCLIConfigFile reads only the config file, without environment
 // overrides, so it can be edited and saved back.
 func LoadCLIConfigFile() (CLIConfig, error) {
@@ -578,14 +577,4 @@ func LoadCLIConfigFile() (CLIConfig, error) {
 // Configured reports whether setup has run or the launcher has been set up.
 func (c CLIConfig) Configured() bool {
 	return c.SetupDone || c.LaunchIn != "" || c.LaunchCommand != "" || len(c.LaunchCommands) > 0
-}
-
-// firstEnv is the first of the named environment variables that is set.
-func firstEnv(names ...string) string {
-	for _, n := range names {
-		if v := os.Getenv(n); v != "" {
-			return v
-		}
-	}
-	return ""
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -57,6 +58,10 @@ func servicePath() (string, error) {
 	return "", errNoServiceManager
 }
 
+// launchdDomain is the launchd domain of this user's login session, and launchdJob the daemon's job in it.
+func launchdDomain() string { return "gui/" + strconv.Itoa(currentUID()) }
+func launchdJob() string    { return launchdDomain() + "/" + launchdLabel }
+
 // daemonLog is where launchd writes the daemon's output. systemd keeps it in the journal.
 func daemonLog() (string, error) {
 	root, err := localhome.Root()
@@ -75,20 +80,7 @@ func daemonExe() (string, error) {
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
 		return "", fmt.Errorf("%s is a temporary `go run` build; install cdrop and run it from there", exe)
 	}
-	return currentNameExe(exe), nil
-}
-
-// currentNameExe is the binary under its own name when exe is a link left by the name the CLI had before
-// cdrop, so the service and every harness config name one path whichever name set them up, and a second
-// setup finds the first's work.
-func currentNameExe(exe string) string {
-	if filepath.Base(exe) != update.LegacyName {
-		return exe
-	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil && filepath.Base(real) == "cdrop" {
-		return real
-	}
-	return exe
+	return exe, nil
 }
 
 // serviceEnv is the environment the daemon needs: this shell's PATH, so it finds tmux, codex, and the
@@ -119,32 +111,33 @@ func installService(args []string) (string, error) {
 		return "", err
 	}
 	if goos == "darwin" {
-		root, err := localhome.Ensure()
+		if _, err := localhome.Ensure(); err != nil {
+			return "", err
+		}
+		logPath, err := daemonLog()
 		if err != nil {
 			return "", err
 		}
-		logPath := filepath.Join(root, "daemon.log")
 		if err := os.WriteFile(path, launchdPlist(argv, serviceEnv(), logPath), 0o644); err != nil {
 			return "", err
 		}
-		domain := "gui/" + strconv.Itoa(currentUID())
-		_, _ = runCombined("launchctl", "bootout", domain+"/"+launchdLabel)
+		_, _ = runCombined("launchctl", "bootout", launchdJob())
 		// bootout returns before the old job is gone, and bootstrap fails until it is.
 		var out []byte
 		for i := 0; i < 10; i++ {
-			if out, err = runCombined("launchctl", "bootstrap", domain, path); err == nil {
+			if out, err = runCombined("launchctl", "bootstrap", launchdDomain(), path); err == nil {
 				return "tail -f " + logPath, nil
 			}
 			time.Sleep(serviceRetry)
 		}
-		return "", fmt.Errorf("launchctl bootstrap: %s", firstNonEmptyString(strings.TrimSpace(string(out)), err.Error()))
+		return "", fmt.Errorf("launchctl bootstrap: %s", cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 	}
 	if err := os.WriteFile(path, systemdService(argv, serviceEnv()), 0o644); err != nil {
 		return "", err
 	}
 	for _, step := range [][]string{{"daemon-reload"}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
 		if out, err := runCombined("systemctl", append([]string{"--user"}, step...)...); err != nil {
-			return "", fmt.Errorf("systemctl --user %s: %s", strings.Join(step, " "), firstNonEmptyString(strings.TrimSpace(string(out)), err.Error()))
+			return "", fmt.Errorf("systemctl --user %s: %s", strings.Join(step, " "), cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 		}
 	}
 	return "journalctl --user -u " + systemdUnit + " -f", nil
@@ -160,7 +153,7 @@ func uninstallService() (bool, error) {
 		return false, nil
 	}
 	if goos == "darwin" {
-		_, _ = runCombined("launchctl", "bootout", "gui/"+strconv.Itoa(currentUID())+"/"+launchdLabel)
+		_, _ = runCombined("launchctl", "bootout", launchdJob())
 	} else {
 		_, _ = runCombined("systemctl", "--user", "disable", "--now", systemdUnit)
 	}
@@ -185,12 +178,12 @@ func restartService() (bool, error) {
 	}
 	var out []byte
 	if goos == "darwin" {
-		out, err = runCombined("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(currentUID())+"/"+launchdLabel)
+		out, err = runCombined("launchctl", "kickstart", "-k", launchdJob())
 	} else {
 		out, err = runCombined("systemctl", "--user", "restart", systemdUnit)
 	}
 	if err != nil {
-		return true, fmt.Errorf("%s", firstNonEmptyString(strings.TrimSpace(string(out)), err.Error()))
+		return true, fmt.Errorf("%s", cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 	}
 	return true, nil
 }
@@ -213,7 +206,7 @@ func readService() (st serviceState, ok bool, err error) {
 	}
 	st.Path = path
 	if goos == "darwin" {
-		out, err := runCombined("launchctl", "print", "gui/"+strconv.Itoa(currentUID())+"/"+launchdLabel)
+		out, err := runCombined("launchctl", "print", launchdJob())
 		if err != nil {
 			return st, true, nil // written but not loaded
 		}
@@ -306,41 +299,31 @@ func systemdService(argv []string, env [][2]string) []byte {
 // serviceArgs are the arguments the installed service runs the daemon with (what follows "daemon"), or
 // ok=false when no service is installed. They are where a machine's sharing is kept.
 func serviceArgs() (args []string, ok bool, err error) {
-	argv, path, err := serviceArgv()
-	if path == "" || err != nil {
-		return nil, false, err
-	}
-	for i, a := range argv {
-		if a == "daemon" && i > 0 {
-			return argv[i+1:], true, nil
-		}
-	}
-	return nil, false, fmt.Errorf("%s does not run `cdrop daemon`", shortPath(path))
-}
-
-// serviceArgv is the command line the installed service runs, binary first, and the service's path, which
-// is "" when no service is installed.
-func serviceArgv() (argv []string, path string, err error) {
-	path, err = servicePath()
+	path, err := servicePath()
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
+	var argv []string
 	if goos == "darwin" {
-		return plistProgramArguments(data), path, nil
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if rest, found := strings.CutPrefix(line, "ExecStart="); found {
-			argv = systemdWords(rest)
+		argv = plistProgramArguments(data)
+	} else {
+		for _, line := range strings.Split(string(data), "\n") {
+			if rest, found := strings.CutPrefix(line, "ExecStart="); found {
+				argv = systemdWords(rest)
+			}
 		}
 	}
-	return argv, path, nil
+	if len(argv) < 2 || argv[1] != "daemon" {
+		return nil, false, fmt.Errorf("%s does not run `cdrop daemon`", shortPath(path))
+	}
+	return argv[2:], true, nil
 }
 
 // plistProgramArguments reads the strings of a launchd plist's ProgramArguments.

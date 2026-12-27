@@ -198,8 +198,8 @@ func TestAgentArgv(t *testing.T) {
 			t.Errorf("agentArgv(%+v) = %q, want it refused", bad, argv)
 		}
 	}
-	if got := shellJoin([]string{"dari", "claude", "--name", "it's here"}); got != `dari claude --name 'it'\''s here'` {
-		t.Errorf("shellJoin = %s", got)
+	if got := ShellJoin([]string{"dari", "claude", "--name", "it's here"}); got != `dari claude --name 'it'\''s here'` {
+		t.Errorf("ShellJoin = %s", got)
 	}
 }
 

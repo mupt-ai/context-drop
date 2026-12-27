@@ -163,10 +163,10 @@ func TestStartCodexAtATrustPromptKeepsItsPrompt(t *testing.T) {
 	}
 }
 
-func TestLocalPaneCLIRequiresExactID(t *testing.T) {
-	commands := fakeMuxHost(t, strings.Repeat("history\n", 80)+"  update\n")
+func TestKeysRequiresAnExactID(t *testing.T) {
+	commands := fakeMuxHost(t, "")
 	id := agents.MakeID(agents.Claude, "in-rex")
-	for _, args := range [][]string{{"keys", id, "enter now"}, {"keys", "block:b1", "enter"}, {"peek", id[:6]}, {"peek", id, "--lines", "0"}} {
+	for _, args := range [][]string{{"keys", id, "enter now"}, {"keys", "block:b1", "enter"}} {
 		if _, _, err := executeRoot(t, args...); err == nil {
 			t.Fatal(args)
 		}
@@ -174,22 +174,13 @@ func TestLocalPaneCLIRequiresExactID(t *testing.T) {
 	if len(*commands) != 0 {
 		t.Fatalf("invalid args ran commands: %v", *commands)
 	}
-	for _, tc := range []struct {
-		args  []string
-		lines int
-	}{{[]string{"peek", id}, 50}, {[]string{"peek", id, "--lines", "1"}, 1}, {[]string{"peek", id, "--lines", "200"}, 81}} {
-		out, _, err := executeRoot(t, tc.args...)
-		if err != nil || strings.Count(out, "\n") != tc.lines || !strings.HasSuffix(out, "  update\n") {
-			t.Fatalf("%v: %q %v", tc.args, out, err)
-		}
-	}
 	if out, _, err := executeRoot(t, "keys", id, "shift+left"); err != nil || out != "Sent shift+left to "+id+".\n" {
 		t.Fatalf("keys: %q %v", out, err)
 	}
 	if got := (*commands)[len(*commands)-1]; got != "rex send-key -s session:s1 -b block:b1 shift+left" {
 		t.Fatal(got)
 	}
-	if _, _, err := executeRoot(t, "peek", "cc-0000dead"); err == nil {
+	if _, _, err := executeRoot(t, "keys", "cc-0000dead", "enter"); err == nil {
 		t.Fatal("accepted missing ID")
 	}
 }

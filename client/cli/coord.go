@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -256,31 +255,11 @@ func selfID(ctx context.Context, env *agents.Env, idx agents.Index) string {
 
 // stopRemote stops agents on other machines through the org: one by its org ID, or the top-level agents
 // of one machine. Each machine applies the guards of a stop there (a working or blocked agent needs
-// Force, a subagent is refused) and takes the stop only from whoever it lets start agents on it. A server
-// or machine whose cdrop is from before this says so, in the error or in that agent's result.
+// Force, a subagent is refused) and takes the stop only from whoever it lets start agents on it.
 func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([]pool.StopResult, error) {
 	if req.Timeout != nil && (*req.Timeout < 0 || *req.Timeout > pool.MaxStopTimeout) {
 		return nil, fmt.Errorf("--timeout for an agent on another machine is from 0 to at most %s", pool.MaxStopTimeout)
 	}
 	out, err := (pool.Client{Membership: m}).Stop(ctx, req)
-	if errors.Is(err, pool.ErrUnsupported) {
-		if req.RemoveWorktree {
-			return nil, fmt.Errorf("the org server cannot stop agents with worktree cleanup: update the server")
-		}
-		return nil, fmt.Errorf("the org's server runs a cdrop that cannot stop agents on other machines: update the server")
-	}
-	if err != nil {
-		return nil, err
-	}
-	for i, r := range out.Results {
-		if r.Error != nil && r.Error.Code == "unsupported" {
-			machine, _, _ := pool.SplitID(r.ID)
-			if req.RemoveWorktree {
-				out.Results[i].Error = pool.Errorf("unsupported", "%s cannot stop agents with worktree cleanup: update cdrop on %s", machine, machine)
-				continue
-			}
-			out.Results[i].Error = pool.Errorf("unsupported", "%s runs a cdrop that cannot stop agents for another machine: update cdrop on %s", machine, machine)
-		}
-	}
-	return out.Results, nil
+	return out.Results, err
 }

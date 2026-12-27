@@ -11,7 +11,7 @@ import (
 
 // Keep the standalone skill available to offline installs of the single binary.
 //
-//go:generate cp ../../../skills/context-drop/SKILL.md context-drop.md
+//go:generate cp ../../skills/context-drop/SKILL.md context-drop.md
 //go:embed context-drop.md
 var cliSkill string
 

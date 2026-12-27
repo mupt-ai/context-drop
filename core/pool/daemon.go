@@ -2,6 +2,7 @@ package pool
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,7 +98,7 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	if d.Accept != "" {
 		header.Set(AcceptHeader, d.Accept)
 	}
-	header.Set(AllowStartHeader, firstNonEmpty(strings.Join(d.AllowStart, ","), StartNobody))
+	header.Set(AllowStartHeader, cmp.Or(strings.Join(d.AllowStart, ","), StartNobody))
 	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
@@ -208,162 +209,73 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 	return Dispatch(ctx, d.Local, call.Name, call.Input)
 }
 
-// Dispatch answers one call the server relays to a machine: a read, a send, or an ask.
+// hireStarter is a Local that takes the starts a hire makes within the scope its owner approved.
+type hireStarter interface {
+	startScoped(context.Context, LocalStart) (StartResult, error)
+	startHire(context.Context, LocalStart) (StartResult, error)
+	hireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
+	hireSessions(context.Context, LocalSessions) (SessionsResult, error)
+}
+
+// Dispatch answers one call the server relays to a machine.
 func Dispatch(ctx context.Context, local Local, name string, input json.RawMessage) (any, error) {
 	switch name {
 	case "read":
-		var in LocalRead
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		return local.Read(ctx, in)
+		return call(ctx, local, name, input, Local.Read)
 	case "send":
-		var in LocalSend
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		return local.Send(ctx, in)
+		return call(ctx, local, name, input, Local.Send)
 	case "ask":
-		var in LocalAsk
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		return local.Ask(ctx, in)
+		return call(ctx, local, name, input, Local.Ask)
 	case "seen":
-		var in LocalSeen
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		return local.Seen(ctx, in)
+		return call(ctx, local, name, input, Local.Seen)
 	case CallHireStart:
-		var in LocalStart
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		if m, ok := local.(interface {
-			startHire(context.Context, LocalStart) (StartResult, error)
-		}); ok {
-			return m.startHire(ctx, in)
-		}
+		return call(ctx, local, name, input, hireStarter.startHire)
 	case CallHireStartsIn:
-		var in LocalStartsIn
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		if m, ok := local.(interface {
-			hireStartsIn(context.Context, LocalStartsIn) (StartPlace, error)
-		}); ok {
-			return m.hireStartsIn(ctx, in)
-		}
+		return call(ctx, local, name, input, hireStarter.hireStartsIn)
 	case CallHireSessions:
-		var in LocalSessions
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		if m, ok := local.(interface {
-			hireSessions(context.Context, LocalSessions) (SessionsResult, error)
-		}); ok {
-			return m.hireSessions(ctx, in)
-		}
-	case CallStart, CallStartWith, CallStartLaunch, CallStartWorktree, CallStartWorktreeScoped:
-		var in LocalStart
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		if name == CallStartWorktreeScoped {
-			checked, ok := local.(interface {
-				startScoped(context.Context, LocalStart) (StartResult, error)
-			})
-			if !ok {
-				return nil, Errorf("unsupported", "this daemon cannot verify a worktree repository")
-			}
-			return checked.startScoped(ctx, in)
-		}
-		starter, ok := local.(Starter)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
-		}
-		return starter.Start(ctx, in)
+		return call(ctx, local, name, input, hireStarter.hireSessions)
+	case CallStartWorktreeScoped:
+		return call(ctx, local, name, input, hireStarter.startScoped)
+	case CallStart, CallStartLaunch:
+		return call(ctx, local, name, input, Starter.Start)
 	case CallStartsIn:
-		var in LocalStartsIn
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		placer, ok := local.(StartPlacer)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine's Context Drop cannot say where agents start")
-		}
-		return placer.StartsIn(ctx, in)
-	case CallEvents:
-		var in LocalEvents
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		reader, ok := local.(EventReader)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine cannot read agents' events")
-		}
-		return reader.Events(ctx, in)
-	case CallApprovals:
-		var in LocalApprovals
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		a, ok := local.(Approver)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine cannot answer agents' prompts")
-		}
-		return a.Approvals(ctx, in)
-	case CallDecide:
-		var in LocalDecide
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		a, ok := local.(Approver)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine cannot answer agents' prompts")
-		}
-		return struct{}{}, a.Decide(ctx, in)
-	case CallPeek:
-		var in PeekRequest
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, Errorf("bad_request", "%v", err)
-		}
-		p, ok := local.(PaneControl)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine cannot read agent screens")
-		}
-		return p.Peek(ctx, in)
-	case CallKeys:
-		var in LocalKeys
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, Errorf("bad_request", "%v", err)
-		}
-		p, ok := local.(PaneControl)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine cannot send keys to agents")
-		}
-		return struct{}{}, p.Keys(ctx, in)
+		return call(ctx, local, name, input, StartPlacer.StartsIn)
 	case CallStop, CallStopWorktree:
-		var in LocalStop
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		stopper, ok := local.(Stopper)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine's Context Drop cannot stop agents")
-		}
-		return stopper.Stop(ctx, in)
+		return call(ctx, local, name, input, Stopper.Stop)
 	case CallSessions:
-		var in LocalSessions
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, err
-		}
-		lister, ok := local.(SessionLister)
-		if !ok {
-			return nil, Errorf("unsupported", "this machine's Context Drop cannot list its sessions")
-		}
-		return lister.Sessions(ctx, in)
+		return call(ctx, local, name, input, SessionLister.Sessions)
+	case CallEvents:
+		return call(ctx, local, name, input, EventReader.Events)
+	case CallApprovals:
+		return call(ctx, local, name, input, Approver.Approvals)
+	case CallDecide:
+		return call(ctx, local, name, input, func(a Approver, ctx context.Context, in LocalDecide) (struct{}, error) {
+			return struct{}{}, a.Decide(ctx, in)
+		})
+	case CallPeek:
+		return call(ctx, local, name, input, PaneControl.Peek)
+	case CallKeys:
+		return call(ctx, local, name, input, func(p PaneControl, ctx context.Context, in LocalKeys) (struct{}, error) {
+			return struct{}{}, p.Keys(ctx, in)
+		})
 	}
-	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", name)
+	return nil, cannotAnswer(name)
+}
+
+// cannotAnswer refuses a call the machine has no way to answer: a hire's has no terminal, say.
+func cannotAnswer(name string) error {
+	return Errorf("unsupported", "this machine cannot answer %q", name)
+}
+
+// call decodes a call's input and has local answer it with do, a method of the interface Part.
+func call[Part, In, Out any](ctx context.Context, local Local, name string, input json.RawMessage, do func(Part, context.Context, In) (Out, error)) (any, error) {
+	part, ok := local.(Part)
+	if !ok {
+		return nil, cannotAnswer(name)
+	}
+	var in In
+	if err := json.Unmarshal(input, &in); err != nil {
+		return nil, Errorf("bad_request", "%v", err)
+	}
+	return do(part, ctx, in)
 }

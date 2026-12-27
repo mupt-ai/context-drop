@@ -243,7 +243,7 @@ func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
 	}
 
 	// A shell command spawned by the managed daemon (PID 300) still resolves via SelfCandidates.
-	h.procs[500] = Process{PID: 500, PPID: 300, Command: "context-drop list"}
+	h.procs[500] = Process{PID: 500, PPID: 300, Command: "cdrop list"}
 	cands, err := SelfCandidates(context.Background(), h.env(), idx, 500)
 	if err != nil || len(cands) != 8 {
 		t.Fatalf("SelfCandidates under daemon = %d (%v), want 8 top-level sessions", len(cands), err)

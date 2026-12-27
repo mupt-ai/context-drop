@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// tailBytes bounds how much of a transcript is parsed for reading and status.
-const tailBytes = 8 << 20
-
 // readJSONLTail decodes the JSON objects in the last max bytes of a JSONL file.
 // A partial first line is dropped.
 func readJSONLTail(path string, max int64) ([]map[string]any, error) {

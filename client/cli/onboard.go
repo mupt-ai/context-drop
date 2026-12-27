@@ -1,20 +1,19 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/client/clikit"
-	"contextdrop.dev/context-drop/client/update"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
 	"contextdrop.dev/context-drop/core/pool"
@@ -69,7 +68,7 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 
 func (f *machineFlags) check(cmd *cobra.Command) error {
 	if f.local {
-		for _, name := range []string{"join", "invite", "new-org", "admin-token", "server", "org", "name", "share", "share-all", "share-none", "accept", "read-only", "allow-start"} {
+		for _, name := range []string{"join", "invite", "new-org", "admin-token", "server", "org", "name", "share", "share-all", "share-none", "accept", "allow-start"} {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("--local cannot be combined with --%s", name)
 			}
@@ -112,8 +111,6 @@ type machineState struct {
 	service   bool
 	installed shareFlags
 	args      []string
-	// exe is the binary the service runs.
-	exe string
 	// share is what the machine shares now: the service's flags, with the shared folders (folders,
 	// kept in shared.json).
 	share   shareFlags
@@ -136,9 +133,6 @@ func readMachineState(f *machineFlags) (machineState, error) {
 		return st, fmt.Errorf("an org service is installed; remove it before local setup")
 	}
 	st.args, _, _ = serviceArgs()
-	if argv, _, err := serviceArgv(); err == nil && len(argv) > 0 {
-		st.exe = argv[0]
-	}
 	st.share = st.installed
 	if st.joined {
 		if home, err := localhome.Root(); err == nil {
@@ -208,7 +202,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 		p.name = pool.MachineName(host)
 	}
 	// What to share: what the flags say, else what the installed daemon shares, else only added agents.
-	acceptGiven := cmd.Flags().Changed("accept") || cmd.Flags().Changed("read-only")
+	acceptGiven := cmd.Flags().Changed("accept")
 	p.share = shareFlags{none: true, accept: f.share.acceptance()}
 	p.acceptFromFlags = acceptGiven
 	if st.service {
@@ -282,20 +276,7 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 	if !p.state.service {
 		return args, true, nil
 	}
-	// The arguments the service file has, not the choices read back from them: one written by an older
-	// version, with a flag the daemon no longer takes, is written again.
-	return args, !slices.Equal(args, p.state.args) || p.state.runsLegacyName(), nil
-}
-
-// runsLegacyName reports whether the service runs this binary by its name from before cdrop, through
-// the context-drop link left beside it, as a service installed then does until setup writes it again.
-// A context-drop that is some other binary is not this one's to replace.
-func (st machineState) runsLegacyName() bool {
-	if filepath.Base(st.exe) != update.LegacyName {
-		return false
-	}
-	exe, err := daemonExe()
-	return err == nil && filepath.Base(exe) == "cdrop" && sameFile(st.exe, exe)
+	return args, !slices.Equal(args, p.state.args), nil
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a
@@ -386,7 +367,7 @@ func (p *setupPlan) connect(ctx context.Context, approval func(pool.DeviceStart,
 	case howInvite:
 		m, err = pool.Join(ctx, nil, p.server, p.invite, p.name)
 	case howNewOrg:
-		m, err = pool.Signup(ctx, nil, p.server, p.org, p.name, firstNonEmptyString(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
+		m, err = pool.Signup(ctx, nil, p.server, p.org, p.name, cmp.Or(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
 	case howTailnet:
 		m, err = p.joinTailnet(ctx)
 	default:
@@ -717,7 +698,7 @@ func (p *setupPlan) command(join bool) string {
 	}
 	add(f.share.none, "--share-none")
 	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
-	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), pool.StartNobody))
+	add(p.allowStartFromFlags, "--allow-start="+cmp.Or(strings.Join(f.share.starters(), ","), pool.StartNobody))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
 	add(f.agents.mcp, "--mcp")
 	add(f.agents.briefing, "--briefing")
@@ -866,8 +847,7 @@ const (
 func joinInBrowser(ctx context.Context, server, name string, approval func(req pool.DeviceStart, opened bool)) (pool.Membership, error) {
 	req, err := pool.StartDevice(ctx, nil, server, pool.DeviceAsk{Machine: name, OS: osName(), Version: version})
 	if err != nil {
-		var perr *pool.Error
-		if (errors.As(err, &perr) && perr.Code == "unsupported") || strings.HasPrefix(err.Error(), "404") {
+		if perr := new(pool.Error); errors.As(err, &perr) && perr.Code == "unsupported" {
 			return pool.Membership{}, errNoSignIn{server}
 		}
 		return pool.Membership{}, err

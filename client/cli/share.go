@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -225,7 +226,8 @@ func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Ses
 		n.unfollow = append(n.unfollow, pid)
 		// Only the agent and a command that started it would follow themselves again; the shell and
 		// terminal above them never do.
-		if p, ok := table[pid]; ok && !p.Start.IsZero() && (pid == s.PID || isLauncher(p.Command)) {
+		p := table[pid]
+		if _, launcher := agents.LauncherKind(p.Command); !p.Start.IsZero() && (pid == s.PID || launcher) {
 			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC(), Session: s.ID})
 		}
 	}
@@ -549,7 +551,7 @@ func agentHeadings(sessions []agents.Session) []string {
 	headings := make([]string, len(sessions))
 	for i, s := range sessions {
 		if i == 0 || sessions[i-1].Agent != s.Agent {
-			headings[i] = firstNonEmptyString(harnessNames[s.Agent], s.Agent) + ansiReset + ansiGray + fmt.Sprintf(" · %d", count[s.Agent])
+			headings[i] = cmp.Or(harnessNames[s.Agent], s.Agent) + ansiReset + ansiGray + fmt.Sprintf(" · %d", count[s.Agent])
 		}
 	}
 	return headings
@@ -728,12 +730,4 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	t.close()
 	warnDaemon(cmd, len(shared)+len(picked) > 0)
 	return nil
-}
-
-// isLauncher reports whether command is `cdrop <harness>`, or `cdrop PROGRAM <harness>` (the same
-// under the CLI's old name, from an install made before the rename): a command that starts an agent
-// and follows itself so the agent is shared.
-func isLauncher(command string) bool {
-	_, ok := agents.LauncherKind(command)
-	return ok
 }
