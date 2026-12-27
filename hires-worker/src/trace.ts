@@ -63,7 +63,7 @@ export async function receipt(storage: durable.Storage, primary: durable.Settled
 		last = record;
 	}
 	const result = primary.status === "done" ? last : primary;
-	return { failed: result.status === "done" ? "" : await failure(harness, result), accepted };
+	return { failed: result.status === "done" ? "" : (await failure(harness, result)).slice(0, 300), accepted };
 }
 
 // pi retains withdrawn IDs. Find the first unused or admitted suffix in

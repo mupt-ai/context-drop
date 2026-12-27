@@ -168,7 +168,7 @@ test("an unterminated provider stream does not start a new logical invocation", 
 
 test("a definite provider refusal settles without parking the journal", { timeout: 10000 }, async (t) => {
 	const org = await intentGate(t, Number.POSITIVE_INFINITY);
-	const model = await scriptedModel([{ refuse: [401, { error: { message: "synthetic authorization refusal", type: "invalid_request_error" } }] }, { say: "next input ran" }]);
+	const model = await scriptedModel([{ refuse: [401, { error: { message: "synthetic authorization refusal ".repeat(2500), type: "invalid_request_error" } }] }, { say: "next input ran" }]);
 	t.after(() => { model.server.closeAllConnections(); model.server.close(); });
 	const worker = await startWorker(t);
 	const socket = await connect(t, worker.endpoint);
@@ -180,6 +180,7 @@ test("a definite provider refusal settles without parking the journal", { timeou
 	const result = await socket.next();
 	assert.equal(result?.status, 200, "an explicit refusal has a known outcome");
 	assert.match(result?.result?.failed ?? "", /model_error/);
+	assert.ok(result!.result!.failed.length <= 300);
 	assert.equal(model.seen.length, 1);
 	const journal = org.logs.get(scope) ?? [];
 	const resolution = journal.map((e) => JSON.parse(e.data)).find((e) => e.invocation === null);
@@ -193,6 +194,7 @@ test("a definite provider refusal settles without parking the journal", { timeou
 	const replay = await next.next();
 	assert.equal(replay?.status, 200);
 	assert.match(replay?.result?.failed ?? "", /model_error/);
+	assert.ok(replay!.result!.failed.length <= 300);
 	assert.equal(model.seen.length, 1, "recovering a known refusal must be read-only");
 	const follow = { ...input, id: "after-refusal" };
 	org.authorized.set(follow.id, scope);
