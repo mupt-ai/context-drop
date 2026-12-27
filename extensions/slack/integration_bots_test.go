@@ -102,11 +102,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	waitFor(t, "DM after restart", func() bool { return laptop.SentCount() == 4 })
 	ev("E7b", threadEvent("U0000ALX", "C0000DEP", "1700000030.000000", "still there?", "1700000033.000000"))
 	waitFor(t, "thread reply after restart", func() bool { return laptop.SentCount() == 5 })
-	for _, seen := range []string{"status?", "and?", "yes", "still there?"} {
-		laptop.TakeIn("cc-00000001", seen)
-	}
-	waitFor(t, "prior receipts settled", func() bool { return len(fs.reactions("remove", "1700000033.000000")) == 1 })
-
+	// Leave the thread and the DM unread. Each conversation gets one notice.
 	ev("E7c", msgEvent("U0000ALX", "D0000ALX", "and the docs?", "1700000034.000000"))
 	ev("E7d", msgEvent("U0000ALX", "D0000ALX", "hello?", "1700000035.000000"))
 	waitFor(t, "unread DMs", func() bool { return laptop.SentCount() == 7 })
@@ -114,11 +110,16 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	saved := laptop.AgentList
 	laptop.AgentList = nil
 	laptop.Mu.Unlock()
-	waitFor(t, "ended notice", func() bool { return len(fs.posted("ended before it saw your message")) > 0 })
-	time.Sleep(300 * time.Millisecond)
-	if said := fs.posted("ended before it saw your message"); len(said) != 1 || !strings.Contains(said[0], `cdrop slack bots restart "Shipper"`) {
-		t.Fatalf("ended notices: %q", said)
+	const restart = "ended before it saw your message. `cdrop slack bots restart \"Shipper\""
+	waitFor(t, "both restart notices", func() bool { return len(fs.posted(restart)) >= 2 })
+	var channels []string
+	for _, post := range fs.called("chat.postMessage") {
+		if strings.Contains(post["text"].(string), restart) {
+			channels = append(channels, post["channel"].(string))
+		}
 	}
+	slices.Sort(channels)
+	require.Slice(t, channels, []string{"C0000DEP", "D0000ALX"})
 	laptop.Mu.Lock()
 	laptop.AgentList = saved
 	laptop.Mu.Unlock()
