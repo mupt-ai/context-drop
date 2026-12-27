@@ -145,13 +145,13 @@ func TestTheConsoleSendsNothingWithoutTelemetry(t *testing.T) {
 
 // Every page the console has is a view the server counts; a new page left out would go uncounted.
 func TestEveryConsolePageIsACountedView(t *testing.T) {
-	js, err := webFiles.ReadFile("web/app.js")
+	js, err := webFiles.ReadFile("web/console/router.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pages := regexp.MustCompile(`const PAGES = \{([^}]*)\}`).FindSubmatch(js)
 	if pages == nil {
-		t.Fatal("app.js has no PAGES")
+		t.Fatal("router.js has no PAGES")
 	}
 	for _, m := range regexp.MustCompile(`"?([a-z-]+)"?: "`).FindAllSubmatch(pages[1], -1) {
 		if !slices.Contains(consoleViews, string(m[1])) {

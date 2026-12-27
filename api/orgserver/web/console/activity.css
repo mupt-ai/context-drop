@@ -1,0 +1,8 @@
+/* The activity log: when, what, and from where. */
+.activity td { font-size: 13px; }
+.activity td:first-child { width: 1%; white-space: nowrap; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.activity td:last-child { width: 1%; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: hsl(var(--faint)); }
+.event { line-height: 20px; overflow-wrap: anywhere; }
+.event .id { font-size: 12px; }
+.event .chip { margin: 0 0 0 8px; }
+.chip.refused { background: hsl(var(--warning) / 0.12); color: hsl(var(--warning)); }

@@ -12,7 +12,9 @@ const data = {
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
     agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, org_keys: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
-  chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
+  "agents/luka/machines": [{ name: "old-desk", given: true, lets: true, folders: ["/legacy"] }],
+  "agents/luka/keys": { keys: [{ label: "Legacy", at: user.added_at, tools: false }] },
+  chat: { conversations: [] }, activity: { events: [{ id: 1, at: user.added_at, event: "connection.added", actor: "Ada", target: "Persistent agent luka" }] }, mods: { enabled: true, mods: [] },
 };
 
 async function check(browser, width) {
@@ -31,10 +33,11 @@ async function check(browser, width) {
   const writes = [];
   let failure;
   await page.route("**/*", async route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const file = new URL(route.request().url()).pathname.slice(1) || "console/index.html";
     if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../web", file) });
     const key = file.slice(4);
     await holds.get(key);
+    if (key === "agents/luka/machine-access") return route.fulfill({ status: 404, json: {} });
     if (key === failure) return route.fulfill({ status: 500, json: {} });
     if (key === "me" && failure === "signed-out") return route.fulfill({ json: { logins: [] } });
     if (key === "agents/luka" && route.request().method() === "PUT") writes.push(route.request().postDataJSON());
@@ -79,7 +82,7 @@ async function check(browser, width) {
   assert.deepEqual((await layout()).map(n => n.slice(0, 3)), initial.map(n => n.slice(0, 3)));
   assert.ok(await fits());
   const first = await change.elementHandle();
-  await page.evaluate(() => refresh());
+  await page.evaluate(async () => (await import("/console/session.js")).refresh());
   assert.ok(await first.evaluate(n => n.isConnected));
   const link = name => page.locator(".hire-tabs").getByText(name, { exact: true });
   const save = page.locator("#hire-detail").getByRole("button", { name: "Save", exact: true });
@@ -116,6 +119,15 @@ async function check(browser, width) {
     await page.locator(view + " .bone:visible").first().waitFor({ state: "hidden" });
     assert.ok(await fits(), `${width}: ${hash} ready`);
   }
+  await go("activity");
+  await page.getByText("Ada made the hire luka").waitFor();
+  await go("hires/luka/access");
+  await page.getByText("/legacy", { exact: true }).waitFor();
+  assert.equal(await page.locator(".hire-machine-row button").count(), 0);
+  await go("hires/luka/team");
+  await page.locator('.hire-stack[data-tab="luka/messaging"]').waitFor();
+  await go("hires/luka/api");
+  await page.getByText("Reply Only", { exact: true }).waitFor();
   credentials.org = [];
   await go("credentials");
   const saved = page.locator("#hire-saved");
@@ -161,13 +173,13 @@ async function check(browser, width) {
   }
   credentials.mine = [{ kind: "plan", name: "ChatGPT", subscription: true, account: "ada@example.invalid" }];
   credentials.org = [{ kind: "nova" }, { kind: "e2b" }];
-  await page.evaluate(() => hireHooks.render());
+  await page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   await saved.getByText("ada@example.invalid").waitFor();
   assert.equal(await saved.locator(".hire-card").count(), 3);
   assert.equal(await saved.locator('.hire-card button[aria-haspopup="menu"]').count(), 3);
   assert.ok(await fits());
   credentials.can_org = false;
-  await page.evaluate(() => hireHooks.render());
+  await page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   await saved.getByLabel("Actions for Nova").waitFor({ state: "hidden" });
   assert.ok(await saved.getByLabel("Actions for ChatGPT").isVisible());
   failure = "chat";
@@ -252,6 +264,15 @@ async function check(browser, width) {
   await row.waitFor();
   assert.ok(await make.isEnabled());
   offRouteCreds();
+
+  // The previous console stored the last org as plain text. Keep it when no org is in the URL.
+  assert.equal(await page.evaluate(() => localStorage.getItem("cd-org")), "demo");
+  await page.evaluate(() => localStorage.setItem("cd-agents:demo", JSON.stringify({ pinned: null, order: [null] })));
+  data.me.orgs.unshift({ id: "other" });
+  await page.goto("https://console.invalid/#agents");
+  await page.locator("#app:not([inert])").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("org"), "demo");
+  data.me.orgs.shift();
   assert.deepEqual(errors, []);
   await page.close();
 }
