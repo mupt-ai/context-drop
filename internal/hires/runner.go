@@ -244,8 +244,12 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
-			if c.Turn != j.ID || c.turnJob() == nil || c.turnJob().Tries != j.Tries {
+			input := c.turnJob()
+			if c.Turn != j.ID || input == nil || input.Tries != j.Tries || input.Scope != j.Scope {
 				return errNoAgent
+			}
+			if confirmedSender && failed == "" {
+				c.recordPaidHistory(*input)
 			}
 			c.settle(j.ID, steered)
 			if confirmedSender && c.Unsettled == j.ID {

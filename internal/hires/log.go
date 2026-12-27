@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/corehost"
@@ -61,7 +62,7 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 		}
 		e.bindPolicy(st, h)
 		if a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "" {
-			if write || a.Turn != "" || a.Retiring != "" || a.Scope != "" || (a.Reader == "") != (a.ReaderSince == "") ||
+			if write || a.Turn != "" || a.Retiring != "" || (a.Reader == "") != (a.ReaderSince == "") ||
 				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/") && !strings.HasPrefix(a.ReaderSource, "org-api/")) {
 				return "", errLogAuthority
 			}
@@ -78,6 +79,12 @@ func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write
 				} else if !ok {
 					return "", errLogAuthority
 				}
+			}
+			if a.Scope != "" {
+				if a.ReaderSource != "" || !slices.Contains(h.paidScopes(a.Reader, a.ReaderSince), a.Scope) {
+					return "", errLogAuthority
+				}
+				return h.scopedLog(a.Scope), nil
 			}
 			reader := job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource}
 			if byKey {

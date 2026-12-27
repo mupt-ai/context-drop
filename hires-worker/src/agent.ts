@@ -628,7 +628,7 @@ async function transcript(storage: durable.Storage, limit?: number): Promise<Lin
 // read returns an agent's latest entries, in the middle of a message too. It reads a copy of the log kept apart from
 // the one messages run on, and changes neither the copy nor the log.
 export function read(req: ReadRequest): Promise<Line[]> {
-	const key = `read\0${keyOf(req.org, req.agent)}\0${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}`;
+	const key = `read\0${keyOf(req.org, req.agent)}\0${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}\0${req.scope ?? ""}`;
 	return exclusive(key, async () => {
 		const copy = await openCopy(logClient(req), take(key));
 		const lines = await transcript(copy.memory, req.limit);

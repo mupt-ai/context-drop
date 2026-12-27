@@ -27,7 +27,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 - A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire acts as itself and never inherits its creator's machine permissions.
-- With a known creator, messaging defaults to `owner`. Only the creator reads its history, even after messaging is opened up. A hire where each sender pays accepts member console messages in a shared conversation. Messaging access never grants machine access.
+- With a known creator, messaging defaults to `owner`. Only the creator can read restricted history, even after messaging is opened up. When each sender pays, members send from the console and can read their own recent completed answers, not other senders’ answers. Messaging access never grants machine access.
 - Creators manage their own credentials and the hires using them. Org credentials, app routing and sender-funded setup need owner control. Owners can remove any hire without seeing its private history or credentials.
 
 ```sh
@@ -49,7 +49,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 The server, not the model, enforces these on every tool call.
 
-**Upgrading:** existing history, editor, messaging, delegation, credential restrictions and automatic machine lists are preserved. Update server and workers before clients. Don't run older servers against rewritten records; back up first. Old creation requests with a hire type are rejected.
+**Upgrading:** old history and files stay in place under their existing permissions. New execution scopes start with empty model history and no legacy files, even for personal hires: the old shared data does not record who supplied each entry. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
 
 ## Saved Credentials
 
@@ -110,7 +110,7 @@ Connect named accounts under **Credentials → My Subscriptions**. To use one, s
 - Your plan pays for **every message the hire accepts**, including other senders and integrations you allow. Connecting alone selects nothing.
 - With **Each sender uses their own subscription**, each sender instead confirms their plan for each console message.
 - On a shared hire, an org owner can offer their own plan in the console. Other owners can still edit the hire.
-- Wait for pending messages before switching to or from a subscription. History and permissions are kept.
+- Wait for pending messages before switching to or from a subscription. Changing the payer does not delete the old journal or carry its messages into the new execution scope.
 - To stop paying, switch to an API key or disconnect the plan under **Credentials**.
 
 **Your Sign-In**
@@ -200,7 +200,7 @@ cdrop hire create ops --machines laptop --start-here
 - Old `agent-NAME` entries cover only the hire that had the name then.
 - An `org` grant allows every hire. A `mine` grant excludes new hires. Removing a hire takes it off the list of the machine it is removed from.
 
-**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one; if it is too late or incompatible, it waits for its own turn. Different requesters or membership epochs, app API messages, and sender-funded subscription turns do not mix into an active turn. The first ten minutes are eligible with the default turn timeout.
+**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts fresh. A different requester, membership epoch, conversation, policy, or payer starts in its own authorized context after a safe handoff. Hire app API inputs keep separate reply receipts, and sender-funded inputs keep separate consent and history.
 
 **Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack machine, or the calling agent's starter or machine owner), never from message text.
 

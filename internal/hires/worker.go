@@ -427,15 +427,26 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 	if err != nil || !st.ScopedWorker {
 		return legacy, err
 	}
-	if !slices.Contains(st.Scopes, st.inputScope(reader)) {
-		return legacy, nil
+	out := slices.Clone(legacy)
+	if scope := st.inputScope(reader); slices.Contains(st.Scopes, scope) {
+		own, err := r.transcriptOf(ctx, st, token, reader, scope)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, own...)
 	}
-	own, err := r.transcriptOf(ctx, st, token, reader, st.inputScope(reader))
-	if err != nil {
-		return nil, err
+	if origin.ConsoleRead && origin.Machine == "" && origin.APIKey == "" {
+		ctx, cancel := context.WithTimeout(ctx, workerTimeout)
+		defer cancel()
+		for _, scope := range st.paidScopes(reader.Requester, reader.MemberSince) {
+			// Always reauthorize a paid receipt in FencedLog, even on a warm worker.
+			paid, err := r.readLog(ctx, st, token, reader, scope)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, paid...)
+		}
 	}
-
-	out := append(slices.Clone(legacy), own...)
 	slices.SortStableFunc(out, func(a, b agents.Message) int { return a.Time.Compare(b.Time) })
 	return out, nil
 }
@@ -475,7 +486,7 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	if h := *cache; headErr == nil && h != nil && h.name == key && h.seq == head {
 		return h.msgs, nil
 	}
-	msgs, err := r.readLog(ctx, st, token, reader)
+	msgs, err := r.readLog(ctx, st, token, reader, "")
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +516,7 @@ func (r *runner) warm(ctx context.Context, st hire, reader job) {
 const transcriptEntries = 400
 
 // readLog is what the worker reads of the hire's conversation, from its log.
-func (r *runner) readLog(ctx context.Context, st hire, token string, reader job) ([]agents.Message, error) {
+func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, paidScope string) ([]agents.Message, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
@@ -524,6 +535,10 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job)
 		} `json:"entries"`
 	}
 	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
+	if paidScope != "" {
+		req["scope"] = paidScope
+		req["limit"] = 30
+	}
 	if reader.OrgKey != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, "org-api/"+reader.OrgKey
 	} else if reader.Requester != "" || reader.Sender != "" {

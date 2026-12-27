@@ -928,6 +928,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		draft.Unsettled, draft.UnsettledScope = ch.Unsettled, ch.UnsettledScope
 		draft.Scopes, draft.ScopedWorker = ch.Scopes, ch.ScopedWorker
 		draft.ScopeGeneration, draft.Archived = ch.ScopeGeneration, ch.Archived
+		draft.PaidHistory = ch.PaidHistory
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
