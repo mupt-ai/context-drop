@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
+
 	"contextdrop.dev/context-drop/api/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -291,7 +293,7 @@ const (
 	testModsSecret    = "e2e-mods-shared-secret"
 	testHostSecret    = "e2e-ext-host-signing-secret"
 	testLinearWebhook = "e2e-linear-app-webhook-secret"
-	testWorkerSecret  = "e2e-agents-worker-secret"
+	testWorkerSecret  = workertransport.WorkerSecret
 	testSharedSlackID = "shared-slack-cid"
 	testSharedSlackCS = "shared-slack-csec"
 	testSharedSlackSS = "shared-slack-ssec"
@@ -306,7 +308,7 @@ type e2eStack struct {
 	github *logintest.Provider
 	slack  *fakeSlackAPI
 	linear *fakeLinearAPI
-	worker *fakeAgentsWorker
+	worker *workertransport.FakeWorker
 
 	coreURL string
 	modsURL string
@@ -330,8 +332,7 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		fLinear = newFakeLinearAPI()
 		t.Cleanup(fLinear.Close)
 	}
-	fWorker := newFakeAgentsWorker(testWorkerSecret)
-	t.Cleanup(fWorker.Close)
+	fWorker := workertransport.NewFakeWorker(t, "message_slack", "read_slack")
 
 	corePort := freePort(t)
 	modsPort := freePort(t)

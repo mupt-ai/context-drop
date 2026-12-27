@@ -1,14 +1,12 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -448,157 +445,6 @@ func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) (
 	hdr.Set("X-Slack-Request-Timestamp", ts)
 	hdr.Set("X-Slack-Signature", "v0="+hex.EncodeToString(mac.Sum(nil)))
 	return raw, hdr
-}
-
-// ── Fake Hires Worker ───────────────────────────────────────────
-
-type workerTurnRecord struct {
-	Org   string
-	Agent string
-	ID    string
-	Text  string
-	Tools []string // the tools the server offered the model
-	Said  string
-}
-
-type fakeAgentsWorker struct {
-	*httptest.Server
-	secret string
-
-	mu    sync.Mutex
-	turns []workerTurnRecord
-}
-
-func newFakeAgentsWorker(secret string) *fakeAgentsWorker {
-	f := &fakeAgentsWorker{secret: secret}
-	f.Server = httptest.NewServer(f)
-	return f
-}
-
-func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/v1/agent" {
-		workertransport.WorkerSession(w, r, f.secret, f.runInput)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if r.Header.Get("X-Agents-Token") != f.secret {
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
-		return
-	}
-
-	switch r.URL.Path {
-	case "/v1/check", "/v1/computer/check":
-		_ = json.NewEncoder(w).Encode(map[string]string{"failed": ""})
-	case "/v1/forget", "/v1/computer/kill":
-		_ = json.NewEncoder(w).Encode(map[string]any{})
-	case "/v1/read":
-		_ = json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
-
-	default:
-		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-	}
-}
-
-type workerInput struct {
-	Org, Agent, ID, Text, API, Token, Scope string
-	Tools                                   []struct{ Name string }
-}
-
-func (f *fakeAgentsWorker) runInput(_ context.Context, in workerInput, _ <-chan workertransport.Offer) (int, any) {
-
-	turn := workerTurnRecord{Org: in.Org, Agent: in.Agent, ID: in.ID, Text: in.Text}
-	for _, t := range in.Tools {
-		turn.Tools = append(turn.Tools, t.Name)
-	}
-	turn.Said = "ack: " + in.Text
-	// Commit user + assistant entries into the hire's server-side log.
-	if in.API != "" && in.Token != "" {
-		// "call TOOL {…}" is the model deciding to call a tool, even one it was not offered.
-		if call, ok := strings.CutPrefix(in.Text[strings.LastIndex(in.Text, "\n")+1:], "call "); ok {
-			name, args, _ := strings.Cut(call, " ")
-			turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, in.Scope, name, json.RawMessage(args))
-		}
-		f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Scope, in.Text, turn.Said)
-	}
-	f.mu.Lock()
-	f.turns = append(f.turns, turn)
-	f.mu.Unlock()
-	return http.StatusOK, map[string]string{"failed": ""}
-}
-
-// callTool calls one of the hire's tools on the server, as the worker does for the model.
-func (f *fakeAgentsWorker) callTool(apiURL, org, token, turn, scope, name string, args json.RawMessage) string {
-	raw, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": turn, "scope": scope})
-	req, _ := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/tool", bytes.NewReader(raw))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "failed: " + err.Error()
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Text  string
-		Error struct{ Message string }
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	if resp.StatusCode != http.StatusOK {
-		return "refused: " + out.Error.Message
-	}
-	return out.Text
-}
-
-func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, scope, text, said string) {
-	post := func(path string, body any, out any) error {
-		raw, _ := json.Marshal(body)
-		req, err := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/"+path, bytes.NewReader(raw))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		data, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%s: %s", resp.Status, data)
-		}
-		if out != nil {
-			return json.Unmarshal(data, out)
-		}
-		return nil
-	}
-	var opened struct {
-		Entries []struct {
-			Seq int64 `json:"seq"`
-		} `json:"entries"`
-	}
-	if err := post("log/open", map[string]any{"seq": 0, "id": "", "scope": scope, "turn": jobID}, &opened); err != nil {
-		return
-	}
-	var last int64
-	for _, e := range opened.Entries {
-		if e.Seq > last {
-			last = e.Seq
-		}
-	}
-	userEntry, _ := json.Marshal(map[string]any{"role": "user", "job": jobID, "text": text})
-	if err := post("log/commit", map[string]any{"scope": scope, "turn": jobID, "seq": last + 1, "id": fmt.Sprintf("u-%d", last+1), "data": string(userEntry)}, nil); err != nil {
-		return
-	}
-	asstEntry, _ := json.Marshal(map[string]any{"role": "assistant", "text": said})
-	_ = post("log/commit", map[string]any{"scope": scope, "turn": jobID, "seq": last + 2, "id": fmt.Sprintf("a-%d", last+2), "data": string(asstEntry)}, nil)
-}
-
-func (f *fakeAgentsWorker) snapshotTurns() []workerTurnRecord {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.turns)
 }
 
 // ── Fake Local Machine (pool.Local backed by real pool.Daemon WebSocket) ────

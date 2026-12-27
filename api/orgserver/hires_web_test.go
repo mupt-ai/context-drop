@@ -418,12 +418,12 @@ func TestOrgHireConsoleAccessIsNotAMachineGrant(t *testing.T) {
 func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	defer func() {
 		select {
-		case <-w.resume:
+		case <-w.Resume:
 		default:
-			close(w.resume)
+			close(w.Resume)
 		}
 	}()
 	l := newLab(t, ext)
@@ -437,20 +437,20 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 		}
 	}
 	send(l.ada, "stall once")
-	<-w.stalled
+	<-w.Stalled
 	send(l.bob, "stale")
 	if _, err := l.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`, now()); err != nil {
 		t.Fatal(err)
 	}
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "stale membership refused", func() bool {
 		a := consoleAgents(t, l.ada)["team"]
 		return a.Waiting == 0 && strings.Contains(a.Failed, "membership changed")
 	})
-	w.down.Store(1)
+	w.Down.Store(1)
 	send(l.bob, "fresh")
 	waitFor(t, "fresh message retried", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
-	if turns := w.given(); len(turns) != 2 || !strings.HasSuffix(turns[1].Text, "fresh") || turns[1].Agent != turns[0].Agent || turns[1].Key != turns[0].Key {
+	if turns := w.Given(); len(turns) != 2 || !strings.HasSuffix(turns[1].Text, "fresh") || turns[1].Agent != turns[0].Agent || turns[1].Key != turns[0].Key {
 		t.Fatal("wrong message, conversation or payer")
 	}
 }

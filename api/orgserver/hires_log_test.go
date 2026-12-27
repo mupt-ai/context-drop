@@ -91,7 +91,7 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 	}
 	said(t, o.c, ops, "hello")
 	waitFor(t, "the hire to finish the message", func() bool { return waiting(o.c) == 0 })
-	turns := worker.given()
+	turns := worker.Given()
 	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
 	open := func(in map[string]any) openedLog {
 		t.Helper()
@@ -215,7 +215,7 @@ func TestAScopedWorkerCannotChangeAnArchivedLegacyLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	turns := worker.given()
+	turns := worker.Given()
 	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
 	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": 3, "id": "new", "data": "{}"}, nil); err == nil {
 		t.Fatal("scoped worker appended to legacy log")

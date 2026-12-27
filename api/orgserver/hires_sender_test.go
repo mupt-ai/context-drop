@@ -57,20 +57,20 @@ func TestSenderPlans(t *testing.T) {
 	send(l.bob, "unsupported", made.Agent, 400)
 	send(l.bob, "borrow owner's", made.Agent, 400)
 	send(l.bob, "wrong target", "other", 400)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
-	w.steers.Store(true)
-	w.tookSteer = make(chan string, 4)
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
+	w.Steers.Store(true)
+	w.TookSteer = make(chan string, 4)
 	defer func() {
-		if w.resume != nil {
+		if w.Resume != nil {
 			select {
-			case <-w.resume:
+			case <-w.Resume:
 			default:
-				close(w.resume)
+				close(w.Resume)
 			}
 		}
 	}()
 	send(l.ada, "stall once", made.Agent, 202)
-	<-w.stalled
+	<-w.Stalled
 	if m, key := givenKey(t, w, 0); m.Model != subAstra || key != "at-1" {
 		t.Fatal("not Ada's plan")
 	}
@@ -81,7 +81,7 @@ func TestSenderPlans(t *testing.T) {
 		t.Fatal(code)
 	}
 	signIn(t, l.ada, s)
-	close(w.resume)
+	close(w.Resume)
 	if m, key := givenKey(t, w, 1); m.Model != grok || key != "at-2" {
 		t.Fatal("not Bob's plan")
 	}
@@ -89,10 +89,10 @@ func TestSenderPlans(t *testing.T) {
 		a := consoleAgents(t, l.ada)["team"]
 		return a.Waiting == 1 && strings.Contains(a.Failed, "conversation is paused")
 	})
-	if len(w.given()) != 2 {
+	if len(w.Given()) != 2 {
 		t.Fatal("queued message used later sign-in")
 	}
-	w.down.Store(1) // retry must resolve the same person again
+	w.Down.Store(1) // retry must resolve the same person again
 	send(l.ada, "new consent", made.Agent, 202)
 	if m, key := givenKey(t, w, 2); m.Model != subAstra || key != "at-3" {
 		t.Fatal("not new sign-in")
@@ -110,7 +110,7 @@ func TestSenderPlans(t *testing.T) {
 		a := consoleAgents(t, l.ada)["team"]
 		return a.Waiting == 1 && strings.Contains(a.Failed, "conversation is paused")
 	})
-	if len(w.given()) != 3 {
+	if len(w.Given()) != 3 {
 		t.Fatal("unsettled work charged to another message")
 	}
 	// A confirmed answer survives losing the final queue write.
@@ -121,8 +121,8 @@ func TestSenderPlans(t *testing.T) {
 	if m, key := givenKey(t, w, 3); m.Model != grok || key != "at-2" {
 		t.Fatal("wrong payer after recovery")
 	}
-	for _, turn := range w.given() {
-		if turn.Computer == nil || turn.Computer.Key != ext.E2BKey || strings.Contains(turn.Text, "at-") || turn.Agent != w.given()[0].Agent {
+	for _, turn := range w.Given() {
+		if turn.Computer == nil || turn.Computer.Key != ext.E2BKey || strings.Contains(turn.Text, "at-") || turn.Agent != w.Given()[0].Agent {
 			t.Fatal("secret in prompt or wrong worker")
 		}
 	}
@@ -141,12 +141,12 @@ func TestSenderLosesMembershipWhileQueued(t *testing.T) {
 	ext.SenderPlans = true
 	w := fakeWorkerOf(t, ext)
 	w.subs = newFakeSubs()
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	defer func() {
 		select {
-		case <-w.resume:
+		case <-w.Resume:
 		default:
-			close(w.resume)
+			close(w.Resume)
 		}
 	}()
 	l := newLab(t, ext)
@@ -164,18 +164,18 @@ func TestSenderLosesMembershipWhileQueued(t *testing.T) {
 			t.Fatal(code)
 		}
 		if b == l.ada {
-			<-w.stalled
+			<-w.Stalled
 		}
 	}
 	if _, err := l.server.store.db.Exec(`DELETE FROM org_members WHERE org='lab' AND user_id IN (SELECT id FROM users WHERE name='Bob')`); err != nil {
 		t.Fatal(err)
 	}
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "former member refused", func() bool {
 		a := consoleAgents(t, l.ada)["team"]
 		return a.Waiting == 0 && strings.Contains(a.Failed, "org membership changed")
 	})
-	if len(w.given()) != 1 {
+	if len(w.Given()) != 1 {
 		t.Fatal("charged former member")
 	}
 }

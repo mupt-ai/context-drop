@@ -86,13 +86,13 @@ func TestAHireMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
 	worker := fakeWorkerOf(t, ext)
-	worker.stall, worker.stalled, worker.resume = true, make(chan struct{}), make(chan struct{})
-	defer close(worker.resume)
+	worker.Stall, worker.Stalled, worker.Resume = true, make(chan struct{}), make(chan struct{})
+	defer close(worker.Resume)
 	o := staffedOrg(t, ext)
 	ctx := context.Background()
 	ops := o.ops(t)
 	stalledOn(t, worker, func() { tell(t, o.c, ops, "stall once") })
-	turn := worker.given()[0]
+	turn := worker.Given()[0]
 	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turn.Token}}
 	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}, "turn": turn.ID, "scope": turn.Scope}
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {

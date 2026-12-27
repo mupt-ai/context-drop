@@ -116,7 +116,7 @@ func TestSenderPlanConsoleReadsOnlyOwnReceiptsInCurrentMembership(t *testing.T) 
 		t.Fatal(err)
 	}
 	check(generic.Entries, nil, []string{adaFirst, adaSecond, bobFirst, bobNew})
-	if got := len(worker.given()); got != 4 {
+	if got := len(worker.Given()); got != 4 {
 		t.Fatalf("transcript or credential changes dispatched more paid work: %d turns", got)
 	}
 }
@@ -139,7 +139,7 @@ func TestPaidTranscriptLogRequiresCurrentConsoleReaderAndIsReadOnly(t *testing.T
 	}
 	givenKey(t, worker, 0)
 	waitFor(t, "the paid receipt to settle", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
-	turn := worker.given()[0]
+	turn := worker.Given()[0]
 	if turn.Scope == "" || turn.Token == "" {
 		t.Fatal("fake worker did not receive scoped authority")
 	}

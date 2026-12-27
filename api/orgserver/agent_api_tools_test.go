@@ -115,14 +115,14 @@ func TestRevokingAKeyStopsItsMessageInProgress(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.TurnTimeout = time.Hour // only the revocation ends the stalled message
 	w := fakeWorkerOf(t, ext)
-	w.stall, w.stalled = true, make(chan struct{})
+	w.Stall, w.Stalled = true, make(chan struct{})
 	o := staffedOrg(t, ext)
 	agent := o.ops(t)
 	k := makeKey(t, o.c, "ops", "terminal")
 	term := o.app(t, "acme", "ops", k.Key)
 	_, s := term.send("tty", "r1", "stall once")
 	select {
-	case <-w.stalled:
+	case <-w.Stalled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the model was never asked")
 	}

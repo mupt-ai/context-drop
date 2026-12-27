@@ -41,19 +41,19 @@ func TestAHiresConversationIsReadFromTheWorkerOnlyOnceItMovesOn(t *testing.T) {
 	// A read that began as the answer was being written may have kept the conversation from just before it.
 	handledOnce(o.c, ops, "first")
 
-	before := w.reads.Load()
+	before := w.Reads.Load()
 	for range 5 {
 		if !handledOnce(o.c, ops, "first") {
 			t.Fatal("a read of ops lost its answer")
 		}
 	}
-	if got := w.reads.Load(); got != before {
+	if got := w.Reads.Load(); got != before {
 		t.Fatalf("five reads of a conversation that did not change asked the worker %d times, want none", got-before)
 	}
 
 	tell(t, o.c, ops, "second")
 	waitFor(t, "ops to answer again", func() bool { return handledOnce(o.c, ops, "second") })
-	if w.reads.Load() == before {
+	if w.Reads.Load() == before {
 		t.Fatal("the conversation moved on and its worker was not asked for it")
 	}
 }
@@ -68,10 +68,10 @@ func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
 	waitFor(t, "ops to answer", func() bool { return handledOnce(o.c, ops, "first") })
 	handledOnce(o.c, ops, "first")
 
-	before := w.reads.Load()
-	release := w.hold()
+	before := w.Reads.Load()
+	release := w.Hold()
 	tell(t, o.c, ops, "second")
-	waitFor(t, "the server to read ops's conversation after its message", func() bool { return w.reads.Load() == before+1 })
+	waitFor(t, "the server to read ops's conversation after its message", func() bool { return w.Reads.Load() == before+1 })
 
 	var wg sync.WaitGroup
 	answered := make([]bool, 6)
@@ -85,7 +85,7 @@ func TestAHiresConversationIsReadAheadAndReadersShareIt(t *testing.T) {
 			t.Fatalf("reader %d did not see the answer", i)
 		}
 	}
-	if got := w.reads.Load() - before; got != 1 {
+	if got := w.Reads.Load() - before; got != 1 {
 		t.Fatalf("six readers and the read ahead asked the worker %d times, want once", got)
 	}
 }
@@ -160,11 +160,11 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 		t.Fatalf("the console was sent %d messages, want the last 50", messages)
 	}
 
-	before := w.reads.Load()
+	before := w.Reads.Load()
 	if _, again := read(); !slices.Equal(again, entries) {
 		t.Fatal("reading it again changed the conversation the console was sent")
 	}
-	if got := w.reads.Load(); got != before {
+	if got := w.Reads.Load(); got != before {
 		t.Fatalf("reading an unchanged conversation again asked the worker %d times", got-before)
 	}
 }

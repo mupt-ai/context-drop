@@ -140,7 +140,7 @@ func TestHireParkedArchiveSurvivesInFlightSettingsEdit(t *testing.T) {
 				return
 			}
 		}
-		worker.serve(w, r)
+		worker.ServeHTTP(w, r)
 	}))
 	t.Cleanup(gated.Close)
 	ext.Worker = gated.URL

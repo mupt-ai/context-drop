@@ -21,9 +21,9 @@ import (
 // steeringWorker is a stand-in worker that hangs on "stall once" until resumed, and lets messages join a turn.
 func steeringWorker(t *testing.T) *fakeWorker {
 	w := newFakeWorker(t)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
-	w.steers.Store(true)
-	w.tookSteer = make(chan string, 16)
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
+	w.Steers.Store(true)
+	w.TookSteer = make(chan string, 16)
 	return w
 }
 
@@ -32,7 +32,7 @@ func stalledOn(t *testing.T, w *fakeWorker, send func()) {
 	t.Helper()
 	send()
 	select {
-	case <-w.stalled:
+	case <-w.Stalled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the model was never asked")
 	}
@@ -42,7 +42,7 @@ func stalledOn(t *testing.T, w *fakeWorker, send func()) {
 func tookSteer(t *testing.T, w *fakeWorker, text string) {
 	t.Helper()
 	select {
-	case got := <-w.tookSteer:
+	case got := <-w.TookSteer:
 		if got != text {
 			t.Fatalf("the turn was handed %q, want %q", got, text)
 		}
@@ -55,7 +55,7 @@ func tookSteer(t *testing.T, w *fakeWorker, text string) {
 func tookNoSteer(t *testing.T, w *fakeWorker) {
 	t.Helper()
 	select {
-	case got := <-w.tookSteer:
+	case got := <-w.TookSteer:
 		t.Fatalf("the turn was handed %q", got)
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -79,7 +79,7 @@ func seenNow(t *testing.T, o *org, agent, text string, sent int64) bool {
 
 // lastTurnText is the text of the last message the worker was given a turn for.
 func lastTurnText(w *fakeWorker) string {
-	given := w.given()
+	given := w.Given()
 	if len(given) == 0 {
 		return ""
 	}
@@ -110,11 +110,11 @@ func TestAMessageThatComesMidTurnJoinsIt(t *testing.T) {
 	if !seenNow(t, o, agent, "also check the build", sent) {
 		t.Fatal("a message handed to the running turn is not taken in, so its sender would hear the agent is busy")
 	}
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "both messages to be answered once, in one turn", func() bool {
 		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "also check the build") && waiting(c) == 0
 	})
-	if n := len(w.given()); n != 1 {
+	if n := len(w.Given()); n != 1 {
 		t.Fatalf("the worker was given %d turns, want 1: the message that joined the turn was given one of its own too", n)
 	}
 }
@@ -123,7 +123,7 @@ func TestAMessageThatComesMidTurnJoinsIt(t *testing.T) {
 // back to waiting, and has a turn of its own, once.
 func TestAMessageATurnEndsBeforeIsAnsweredInATurnOfItsOwn(t *testing.T) {
 	w := steeringWorker(t)
-	w.refuseSteers.Store(true)
+	w.RefuseSteers.Store(true)
 	ext := newAgents(t, "")
 	ext.Worker = w.URL
 	o := newOrg(t, ext)
@@ -139,11 +139,11 @@ func TestAMessageATurnEndsBeforeIsAnsweredInATurnOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	tookSteer(t, w, "one more thing")
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "the message to be answered in a turn of its own", func() bool {
 		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "one more thing") && waiting(c) == 0
 	})
-	if n := len(w.given()); n != 2 || !strings.HasSuffix(lastTurnText(w), "\n\none more thing") {
+	if n := len(w.Given()); n != 2 || !strings.HasSuffix(lastTurnText(w), "\n\none more thing") {
 		t.Fatalf("the worker was given %d turns, the last %q; want the message given a turn of its own", n, lastTurnText(w))
 	}
 }
@@ -167,11 +167,11 @@ func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
 	// Ada's own next message joins; Bob's, which came before it, keeps it waiting behind him, in order.
 	o.personDM(t, "u_ada", "ada again")
 	tookNoSteer(t, w)
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "each message to be answered once", func() bool {
 		return fixtureHandledOnce(t, o.org, "acme", agent, "stall once") && fixtureHandledOnce(t, o.org, "acme", agent, "bob's question") && fixtureHandledOnce(t, o.org, "acme", agent, "ada again") && waiting(o.c) == 0
 	})
-	if n := len(w.given()); n < 2 || !strings.HasSuffix(w.given()[1].Text, "\n\nbob's question") {
+	if n := len(w.Given()); n < 2 || !strings.HasSuffix(w.Given()[1].Text, "\n\nbob's question") {
 		t.Fatalf("bob's message did not have a turn of its own: %d turns", n)
 	}
 }
@@ -190,12 +190,12 @@ func TestAPersonsMessageNeverJoinsAnAppsTurn(t *testing.T) {
 	stalledOn(t, w, func() { _, s = term.send("tty", "r1", "stall once") })
 	o.personDM(t, "u_ada", "a person's question")
 	tookNoSteer(t, w)
-	close(w.resume)
+	close(w.Resume)
 	term.done("tty", s.Message)
 	waitFor(t, "the person's message to be answered in a turn of its own", func() bool {
 		return fixtureHandledOnce(t, o.org, "acme", agent, "a person's question") && waiting(o.c) == 0
 	})
-	if n := len(w.given()); n != 2 {
+	if n := len(w.Given()); n != 2 {
 		t.Fatalf("the worker was given %d turns, want 2", n)
 	}
 }
@@ -211,11 +211,11 @@ func TestAnAppsMessageNeverJoinsAPersonsTurn(t *testing.T) {
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
 	_, s := term.send("tty", "r1", "an app's question")
 	tookNoSteer(t, w)
-	close(w.resume)
+	close(w.Resume)
 	if got := replies(term.done("tty", s.Message), s.Message); len(got) != 1 || got[0] != "you said: an app's question" {
 		t.Fatalf("the app's answer: %q", got)
 	}
-	if n := len(w.given()); n != 2 {
+	if n := len(w.Given()); n != 2 {
 		t.Fatalf("the worker was given %d turns, want 2", n)
 	}
 }
@@ -225,7 +225,7 @@ func TestAnAppsMessageNeverJoinsAPersonsTurn(t *testing.T) {
 func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *testing.T) {
 	store := testStore(t)
 	stalling := steeringWorker(t)
-	stalling.resume = nil // it hangs until the server stops
+	stalling.Resume = nil // it hangs until the server stops
 	one := newAgents(t, "")
 	one.Worker = stalling.URL
 	first := newOrgOn(t, store, one)
@@ -245,13 +245,13 @@ func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *test
 
 	next := newAgents(t, "")
 	nw := fakeWorkerOf(t, next)
-	nw.steers.Store(true)
+	nw.Steers.Store(true)
 	second := newOrgOn(t, store, next)
 	c.Server = second.srv.URL
 	waitFor(t, "the next server to answer both messages once", func() bool {
 		return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "joined before the stop") && waiting(c) == 0
 	})
-	for _, g := range nw.given() {
+	for _, g := range nw.Given() {
 		if strings.HasSuffix(g.Text, "joined before the stop") {
 			t.Fatal("a message that joined a turn was given a turn of its own as well")
 		}
@@ -334,7 +334,7 @@ func TestSteeringRechecksMembership(t *testing.T) {
 func steerAfterRejoin(t *testing.T, replay bool) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
-	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.serve))
+	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.ServeHTTP))
 	ext.Worker = wsURL
 	l := newLab(t, ext)
 	if got := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "team", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); got != 201 {
@@ -408,7 +408,7 @@ func TestSteeringAcrossPostgresServersAndReconnect(t *testing.T) {
 	}
 	addr := testDatabase(t)
 	w := newFakeWorker(t)
-	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.serve))
+	wsURL, conns, closeConn := wsTestWorker(t, http.HandlerFunc(w.ServeHTTP))
 	server := func() *org {
 		st, err := OpenStore(addr)
 		if err != nil {

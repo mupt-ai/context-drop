@@ -192,8 +192,8 @@ func signInTo(t *testing.T, b *browser, s *fakeSubs, kind string) {
 // givenKey is what the worker was given as the key of its n'th message: for a subscription, what its provider gave.
 func givenKey(t *testing.T, w *fakeWorker, n int) (workerModel, string) {
 	t.Helper()
-	waitFor(t, fmt.Sprintf("message %d to reach the worker", n+1), func() bool { return len(w.given()) > n })
-	turn := w.given()[n]
+	waitFor(t, fmt.Sprintf("message %d to reach the worker", n+1), func() bool { return len(w.Given()) > n })
+	turn := w.Given()[n]
 	var key struct{ AccessToken string }
 	if err := json.Unmarshal([]byte(turn.Key), &key); err != nil {
 		t.Fatalf("the key the worker was given is not a sign-in: %q", turn.Key)
@@ -382,7 +382,7 @@ func TestASignInIsRenewedBeforeItRunsOutAndSaysWhenItHasEnded(t *testing.T) {
 	signIn(t, l.ada, s)
 	say(t, l, "five")
 	waitFor(t, "ops to answer on the new sign-in", func() bool {
-		given := w.given()
+		given := w.Given()
 		return strings.Contains(given[len(given)-1].Key, "at-4") && strings.Contains(given[len(given)-1].Text, "five")
 	})
 	if got := item(*credentials(t, l.ada, "").Mine, subChatGPT); got.Reconnect != "" || !slices.Equal(got.UsedBy, []string{"ops"}) {
@@ -556,7 +556,7 @@ func TestSharedHireCannotReuseLegacySignIn(t *testing.T) {
 	}
 	say(t, l, "test")
 	failedWith(t, l, "subscription requires payer control")
-	if len(w.given()) != 0 || s.count("refresh") != 0 {
+	if len(w.Given()) != 0 || s.count("refresh") != 0 {
 		t.Fatal("legacy shared plan reached worker")
 	}
 }
@@ -599,16 +599,16 @@ func TestLegacyHirePlanSwitch(t *testing.T) {
 			if a := check(); !a.OwnKey || a.KeyFrom != "Ada Lovelace" || a.Model != plan.Model {
 				t.Fatal("wrong subscription")
 			}
-			w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+			w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 			say(t, l, "stall once")
 			select {
-			case <-w.stalled:
+			case <-w.Stalled:
 			case <-time.After(5 * time.Second):
 				t.Fatal("worker did not start")
 			}
 			back := hires.Settings{Key: "sk-ant-right"}
 			func() {
-				defer close(w.resume)
+				defer close(w.Resume)
 				say(t, l, "queued")
 				edit(l.ada, back, 409)
 			}()

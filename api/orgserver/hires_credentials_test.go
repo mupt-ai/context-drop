@@ -124,8 +124,8 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 		t.Fatalf("ops has keys of its own: %s", raw)
 	}
 	say(t, l, "run: echo one")
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	if got := w.given()[0]; got.Key != "sk-ant-right" {
+	waitFor(t, "ops to be given the message", func() bool { return len(w.Given()) == 1 })
+	if got := w.Given()[0]; got.Key != "sk-ant-right" {
 		t.Fatalf("the worker was given %+v, want the org's saved key", got)
 	}
 	// Another model of the provider takes no key, and a provider with nothing saved still does.
@@ -180,7 +180,7 @@ func TestSavedKeysMakeAnAgentThatIsGivenNothingButAName(t *testing.T) {
 		t.Fatalf("Ada saving the org's key again: %d", code)
 	}
 	say(t, l, "and the day after?")
-	waitFor(t, "ops to be given the next message", func() bool { return len(w.given()) == 2 })
+	waitFor(t, "ops to be given the next message", func() bool { return len(w.Given()) == 2 })
 }
 
 func TestASavedKeyThatCannotBeReadIsNotAsIfNothingWereSaved(t *testing.T) {
@@ -235,9 +235,9 @@ func TestAnAgentIsMovedOntoSavedKeysAndItsComputerGoesWithItsAccount(t *testing.
 		t.Fatalf("making ops with keys of its own: %d", code)
 	}
 	killed := func() int {
-		worker.mu.Lock()
-		defer worker.mu.Unlock()
-		return len(worker.killed)
+		worker.Mu.Lock()
+		defer worker.Mu.Unlock()
+		return len(worker.Killed)
 	}
 	// Nothing is saved to move it onto.
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", KeySaved: true}, nil); code != http.StatusBadRequest {
@@ -304,9 +304,9 @@ func TestTheComputersOfTheAgentsOnASavedE2BKeyGoWithItsAccount(t *testing.T) {
 	worker := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
 	killed := func() []string {
-		worker.mu.Lock()
-		defer worker.mu.Unlock()
-		return slices.Clone(worker.killed)
+		worker.Mu.Lock()
+		defer worker.Mu.Unlock()
+		return slices.Clone(worker.Killed)
 	}
 	save := func(key string) {
 		t.Helper()
@@ -441,7 +441,7 @@ func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *test
 	}
 	say(t, l, "and with a prompt?")
 	failedWith(t, l, "which this server does not take")
-	if given := w.given(); len(given) != 0 {
+	if given := w.Given(); len(given) != 0 {
 		t.Fatalf("the worker was given %+v for a provider the server does not take", given)
 	}
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusOK {
@@ -451,7 +451,7 @@ func TestAHireOnAProviderTheServerDoesNotTakeSaysSoUntilItIsGivenAnother(t *test
 		t.Fatalf("ops with a key is on %q, want anthropic", now)
 	}
 	say(t, l, "and now?")
-	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	waitFor(t, "ops to be given the message", func() bool { return len(w.Given()) == 1 })
 }
 
 // One left there with nothing kept for it, as one that was never connected, is not moved to the server's own
@@ -477,7 +477,7 @@ func TestAHireLeftOnAnUntakenProviderWithNoKeyDoesNotThinkWithTheServers(t *test
 	}
 	say(t, l, "anyone there?")
 	failedWith(t, l, "which this server does not take")
-	if given := w.given(); len(given) != 0 {
+	if given := w.Given(); len(given) != 0 {
 		t.Fatalf("the worker was given %+v on the server's key", given)
 	}
 }
@@ -533,13 +533,13 @@ func TestAHireGivenAnotherModelNoLongerSaysTheOldOneFailed(t *testing.T) {
 // meanwhile, it is still that one, and the failure is said.
 func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.T) {
 	l, _, w := subsLab(t)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	say(t, l, "stall, then break")
-	<-w.stalled
+	<-w.Stalled
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil); code != http.StatusOK {
 		t.Fatalf("giving ops another model: %d", code)
 	}
-	close(w.resume)
+	close(w.Resume)
 	waitFor(t, "the message to be finished", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
 	if failed := consoleAgents(t, l.ada)["ops"].Failed; failed != "" {
 		t.Fatalf("ops on another model says %q, which was said of the one it had", failed)
@@ -547,16 +547,16 @@ func TestAMessageThatFailsAfterTheModelChangedSaysNothingOfTheNewOne(t *testing.
 	say(t, l, "break")
 	failedWith(t, l, "the model refused")
 
-	w.stall, w.stalled, w.resume, w.once = true, make(chan struct{}), make(chan struct{}), sync.Once{}
+	w.Stall, w.Stalled, w.Resume, w.Once = true, make(chan struct{}), make(chan struct{}), sync.Once{}
 	say(t, l, "stall, then break")
-	<-w.stalled
+	<-w.Stalled
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Name: "ops", Model: hires.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil); code != http.StatusOK {
 		t.Fatalf("naming the model ops has: %d", code)
 	}
 	changeAgentsState(t, l, func(st map[string]any) {
 		st["agents"].(map[string]any)["ops"].(map[string]any)["failed"] = ""
 	})
-	close(w.resume)
+	close(w.Resume)
 	failedWith(t, l, "the model refused")
 }
 
@@ -596,8 +596,8 @@ func TestOrganizationKeyRotationKeepsEachHiresModel(t *testing.T) {
 			if code := l.ada.call("POST", "agents/"+name+"/messages?org=lab", true, map[string]string{"text": "hello"}, nil); code != 202 {
 				t.Fatal(code)
 			}
-			waitFor(t, "worker", func() bool { return len(w.given()) > n })
-			turn := w.given()[n]
+			waitFor(t, "worker", func() bool { return len(w.Given()) > n })
+			turn := w.Given()[n]
 			n++
 			if turn.Model.Model != name+"-model" || turn.Model.BaseURL != endpoint || turn.Key != key {
 				t.Fatalf("%s wrong key or model: %+v", name, turn.Model)
@@ -664,8 +664,8 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 		t.Fatalf("making a hire on the second key: %d", code)
 	}
 	say(t, l, "first use of selected credential")
-	waitFor(t, "operation to reach worker", func() bool { return len(w.given()) == 1 })
-	if w.given()[0].Key != secondary {
+	waitFor(t, "operation to reach worker", func() bool { return len(w.Given()) == 1 })
+	if w.Given()[0].Key != secondary {
 		t.Fatal("hire did not use the selected slot")
 	}
 	rotate := map[string]any{"org": true, "id": other.ID, "at": other.At, "provider": "anthropic", "key": replacement}
@@ -679,8 +679,8 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 		t.Fatalf("stale deletion: %d", code)
 	}
 	say(t, l, "next use after rotation")
-	waitFor(t, "rotation to reach worker", func() bool { return len(w.given()) == 2 })
-	if w.given()[1].Key != replacement || w.given()[1].Model.Model != in.Model.Model {
+	waitFor(t, "rotation to reach worker", func() bool { return len(w.Given()) == 2 })
+	if w.Given()[1].Key != replacement || w.Given()[1].Model.Model != in.Model.Model {
 		t.Fatal("rotation did not preserve model and slot")
 	}
 	rows := credentials(t, l.ada, "").Org
@@ -700,7 +700,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	add(l.ada, "Operations", primary, http.StatusOK)
 	say(t, l, "do not fall back")
 	failedWith(t, l, "key, which is gone")
-	if len(w.given()) != 2 {
+	if len(w.Given()) != 2 {
 		t.Fatal("a different key paid after removal")
 	}
 }

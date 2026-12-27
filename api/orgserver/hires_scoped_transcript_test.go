@@ -28,7 +28,7 @@ func TestScopedTranscriptOnlyShowsCurrentMemberEpoch(t *testing.T) {
 		if code := b.call("POST", "agents/team/messages?org=lab", true, map[string]string{"text": text}, nil); code != http.StatusAccepted {
 			t.Fatal(code)
 		}
-		waitFor(t, "synthetic turn completed", func() bool { return len(w.given()) >= wantTurns && consoleAgents(t, l.ada)["team"].Waiting == 0 })
+		waitFor(t, "synthetic turn completed", func() bool { return len(w.Given()) >= wantTurns && consoleAgents(t, l.ada)["team"].Waiting == 0 })
 	}
 	read := func(b *browser) string {
 		t.Helper()
