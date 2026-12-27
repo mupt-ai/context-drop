@@ -1369,28 +1369,79 @@
 
   function requestMachine(a, m) {
     const current = m.grant || {};
-    const read = tick("Read and message shared agents and sessions", !!current.read);
-    const start = tick("Start agents", !!current.start);
-    const anywhere = tick("Any folder", !!current.all_folders);
-    const args = tick("Allow custom launch arguments", !!current.args);
-    const folders = el("textarea", { class: "input", rows: 3, "aria-label": "Allowed folders", spellcheck: "false", placeholder: "/path/to/project" }, (current.folders || []).join("\n"));
-    const listed = el("label", { class: "field" }, el("span", {}, "Allowed folders (one absolute path per line)"), folders);
-    const check = (box, label) => el("label", { class: "hire-check" }, box, label);
-    const startFields = el("div", { class: "hire-scope-fields" }, check(anywhere, "Any folder"), listed, check(args, "Allow custom launch arguments"));
-    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
-    const save = el("button", { type: "submit", class: "btn primary" }, "Request access");
-    const cancel = el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel");
-    const paths = () => [...new Set(folders.value.split("\n").map(f => f.trim()).filter(Boolean))];
-    const update = () => {
-      startFields.hidden = !start.checked;
-      listed.hidden = anywhere.checked;
-      save.disabled = !(read.checked || start.checked) || (start.checked && !anywhere.checked && !paths().length);
+    const read = tick("Read and Message", !!current.read);
+    const start = tick("Start Agents", !!current.start);
+    const args = tick("Allow Custom Launch Arguments", !!current.args);
+    const folderMode = checked => {
+      const radio = el("input", { type: "radio", name: "hire-start-folders" });
+      radio.checked = checked;
+      return radio;
     };
-    const form = el("form", { class: "form", onsubmit: async e => {
+    const selected = folderMode(!current.all_folders);
+    const anywhere = folderMode(!!current.all_folders);
+    const folders = el("textarea", { id: "hire-access-folders", class: "input hire-access-paths", rows: 3,
+      "aria-describedby": "hire-access-folders-hint hire-access-folders-error", spellcheck: "false", autocapitalize: "off",
+      placeholder: "/path/to/project" }, (current.folders || []).join("\n"));
+    const pathError = el("p", { id: "hire-access-folders-error", class: "hire-access-error", role: "status" });
+    const listed = el("div", { class: "field" },
+      el("label", { for: folders.id }, "Allowed Folders"),
+      el("p", { id: "hire-access-folders-hint", class: "hire-access-hint" }, "One absolute path on the machine per line."), folders, pathError);
+    const anyHint = el("p", { class: "hire-access-hint" }, "Start in any folder the machine permits.");
+    const check = (key, box, label, hint, cls = "") => {
+      const detail = el("span", { class: "hire-access-hint" + cls, id: "hire-access-" + key }, hint);
+      box.setAttribute("aria-describedby", detail.id);
+      return el("label", { class: "hire-access-row" }, el("span", {}, el("strong", {}, label), detail), box);
+    };
+    const startFields = el("div", { class: "hire-access-start" },
+      el("fieldset", { class: "hire-access-location" }, el("legend", {}, "Start Location"),
+        el("div", { class: "hire-access-modes" }, el("label", {}, selected, "Selected Folders"), el("label", {}, anywhere, "Any Folder")),
+        listed, anyHint),
+      check("args", args, "Allow Custom Launch Arguments", "Advanced: custom flags can change agent behavior, including approval prompts.", " hire-access-risk"));
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const reason = el("p", { id: "hire-access-reason", class: "hire-access-hint", role: "status" });
+    const save = el("button", { type: "submit", class: "btn primary", "aria-describedby": reason.id }, "Request Access");
+    const cancel = el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel");
+    const owner = m.owner_name || "The machine owner";
+    const encoder = new TextEncoder();
+    const update = () => {
+      const choosingPaths = start.checked && !anywhere.checked;
+      startFields.hidden = !start.checked;
+      listed.hidden = !choosingPaths;
+      anyHint.hidden = choosingPaths;
+      const paths = new Set();
+      let invalid = "";
+      if (choosingPaths) {
+        // Match the server's start-folder rules without silently rewriting the requested scope.
+        for (const [i, line] of folders.value.split("\n").entries()) {
+          const path = line.trim();
+          if (!path) continue;
+          if (path === "/") invalid = "Choose Any Folder to allow starts from the root folder.";
+          else if (!path.startsWith("/")) invalid = "Enter an absolute path starting with /.";
+          else if (path.includes("\0") || path.includes("\r")) invalid = "Remove hidden line breaks or null characters.";
+          else if (path.slice(1).split("/").some(part => !part || part === "." || part === "..")) invalid = "Remove extra slashes and . or .. segments.";
+          else if (encoder.encode(path).length > 1024) invalid = "Use a path of at most 1,024 bytes.";
+          if (invalid) {
+            invalid = "Line " + (i + 1) + ": " + invalid;
+            break;
+          }
+          paths.add(path);
+        }
+        if (!invalid && paths.size > 32) invalid = "Enter up to 32 folders.";
+      }
+      const why = !read.checked && !start.checked ? "Select at least one permission." :
+        invalid ? "Fix the folder paths to continue." : choosingPaths && !paths.size ? "Enter at least one folder path." : "";
+      if (pathError.textContent !== invalid) pathError.textContent = invalid;
+      if (reason.textContent !== why) reason.textContent = why;
+      folders.setAttribute("aria-invalid", String(!!invalid));
+      save.disabled = !!why;
+      return { read: read.checked, start: start.checked, all_folders: start.checked && anywhere.checked,
+        folders: [...paths], args: start.checked && args.checked };
+    };
+    const form = el("form", { class: "form hire-access-form", onsubmit: async e => {
       e.preventDefault();
-      if (save.disabled || form.inert) return;
-      const scope = { read: read.checked, start: start.checked, all_folders: start.checked && anywhere.checked,
-        folders: start.checked && !anywhere.checked ? paths() : [], args: start.checked && args.checked };
+      if (form.inert) return;
+      const scope = update();
+      if (save.disabled) return;
       error.hidden = true;
       form.inert = true;
       try {
@@ -1407,9 +1458,13 @@
         form.inert = false;
         if (form.isConnected && $("dialog").open) save.focus();
       }
-    } }, note(a.name + " on " + m.name + ". The machine owner must approve the requested scope. Until approval, existing access is unchanged."),
-    el("div", { class: "hire-scope-fields" }, check(read, "Read and message shared agents and sessions"), check(start, "Start agents"), startFields),
-    error, el("div", { class: "actions" }, cancel, save));
+    } }, el("div", { class: "hire-access-context" }, icon("monitor"), el("div", {},
+      el("p", {}, el("strong", {}, a.name), " on ", el("strong", {}, m.name)),
+      el("p", { class: "hire-access-hint" }, owner + " must approve. Access stays unchanged until then."))),
+    el("div", { class: "hire-access-permissions" },
+      check("read", read, "Read and Message", "Read and message shared agents and sessions."),
+      check("start", start, "Start Agents", "Launch agents on this machine."), startFields),
+    error, el("div", { class: "hire-access-footer" }, reason, el("div", { class: "hire-acts" }, cancel, save)));
     form.addEventListener("input", update);
     update();
     openDialog(m.grant || m.legacy_given ? "Change Machine Access" : "Request Machine Access", "", form);
