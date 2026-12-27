@@ -1,19 +1,15 @@
 package hires
 
-// A saved credential is referenced, never copied.
-// Legacy personal keys stay private and removable, never candidates for selection.
+// A saved credential is referenced, never copied. A person saves only subscriptions; an API key someone saved of their
+// own before that is still listed, for them to remove, and serves nothing.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // CredsOrg is whose the org's own saved credentials are. A person's are theirs by their ID.
@@ -40,8 +36,8 @@ type creds struct {
 	E2BAt   time.Time   `json:"e2b_at,omitzero"`
 }
 
-// savedKey seals a provider key at its endpoint. Only subscriptions use the
-// embedded model ID. Legacy API key model IDs are readable but ignored.
+// savedKey seals a provider key with the endpoint it is for. Only a subscription's names a model: the one a hire
+// that names none starts on.
 type savedKey struct {
 	Model
 	Sealed string      `json:"sealed"`
@@ -84,7 +80,7 @@ func (e *Ext) read(st orgState, org, whose string) (*creds, error) {
 var errUnread = errors.New("saved credentials could not be read, try again")
 
 // errNotMember is someone who is not in the org having credentials saved.
-var errNotMember = errors.New("only someone in the org saves credentials of their own")
+var errNotMember = refusal{http.StatusForbidden, "forbidden", "only someone in the org saves credentials of their own"}
 
 // changeCreds changes whose saved credentials, the org's or a person's called name. What people who have left
 // since had saved goes as it does.
@@ -159,13 +155,12 @@ func (e *Ext) changeCreds(org, whose, name string, fn func(*creds) error) error 
 
 // dropComputers throws away the computers of the agents on whose saved E2B key, in the account of the key that
 // was saved, sealed: it was replaced, or is gone, and nothing else could reach them after. A computer that the
-// key whose has saved now reaches too is kept, as both are keys to one E2B account: that is the key saved as
-// this runs, which another save may have put there since the one this follows. The worker does it, as it is
-// the one that reaches E2B.
+// key whose has saved now reaches too is kept: that is the key saved as this runs, which another save may have put
+// there since the one this follows.
 //
-// It is tried once, as throwAway is for one hire's computer, and the save it follows stands whether it works
-// or not: the old key is gone from here, so there is nothing to try again with. A computer it missed is one
-// E2B has paused or pauses once idle, in an account its owner still has the key to.
+// The save it follows stands whether it works or not: the old key is gone from here, so there is nothing to try
+// again with. A computer it missed is one E2B has paused or pauses once idle, in an account its owner still has the
+// key to.
 func (e *Ext) dropComputers(org, whose, sealed string) {
 	if sealed == "" {
 		return
@@ -184,19 +179,8 @@ func (e *Ext) dropComputers(org, whose, sealed string) {
 		return
 	}
 	for _, name := range sortedKeys(st.Agents) {
-		a := st.Agents[name]
-		if a.E2BFrom != whose || !a.Sandbox {
-			continue
-		}
-		in := map[string]string{"org": org, "agent": a.workerKey(), "key": key}
-		if now != "" {
-			in["unless"] = now
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err := e.worker(ctx, "computer/kill", in, nil)
-		cancel()
-		if err != nil {
-			e.host.Log().Warn("hire: its computer was not thrown away", "org", org, "agent", name, "err", err)
+		if a := st.Agents[name]; a.E2BFrom == whose && a.Sandbox {
+			e.killComputer(org, *a, key, now)
 		}
 	}
 }
@@ -267,47 +251,45 @@ func whose(st orgState, id string) string {
 	return "its maker's"
 }
 
-// savedKey is the saved key a hire on someone's credentials thinks with.
+// errKeyGone is a hire on a saved key that is no longer one it may use, as someone's own once was.
+var errKeyGone = errors.New("this saved API key is no longer available to this hire; give it a key of its own")
+
+// savedKey is the org's saved key a hire thinks with.
 func (e *Ext) savedKey(org string, c hire) (string, error) {
 	if !c.OrgKeys || c.ModelFrom != CredsOrg {
-		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
+		return "", errKeyGone
 	}
 	st, err := e.all(org)
 	if err != nil {
 		return "", err
 	}
-	cr, err := e.read(st, org, c.ModelFrom)
-	if err != nil {
-		return "", err
+	var k *savedKey
+	if cr := st.Creds[CredsOrg]; cr != nil {
+		k = cr.Keys[c.slot()]
 	}
-	if cr == nil || cr.Keys[c.slot()] == nil || cr.Keys[c.slot()].Sub != nil {
-		if c.Credential != "" {
-			return "", fmt.Errorf("its saved %s key, which is gone, must be replaced by selecting another credential on this hire", c.Provider)
-		}
-		return "", fmt.Errorf("it thinks with %s saved %s key, which is gone: save one again with `cdrop hire credentials set --org --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", whose(st, c.ModelFrom), c.Provider, c.preferred())
-	}
-	k := cr.Keys[c.slot()]
-	if k.Provider != c.Provider || k.BaseURL != c.BaseURL {
+	switch {
+	case k == nil && c.Credential != "":
+		return "", fmt.Errorf("its saved %s key, which is gone, must be replaced by selecting another credential on this hire", c.Provider)
+	case k == nil:
+		return "", fmt.Errorf("it thinks with the org's saved %s key, which is gone: save one again with `cdrop hire credentials set --org --key KEY`, or give it a key of its own with `cdrop hire edit %s --key KEY`", c.Provider, c.preferred())
+	case k.Provider != c.Provider || k.BaseURL != c.BaseURL:
 		return "", errors.New("the saved key is for a different endpoint; select the endpoint again on this hire")
 	}
 	return e.host.Unseal(k.Sealed)
 }
 
-// savedE2B is the saved E2B key a hire's computer is on.
+// savedE2B is the org's saved E2B key a hire's computer is on.
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	if !c.OrgKeys || c.E2BFrom != CredsOrg {
-		return "", errors.New("this saved API key is no longer available to this hire; give it a key of its own")
+		return "", errKeyGone
 	}
 	st, err := e.all(org)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errUnread, err)
 	}
-	cr, err := e.read(st, org, c.E2BFrom)
-	if err != nil {
-		return "", err
-	}
+	cr := st.Creds[CredsOrg]
 	if cr == nil || cr.E2B == "" {
-		return "", fmt.Errorf("its computer is on %s saved E2B key, which is gone: save one again with `cdrop hire credentials set --org --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", whose(st, c.E2BFrom), c.preferred())
+		return "", fmt.Errorf("its computer is on the org's saved E2B key, which is gone: save one again with `cdrop hire credentials set --org --e2b-key KEY`, or give it a key of its own with `cdrop hire edit %s --e2b-key KEY`", c.preferred())
 	}
 	return e.host.Unseal(cr.E2B)
 }
@@ -329,475 +311,44 @@ func (e *Ext) hasKey(st orgState, org string, c hire) bool {
 		return false
 	}
 	cr := e.saved(st, org, c.ModelFrom)
-	return cr != nil && cr.Keys[c.slot()] != nil && c.matchesPlan(cr.Keys[c.slot()]) && cr.Keys[c.slot()].Provider == c.Provider && cr.Keys[c.slot()].BaseURL == c.BaseURL && (cr.Keys[c.slot()].Sub != nil) == isSub(c.Provider)
-}
-
-// SavedItem is one saved credential, as it is shown: never the key.
-type SavedItem struct {
-	// Kind is e2b for an E2B key, a model provider's ID for its key, with
-	// an optional endpoint, or for a person's
-	// subscription (Subscription), its kind, with what it is called and whose account it is there.
-	// ID is the stable slot, equal to Kind for the original provider slot.
-	ID         string `json:"id"`
-	CanReplace bool   `json:"can_replace"`
-	keyMetadata
-	Kind         string `json:"kind"`
-	Subscription bool   `json:"subscription,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Account      string `json:"account,omitempty"`
-
-	Model   string    `json:"model,omitempty"`
-	BaseURL string    `json:"base_url,omitempty"`
-	At      time.Time `json:"at,omitzero"`
-	// UsedBy are the agents on it, by name.
-	UsedBy []string `json:"used_by"`
-	// Models are what a subscription serves, and Reconnect why only signing in again would serve it: "sign_in"
-	// once its provider ended the sign-in.
-	Models    []SubModel `json:"models,omitempty"`
-	Reconnect string     `json:"reconnect,omitempty"`
-}
-
-// Credentials are what `cdrop hire credentials` shows: what the org saved, and what whoever asks did.
-type Credentials struct {
-	// Subscriptions are the kinds of subscription a person signs in to here, which the server then keeps.
-	Subscriptions []SubKind `json:"subscriptions,omitempty"`
-	// Mine are the asker's own, nil for a machine no person added. Name is what they are called.
-	Mine *[]SavedItem `json:"mine,omitempty"`
-	Name string       `json:"name,omitempty"`
-	Org  []SavedItem  `json:"org"`
-	// CanOrg is whether whoever asks may change the org's from where they ask: an owner, in the console.
-	CanOrg          bool `json:"can_org"`
-	CustomEndpoints bool `json:"custom_endpoints"`
-	CanValidate     bool `json:"can_validate"`
-}
-
-// items lists whose saved credentials.
-func (e *Ext) items(st orgState, org, id string) []SavedItem {
-	out := []SavedItem{}
-	cr := e.saved(st, org, id)
 	if cr == nil {
-		return out
-	}
-	used := func(model bool, kind string) []string {
-		names := []string{}
-		for _, a := range st.Agents {
-			if (model && a.ModelFrom == id && a.slot() == kind && a.BaseURL == cr.Keys[kind].BaseURL) || (!model && a.E2BFrom == id) {
-				names = append(names, a.preferred())
-			}
-		}
-		slices.Sort(names)
-		return names
-	}
-	for _, p := range sortedKeys(cr.Keys) {
-		k := cr.Keys[p]
-		if k.Sub != nil {
-			item := subItem(k.Provider, k, used(true, p))
-			item.ID, item.keyMetadata = p, k.Meta
-			out = append(out, item)
-			continue
-		}
-		out = append(out, SavedItem{ID: p, Kind: k.Provider, keyMetadata: k.Meta, BaseURL: k.BaseURL, At: k.At, UsedBy: used(true, p), CanReplace: !e.off() && id == CredsOrg && allowedCredentialEndpoint(k.Model)})
-	}
-	if cr.E2B != "" {
-		out = append(out, SavedItem{ID: KindE2B, Kind: KindE2B, keyMetadata: cr.E2BMeta, At: cr.E2BAt, UsedBy: used(false, ""), CanReplace: !e.off() && id == CredsOrg})
-	}
-	return out
-}
-
-// credentials are the org's saved credentials and who's own.
-func (e *Ext) credentials(ctx context.Context, org, who, name string) (Credentials, error) {
-	st, err := e.all(org)
-	if err != nil {
-		return Credentials{}, err
-	}
-	out := Credentials{Org: e.items(st, org, CredsOrg), Name: name, CustomEndpoints: len(credentialHosts()) > 0, CanValidate: !e.off()}
-	if who == "" {
-		return out, nil
-	}
-	out.Subscriptions = e.subKinds(ctx)
-	mine := e.items(st, org, who)
-	out.Mine = &mine
-	return out, nil
-}
-
-// SaveCredentials is a key to save: a model's, an E2B key, or both. Org saves it as the org's.
-type SaveCredentials struct {
-	Org bool   `json:"org,omitempty"`
-	Key string `json:"key,omitempty"`
-	Model
-	E2BKey string `json:"e2b_key,omitempty"`
-}
-
-// RemoveCredentials names one saved credential to take away, by its kind.
-type RemoveCredentials struct {
-	Org  bool   `json:"org,omitempty"`
-	Kind string `json:"kind"`
-}
-
-// save tries the keys given and saves them as whose. It reports whether it did; when not, it has answered.
-func (e *Ext) save(w http.ResponseWriter, r *http.Request, org, id, name string, in SaveCredentials, op credentialWrite, console bool) bool {
-	if !in.Org || id != CredsOrg {
-		bad(w, "API keys can only be saved for the organization; use --org")
 		return false
 	}
-	key, e2b := strings.TrimSpace(in.Key), strings.TrimSpace(in.E2BKey)
-	if op.active() && (key == "") == (e2b == "") {
-		bad(w, "add or replace one credential at a time")
-		return false
-	}
-	if key == "" && e2b == "" {
-		bad(w, "give a key to save: one for a model, or an E2B key for agents' computers")
-		return false
-	}
-	if op.ModelIDs != nil && (e2b != "" || in.Provider != custom) {
-		return credsChanged(w, errCredentialModels)
-	}
-	models, err := credentialModelIDs(op.ModelIDs)
-	if err != nil {
-		bad(w, "%s", err)
-		return false
-	}
-	if e.off() {
-		noWorker(w)
-		return false
-	}
-	var k *savedKey
-	slot := KindE2B
-	if key != "" {
-		// Older clients sent a model. It never determines a saved key's scope.
-		dest, err := (Model{Provider: in.Provider, BaseURL: in.BaseURL}).providerEndpoint(key)
-		if err != nil {
-			bad(w, "%v", err)
-			return false
-		}
-		slot = dest.Provider
-		if op.ID != "" {
-			slot = op.ID
-		}
-		// Validate scope, version, and destination before sending a key anywhere.
-		st, err := e.all(org)
-		if err != nil {
-			return credsChanged(w, err)
-		}
-		cr := st.Creds[id]
-		if op.Add {
-			slot = newID()
-		}
-		if err := op.checkKey(cr, slot, dest); err != nil {
-			return credsChanged(w, err)
-		}
-		if console && !allowedCredentialEndpoint(dest) {
-			bad(w, "this endpoint is not enabled for new credentials on this server")
-			return false
-		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		var unchecked bool
-		if op.active() {
-			var result struct {
-				Checked bool   `json:"checked"`
-				Failed  string `json:"failed"`
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			err := e.worker(ctx, "credentials/check", map[string]any{"model": workerModel(dest), "key": key}, &result)
-			cancel()
-			if err != nil || result.Failed != "" {
-				sdk.WriteError(w, http.StatusBadGateway, "model", "could not validate the API key; check the key and endpoint and try again")
-				return false
-			}
-			unchecked = !result.Checked
-		} else {
-			// Keep the old CLI and inline checkout behavior with older workers.
-			probe := dest
-			probe.Model = defaultModels[dest.Provider]
-			if err := e.check(r.Context(), probe, key); err != nil {
-				sdk.WriteError(w, http.StatusBadGateway, "model", "could not validate the API key; check the key and endpoint and try again")
-				return false
-			}
-		}
-		sealed, err := e.host.Seal(key)
-		if err != nil {
-			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return false
-		}
-		k = &savedKey{Model: dest, Sealed: sealed, Meta: describeKey(key)}
-		k.Meta.Unchecked = unchecked
-	}
-	sealedE2B := ""
-	if e2b != "" {
-		st, err := e.all(org)
-		if err != nil {
-			return credsChanged(w, err)
-		}
-		if !credsChanged(w, op.checkE2B(st.Creds[id])) {
-			return false
-		}
-		if !e.validateSavedE2B(w, r, e2b) {
-			return false
-		}
-		if sealedE2B, err = e.host.Seal(e2b); err != nil {
-			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return false
-		}
-	}
-	// had is the E2B key this one takes the place of.
-	had := ""
-	err = e.changeCreds(org, id, name, func(cr *creds) error {
-		had = ""
-		if k != nil {
-			if cr.Keys == nil {
-				cr.Keys = map[string]*savedKey{}
-			}
-			if err := op.checkKey(cr, slot, k.Model); err != nil {
-				return err
-			}
-			if old := cr.Keys[slot]; old != nil {
-				k.Meta.Label, k.Meta.ModelIDs = old.Meta.Label, old.Meta.ModelIDs
-			}
-			if op.Add {
-				k.Meta.Label, k.Meta.ModelIDs = op.Label, models
-			}
-			k.At = time.Now().UTC()
-			cr.Keys[slot] = k
-		}
-		if sealedE2B != "" {
-			if err := op.checkE2B(cr); err != nil {
-				return err
-			}
-			meta := describeKey(e2b)
-			meta.Label = cr.E2BMeta.Label
-			if op.Add {
-				meta.Label = op.Label
-			}
-			had, cr.E2B, cr.E2BAt, cr.E2BMeta = cr.E2B, sealedE2B, time.Now().UTC(), meta
-		}
-		return nil
-	})
-	if !credsChanged(w, err) {
-		return false
-	}
-	// A key to another E2B account moves the agents on it there: the computers they had are thrown away, as
-	// when an agent's own key is changed.
-	e.dropComputers(org, id, had)
-	e.wake()
-	return true
-}
-
-// credsChanged answers a change to saved credentials that failed, and reports whether it was made.
-var errEndpointChange = errors.New("that key belongs to a different endpoint; remove it before saving another endpoint")
-
-func credsChanged(w http.ResponseWriter, err error) bool {
-	switch {
-	case errors.Is(err, errEndpointChange), errors.Is(err, errCredentialLimit), errors.Is(err, errCredentialModels):
-		bad(w, "%s", err)
-	case errors.Is(err, errCredentialChanged):
-		sdk.WriteError(w, http.StatusConflict, "credential_changed", err.Error())
-	case errors.Is(err, errNotMember):
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, errNoCredential):
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-	}
-	return err == nil
-}
-
-var errNoCredential = errors.New("nothing of that kind is saved")
-
-// unsave takes one of whose saved credentials away, by kind. The computers of the agents on an E2B key are
-// thrown away while there is a key to do it with. Agents on what
-// went get no answer until they are given another, and their pages say why.
-func (e *Ext) unsave(org, id, kind string, expected *time.Time) error {
-	kind = strings.TrimSpace(kind)
-	e2b := ""
-	err := e.changeCreds(org, id, "", func(cr *creds) error {
-		e2b = ""
-		if expected != nil {
-			at, exists := credentialAt(cr, kind)
-			if !exists || !at.Equal(*expected) {
-				return errCredentialChanged
-			}
-		}
-		switch {
-		case kind == KindE2B && cr.E2B != "":
-			e2b, cr.E2B, cr.E2BAt, cr.E2BMeta = cr.E2B, "", time.Time{}, keyMetadata{}
-		case cr.Keys[kind] != nil:
-			delete(cr.Keys, kind)
-			// A sign-in to it that they started and have not finished does not bring it back.
-			if cr.SubStart != nil && cr.SubStart.slot() == kind {
-				cr.SubStart = nil
-			}
-		default:
-			return errNoCredential
-		}
-		return nil
-	})
-	if err == nil {
-		e.dropComputers(org, id, e2b)
-	}
-	return err
-}
-
-// credsBinding is what an owner's approval of a change to the org's saved credentials is for, with keys as
-// hashes.
-func credsBinding(action string, in any) string {
-	switch v := in.(type) {
-	case SaveCredentials:
-		v.Key, v.E2BKey = digest(v.Key), digest(v.E2BKey)
-		return binding(action, Settings{Name: "credentials", Key: v.Key, Model: v.Model, E2BKey: v.E2BKey})
-	case RemoveCredentials:
-		return action + " " + v.Kind
-	}
-	return action
-}
-
-// credsCaller is whose credentials a machine's call is about: the org's, once an owner approves, or those of
-// the person who added the machine. When it may not, it has answered.
-func (e *Ext) credsCaller(w http.ResponseWriter, r *http.Request, c sdk.Caller, org bool, action string, in any) (id, name string, ok bool) {
-	if org {
-		return CredsOrg, "", e.host.Approved(w, r, c, Name+".credentials."+action, credsBinding(action, in))
-	}
-	user, person := e.host.Person(c.Org, c.Machine)
-	if user == "" {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "saved credentials are a person's, and this machine was added before the org knew people; sign in with `cdrop web`, or save the org's with --org")
-		return "", "", false
-	}
-	return user, person, true
-}
-
-func (e *Ext) handleCredsList(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	user, person := e.host.Person(c.Org, c.Machine)
-	out, err := e.credentials(r.Context(), c.Org, user, person)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, out)
-}
-
-func (e *Ext) handleCredsSet(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in SaveCredentials
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	id, name, ok := e.credsCaller(w, r, c, in.Org, "set", in)
-	if !ok || !e.save(w, r, c.Org, id, name, in, credentialWrite{}, false) {
-		return
-	}
-	e.credsSaid(w, r, c.Org, id, c.Machine, "saved")
-}
-
-func (e *Ext) handleCredsRemove(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in RemoveCredentials
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	id, _, ok := e.credsCaller(w, r, c, in.Org, "remove", in)
-	if !ok || !credsChanged(w, e.unsave(c.Org, id, in.Kind, nil)) {
-		return
-	}
-	e.credsSaid(w, r, c.Org, id, c.Machine, "removed")
-}
-
-// credsSaid answers a change to saved credentials with what is saved now, and logs a change to the org's.
-func (e *Ext) credsSaid(w http.ResponseWriter, r *http.Request, org, id, by, did string) {
-	if id == CredsOrg {
-		e.host.Changed(r, org, by, "the org's saved credentials ("+did+")")
-	}
-	e.host.Log().Info("hires: saved credentials changed", "org", org, "whose", id, "by", by, "did", did)
-	// Beside the org's, whoever's machine asked sees their own, as the list shows them.
-	user, person := e.host.Person(org, by)
-	out, err := e.credentials(r.Context(), org, user, person)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, out)
+	k := cr.Keys[c.slot()]
+	return k != nil && c.matchesPlan(k) && k.Provider == c.Provider && k.BaseURL == c.BaseURL && (k.Sub != nil) == isSub(c.Provider)
 }
 
 // The console's calls do what `cdrop hire credentials` does: a person changes their own, an owner the org's.
 
-// webCreds is whose credentials a console call is about. When whoever asks may not change them, it has
-// answered.
-func webCreds(w http.ResponseWriter, c sdk.WebCaller, org bool) (id string, ok bool) {
-	switch {
-	case c.UserID == "":
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to save credentials here, or save them with `cdrop hire credentials set`")
-	case org && !c.Owner:
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the org's saved credentials")
-	case org:
-		return CredsOrg, true
-	default:
-		return c.UserID, true
-	}
-	return "", false
+// keyMetadata is what a saved key is listed with, taken when it is sealed, so it is never opened to list it.
+type keyMetadata struct {
+	ModelIDs    []string `json:"model_ids,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	LastFour    string   `json:"last_four,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	Unchecked   bool     `json:"unchecked,omitempty"`
 }
 
-func (e *Ext) handleWebCreds(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
-	w.Header().Set("Cache-Control", "no-store")
-	out, err := e.credentials(r.Context(), c.Org, c.UserID, c.Name)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+func describeKey(key string) keyMetadata {
+	// Don't disclose part of a short key. Provider keys are printable ASCII.
+	if len(key) < 16 {
+		return keyMetadata{}
 	}
-	out.CanOrg = c.UserID != "" && c.Owner
-	sdk.WriteJSON(w, http.StatusOK, out)
+	meta := keyMetadata{Fingerprint: digest(key)}
+	if end := key[len(key)-4:]; strings.IndexFunc(end, func(r rune) bool { return r < 33 || r > 126 }) == -1 {
+		meta.LastFour = end
+	}
+	return meta
 }
 
-func (e *Ext) webCredsAnswer(w http.ResponseWriter, r *http.Request, c sdk.WebCaller, id, did string) {
-	if id == CredsOrg {
-		e.host.Changed(r, c.Org, c.Name, "the org's saved credentials ("+did+")")
-	}
-	e.host.Log().Info("hires: saved credentials changed in the console", "org", c.Org, "whose", id, "by", c.Name, "did", did)
-	e.handleWebCreds(w, r, c)
-}
-
-func (e *Ext) handleWebSaveCreds(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
-	var in struct {
-		SaveCredentials
-		credentialWrite
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	id, ok := webCreds(w, c, in.Org)
-	if !ok || !in.credentialWrite.valid(w) || !e.save(w, r, c.Org, id, c.Name, in.SaveCredentials, in.credentialWrite, true) {
-		return
-	}
-	e.webCredsAnswer(w, r, c, id, "saved")
-}
-
-func (e *Ext) handleWebRemoveCreds(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
-	var scope string
-	switch scope = r.PathValue("whose"); scope {
-	case "mine", CredsOrg:
-	default:
-		sdk.WriteError(w, http.StatusNotFound, "not_found", "saved credentials are mine or org")
-		return
-	}
-	id, ok := webCreds(w, c, scope == CredsOrg)
-	if !ok {
-		return
-	}
-	var expected *time.Time
-	if raw := r.URL.Query().Get("at"); raw != "" {
-		at, err := time.Parse(time.RFC3339Nano, raw)
-		if err != nil {
-			bad(w, "invalid credential version")
-			return
+func credentialAt(cr *creds, slot string) (time.Time, bool) {
+	if cr != nil {
+		if slot == KindE2B {
+			return cr.E2BAt, cr.E2B != ""
 		}
-		expected = &at
+		if k := cr.Keys[slot]; k != nil {
+			return k.At, true
+		}
 	}
-	if !credsChanged(w, e.unsave(c.Org, id, r.PathValue("kind"), expected)) {
-		return
-	}
-	e.webCredsAnswer(w, r, c, id, "removed")
+	return time.Time{}, false
 }

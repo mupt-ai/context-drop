@@ -11,27 +11,27 @@ import (
 // app's message with message_app alone, and any other message without it.
 func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 	plain := hire{Name: "ops", Sandbox: true}
-	if slices.Contains(plain.tools(), appTool) || strings.Contains(systemPrompt("acme", plain), "# Apps") {
+	if slices.Contains(plain.tools(), appTool) || strings.Contains(systemPrompt("acme", plain, false), "# Apps") {
 		t.Fatal("an agent with no API keys was given message_app or told of apps")
 	}
 	keyed := plain
 	keyed.APIKeys = []apiKey{{ID: "k1", Label: "a"}}
-	if !strings.Contains(systemPrompt("acme", keyed), "# Apps") {
+	if !strings.Contains(systemPrompt("acme", keyed, false), "# Apps") {
 		t.Fatal("an agent with API keys is not told of apps")
 	}
-	other, _ := turnTools(keyed, job{ID: "j0"})
+	other, _ := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j0"})
 	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
 	}
-	if got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
+	if got, refused := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
 		t.Fatalf("an app's message: %v %q", got, refused)
 	}
 	denied := keyed
 	denied.Denied = []string{appTool}
-	if got, _ := turnTools(denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); len(got) != 0 {
+	if got, _ := new(Ext).turnTools(t.Context(), "", denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); len(got) != 0 {
 		t.Fatalf("an app's message, message_app taken away: %v", got)
 	}
-	if _, refused := turnTools(keyed, job{ID: "j3", API: &apiRef{Key: "gone"}}); refused == "" {
+	if _, refused := new(Ext).turnTools(t.Context(), "", keyed, job{ID: "j3", API: &apiRef{Key: "gone"}}); refused == "" {
 		t.Fatal("a revoked key's message was answered")
 	}
 }
@@ -42,10 +42,7 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	switch {
 	case c.mayCallNow(appTool, "app1") != "":
 		t.Fatal("message_app refused while answering its app")
-	case c.mayCallNow(appTool, "") == "":
-		t.Fatal("message_app let through from a worker that names no message")
 	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_ext", "") == "", c.mayCallNow("list_agents", "") == "":
-		// "" is a worker from before calls named their message: none of its calls run during an app's message.
 		t.Fatal("another tool let through while answering an app")
 	}
 	// Revoked in the middle of the message: nothing more reaches the app.
@@ -101,18 +98,16 @@ func TestAKeyWithToolsGivesItsAppsMessagesTheAgentsTools(t *testing.T) {
 	c := hire{Name: "ops", Sandbox: true, Denied: []string{"send_keys"},
 		APIKeys: []apiKey{{ID: "k1", Label: "terminal", By: "Ada", Tools: true}, {ID: "k2", Label: "billing"}},
 		Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "app2", API: &apiRef{Key: "k2"}}}, Turn: "app1"}
-	got, refused := turnTools(c, c.Pending[0])
+	got, refused := new(Ext).turnTools(t.Context(), "", c, c.Pending[0])
 	if refused != "" || !slices.Contains(got, appTool) || !slices.Contains(got, "list_agents") || !slices.Contains(got, "bash") || slices.Contains(got, "send_keys") {
 		t.Fatalf("a message with a key that has the tools: %v %q", got, refused)
 	}
-	if got, _ := turnTools(c, c.Pending[1]); !slices.Equal(got, []string{appTool}) {
+	if got, _ := new(Ext).turnTools(t.Context(), "", c, c.Pending[1]); !slices.Equal(got, []string{appTool}) {
 		t.Fatalf("an older key's message: %v", got)
 	}
 	switch {
 	case c.mayCallNow("list_agents", "app1") != "", c.mayCallNow("message_ext", "") != "", c.mayCallNow(appTool, "app1") != "":
 		t.Fatal("a message with a key that has the tools was refused a tool the agent has")
-	case c.mayCallNow(appTool, "") == "":
-		t.Fatal("message_app let through from a worker that names no message")
 	case c.mayCallNow("list_agents", "app2") == "":
 		t.Fatal("a call made for another message was let through")
 	}

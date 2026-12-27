@@ -73,7 +73,7 @@ func hereOf(ctx context.Context, env clikit.CLI, c pool.Client) here {
 }
 
 // reaches reports whether an agent given machines reaches this one: its starts are asked only of those.
-// Only a migrated delegation has a creator machine list.
+// "mine" are the machines of the person it speaks for.
 func (h here) reaches(machines []string, person string) bool {
 	switch {
 	case slices.Contains(machines, All), slices.Contains(machines, h.machine):
@@ -129,7 +129,7 @@ func (h here) asks(in Settings) bool {
 	return installed && !h.lets(Status{Name: in.Name}, "") && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, "")
 }
 
-// Only a migrated delegation can stand in for a creator.
+// person is whom a hire speaks for, where it speaks for anyone.
 func person(st Status) string {
 	if !st.DelegateCreator {
 		return ""

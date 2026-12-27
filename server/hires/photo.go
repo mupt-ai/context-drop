@@ -95,7 +95,7 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c sdk.We
 		return
 	}
 	e.host.Changed(r, c.Org, c.Name, "hire "+cur.Name+"'s picture")
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 // handleWebRemovePhoto takes a hire's picture down.
@@ -109,7 +109,7 @@ func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c sdk
 		return
 	}
 	e.host.Changed(r, c.Org, c.Name, "hire "+cur.Name+"'s picture")
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 // handleWebPhotoTo gives the agent's picture to one of its own apps at a source, such as its Slack bot,
@@ -128,7 +128,7 @@ func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c sdk.Web
 		return
 	}
 	e.host.Changed(r, c.Org, c.Name, "hire "+cur.Name+"'s icon on "+r.PathValue("kind"))
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 func photoError(w http.ResponseWriter, err error) {

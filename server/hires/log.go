@@ -26,21 +26,22 @@ type logEntry struct {
 	Data string `json:"data"`
 }
 
-// agentOf names the hire a call is made as, or answers the call with why it is not one.
+// agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
 func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
 	if !pool.IsAgentMachine(c.Machine) {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire reads its own log")
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire's own worker calls this")
 		return hire{}, false
 	}
 	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
-	if err == nil && !a.hosts(r.Header.Get("Authorization")) {
-		err = errNoAgent
+	switch {
+	case err == nil && a.hosts(r.Header.Get("Authorization")):
+		return a, true
+	case err == nil, errors.Is(err, errNoAgent):
+		sdk.WriteError(w, http.StatusNotFound, "not_found", errNoAgent.Error())
+	default:
+		sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
 	}
-	if err != nil {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return hire{}, false
-	}
-	return a, true
+	return hire{}, false
 }
 
 // A page of the log holds at most this much entry data, and this many entries: a conversation's whole log can be
@@ -74,7 +75,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller
 		Entries []logEntry `json:"entries"`
 		More    bool       `json:"more,omitempty"`
 	}
-	failed := func(err error) { sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error()) }
+	failed := func(err error) { succeeded(w, err) }
 	if in.Page {
 		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
 		limit := logPageEntries
@@ -194,8 +195,7 @@ func (e *Ext) handleLogTrim(w http.ResponseWriter, r *http.Request, c sdk.Caller
 		return
 	}
 	es, _, err := e.host.EntriesPage(a.logName(), c.Org, in.Seq, 0, 1)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if !succeeded(w, err) {
 		return
 	}
 	if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {

@@ -6,6 +6,7 @@
 //   POST /v1/turn/status {org, agent, id, api, token, model}                                  → {status}
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
 //   POST /v1/check  {model, key}                                                             → {failed?}
+//   POST /v1/credentials/check {model, key}                                                  → {checked} | {failed}
 //   POST /v1/forget {org, agent}
 //   POST /v1/computer/check {key}                                                           → {failed?}
 //   POST /v1/computer/kill {org, agent, key, unless?}

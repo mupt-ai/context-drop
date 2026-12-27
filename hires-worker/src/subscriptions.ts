@@ -2,18 +2,18 @@
 // nothing and runs no server: it signs a person in with the provider, renews what the provider gave, and serves a
 // request with it. The org server keeps what the provider gave, sealed, and sends it with each call, as it does a key.
 //
-//   POST /v1/subscriptions/providers                      → {providers: [{id, name, authorization}]}
-//   POST /v1/subscriptions/authorize {provider}           → {authorization, state}
-//   POST /v1/subscriptions/complete  {state, code?, key?} → {status: "pending", retry_after, state?}
-//                                                         | {status: "connected", credentials, models}
-//   POST /v1/subscriptions/refresh   {credentials}        → {credentials, models}
+//   POST /v1/subscriptions/providers            → {providers: [{id, name, authorization, usage}]}
+//   POST /v1/subscriptions/authorize {provider}  → {authorization, state}
+//   POST /v1/subscriptions/complete {state}      → {status: "pending", retry_after, state?} | {status: "connected", credentials, models}
+//   POST /v1/subscriptions/refresh {credentials} → {credentials, models}
+//   POST /v1/subscriptions/usage {credentials}   → {windows: [{minutes, utilization, resets_at}]}
 //
 // authorization is what the person is shown: a link, and for most providers a code to type there. state is the other
 // half, which the server keeps to itself and sends back with complete until the person has approved. A message on a
 // subscription is a turn whose model's provider is "subscription" and whose key is the credentials, as JSON.
-import type { PlanCredentials, readUsage } from "@mupt-ai/dari-gateway/sdk";
+import * as dari from "@mupt-ai/dari-gateway/sdk";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
-import { HttpError, messageOf } from "./util.ts";
+import { HttpError } from "./util.ts";
 
 /** What a provider gave for a person's subscription. The worker reads only who it is from, and when it ends. */
 export interface Credentials {
@@ -30,38 +30,21 @@ type Completed = { status: "pending"; retryAfter: number; state?: string } | { s
 export interface Sdk {
 	providers: readonly { id: string; name: string; authorization: string }[];
 	authorize(provider: string): Promise<{ authorization: object; state: string }>;
-	complete(state: string, input?: { code: string } | { key: string }): Promise<Completed>;
+	complete(state: string): Promise<Completed>;
 	refresh(credentials: Credentials): Promise<Credentials>;
 	listModels(credentials: Credentials): Promise<string[]>;
-	readUsage?: typeof readUsage;
+	readUsage: typeof dari.readUsage;
 	handle(request: Request, options: { routes: readonly { model: string; credentials: Credentials }[] }): Promise<Response>;
 }
 
-// The SDK is loaded when it is first asked for. A worker built without it has no subscriptions, and says so.
-const PACKAGE = "@mupt-ai/dari-gateway/sdk";
-let loading: Promise<Sdk | undefined> | undefined;
+// The SDK in use. A test puts another in its place.
+let sdk = dari as Sdk;
+export const useSdk = (other: Sdk) => {
+	sdk = other;
+};
 
-function sdk(): Promise<Sdk | undefined> {
-	loading ??= import(PACKAGE).then(
-		(module) => module as Sdk,
-		(error) => {
-			if ((error as { code?: string })?.code === "ERR_MODULE_NOT_FOUND") return undefined;
-			throw error;
-		},
-	);
-	return loading;
-}
-
-/** useSdk has the worker use an SDK other than the installed one, for a test. */
-export function useSdk(other: Sdk | undefined) {
-	loading = Promise.resolve(other);
-}
-
-async function need(): Promise<Sdk> {
-	const loaded = await sdk();
-	if (!loaded) throw new HttpError(501, "this worker was built without subscriptions", "unavailable");
-	return loaded;
-}
+// The providers whose usage of a plan can be read.
+const USAGE = ["openai_codex", "opencode_go"];
 
 // What the SDK refuses with, as a status the server can tell apart. Its code says which.
 const REFUSED: Record<string, number> = {
@@ -75,13 +58,12 @@ const REFUSED: Record<string, number> = {
 	provider_error: 502,
 };
 
-async function asked<T>(work: (loaded: Sdk) => Promise<T>): Promise<T> {
-	const loaded = await need();
+async function asked<T>(work: () => Promise<T>): Promise<T> {
 	try {
-		return await work(loaded);
+		return await work();
 	} catch (error) {
-		const code = (error as { name?: string; code?: string })?.name === "DariError" ? String((error as { code?: string }).code) : "";
-		if (code) throw new HttpError(REFUSED[code] ?? 502, code, code);
+		const { name, code } = error as { name?: string; code?: string };
+		if (name === "DariError" && code) throw new HttpError(REFUSED[code] ?? 502, code, code);
 		throw error;
 	}
 }
@@ -100,41 +82,35 @@ export function credentialsOf(value: unknown): Credentials {
 type Body = Record<string, unknown>;
 
 export const subscriptionRoutes: Record<string, (req: Body) => Promise<object>> = {
-	"/v1/subscriptions/providers": async () => {
-		const loaded = await sdk();
-		return { providers: (loaded?.providers ?? []).map((p) => ({
-			...p, usage: typeof loaded?.readUsage === "function" && ["openai_codex", "opencode_go"].includes(p.id),
-		})) };
-	},
-	"/v1/subscriptions/usage": (req) => asked(async (s) => {
-		const credential = credentialsOf(req.credentials);
-		if (!s.readUsage || !["openai_codex", "opencode_go"].includes(credential.provider)) return { windows: [] };
-		// Only the SDK's own provider hosts; stored credential metadata cannot redirect this call.
-		const plan = { ...credential, id: "account", baseUrl: undefined } as PlanCredentials;
-		const usage = await s.readUsage(plan);
-		return { windows: (usage?.windows ?? []).map(({ minutes, utilization, until }) => ({ minutes, utilization, resets_at: until })) };
-	}),
-	"/v1/subscriptions/authorize": (req) => asked((s) => s.authorize(text(req.provider))),
+	"/v1/subscriptions/providers": async () => ({ providers: sdk.providers.map((p) => ({ ...p, usage: USAGE.includes(p.id) })) }),
+	"/v1/subscriptions/usage": (req) =>
+		asked(async () => {
+			const credentials = credentialsOf(req.credentials);
+			if (!USAGE.includes(credentials.provider)) return { windows: [] };
+			// Only the SDK's own provider hosts; stored credential metadata cannot redirect this call.
+			const usage = await sdk.readUsage({ ...credentials, id: "account", baseUrl: undefined } as dari.PlanCredentials);
+			return { windows: (usage?.windows ?? []).map(({ minutes, utilization, until }) => ({ minutes, utilization, resets_at: until })) };
+		}),
+	"/v1/subscriptions/authorize": (req) => asked(() => sdk.authorize(text(req.provider))),
 	"/v1/subscriptions/complete": (req) =>
-		asked(async (s) => {
+		asked(async () => {
 			if (!text(req.state)) throw new HttpError(400, "missing fields");
-			const given = text(req.code) ? { code: text(req.code) } : text(req.key) ? { key: text(req.key) } : undefined;
-			const done = await s.complete(text(req.state), given);
+			const done = await sdk.complete(text(req.state));
 			if (done.status === "pending") return { status: done.status, retry_after: done.retryAfter, ...(done.state ? { state: done.state } : {}) };
-			return { status: done.status, credentials: done.credentials, ...(await listed(s, done.credentials)) };
+			return { status: done.status, credentials: done.credentials, ...(await listed(done.credentials)) };
 		}),
 	"/v1/subscriptions/refresh": (req) =>
-		asked(async (s) => {
-			const credentials = await s.refresh(credentialsOf(req.credentials));
-			return { credentials, ...(await listed(s, credentials)) };
+		asked(async () => {
+			const credentials = await sdk.refresh(credentialsOf(req.credentials));
+			return { credentials, ...(await listed(credentials)) };
 		}),
 };
 
 // What a subscription serves goes with what its provider gave, where it can be listed. What the provider gave is
 // answered either way: it may have ended the sign-in this one replaces, so it is never dropped for want of a list.
-async function listed(s: Sdk, credentials: Credentials): Promise<{ models?: string[] }> {
+async function listed(credentials: Credentials): Promise<{ models?: string[] }> {
 	try {
-		return { models: await s.listModels(credentials) };
+		return { models: await sdk.listModels(credentials) };
 	} catch {
 		return {};
 	}
@@ -153,23 +129,14 @@ export function served(api: ProviderStreams, model: string, key: string): Provid
 	// and what failed is.
 	const answer = (status: number, type: string, message: string, code?: string) => Response.json({ error: { message, type, code } }, { status });
 	const fetch: typeof globalThis.fetch = async (input, init) => {
-		let loaded: Sdk;
 		try {
-			loaded = await need();
-			if (!credentials) {
-				let given: unknown;
-				try {
-					given = JSON.parse(key);
-				} catch {}
-				credentials = credentialsOf(given);
-			}
-		} catch (error) {
-			// A worker without the SDK, or a key that is not credentials, will not do next time either.
-			const refused = error instanceof HttpError ? error : new HttpError(400, messageOf(error));
-			return answer(refused.status, "invalid_request_error", refused.message, refused.code);
+			credentials ??= credentialsOf(JSON.parse(key));
+		} catch {
+			// A key that is not credentials will not do next time either.
+			return answer(400, "invalid_request_error", "not a subscription's credentials", "invalid_credentials");
 		}
 		try {
-			const response = await loaded.handle(new Request(input, init), { routes: [{ model, credentials }] });
+			const response = await sdk.handle(new Request(input, init), { routes: [{ model, credentials }] });
 			// Error bodies and exceptions can contain account details. Never journal them on a shared hire.
 			if (response.ok) return response;
 			await response.body?.cancel();

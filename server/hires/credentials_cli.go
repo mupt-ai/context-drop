@@ -294,7 +294,7 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 		}
 		for _, i := range items {
 			if personal && !i.Subscription {
-				fmt.Fprintf(w, "  Legacy private key (remove only): %s\n", savedLine(i))
+				fmt.Fprintf(w, "  Private key (remove only): %s\n", savedLine(i))
 				continue
 			}
 			fmt.Fprintf(w, "  %s\n", savedLine(i))
@@ -311,8 +311,7 @@ func showCredentials(w io.Writer, org string, c Credentials) {
 	section("Org "+org, c.Org, "nothing saved; an owner saves a key with `cdrop hire credentials set --org`", false)
 }
 
-// savedLine is one saved credential in a line: what it is and the
-// agents on it.
+// savedLine is one saved credential in a line: what it is and the agents on it.
 func savedLine(i SavedItem) string {
 	var what string
 	switch {
@@ -368,7 +367,7 @@ func savedFor(c Credentials) (model, computer string) {
 	return model, computer
 }
 
-// saved asks the server what is saved, for the wizard. A server from before credentials were saved has none.
+// saved asks the server what is saved, for the wizard: nothing where it could not say.
 func saved(cmd *cobra.Command, c pool.Client) Credentials {
 	var out Credentials
 	_ = c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &out)

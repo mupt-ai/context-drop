@@ -36,7 +36,6 @@ type runner struct {
 	token   string
 	since   time.Time // when this server took the hire
 	active  time.Time // when it last started or finished a message, or was read
-	failed  string
 
 	// reading is held by the one read of the conversation being made, and heard is what the last one found
 	// (see transcript): only the holder of reading uses heard.
@@ -85,11 +84,11 @@ func (r *runner) poke() {
 	}
 }
 
-// state reports whether this server has the hire up, and why its model last failed.
-func (r *runner) state() (up bool, failed string) {
+// up reports whether this server has the hire up.
+func (r *runner) up() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.hosting, r.failed
+	return r.hosting
 }
 
 // run hosts the hire whenever no other server does, until ctx ends.
@@ -235,7 +234,7 @@ func (r *runner) work(ctx context.Context, j job) {
 		pause(ctx, 5*time.Second)
 		return
 	case tries == 0: // the hire was removed meanwhile
-		r.unqueue(j)
+		r.unqueue(j, nil)
 		return
 	}
 	r.mu.Lock()
@@ -248,7 +247,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	if tries > maxTries {
 		log.Warn("hire: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.finish(ctx, j, why, nil, false)
+		r.finish(ctx, j, turnResult{failed: why})
 		return
 	}
 	wctx, withdraw := context.WithCancelCause(ctx)
@@ -256,24 +255,24 @@ func (r *runner) work(ctx context.Context, j job) {
 	if j.API != nil {
 		go r.watchKey(tctx, *j.API, withdraw)
 	}
-	failed, with, confirmedSender, steered, err := r.turn(tctx, j, token, tries)
+	res, err := r.turn(tctx, j, token, tries)
 	cancel()
 	withdraw(nil)
 	switch {
-	case confirmedSender:
+	case res.confirmedSender:
 		// The worker confirmed durable completion. Retry only the queue write,
 		// not the model call or grant resolution, even if the sender disconnects.
-		r.finish(ctx, j, failed, &with, true)
+		r.finish(ctx, j, res)
 	case ctx.Err() != nil:
 		// The server is stopping, or lost the hire. The turn is left as it is: the log holds how far it
 		// got, and the next server carries on from there.
 		return
 	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
 		log.Info("hire: an app's message was stopped: its key was revoked")
-		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped", nil, false)
+		r.finish(ctx, j, turnResult{failed: keyRevoked + ", so the message was stopped"})
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("hire: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped", nil, false)
+		r.finish(ctx, j, turnResult{failed: "a message ran longer than " + r.e.turnTimeout().String() + " and was stopped"})
 	case errors.Is(err, sdk.ErrWritten):
 		// Another server wrote the conversation's next place: it has the hire now.
 		log.Warn("hire: another server is writing its conversation")
@@ -284,10 +283,10 @@ func (r *runner) work(ctx context.Context, j job) {
 		log.Warn("hire: a message was not finished", "err", err, "try", tries)
 		pause(ctx, time.Duration(tries)*r.e.retry())
 	default:
-		if failed != "" {
-			log.Warn("hire: a message got no answer", "why", oneLine(failed, 300))
+		if res.failed != "" {
+			log.Warn("hire: a message got no answer", "why", oneLine(res.failed, 300))
 		}
-		r.finish(ctx, j, failed, &with, false, steered...)
+		r.finish(ctx, j, res)
 	}
 }
 
@@ -342,24 +341,22 @@ func (r *runner) started(j job) (int, hire, error) {
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
 
-func (r *runner) unqueue(j job, joined ...string) {
+func (r *runner) unqueue(j job, joined []string) {
 	r.mu.Lock()
 	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID || slices.Contains(joined, p.ID) })
 	r.mu.Unlock()
 }
 
-// finish takes a message off the queue and notes how its model fared. with is what the hire thought with for
-// it, where failed is said of that: a hire given another model meanwhile is not said to have failed with the
-// one it had. A message that cannot be taken
-// off the hire's stored queue stays on this one too, so it is given to the session again, which finds
-// the same submission answered, and finish is tried again.
-func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking, confirmedSender bool, steered ...string) {
+// finish takes a message off the queue and notes how its model fared: a hire given another model meanwhile is not
+// said to have failed with the one it had. A message that cannot be taken off the hire's stored queue stays on this
+// one too, so it is given to the session again, which finds the same submission answered, and finish is tried again.
+func (r *runner) finish(ctx context.Context, j job, res turnResult) {
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
 		var err error
 		for try := 1; try <= 3; try++ {
-			if err = r.e.apiDone(r.org, r.name, j, failed); err == nil || !pause(ctx, time.Duration(try)*time.Second) {
+			if err = r.e.apiDone(r.org, r.name, j, res.failed); err == nil || !pause(ctx, time.Duration(try)*time.Second) {
 				break
 			}
 		}
@@ -373,13 +370,13 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
-			c.settle(j.ID, steered)
-			if confirmedSender && c.Unsettled == j.ID {
+			c.settle(j.ID, res.steered)
+			if res.confirmedSender && c.Unsettled == j.ID {
 				c.Unsettled = ""
 			}
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
-			if failed == "" || with == nil || c.thinking() == *with {
-				c.Failed = failed
+			if res.failed == "" || res.with == nil || c.thinking() == *res.with {
+				c.Failed = res.failed
 			}
 			// Only its own message's: a server that finished one late, after another server started the
 			// next, leaves the next its turn. Workers' calls never change it.
@@ -394,19 +391,16 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 			}
 			return nil
 		})
-		if err == nil || errors.Is(err, errNoAgent) || (!confirmedSender && try == 3) || !pause(ctx, time.Duration(min(try, 5))*time.Second) {
+		if err == nil || errors.Is(err, errNoAgent) || (!res.confirmedSender && try == 3) || !pause(ctx, time.Duration(min(try, 5))*time.Second) {
 			break
 		}
 	}
-	r.mu.Lock()
-	r.failed = failed
-	r.mu.Unlock()
 	if err != nil && !errors.Is(err, errNoAgent) {
 		r.log().Warn("hire: a finished message is still on its queue", "err", err)
 		pause(ctx, 5*time.Second)
 		return
 	}
-	r.unqueue(j, steered...)
+	r.unqueue(j, res.steered)
 }
 
 // pause waits for d, and reports whether ctx is still live after it.
@@ -474,15 +468,12 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 		return pool.ReadResult{}, err
 	}
 	r.mu.Lock()
-	hosting := r.hosting
+	hosting, token := r.hosting, r.token
 	r.active = time.Now()
 	r.mu.Unlock()
 	if !hosting {
 		return pool.ReadResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 	}
-	r.mu.Lock()
-	token := r.token
-	r.mu.Unlock()
 	msgs, err := r.transcript(ctx, token)
 	if err != nil {
 		return pool.ReadResult{}, err
@@ -508,12 +499,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		j.Requester = in.Origin.Requester
 		j.MemberSince = in.Origin.MemberSince
 	}
-	r.mu.Lock()
-	if !r.hosting {
-		r.mu.Unlock()
+	if !r.up() {
 		return pool.SendResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 	}
-	r.mu.Unlock()
 	full := false
 	err := r.update(func(c *hire) error {
 		if full = len(c.Pending) >= maxPending; full {

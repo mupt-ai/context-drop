@@ -27,7 +27,7 @@ type webAgent struct {
 	CanRemove bool `json:"can_remove"`
 	// Console messaging is independent of transcript access.
 	CanMessage bool `json:"can_message"`
-	// Subscription labels don't require asking what the viewer can connect.
+	// Subscription is what the plan it thinks with is called, for one on a plan.
 	Subscription string `json:"subscription,omitempty"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as an agent's messaging app.
@@ -142,7 +142,7 @@ func mayRemove(c sdk.WebCaller, a hire) bool {
 	return mayEdit(c, a) || (c.UserID != "" && c.Owner)
 }
 
-// Web authenticates membership; older records may grant console access separately.
+// mayMessage reports whether a person in the console, who is in the org, may message a hire there.
 func mayMessage(c sdk.WebCaller, a hire) bool {
 	return c.UserID != "" && (a.MemberConsole || a.People != PeopleOwner || a.Owner == c.UserID)
 }
@@ -156,8 +156,7 @@ func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, to
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	st, err := e.all(c.Org)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if !succeeded(w, err) {
 		return
 	}
 	tools := e.catalog(r.Context(), c.Org)
@@ -197,29 +196,10 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
-// webAgentState keeps the hire and the saved credentials used to describe it in the same snapshot.
-func (e *Ext) webAgentState(org, name string) (orgState, hire, error) {
-	st, err := e.all(org)
-	if err != nil {
-		return st, hire{}, err
-	}
-	if a := st.Agents[name]; a != nil {
-		return st, *a, nil
-	}
-	return st, hire{}, errNoAgent
-}
-
 // webNamed is the hire a console call names in its path; when there is none, it has answered.
 func (e *Ext) webNamed(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) (hire, bool) {
-	name := r.PathValue("name")
-	cur, err := e.lookup(c.Org, name)
-	switch {
-	case errors.Is(err, errNoAgent):
-		sdk.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no hire named %s", c.Org, name))
-	case err != nil:
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-	}
-	return cur, err == nil
+	cur, err := e.hireNamed(c.Org, r.PathValue("name"))
+	return cur, succeeded(w, err)
 }
 
 // webMine admits a change to a hire from whoever it belongs to; anyone else is told whose it is.
@@ -276,23 +256,19 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c sdk.WebC
 	case c.UserID == "":
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop hire create`")
 		return
-	case !legacyReduction(nil, in.Machines):
+	case !onlyReduces(nil, in.Machines):
 		bad(w, "Create the hire first, then request machine access in its Settings.")
 		return
 	case (in.SenderPlan || (in.Front != nil && *in.Front)) && !c.Owner:
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "owner approval required")
 		return
 	}
-	if !e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true }) {
+	made, err := e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true })
+	if !succeeded(w, err) {
 		return
 	}
-	st, cur, err := e.webAgentState(c.Org, strings.TrimSpace(in.Name))
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	e.addApps(r.Context(), c.Org, c.Name, cur)
-	sdk.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, st, cur, e.catalog(r.Context(), c.Org)))
+	e.addApps(r.Context(), c.Org, c.Name, made)
+	e.webAnswer(w, r, c, http.StatusCreated, made.Name)
 }
 
 // handleWebEdit changes a hire by the settings sent, as `hire edit` does: what is left out
@@ -310,7 +286,7 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 	if !ok {
 		return
 	}
-	if !legacyReduction(cur.Machines, in.Machines) {
+	if !onlyReduces(cur.Machines, in.Machines) {
 		bad(w, "To add machine access, request it in Settings and have the machine owner confirm.")
 		return
 	}
@@ -327,12 +303,12 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 		bad(w, "Choose a subscription provider first.")
 		return
 	}
-	if !e.edit(w, r, c.Org, cur, in, c.UserID, func() bool { return true }) {
+	if !succeeded(w, e.edit(w, r, c.Org, cur, in, c.UserID, func() bool { return true })) {
 		return
 	}
 	e.host.Changed(r, c.Org, c.Name, "hire "+cur.Name)
 	e.host.Log().Info("hire changed in the console", "org", c.Org, "agent", cur.Name, "by", c.Name)
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 // handleWebRemove removes a hire with its apps and its computer, and with ?forget its
@@ -347,8 +323,7 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c sdk.WebC
 		return
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	if !succeeded(w, err) {
 		return
 	}
 	e.host.Connection(r, c.Org, c.Name, "Hire "+cur.Name, "", false)
@@ -369,7 +344,7 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c sdk.WebC
 		sdk.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
 		return
 	}
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 // handleWebRemoveApp deletes one of a hire's apps at a source, by its name.
@@ -387,21 +362,20 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c sdk.W
 		sdk.WriteError(w, status, "failed", strings.TrimSpace(err.Error()))
 		return
 	}
-	e.webAnswer(w, r, c, cur.Name)
+	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
 // webAnswer writes a hire as the console shows it.
-func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c sdk.WebCaller, name string) {
-	st, cur, err := e.webAgentState(c.Org, name)
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c sdk.WebCaller, status int, name string) {
+	st, err := e.all(c.Org)
+	if err == nil && st.Agents[name] == nil {
+		err = errNoAgent
 	}
-	sdk.WriteJSON(w, http.StatusOK, e.webAgent(r, c, st, cur, e.catalog(r.Context(), c.Org)))
+	if succeeded(w, err) {
+		sdk.WriteJSON(w, status, e.webAgent(r, c, st, *st.Agents[name], e.catalog(r.Context(), c.Org)))
+	}
 }
 
-// handleWebMessage gives a hire a message from the person in the console. Its answer is in
-// its conversation, which the console shows beside the box it was typed in.
 // handleWebMachines is the org's machines as an agent reaches them and starts agents on them, for anyone
 // who sees the agent.
 func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
@@ -412,6 +386,8 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c sdk.We
 	sdk.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
 }
 
+// handleWebMessage gives a hire a message from the person in the console. Its answer is in
+// its conversation, which the console shows beside the box it was typed in.
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
@@ -448,15 +424,12 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,
 	// and as who they signed in as, whose request the turn is.
-	ctx := sdk.WithRequester(r.Context(), c.UserID)
-	{
-		_, since, member, err := e.host.Member(c.Org, c.UserID)
-		if err != nil || !member || since == "" {
-			sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify org membership")
-			return
-		}
-		ctx = context.WithValue(ctx, corehost.ConsoleMembership{}, since)
+	_, since, member, err := e.host.Member(c.Org, c.UserID)
+	if err != nil || !member || since == "" {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify org membership")
+		return
 	}
+	ctx := context.WithValue(sdk.WithRequester(r.Context(), c.UserID), corehost.ConsoleMembership{}, since)
 	if perr := e.host.Deliver(ctx, c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
 		sdk.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return

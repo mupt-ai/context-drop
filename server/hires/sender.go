@@ -20,6 +20,10 @@ const senderPlan = "@sender"
 var errSenderUnavailable = errors.New("could not verify the sender subscription; try again")
 
 const needConsent = "Send this message from the hire's console and confirm use of your own subscription."
+
+// senderTurnFailed is all others are told of why: the provider's words can say whose account it is.
+const senderTurnFailed = "The subscription could not complete this turn."
+
 const needPlan = "Connect a personal subscription serving this model under Credentials, then send again."
 
 // senderGrant belongs to exactly one queued message. At changes on a new sign-in,
@@ -64,15 +68,15 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.WebCaller, a hire, text string, choice Model, at time.Time) {
 	grant, err := e.senderGrant(ctx, c.Org, a, c.UserID, choice)
 	if errors.Is(err, errSenderUnavailable) {
-		sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-		return
+		err = refusal{http.StatusServiceUnavailable, "unavailable", err.Error()}
+	} else if err != nil {
+		err = refuse("%v", err)
 	}
-	if err != nil {
-		bad(w, "%s", err)
+	if !succeeded(w, err) {
 		return
 	}
 	if (choice.Credential != "" || !at.IsZero()) && !grant.At.Equal(at) {
-		credsChanged(w, errCredentialChanged)
+		succeeded(w, errCredentialChanged)
 		return
 	}
 	now := time.Now().UTC()
@@ -195,12 +199,12 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 		if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
 			return false
 		}
-		failed := ""
-		if res.Status == "unanswered" {
-			failed = "The subscription could not complete this turn."
-		}
 		with := st.thinking()
-		r.finish(ctx, j, failed, &with, true)
+		done := turnResult{with: &with, confirmedSender: true}
+		if res.Status == "unanswered" {
+			done.failed = senderTurnFailed
+		}
+		r.finish(ctx, j, done)
 		return true
 	}
 	// The previous job is no longer queued. Require a fenced, idle journal
