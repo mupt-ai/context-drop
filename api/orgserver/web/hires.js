@@ -1161,7 +1161,7 @@
         if (provider(body.provider).sub) body.use_plan = a.agent;
         return submit(save, body);
       } }, row("Provider", fields.side), ...fields.nodes, payer, error,
-        el("div", { class: "hire-foot" }, cancel, save));
+        el("div", { class: "hire-foot hire-payer-actions" }, cancel, save));
       function toggle(on, focus = true) {
         editor.hidden = !on;
         changeButton.hidden = on;
@@ -2062,7 +2062,7 @@
       keepField,
       field("Prompt", told),
       error,
-      el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
+      el("div", { class: "actions hire-payer-actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Cancel"), go));
     refreshNewHire = () => {
       if (!form.isConnected || !$("dialog").open || !onPage()) { refreshNewHire = null; return; }
       if (!list) { typed(); return; }

@@ -62,6 +62,13 @@ async function check(browser, mobile) {
   };
   const capture = async (name) => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await page.locator(".hire-payer-actions:visible").evaluateAll(rows => rows.every(row => {
+      const { left, right } = row.getBoundingClientRect();
+      return [...row.children].every(child => {
+        const bounds = child.getBoundingClientRect();
+        return bounds.left >= left && bounds.right <= right;
+      });
+    })));
     assert.equal(await page.getByLabel(/E2B API Key/i).count(), 0);
     assert.equal(await page.getByRole("checkbox", { name: /Use my subscription/i }).count(), 0);
     if (!output) return;
