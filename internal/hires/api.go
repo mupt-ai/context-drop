@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/internal/corehost"
 )
 
 // An app messages a hire over the API with a key made for that agent alone (see keys.go), and
@@ -368,7 +369,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	if !queued {
 		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
 		full := false
-		err := e.update(org, cur.Name, func(c *hire) error {
+		err := e.updateInbox(context.Background(), org, cur.Name, func(c *hire) error {
 			switch {
 			case c.key(k.ID) == nil:
 				return errNoAgent
@@ -395,9 +396,6 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
 		e.forget(org)
-		if run := e.runner(org, cur.Name); run != nil {
-			run.poke()
-		}
 	}
 	extensionapi.WriteJSON(w, http.StatusAccepted, map[string]any{"message_id": ref.Message, "conversation": in.Conversation,
 		"request_id": in.RequestID, "duplicate": dup})
@@ -599,27 +597,56 @@ func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	return false
 }
 
-// apiDone tells the app a message of its is done, unless its key is gone. An error is the store's: the
-// message stays on the queue, to be finished again.
-func (e *Ext) apiDone(org, agent string, j job, failed string) error {
-	c, err := e.get(org, agent)
-	if errors.Is(err, errNoAgent) {
+// apiDone does not publish a stale attempt's result. If a host dies between
+// this append and removing the input, a retry finds the same receipt by ID.
+func (r *runner) apiDone(ctx context.Context, j job, failed string) error {
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	ref := *j.API
+	var st orgState
+	err := r.e.host.FencedLog(ctx, Name, r.org, Machine(r.name), token, &st, func(_ corehost.CheckMembership) (string, error) {
+		c := st.Agents[r.name]
+		if c == nil || c.session(r.org) != r.session || !c.hosts(token) {
+			return "", errNoAgent
+		}
+		p := c.turnJob()
+		if p == nil || p.ID != j.ID || p.Tries != j.Tries || p.API == nil || *p.API != ref {
+			return "", errNoAgent
+		}
+		if c.key(ref.Key) == nil {
+			return "", errNoChange
+		}
+		return convLog(r.name, ref.Key, ref.Conversation), nil
+	}, func(log corehost.LockedLog) error {
+		entries, err := log.Entries(0)
+		if err != nil {
+			return err
+		}
+		seq := int64(1)
+		for _, entry := range entries {
+			seq = entry.Seq + 1
+			if entry.ID != ref.Message {
+				continue
+			}
+			var event apiEvent
+			if json.Unmarshal([]byte(entry.Data), &event) == nil && event.Type == "done" {
+				return nil
+			}
+		}
+		data, err := json.Marshal(apiEvent{Type: "done", Seq: seq, Message: ref.Message, Request: ref.Request, At: time.Now().UTC(), Error: failed})
+		if err != nil {
+			return err
+		}
+		return log.Append(extensionapi.Entry{Seq: seq, ID: ref.Message, Data: string(data)})
+	})
+	if errors.Is(err, errNoChange) {
 		return nil
 	}
-	if err != nil {
-		return err
+	if errors.Is(err, corehost.ErrHeld) {
+		return errNoAgent
 	}
-	if c.key(j.API.Key) == nil {
-		return nil
-	}
-	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
-		return err
-	}
-	// Revoked while it was written: its conversations are deleted already, and this one goes too.
-	if now, err := e.get(org, agent); err == nil && now.key(j.API.Key) == nil {
-		e.dropLogs(org, agent, []string{convKey(j.API.Key, j.API.Conversation)}, false)
-	}
-	return nil
+	return err
 }
 
 // appReply is message_app: an answer to the app whose message the hire is working on.

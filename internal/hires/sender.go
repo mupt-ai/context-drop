@@ -59,6 +59,21 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 	return senderGrant{Choice: choice, Since: cr.Since, At: k.At}, nil
 }
 
+// hasSenderGrant checks durable consent without opening/renewing a payer key.
+// The hosting journal transaction also locks and checks membership.
+func (st orgState) hasSenderGrant(a hire, j job) bool {
+	if a.ModelFrom != senderPlan || a.CreatorEdits || j.Grant == nil || j.Requester == "" || j.Requester == CredsOrg {
+		return false
+	}
+	cr := st.Creds[j.Requester]
+	if cr == nil || cr.Since != j.Grant.Since {
+		return false
+	}
+	choice := j.Grant.Choice
+	k := cr.Keys[choice.slot()]
+	return k != nil && k.Provider == choice.Provider && k.Sub != nil && !k.Sub.Ended && k.At.Equal(j.Grant.At) && slices.Contains(k.Sub.Models, choice.Model)
+}
+
 // Only an authenticated person can authorize this one message. In particular,
 // Requester on a forwarded tool call or a notification is not consent.
 func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensionapi.WebCaller, a hire, text string, choice Model, at time.Time) {
@@ -78,7 +93,7 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensi
 	now := time.Now().UTC()
 	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them"}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
-	err = e.update(c.Org, a.Name, func(cur *hire) error {
+	err = e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
 		if cur.Session != a.Session || cur.thinking() != a.thinking() || !mayMessage(c, *cur) {
 			return errNoAgent
 		}
@@ -93,9 +108,6 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c extensi
 		return
 	}
 	e.forget(c.Org)
-	if run := e.runner(c.Org, a.Name); run != nil {
-		run.poke()
-	}
 	extensionapi.WriteJSON(w, http.StatusAccepted, map[string]string{"sent": a.Name})
 }
 
@@ -157,7 +169,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 		if c.ModelFrom != senderPlan || !current(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
-		c.Unsettled = j.ID
+		c.Unsettled, c.UnsettledScope = j.ID, j.Scope
 		return nil
 	})
 
@@ -169,7 +181,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 	if fresh {
 		if undo := r.update(func(c *hire) error {
 			if current(c) && c.Unsettled == j.ID {
-				c.Unsettled = ""
+				c.Unsettled, c.UnsettledScope = "", ""
 				return nil
 			}
 			return errNoChange
@@ -187,7 +199,7 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 	probe, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
 	model, _ := r.e.modelOf(st)
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "model": workerModel(model)}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "scope": st.UnsettledScope, "model": workerModel(model)}
 	var res struct {
 		Status string `json:"status"`
 	}
@@ -213,7 +225,7 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 		if c.Unsettled != st.Unsettled || c.Turn != j.ID {
 			return errNoChange
 		}
-		c.Unsettled = ""
+		c.Unsettled, c.UnsettledScope = "", ""
 		return nil
 	}); err != nil {
 		pause(ctx, r.e.retry())

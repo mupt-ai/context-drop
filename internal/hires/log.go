@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"contextdrop.dev/context-drop/internal/corehost"
+
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -51,17 +53,93 @@ const (
 	logPageEntries = 512
 )
 
-// handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
-// is 0): with the commits after it, or, when its copy is not a beginning of this log, with reset, which
-// tells it to start again from nothing. A worker that asks for pages is given the commits a page at a time,
-// with more while the log has commits after the page: it asks again from the last one it was given. One
-// that does not (a worker from before pages) is given every commit after its copy, and with reset the whole log.
-func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
-		return
+type logAccess struct {
+	Scope        string `json:"scope"`
+	Turn         string `json:"turn"`
+	Retiring     string `json:"retiring"`
+	Reader       string `json:"reader"`
+	ReaderSince  string `json:"reader_since"`
+	ReaderSource string `json:"reader_source"`
+}
+
+// withLog checks the hosting lease, active input, and membership under the
+// same transaction as the page read or append. A stale host cannot win a CAS
+// merely by submitting the next sequence before the new host.
+func (e *Ext) withLog(r *http.Request, c extensionapi.Caller, a logAccess, write bool, op func(corehost.LockedLog) error) error {
+	if !pool.IsAgentMachine(c.Machine) {
+		return errLogAuthority
 	}
+	var st orgState
+	auth := r.Header.Get("Authorization")
+	return e.host.FencedLog(r.Context(), Name, c.Org, c.Machine, auth, &st, func(check corehost.CheckMembership) (string, error) {
+		h := st.Agents[strings.TrimPrefix(c.Machine, pool.AgentPrefix)]
+		if h == nil || !h.hosts(auth) {
+			return "", errLogAuthority
+		}
+		e.bindPolicy(st, h)
+		if a.Reader != "" || a.ReaderSince != "" || a.ReaderSource != "" {
+			if write || a.Turn != "" || a.Retiring != "" || a.Scope != "" || (a.Reader == "") != (a.ReaderSince == "") ||
+				(a.ReaderSource != "" && !strings.HasPrefix(a.ReaderSource, "machine/")) {
+				return "", errLogAuthority
+			}
+			if a.Reader != "" {
+				if ok, err := check(a.Reader, a.ReaderSince); err != nil {
+					return "", err
+				} else if !ok {
+					return "", errLogAuthority
+				}
+			}
+			return h.scopedLog(h.inputScope(job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource})), nil
+		}
+		if write && h.ScopedWorker && a.Scope == "" && a.Retiring == "" {
+			return "", errLogAuthority
+		}
+		if a.Turn != "" && a.Retiring == "" {
+			j := h.turnJob()
+			if j == nil || j.ID != a.Turn || (j.API != nil && h.key(j.API.Key) == nil) {
+				return "", errLogAuthority
+			}
+			epoch := j.MemberSince
+			if j.Grant != nil {
+				epoch = j.Grant.Since
+				if write && !st.hasSenderGrant(*h, *j) {
+					return "", errLogAuthority
+				}
+			}
+			// Sender status needs to inspect an already committed receipt even
+			// after consent is revoked; it cannot resume work without a grant.
+			if epoch != "" && (j.Grant == nil || write) {
+				if ok, err := check(j.Requester, epoch); err != nil {
+					return "", err
+				} else if !ok {
+					return "", errLogAuthority
+				}
+			}
+		}
+		if write && h.ModelFrom == senderPlan {
+			expected := firstOf(a.Retiring, a.Turn)
+			if a.Turn == "" || a.Turn != h.Turn || expected != h.Unsettled {
+				return "", errLogAuthority
+			}
+		}
+		return h.journalFor(a.Turn, a.Scope, a.Retiring)
+	}, op)
+}
+
+func logError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errLogAuthority), errors.Is(err, corehost.ErrHeld), errors.Is(err, extensionapi.ErrWritten):
+		extensionapi.WriteError(w, http.StatusConflict, "written", "the input no longer owns this journal or commit position")
+	default:
+		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", "could not access the conversation journal")
+	}
+}
+
+// handleLogOpen returns the commits after the worker's last known place, one
+// bounded page at a time. Old administrative readers can still read legacy logs.
+func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
 	var in struct {
+		logAccess
 		Seq  int64  `json:"seq"`
 		ID   string `json:"id"`
 		Page bool   `json:"page"`
@@ -74,53 +152,56 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensiona
 		Entries []logEntry `json:"entries"`
 		More    bool       `json:"more,omitempty"`
 	}
-	failed := func(err error) { extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error()) }
-	if in.Page {
-		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
+	out := opened{Entries: []logEntry{}}
+	err := e.withLog(r, c, in.logAccess, false, func(l corehost.LockedLog) error {
+		if !in.Page {
+			es, err := l.Entries(max(in.Seq, 0))
+			if err != nil {
+				return err
+			}
+			if in.Seq > 0 {
+				if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
+					es = es[1:]
+				} else {
+					out.Reset = true
+					es, err = l.Entries(0)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			out.Entries = logEntries(es)
+			return nil
+		}
 		limit := logPageEntries
 		if in.Seq > 0 {
 			limit++
 		}
-		es, more, err := e.host.EntriesPage(a.logName(), c.Org, max(in.Seq, 0), logPageBytes, limit)
+		es, more, err := l.Page(max(in.Seq, 0), logPageBytes, limit)
 		if err != nil {
-			failed(err)
-			return
+			return err
 		}
 		if in.Seq > 0 {
 			if len(es) == 0 || es[0].Seq != in.Seq || es[0].ID != in.ID {
-				// The worker starts again from nothing and asks for the log's first page itself.
-				extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: true, Entries: []logEntry{}})
-				return
+				out.Reset = true
+				return nil
 			}
 			es = es[1:]
 			if len(es) == 0 && more {
-				// The entry checked against filled the page by itself: the page is the entries after it.
-				if es, more, err = e.host.EntriesPage(a.logName(), c.Org, in.Seq+1, logPageBytes, logPageEntries); err != nil {
-					failed(err)
-					return
+				es, more, err = l.Page(in.Seq+1, logPageBytes, logPageEntries)
+				if err != nil {
+					return err
 				}
 			}
 		}
-		extensionapi.WriteJSON(w, http.StatusOK, opened{Entries: logEntries(es), More: more})
-		return
-	}
-	es, err := e.host.Entries(a.logName(), c.Org, max(in.Seq, 0))
+		out.Entries, out.More = logEntries(es), more
+		return nil
+	})
 	if err != nil {
-		failed(err)
+		logError(w, err)
 		return
 	}
-	reset := false
-	if in.Seq > 0 {
-		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
-			es = es[1:]
-		} else if es, err = e.host.Entries(a.logName(), c.Org, 0); err != nil {
-			failed(err)
-			return
-		} else {
-			reset = true
-		}
-	}
-	extensionapi.WriteJSON(w, http.StatusOK, opened{Reset: reset, Entries: logEntries(es)})
+	extensionapi.WriteJSON(w, http.StatusOK, out)
 }
 
 func logEntries(es []extensionapi.Entry) []logEntry {
@@ -134,43 +215,25 @@ func logEntries(es []extensionapi.Entry) []logEntry {
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
 // means another server or worker is writing this hire's conversation and has it now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	a, ok := e.agentOf(w, r, c)
-	if !ok {
-		return
-	}
 	var in struct {
 		logEntry
-		Turn     string `json:"turn"`
-		Retiring string `json:"retiring"`
+		logAccess
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
 		return
 	}
-	if a.ModelFrom == senderPlan {
-		// A previous runner cannot append after the next sender fences its log.
-		expected := in.Turn
-		if in.Retiring != "" {
-			expected = in.Retiring
-		}
-		if in.Turn == "" || in.Turn != a.Turn || expected != a.Unsettled {
-			extensionapi.WriteError(w, http.StatusConflict, "written", "this message no longer owns the log")
-			return
-		}
-	}
 	if in.Seq < 1 || in.ID == "" {
 		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")
 		return
 	}
-	err := e.host.Append(a.logName(), c.Org, extensionapi.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
-	switch {
-	case errors.Is(err, extensionapi.ErrWritten):
-		extensionapi.WriteError(w, http.StatusConflict, "written", "the log already has an entry there")
-	case err != nil:
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-	default:
-		extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
+	if err := e.withLog(r, c, in.logAccess, true, func(l corehost.LockedLog) error {
+		return l.Append(extensionapi.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
+	}); err != nil {
+		logError(w, err)
+		return
 	}
+	extensionapi.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
 // handleLogTrim cuts the log before the entry at seq, named id: the worker puts a snapshot of the whole conversation in

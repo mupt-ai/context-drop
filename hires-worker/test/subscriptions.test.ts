@@ -9,7 +9,7 @@ type Body = Record<string, any>;
 
 process.env.AGENTS_WORKER_TOKEN = "shared";
 const { server: worker } = await import("../src/server.ts");
-const { forget } = await import("../src/session.ts");
+const { forget } = await import("../src/agent.ts");
 const { served, useSdk } = await import("../src/subscriptions.ts");
 
 let url = "";

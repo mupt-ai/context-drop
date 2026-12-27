@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { JournalStorage, openCopy } from "../src/journal.ts";
 import { LogFake } from "./testlog.ts";
-import { admission, receive } from "../src/steer.ts";
+import { admission, receive } from "../src/agent.ts";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { orgServer, scriptedModel } from "./fakes.ts";
@@ -18,7 +18,7 @@ type Url = { url: string };
 process.env.AGENTS_WORKER_TOKEN = "shared";
 process.env.AGENTS_WORKER_STEER_MS = "60000"; // the old poll cadence cannot satisfy these tests
 const { server: worker } = await import("../src/server.ts");
-const { forget } = await import("../src/session.ts");
+const { forget } = await import("../src/agent.ts");
 
 let url = "";
 before(async () => {

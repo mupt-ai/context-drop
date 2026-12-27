@@ -28,13 +28,13 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 	deadline := time.Now().Add(time.Duration(in.WaitMS) * time.Millisecond)
 	for {
 		r.mu.Lock()
-		hosting, token, busy := r.hosting, r.token, r.busy || len(r.queue) > 0
+		hosting, token, busy := r.hosting, r.token, r.busy
 		r.active = time.Now()
 		r.mu.Unlock()
 		if !hosting {
 			return pool.EventsResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 		}
-		msgs, err := r.transcript(ctx, token)
+		msgs, err := r.transcriptFor(ctx, token, in.Origin)
 		if err != nil {
 			return pool.EventsResult{}, err
 		}

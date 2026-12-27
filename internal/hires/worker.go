@@ -54,6 +54,7 @@ func workerModel(m Model) modelSpec { return modelSpec{m.Provider, m.Model, m.Ba
 type turnRequest struct {
 	SteerUntil int64    `json:"steer_until,omitempty"`
 	Replay     []string `json:"steer_replay,omitempty"`
+	Scope      string   `json:"scope,omitempty"`
 	SenderPlan bool     `json:"sender_plan,omitempty"`
 	Org        string   `json:"org"`
 	Agent      string   `json:"agent"`
@@ -242,27 +243,31 @@ func (e *Ext) forgetWorker(org string, c hire) {
 	_ = e.worker(ctx, "forget", map[string]string{"org": org, "agent": c.workerKey()}, nil)
 }
 
-// turn gives the hire one message and waits for the worker to finish it. It returns why the model could
-// not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
-// by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
-// any other is not, and the model is told. with is what the hire thought with for it.
-func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed string, with thinking, confirmedSender bool, steered []string, err error) {
+// prepareInput binds one claimed input to verified authority and the payer.
+// It does not drive or wait for model execution. The lease transport only
+// publishes this envelope after the worker requests the next context.
+func (r *runner) prepareInput(ctx context.Context, j job, token string) (a inputAttempt, refused string, err error) {
+	a.job = j
+	try := j.Tries
 	st, err := r.get()
 	if err != nil {
-		return "", with, false, nil, err
+		return a, "", err
 
 	}
-	with = st.thinking()
-	if j.MemberSince != "" {
+	a.with = st.thinking()
+	if !st.hosts(token) || st.Turn != j.ID || st.turnJob() == nil || st.turnJob().Tries != try || j.Scope == "" || st.inputScope(j) != j.Scope {
+		return a, "the input’s authorization context changed", nil
+	}
+	if j.Requester != "" {
 		if ok, err := r.e.currentMember(r.org, j); err != nil {
-			return "", with, false, nil, err
+			return a, "", err
 		} else if !ok {
-			return "the sender's org membership changed", with, false, nil, nil
+			return a, "the sender's org membership changed", nil
 		}
 	}
 	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
-		return refused, with, false, nil, nil
+		return a, refused, nil
 
 	}
 	var model Model
@@ -275,13 +280,13 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 	}
 	if err != nil {
 		if sender && (ctx.Err() != nil || errors.Is(err, errSenderUnavailable)) {
-			return "", with, false, nil, err
+			return a, "", err
 		}
-		return err.Error(), with, false, nil, nil
+		return a, err.Error(), nil
 	}
 	connected, _ := r.e.host.RepoConnected(r.org)
 	var hold string
-	req := turnRequest{SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+	req := turnRequest{Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: workerModel(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from an external messaging source.
 	if len(j.Files) > 0 && j.API == nil {
@@ -308,7 +313,7 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 			req.Computer = &computerSpec{Error: err.Error()}
 		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
 			timed, cancel := context.WithTimeout(ctx, 15*time.Second)
-			clone, err := r.e.host.RepoClone(timed, r.org, st.workerKey(), st.Repos)
+			clone, err := r.e.host.RepoClone(timed, r.org, st.scopedWorkerKey(j.Scope), st.Repos)
 			cancel()
 			if err == nil && clone != nil {
 				req.Computer.Repos = clone
@@ -317,12 +322,6 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 				r.e.host.Log().Warn("repository clone unavailable", "org", r.org, "agent", st.Name, "err", err)
 			}
 		}
-	}
-	var res struct {
-		Steered []string `json:"steered"`
-		Failed  string   `json:"failed"`
-		// ComputerSeconds is how long a metered computer ran for the message.
-		ComputerSeconds *int64 `json:"computer_seconds"`
 	}
 	if sender {
 		// A computer reservation or a repository clone can take time. Check again
@@ -336,25 +335,25 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 				r.counted(hold, new(int64), nil)
 			}
 			if err != nil {
-				return "", with, false, nil, err
+				return a, "", err
 			}
 			if ctx.Err() != nil || errors.Is(checkErr, errSenderUnavailable) {
-				return "", with, false, nil, checkErr
+				return a, "", checkErr
 			}
-			return checkErr.Error(), with, false, nil, nil
+			return a, checkErr.Error(), nil
 		}
 	} else if j.MemberSince != "" && st.Sandbox {
 		if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
 			if hold != "" {
 				r.counted(hold, new(int64), nil)
 			}
-			return "the sender's org membership changed", with, false, nil, err
+			return a, "the sender's org membership changed", err
 		}
 	}
 	if !sender && j.API == nil {
 		req.SteerUntil = time.Now().Add(r.e.steerWindow()).UnixMilli()
 		// Only previously offered messages may already be in the durable log.
-		for _, p := range st.Pending {
+		for _, p := range st.runnable() {
 			if p.ID == j.ID {
 				continue
 			}
@@ -364,23 +363,8 @@ func (r *runner) turn(ctx context.Context, j job, token string, try int) (failed
 			req.Replay = append(req.Replay, p.ID)
 		}
 	}
-	err = r.e.worker(ctx, "turn", req, &res)
-	if sender && err != nil && ctx.Err() == nil && !errors.Is(err, extensionapi.ErrWritten) {
-		err = errors.New("subscription worker did not confirm completion")
-	}
-	if sender && res.Failed != "" {
-		res.Failed = "The subscription could not complete this turn."
-	}
-	if hold != "" {
-		r.counted(hold, res.ComputerSeconds, err)
-	}
-	if err != nil {
-		return "", with, false, nil, err
-	}
-	if req.SteerUntil != 0 {
-		steered = res.Steered
-	}
-	return res.Failed, with, sender, steered, nil
+	a.request, a.hold = req, hold
+	return a, "", nil
 }
 
 // counted settles a message's computer time at what the worker said it ran, or charges it in full when the
@@ -403,6 +387,53 @@ func (r *runner) counted(hold string, seconds *int64, failed error) {
 func holdID(org, agent, job string, try int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", org, agent, job, try)))
 	return "m" + hex.EncodeToString(sum[:20])
+}
+
+// Read only this console member or this authenticated machine enrollment's
+// current scope. Do not grant private reads based on a delegated Requester.
+func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.Origin) ([]agents.Message, error) {
+	legacy, err := r.transcript(ctx, token)
+	if err != nil || origin == nil {
+		return legacy, err
+	}
+	reader := job{Requester: origin.Owner}
+	if origin.Machine != "" {
+		if !strings.HasPrefix(origin.Sender, "machine/"+origin.Machine+"/") {
+			return legacy, nil
+		}
+		reader.Sender = origin.Sender
+	}
+	if reader.Requester != "" {
+		_, since, ok, err := r.e.host.Member(r.org, reader.Requester)
+		if err != nil {
+			return nil, err
+		}
+		if ok && since != "" {
+			reader.MemberSince = since
+		} else if reader.Sender != "" {
+			reader.Requester = ""
+		} else {
+			return legacy, nil
+		}
+	}
+	if reader.Sender == "" && reader.Requester == "" {
+		return legacy, nil
+	}
+	st, err := r.get()
+	if err != nil || !st.ScopedWorker {
+		return legacy, err
+	}
+	if !slices.Contains(st.Scopes, st.inputScope(reader)) {
+		return legacy, nil
+	}
+	own, err := r.readLog(ctx, st, token, reader)
+	if err != nil {
+		return nil, err
+	}
+
+	out := append(slices.Clone(legacy), own...)
+	slices.SortStableFunc(out, func(a, b agents.Message) int { return a.Time.Compare(b.Time) })
+	return out, nil
 }
 
 // heard is the hire's conversation as the worker last read it, and the place in its log it was read at.
@@ -432,7 +463,7 @@ func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message
 	if h := r.heard; headErr == nil && h != nil && h.seq == head {
 		return h.msgs, nil
 	}
-	msgs, err := r.readLog(ctx, st, token)
+	msgs, err := r.readLog(ctx, st, token, job{})
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +488,7 @@ func (r *runner) warm(ctx context.Context) {
 const transcriptEntries = 400
 
 // readLog is what the worker reads of the hire's conversation, from its log.
-func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.Message, error) {
+func (r *runner) readLog(ctx context.Context, st hire, token string, reader job) ([]agents.Message, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
@@ -476,6 +507,9 @@ func (r *runner) readLog(ctx context.Context, st hire, token string) ([]agents.M
 		} `json:"entries"`
 	}
 	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
+	if reader.Requester != "" || reader.Sender != "" {
+		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, reader.Sender
+	}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -157,9 +158,9 @@ func newFakeWorker(t *testing.T) *fakeWorker {
 
 // logAt is a hire's log, as the server holds it.
 type logAt struct {
-	api, org, token, turn string
-	last                  int64
-	entries               []entry
+	api, org, token, turn, scope, reader, readerSince, readerSource string
+	last                                                            int64
+	entries                                                         []entry
 }
 
 func (l *logAt) call(path string, in, out any) (int, error) {
@@ -196,7 +197,7 @@ func (l *logAt) load() error {
 				Data string `json:"data"`
 			} `json:"entries"`
 		}
-		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id, "page": true}, &opened); err != nil {
+		if _, err := l.call("log/open", map[string]any{"seq": l.last, "id": id, "page": true, "turn": l.turn, "scope": l.scope, "reader": l.reader, "reader_since": l.readerSince, "reader_source": l.readerSource}, &opened); err != nil {
 			return err
 		}
 		if opened.Reset {
@@ -218,7 +219,7 @@ func (l *logAt) load() error {
 // add commits one entry. It reports 409 when another worker wrote the place first.
 func (l *logAt) add(en entry) (int, error) {
 	data, _ := json.Marshal(en)
-	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "scope": l.scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
 	if err == nil {
 		l.last++
 		l.entries = append(l.entries, en)
@@ -227,6 +228,10 @@ func (l *logAt) add(en entry) (int, error) {
 }
 
 func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/agent" {
+		workertransport.WorkerSession(w, r, workerSecret, http.HandlerFunc(f.serve))
+		return
+	}
 	send := func(code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
@@ -237,7 +242,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Org, Agent, ID, Text, API, Token, Key, System string
+		Org, Agent, ID, Text, API, Token, Key, System, Scope string
+		Reader                                               string `json:"reader"`
+		ReaderSince                                          string `json:"reader_since"`
+		ReaderSource                                         string `json:"reader_source"`
 		// Unless is the key an agent's computer is on now, when one on another key is to be thrown away.
 		Unless string
 		// A sign-in to a subscription: which, the state it is asked with, and what the provider gave.
@@ -253,7 +261,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	log := &logAt{turn: in.ID, api: in.API, org: in.Org, token: in.Token}
+	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
 	if what, ok := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); ok {
 		code, out := f.subs.serve(what, in.Provider, in.State, in.Credentials)
 		send(code, out)
@@ -291,6 +299,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
+		log.reader, log.readerSince, log.readerSource = in.Reader, in.ReaderSince, in.ReaderSource
 		f.reads.Add(1)
 		f.mu.Lock()
 		gate := f.held
@@ -546,7 +555,7 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	} else {
 		raw, _ := json.Marshal(args)
 		result = entry{Role: "tool", Name: name, Input: string(raw)}
-		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id})
+		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id, "scope": log.scope})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/tool", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+log.token)
 		req.Header.Set("Content-Type", "application/json")

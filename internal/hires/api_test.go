@@ -72,20 +72,6 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	}
 }
 
-// Messages are answered in the order they came in, whichever server took them: an app's message another
-// server queued is not passed by one sent here after it.
-func TestAMessageAnotherServerQueuedIsNotPassed(t *testing.T) {
-	app, first, late := job{ID: "app1", API: &apiRef{Key: "k1"}}, job{ID: "msg1"}, job{ID: "msg2"}
-	got := inOrder([]job{app, first}, []job{first, late})
-	ids := []string{}
-	for _, j := range got {
-		ids = append(ids, j.ID)
-	}
-	if !slices.Equal(ids, []string{"app1", "msg1", "msg2"}) {
-		t.Fatalf("the queue is %v, want the app's message first, then those sent here", ids)
-	}
-}
-
 // A conversation a revoked key left takes no place of the ones the agent's keys may have.
 func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
 	st := apiState{Convs: map[string]*apiConv{"k1/a": {Key: "k1"}, "k1/b": {Key: "k1"}, "gone/c": {Key: "gone"}}}

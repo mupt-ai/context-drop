@@ -45,6 +45,14 @@ type Hosting struct {
 // ErrHeld means another server is running a hosted machine.
 var ErrHeld = errors.New("another server runs it")
 
+// LockedLog is available only within the hosting/state transaction. It cannot
+// read or write a log other than the one authorized by the state callback.
+type LockedLog interface {
+	Append(extensionapi.Entry) error
+	Entries(from int64) ([]extensionapi.Entry, error)
+	Page(from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error)
+}
+
 // Movable is a hosted machine a server may take from the server a deploy is replacing, while that one
 // is still alive.
 type Movable interface {
@@ -63,6 +71,10 @@ type CoreHost interface {
 	MachineAccessHost
 	// UpdateWithMembership is Update with a membership check on the same transaction.
 	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
+	// UpdateAsHost checks the current hosting credential in the state transaction.
+	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error
+	// FencedLog authorizes and accesses a log under the same lease and state locks.
+	FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(CheckMembership) (string, error), op func(LockedLog) error) error
 	// UpdateAndSignal publishes a wake-up to all servers when the state update commits.
 	// The signal holds no data; receivers read the committed state.
 	UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error

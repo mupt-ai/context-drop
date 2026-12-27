@@ -26,7 +26,8 @@ type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
 	// Turn is the message the call was made for; a worker from before it sends none.
-	Turn string `json:"turn,omitempty"`
+	Turn  string `json:"turn,omitempty"`
+	Scope string `json:"scope,omitempty"`
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
@@ -48,6 +49,10 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 	}
 	if len(in.Args) == 0 || string(in.Args) == "null" {
 		in.Args = json.RawMessage("{}")
+	}
+	if ch.ScopedWorker && (in.Scope == "" || in.Turn == "" || ch.turnJob() == nil || ch.turnJob().Scope != in.Scope || ch.inputScope(*ch.turnJob()) != in.Scope || ch.Turn != in.Turn) {
+		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
+		return
 	}
 	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
 		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))

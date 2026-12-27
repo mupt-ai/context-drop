@@ -144,26 +144,32 @@ func (s *Server) hostedScan() time.Duration {
 // hostedCaller returns the hosted machine a credential belongs to, while some live server runs it under
 // the hosting the credential was made for.
 func (s *Server) hostedCaller(tok string) (key, bool) {
-	sealed, ok := strings.CutPrefix(tok, hostedPrefix)
+	k, lease, ok := s.hostedCredential(tok)
 	if !ok {
 		return key{}, false
 	}
-	plain, err := s.store.Unseal(sealed)
-	if err != nil {
-		return key{}, false
-	}
-	parts := strings.Split(plain, "\n")
-	if len(parts) != 3 {
-		return key{}, false
-	}
-	k := key{parts[0], parts[1]}
-	if conn, found, err := s.store.Holder(k.org, k.name); err != nil || !found || conn != parts[2] {
+	if conn, found, err := s.store.Holder(k.org, k.name); err != nil || !found || conn != lease {
 		return key{}, false
 	}
 	if _, live, err := s.store.Where(k.org, k.name); err != nil || !live {
 		return key{}, false
 	}
 	return k, true
+}
+
+// hostedCredential decodes the identity, but does not authorize it. Fenced
+// operations verify the lease inside their transaction instead of hostedCaller.
+func (s *Server) hostedCredential(tok string) (key, string, bool) {
+	sealed, ok := strings.CutPrefix(strings.TrimPrefix(tok, "Bearer "), hostedPrefix)
+	if !ok {
+		return key{}, "", false
+	}
+	plain, err := s.store.Unseal(sealed)
+	parts := strings.Split(plain, "\n")
+	if err != nil || len(parts) != 3 || parts[2] == "" {
+		return key{}, "", false
+	}
+	return key{parts[0], parts[1]}, parts[2], true
 }
 
 // address returns the full ID of the agent an address names, which an extension that keeps agents of its own

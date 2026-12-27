@@ -925,7 +925,8 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		draft.MachineAccess = ch.MachineAccess
 		draft.Names = ch.Names // A rename may have committed during the model checks.
-		draft.Unsettled = ch.Unsettled
+		draft.Unsettled, draft.UnsettledScope = ch.Unsettled, ch.UnsettledScope
+		draft.Scopes, draft.ScopedWorker = ch.Scopes, ch.ScopedWorker
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done

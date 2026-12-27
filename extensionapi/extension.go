@@ -303,8 +303,9 @@ func RequesterOf(ctx context.Context) string {
 	return id
 }
 
-// WithSender identifies the authenticated extension sender when there is no linked requester.
-// The Host scopes it to the extension; it distinguishes senders for steering, not tool authority.
+// WithSender identifies the authenticated sender and, when available, their
+// conversation at the extension. The Host namespaces it to the extension; it
+// isolates conversation context and is not a grant of tool authority.
 func WithSender(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, senderKey{}, id)
 }

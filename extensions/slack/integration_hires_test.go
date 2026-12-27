@@ -41,6 +41,9 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 		if _, err := db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, p.machine, p.id); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := db.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', ?, 'member', ?)`, p.id, ts); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx := context.Background()
 	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {

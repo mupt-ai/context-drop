@@ -11,7 +11,7 @@ type Url = { url: string };
 
 process.env.AGENTS_WORKER_TOKEN = "shared";
 const { server: worker } = await import("../src/server.ts");
-const { forget } = await import("../src/session.ts");
+const { forget } = await import("../src/agent.ts");
 
 let url = "";
 before(async () => {

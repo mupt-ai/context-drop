@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -27,11 +26,9 @@ type runner struct {
 	session string
 	cancel  context.CancelFunc
 	done    chan struct{}
-	wake    chan struct{}
 
 	mu      sync.Mutex
 	hosting bool
-	queue   []job
 	busy    bool
 	token   string
 	since   time.Time // when this server took the hire
@@ -46,7 +43,7 @@ type runner struct {
 
 func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
 	ctx, cancel := context.WithCancel(ctx)
-	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), reading: make(chan struct{}, 1)}
+	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), reading: make(chan struct{}, 1)}
 	go r.run(ctx)
 	return r
 }
@@ -63,26 +60,36 @@ func (r *runner) get() (hire, error) {
 	return c, err
 }
 
-// update changes the hire the runner runs, as get finds it.
+// update changes the hire only while this runner still holds its lease.
 func (r *runner) update(fn func(*hire) error) error {
-	return r.e.update(r.org, r.name, func(c *hire) error {
-		if c.session(r.org) != r.session {
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	return r.updateHosted(context.Background(), token, false, fn)
+}
+
+func (r *runner) updateHosted(ctx context.Context, token string, initializing bool, fn func(*hire) error) error {
+	var st orgState
+	err := r.e.host.UpdateAsHost(ctx, Name, r.org, Machine(r.name), token, &st, func() error {
+		c := st.Agents[r.name]
+		if c == nil || c.session(r.org) != r.session || (!initializing && !c.hosts(token)) {
 			return errNoAgent
 		}
+		r.e.bindPolicy(st, c)
 		return fn(c)
 	})
+	if errors.Is(err, corehost.ErrHeld) {
+		return errNoAgent
+	}
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
 }
 
 func (r *runner) stop() {
 	r.cancel()
 	<-r.done
-}
-
-func (r *runner) poke() {
-	select {
-	case r.wake <- struct{}{}:
-	default:
-	}
 }
 
 // state reports whether this server has the hire up, and why its model last failed.
@@ -114,96 +121,43 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
-// errKeyWithdrawn stops an app's message whose key was revoked while the agent worked on it.
-var errKeyWithdrawn = errors.New("the API key was revoked")
-
-// watchKey stops an app's message, by withdraw, once its key is revoked, until ctx ends. A tool call through the
-// server is refused then anyway (mayCallNow), but the agent's computer the worker reaches itself, so the message
-// is stopped rather than left to use it. It watches every app's message from its start, checking at once and then
-// every few seconds, so a key revoked before the first check is caught as well. A read that fails is no reason to
-// stop the message, or to stop watching it.
-func (r *runner) watchKey(ctx context.Context, ref apiRef, withdraw context.CancelCauseFunc) {
-	every := min(r.e.every(), 2*time.Second)
-	for {
-		c, err := r.get()
-		if errors.Is(err, errNoAgent) {
-			return // the agent itself is gone: the runner stops
-		}
-		if err == nil && c.key(ref.Key) == nil {
-			withdraw(errKeyWithdrawn)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
-		}
-	}
-}
-
 // serve works through the hire's messages while this server hosts it.
 func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	log := r.log()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-h.Lost:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	// Its worker acts as this hire with this hosting's credential, and no earlier one.
-	err := r.update(func(c *hire) error {
-		c.Host = hostOf(h.Credential)
+	err := r.updateHosted(ctx, h.Credential, true, func(c *hire) error {
+		c.Host, c.ScopedWorker = hostOf(h.Credential), true
 		return nil
 	})
 	if err != nil {
 		log.Warn("hire", "err", err)
 		return
 	}
-	st, err := r.get()
-	if err != nil {
-		log.Warn("hire", "err", err)
-		return
-	}
+	// Subscribe before reading the inbox. Every ingress notifies after commit;
+	// the listener also signals on reconnect, so no idle refill timer is needed.
+	wake, stop := r.e.host.WatchSignal(steerTopic(r.org, r.name))
+	defer stop()
 	r.mu.Lock()
 	r.hosting, r.token, r.since, r.active = true, h.Credential, time.Now(), time.Now()
-	r.queue = slices.Clone(st.Pending)
 	r.mu.Unlock()
-	log.Info("hire up", "agent", r.id(), "waiting", len(st.Pending))
+	log.Info("hire up", "agent", r.id())
 	go r.warm(ctx)
 	defer func() {
 		r.mu.Lock()
-		r.hosting, r.queue, r.busy = false, nil, false
+		r.hosting, r.busy = false, false
 		r.mu.Unlock()
 		log.Info("hire down")
 	}()
-	tick := time.NewTicker(r.e.every())
-	defer tick.Stop()
-	for {
-		// Some messages are queued in the hire's record alone, by whichever server took them (an
-		// app's, see api.go): they join this queue here, between messages, never in the middle of one.
-		r.refill()
-		r.mu.Lock()
-		var next job
-		waiting := len(r.queue) > 0
-		if waiting {
-			next, r.busy = r.queue[0], true
-		}
-		r.mu.Unlock()
-		if !waiting {
-			select {
-			case <-ctx.Done():
-				return
-			case <-h.Lost:
-				log.Info("another server took the hire")
-				return
-			case <-r.wake:
-			case <-tick.C:
-			}
-			continue
-		}
-		r.work(ctx, next)
-		r.mu.Lock()
-		r.busy, r.active = false, time.Now()
-		r.mu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
-		go r.warm(ctx)
-	}
+	r.serveInbox(ctx, h.Credential, wake)
 }
 
 // currentMember checks the same membership on each dispatch and tool call.
@@ -214,106 +168,10 @@ func (e *Ext) currentMember(org string, j job) (bool, error) {
 		epoch = j.Grant.Since
 	}
 	if epoch == "" {
-		return true, nil
+		return j.Requester == "", nil
 	}
 	_, since, ok, err := e.host.Member(org, j.Requester)
 	return ok && since == epoch, err
-}
-
-// work gives the hire one message and finishes it. When it returns with ctx live, the message is off
-// the queue, answered or given up on, unless the hire's storage could not be written: then it stays
-// queued, and serve gives it to work again after a pause.
-func (r *runner) work(ctx context.Context, j job) {
-	log := r.log()
-	// Each start is counted before it is made, so a message that stops the server every time is given up
-	// on rather than started forever.
-	tries, state, err := r.started(j)
-	switch {
-	case err != nil:
-		// The message stays queued, and serve gives it to work again after a pause.
-		log.Warn("hire", "err", err)
-		pause(ctx, 5*time.Second)
-		return
-	case tries == 0: // the hire was removed meanwhile
-		r.unqueue(j)
-		return
-	}
-	r.mu.Lock()
-	token := r.token
-	r.mu.Unlock()
-	j = *state.turnJob()
-	if state.ModelFrom == senderPlan && state.Unsettled != "" && r.reconcileSender(ctx, state, j, token) {
-		return
-	}
-	if tries > maxTries {
-		log.Warn("hire: gave up on a message", "tries", maxTries)
-		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.finish(ctx, j, why, nil, false)
-		return
-	}
-	wctx, withdraw := context.WithCancelCause(ctx)
-	tctx, cancel := context.WithTimeout(wctx, r.e.turnTimeout())
-	if j.API != nil {
-		go r.watchKey(tctx, *j.API, withdraw)
-	}
-	failed, with, confirmedSender, steered, err := r.turn(tctx, j, token, tries)
-	cancel()
-	withdraw(nil)
-	switch {
-	case confirmedSender:
-		// The worker confirmed durable completion. Retry only the queue write,
-		// not the model call or grant resolution, even if the sender disconnects.
-		r.finish(ctx, j, failed, &with, true)
-	case ctx.Err() != nil:
-		// The server is stopping, or lost the hire. The turn is left as it is: the log holds how far it
-		// got, and the next server carries on from there.
-		return
-	case err != nil && errors.Is(context.Cause(wctx), errKeyWithdrawn):
-		log.Info("hire: an app's message was stopped: its key was revoked")
-		r.finish(ctx, j, "the API key this message came with was revoked, so the message was stopped", nil, false)
-	case errors.Is(err, context.DeadlineExceeded):
-		log.Warn("hire: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped", nil, false)
-	case errors.Is(err, extensionapi.ErrWritten):
-		// Another server wrote the conversation's next place: it has the hire now.
-		log.Warn("hire: another server is writing its conversation")
-		pause(ctx, r.e.every())
-	case err != nil:
-		// The worker was not there, or failed; it picks the message up from the log. Each try is counted, so
-		// the wait grows with them: a worker that is starting or being replaced gets some time.
-		log.Warn("hire: a message was not finished", "err", err, "try", tries)
-		pause(ctx, time.Duration(tries)*r.e.retry())
-	default:
-		if failed != "" {
-			log.Warn("hire: a message got no answer", "why", oneLine(failed, 300))
-		}
-		r.finish(ctx, j, failed, &with, false, steered...)
-	}
-}
-
-// refill adds to the queue the messages in the hire's record that are not on it. Only serve
-// calls it, between messages, so a message finish took off the record is never put back.
-func (r *runner) refill() {
-	st, err := r.e.get(r.org, r.name)
-	if err != nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.queue = inOrder(st.Pending, r.queue)
-}
-
-// inOrder is the queue in the record's order, which is the order its messages came in, whichever server
-// took them: an app's message waiting there is answered before one sent here after it. One queued here
-// since the record was read goes last.
-func inOrder(record, queue []job) []job {
-	out := slices.Clone(record)
-	for _, j := range queue {
-		if !slices.ContainsFunc(out, func(q job) bool { return q.ID == j.ID }) {
-			out = append(out, j)
-		}
-	}
-	return out
 }
 
 // started counts one more start of a message, and returns how many it has had: none when the message
@@ -322,10 +180,21 @@ func (r *runner) started(j job) (int, hire, error) {
 	var state hire
 	tries := 0
 	err := r.update(func(c *hire) error {
+		ready := c.runnable()
+		if len(ready) == 0 || ready[0].ID != j.ID {
+			return errNoChange
+		}
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
-				c.Pending[i].Steer = ""
-				c.Pending[i].Tries++
+				j := &c.Pending[i]
+				if j.Tries == 0 && j.Steer == "" && j.Scope == "" {
+					j.Scope = c.inputScope(*j)
+					if !slices.Contains(c.Scopes, j.Scope) {
+						c.Scopes = append(c.Scopes, j.Scope)
+					}
+				}
+				j.Steer = ""
+				j.Tries++
 				tries = c.Pending[i].Tries
 				c.Turn = j.ID
 				state = *c
@@ -342,26 +211,23 @@ func (r *runner) started(j job) (int, hire, error) {
 
 func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
 
-func (r *runner) unqueue(j job, joined ...string) {
-	r.mu.Lock()
-	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID || slices.Contains(joined, p.ID) })
-	r.mu.Unlock()
-}
-
 // finish takes a message off the queue and notes how its model fared. with is what the hire thought with for
 // it, where failed is said of that: a hire given another model meanwhile is not said to have failed with the
 // one it had. A message that cannot be taken
-// off the hire's stored queue stays on this one too, so it is given to the session again, which finds
+// off the hire's inbox is delivered to the session again, which finds
 // the same submission answered, and finish is tried again.
 func (r *runner) finish(ctx context.Context, j job, failed string, with *thinking, confirmedSender bool, steered ...string) {
-	// The app hears that its message is done before the message is off the record: a server that stops in
-	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
+	// Persist the app receipt before removing the input. A retry finds the same
+	// receipt, and a stale hosting lease cannot append it.
 	if j.API != nil {
 		var err error
 		for try := 1; try <= 3; try++ {
-			if err = r.e.apiDone(r.org, r.name, j, failed); err == nil || !pause(ctx, time.Duration(try)*time.Second) {
+			if err = r.apiDone(ctx, j, failed); err == nil || errors.Is(err, errNoAgent) || !pause(ctx, time.Duration(try)*time.Second) {
 				break
 			}
+		}
+		if errors.Is(err, errNoAgent) {
+			return
 		}
 		if err != nil {
 			// It stays queued, and is finished again: the worker finds it answered.
@@ -373,9 +239,12 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 	var err error
 	for try := 1; ; try++ {
 		err = r.update(func(c *hire) error {
+			if c.Turn != j.ID || c.turnJob() == nil || c.turnJob().Tries != j.Tries {
+				return errNoAgent
+			}
 			c.settle(j.ID, steered)
 			if confirmedSender && c.Unsettled == j.ID {
-				c.Unsettled = ""
+				c.Unsettled, c.UnsettledScope = "", ""
 			}
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			if failed == "" || with == nil || c.thinking() == *with {
@@ -398,15 +267,16 @@ func (r *runner) finish(ctx context.Context, j job, failed string, with *thinkin
 			break
 		}
 	}
-	r.mu.Lock()
-	r.failed = failed
-	r.mu.Unlock()
+	if err == nil {
+		r.mu.Lock()
+		r.failed = failed
+		r.mu.Unlock()
+	}
 	if err != nil && !errors.Is(err, errNoAgent) {
 		r.log().Warn("hire: a finished message is still on its queue", "err", err)
 		pause(ctx, 5*time.Second)
 		return
 	}
-	r.unqueue(j, steered...)
 }
 
 // pause waits for d, and reports whether ctx is still live after it.
@@ -431,7 +301,7 @@ func (r *runner) agent() pool.Agent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := agents.StatusIdle
-	if r.busy || len(r.queue) > 0 {
+	if r.busy {
 		status = agents.StatusWorking
 	}
 	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
@@ -483,7 +353,7 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
-	msgs, err := r.transcript(ctx, token)
+	msgs, err := r.transcriptFor(ctx, token, in.Origin)
 	if err != nil {
 		return pool.ReadResult{}, err
 	}
@@ -507,11 +377,25 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if in.Origin != nil {
 		j.Requester = in.Origin.Requester
 		j.MemberSince = in.Origin.MemberSince
-		if j.Requester == "" {
-			j.Sender = in.Origin.Sender
-			if j.Sender == "" && in.Origin.Machine != "" {
-				j.Sender = "machine/" + in.Origin.Machine
+		j.Sender = in.Origin.Sender
+		if j.Requester != "" && j.MemberSince == "" {
+			_, epoch, member, err := r.e.host.Member(r.org, j.Requester)
+			if err != nil {
+				return pool.SendResult{}, pool.Errorf("forbidden", "could not verify the sender's membership")
 			}
+			if !member || epoch == "" {
+				if in.Origin.Machine == "" {
+					return pool.SendResult{}, pool.Errorf("forbidden", "could not verify the sender's membership")
+				}
+				// An authenticated machine can still send as itself. Do not
+				// give it an unverified person's conversation or authority.
+				j.Requester = ""
+			} else {
+				j.MemberSince = epoch
+			}
+		}
+		if j.Sender == "" && in.Origin.Machine != "" {
+			j.Sender = "machine/" + in.Origin.Machine
 		}
 	}
 	r.mu.Lock()
@@ -521,10 +405,8 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	r.mu.Unlock()
 	full := false
-	var st orgState
-	err := r.e.host.UpdateAndSignal(context.Background(), Name, r.org, &st, steerTopic(r.org, r.name), func() error {
-		c := st.Agents[r.name]
-		if c == nil || c.session(r.org) != r.session {
+	err := r.e.updateInbox(context.Background(), r.org, r.name, func(c *hire) error {
+		if c.session(r.org) != r.session {
 			return errNoAgent
 		}
 		if len(c.Pending) >= maxPending {
@@ -534,9 +416,6 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		c.Pending = append(c.Pending, j)
 		return nil
 	})
-	if errors.Is(err, errNoChange) {
-		err = nil
-	}
 	if errors.Is(err, errNoAgent) {
 		return pool.SendResult{}, pool.Errorf("not_found", "the hire was removed")
 	}
@@ -546,13 +425,6 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if full {
 		return pool.SendResult{}, pool.Errorf("busy", "the hire has %d messages waiting; try again later", maxPending)
 	}
-	r.mu.Lock()
-	// serve may have put it on the queue already, from the record.
-	if !slices.ContainsFunc(r.queue, func(q job) bool { return q.ID == j.ID }) {
-		r.queue = append(r.queue, j)
-	}
-	r.mu.Unlock()
-	r.poke()
 	return pool.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 

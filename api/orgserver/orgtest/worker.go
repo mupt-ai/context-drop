@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"contextdrop.dev/context-drop/internal/hires"
 )
 
@@ -29,16 +30,17 @@ type FakeWorker struct {
 	PostTool string
 	ReadTool string
 
-	Stall   bool
-	Stalled chan struct{}
-	Resume  chan struct{}
-	once    sync.Once
-	Down    atomic.Int32
-	Mu      sync.Mutex
-	Killed  []string
-	Turns   []WorkerTurn
-	Reads   atomic.Int32
-	held    chan struct{}
+	Stall    bool
+	Stalled  chan struct{}
+	Resume   chan struct{}
+	once     sync.Once
+	Down     atomic.Int32
+	Mu       sync.Mutex
+	Killed   []string
+	Turns    []WorkerTurn
+	Reads    atomic.Int32
+	held     chan struct{}
+	turnGate chan struct{}
 }
 
 func (f *FakeWorker) Hold() (release func()) {
@@ -54,11 +56,25 @@ func (f *FakeWorker) Hold() (release func()) {
 	}
 }
 
+// HoldTurns holds the stand-in after receiving a run and before it responds.
+func (f *FakeWorker) HoldTurns() func() {
+	gate := make(chan struct{})
+	f.Mu.Lock()
+	f.turnGate = gate
+	f.Mu.Unlock()
+	return sync.OnceFunc(func() {
+		f.Mu.Lock()
+		f.turnGate = nil
+		f.Mu.Unlock()
+		close(gate)
+	})
+}
+
 type WorkerTurn struct {
-	Agent, Text, Key string
-	Model            WorkerModel
-	Images           []WorkerImage
-	Token            string
+	Agent, Text, Key, ID, Scope string
+	Model                       WorkerModel
+	Images                      []WorkerImage
+	Token                       string
 }
 
 type WorkerImage struct {
@@ -138,9 +154,9 @@ func FakeWorkerOf(t *testing.T, ext *hires.Ext) *FakeWorker {
 }
 
 type logAt struct {
-	api, org, token string
-	last            int64
-	entries         []workerEntry
+	api, org, token, turn, scope, reader, readerSince, readerSource string
+	last                                                            int64
+	entries                                                         []workerEntry
 }
 
 func (l *logAt) call(path string, in, out any) (int, error) {
@@ -170,7 +186,7 @@ func (l *logAt) load() error {
 			Data string `json:"data"`
 		} `json:"entries"`
 	}
-	if _, err := l.call("log/open", map[string]any{"seq": 0, "id": ""}, &opened); err != nil {
+	if _, err := l.call("log/open", map[string]any{"seq": 0, "id": "", "turn": l.turn, "scope": l.scope, "reader": l.reader, "reader_since": l.readerSince, "reader_source": l.readerSource}, &opened); err != nil {
 		return err
 	}
 	l.last, l.entries = 0, nil
@@ -186,7 +202,7 @@ func (l *logAt) load() error {
 
 func (l *logAt) add(en workerEntry) (int, error) {
 	data, _ := json.Marshal(en)
-	code, err := l.call("log/commit", map[string]any{"seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "scope": l.scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
 	if err == nil {
 		l.last++
 		l.entries = append(l.entries, en)
@@ -195,6 +211,10 @@ func (l *logAt) add(en workerEntry) (int, error) {
 }
 
 func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/agent" {
+		workertransport.WorkerSession(w, r, WorkerSecret, http.HandlerFunc(f.serve))
+		return
+	}
 	send := func(code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
@@ -205,17 +225,20 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Org, Agent, ID, Text, API, Token, Key, System string
-		Model                                         WorkerModel
-		Tools                                         []struct{ Name string }
-		Computer                                      *computer
-		Images                                        []WorkerImage
+		Org, Agent, ID, Text, API, Token, Key, System, Scope string
+		Reader                                               string `json:"reader"`
+		ReaderSince                                          string `json:"reader_since"`
+		ReaderSource                                         string `json:"reader_source"`
+		Model                                                WorkerModel
+		Tools                                                []struct{ Name string }
+		Computer                                             *computer
+		Images                                               []WorkerImage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	log := &logAt{api: in.API, org: in.Org, token: in.Token}
+	log := &logAt{turn: in.ID, scope: in.Scope, api: in.API, org: in.Org, token: in.Token}
 	switch r.URL.Path {
 	case "/v1/check":
 		if strings.Contains(in.Key, "wrong") {
@@ -237,6 +260,7 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		f.Mu.Unlock()
 		send(http.StatusOK, struct{}{})
 	case "/v1/read":
+		log.reader, log.readerSince, log.readerSource = in.Reader, in.ReaderSince, in.ReaderSource
 		f.Reads.Add(1)
 		f.Mu.Lock()
 		gate := f.held
@@ -261,8 +285,16 @@ func (f *FakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.Mu.Lock()
-		f.Turns = append(f.Turns, WorkerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		f.Turns = append(f.Turns, WorkerTurn{Agent: in.Agent, ID: in.ID, Scope: in.Scope, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
+		gate := f.turnGate
 		f.Mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		switch {
 		case code == http.StatusConflict:
@@ -385,7 +417,7 @@ func (f *FakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	} else {
 		raw, _ := json.Marshal(args)
 		result = workerEntry{Role: "tool", Name: name, Input: string(raw)}
-		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id})
+		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id, "scope": log.scope})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/tool", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+log.token)
 		req.Header.Set("Content-Type", "application/json")

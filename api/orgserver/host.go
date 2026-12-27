@@ -140,7 +140,7 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	origin := &pool.Origin{}
 	if pool.IsAgentMachine(machine) {
 		origin.Requester = extensionapi.RequesterOf(ctx)
-		if id := extensionapi.SenderOf(ctx); origin.Requester == "" && id != "" {
+		if id := extensionapi.SenderOf(ctx); id != "" {
 			origin.Sender = "extension/" + h.ext + "/" + id
 		}
 		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
@@ -387,17 +387,93 @@ func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
 
 func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
 	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
-		return fn(func(userID, since string) (bool, error) {
-			// A separate Member call here would deadlock on SQLite's single connection.
-			var epoch string
-			err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
-			if db.NoRows(err) {
-				return false, nil
-			}
-			return err == nil && epoch == since, err
-		})
+		return fn(checkMembership(tx, org))
 	})
 }
+
+func checkMembership(tx *db.Tx, org string) corehost.CheckMembership {
+	return func(userID, since string) (bool, error) {
+		var epoch string
+		err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+		if db.NoRows(err) {
+			return false, nil
+		}
+		return err == nil && epoch == since, err
+	}
+}
+
+func checkHosting(tx *db.Tx, org, machine, lease string) error {
+	var current string
+	err := tx.QueryRow(`SELECT conn FROM presence WHERE org = ? AND machine = ?`+tx.ForUpdate(), org, machine).Scan(&current)
+	if db.NoRows(err) || (err == nil && current != lease) {
+		return corehost.ErrHeld
+	}
+	return err
+}
+
+func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func() error) error {
+	who, lease, ok := h.s.hostedCredential(credential)
+	if !ok || who.org != org || who.name != machine {
+		return corehost.ErrHeld
+	}
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		if err := checkHosting(tx, org, machine, lease); err != nil {
+			return err
+		}
+		return fn()
+	})
+}
+
+func (h host) FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(corehost.CheckMembership) (string, error), op func(corehost.LockedLog) error) error {
+	who, lease, ok := h.s.hostedCredential(credential)
+	if !ok || who.org != org || who.name != machine {
+		return corehost.ErrHeld
+	}
+	st := h.s.store
+	return st.db.InTx(ctx, func(tx *db.Tx) error {
+		// Same lock order as UpdateAsHost. No state rewrite on a journal page or commit.
+		var data string
+		err := tx.QueryRow(`SELECT data FROM extension_state WHERE name = ? AND org = ?`+tx.ForUpdate(), name, org).Scan(&data)
+		if db.NoRows(err) {
+			return corehost.ErrHeld
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkHosting(tx, org, machine, lease); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(data), v); err != nil {
+			return err
+		}
+		log, err := authorize(checkMembership(tx, org))
+		if err != nil {
+			return err
+		}
+		return op(lockedLog{tx, st.db.PG, log, org})
+	})
+}
+
+type lockedLog struct {
+	tx        *db.Tx
+	pg        bool
+	name, org string
+}
+
+func (l lockedLog) Append(e extensionapi.Entry) error {
+	if err := appendLog(l.tx, l.name, l.org, e); errors.Is(err, ErrWritten) {
+		return extensionapi.ErrWritten
+	} else {
+		return err
+	}
+}
+func (l lockedLog) Entries(from int64) ([]extensionapi.Entry, error) {
+	return logEntries(l.tx, l.name, l.org, from)
+}
+func (l lockedLog) Page(from int64, maxBytes, maxEntries int) ([]extensionapi.Entry, bool, error) {
+	return logPage(l.tx, l.pg, l.name, l.org, from, maxBytes, maxEntries)
+}
+
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {
 		return extensionapi.ErrTaken

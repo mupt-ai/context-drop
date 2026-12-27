@@ -11,9 +11,9 @@
 // a copy that reads one to its last part is that state, whatever came before it. Logs from before pi-durable's writes
 // were the log were moved into one each, so such a log begins with a snapshot; one cut short (an instance that
 // stopped in the middle) is read past.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { MemoryStorage, type CommitResult, type Seq, type Storage, type StorageWrite } from "@earendil-works/pi-durable";
+import { MemoryStorage, ROOT_CONVERSATION_ID, type CommitResult, type Seq, type Storage, type StorageWrite, type TaskId } from "@earendil-works/pi-durable";
 import { type At, type Entry, type Log, Written, writtenIn } from "./store.ts";
 import { messageOf } from "./util.ts";
 
@@ -30,7 +30,22 @@ interface Data {
 	format: typeof FORMAT;
 	batches: Batch[];
 	snapshot?: { id: string; part: number; parts: number };
+	invocation?: Invocation | null;
 }
+
+// An invocation remains unresolved until a known SDK outcome and pi’s
+// corresponding checkpoint advance are committed together.
+interface Invocation {
+	input: string;
+	task: TaskId;
+	checkpoint: string;
+}
+
+export class UncertainInvocation extends Error {
+	constructor() { super("A model request may have been sent without a known outcome."); }
+}
+
+const checkpointKey = (checkpoint: unknown) => createHash("sha256").update(JSON.stringify(checkpoint) ?? "").digest("hex");
 
 function parse(entry: Entry): Data {
 	const data = JSON.parse(entry.data) as Data;
@@ -42,6 +57,7 @@ function parse(entry: Entry): Data {
 export interface Copy {
 	memory: MemoryStorage;
 	at: At;
+	invocation?: Invocation;
 	/** The size of the log's entries it was made from, which is about what it holds. */
 	bytes: number;
 }
@@ -113,10 +129,12 @@ class Reading {
 			if (part.part < part.parts) return;
 			this.#snapshot = undefined;
 			this.copy.memory = memoryOf(s.batches);
+			this.copy.invocation = data.invocation ?? undefined;
 			return;
 		}
 		if (this.#snapshot) throw new Error("the log goes on after a snapshot cut short");
 		for (const batch of data.batches) this.copy.memory.prepareCommit(batch.writes, batch.seq as Seq).apply();
+		if (data.invocation !== undefined) this.copy.invocation = data.invocation ?? undefined;
 	}
 }
 
@@ -159,6 +177,7 @@ export class JournalStorage implements Storage {
 	#writing: Promise<void> | undefined;
 	#broken: unknown;
 	#closed = false;
+	#knownOutcome = false;
 
 	/** A storage that writes to log; without one, a reader's, whose commits are refused. */
 	constructor(copy: Copy, log?: Log) {
@@ -177,6 +196,7 @@ export class JournalStorage implements Storage {
 	}
 
 	async commit(batches: readonly (readonly StorageWrite[])[], receive: (index: number, seq: Seq) => void, _context: Context): Promise<CommitResult> {
+		while (this.#writing) await this.#writing;
 		this.#usable();
 		if (!this.#log) throw new Error("a reader does not write to the agent's conversation");
 		const { memory, at } = this.#copy;
@@ -196,11 +216,15 @@ export class JournalStorage implements Storage {
 				done.push({ seq: prepared.apply(), writes: prepared.writes as StorageWrite[] });
 			}
 			if (done.length > 0) {
-				const data = JSON.stringify({ format: FORMAT, batches: done } satisfies Data);
+				const invocation = this.#copy.invocation;
+				const task = invocation && this.#knownOutcome && await memory.task(invocation.task, _context);
+				const resolved = task && checkpointKey(task.state.checkpoint) !== invocation?.checkpoint;
+				const data = JSON.stringify({ format: FORMAT, batches: done, invocation: resolved ? null : undefined } satisfies Data);
 				const entry = { seq: at.seq + 1, id: randomUUID(), data };
 				await send(this.#log, entry);
 				this.#copy.at = { seq: entry.seq, id: entry.id };
 				this.#copy.bytes += data.length;
+				if (resolved) this.#copy.invocation = undefined;
 			}
 		} catch (error) {
 			// The copy is ahead of the log: whatever the log has, the next open finds out from it.
@@ -213,6 +237,45 @@ export class JournalStorage implements Storage {
 		for (const [index, batch] of done.entries()) receive(index, batch.seq as Seq);
 		return refused ? { kind: "refused", stored: done.length, refused: refused.error } : { kind: "stored", stored: done.length };
 	}
+
+	/** Fence one logical SDK call with the same CAS and owner checks as pi's writes. */
+	async beginInvocation(input: string, kind: string, phase: string, signal: AbortSignal | undefined, context: Context) {
+		while (this.#writing) await this.#writing;
+		this.#usable();
+		signal?.throwIfAborted();
+		if (!this.#log) throw new Error("a reader cannot invoke a model");
+		let written = () => {};
+		this.#writing = new Promise<void>((resolve) => (written = resolve));
+		try {
+			if (this.#copy.invocation) throw new UncertainInvocation();
+			const { items } = await this.#copy.memory.scanTasks({ conversationId: ROOT_CONVERSATION_ID, kind, status: "running" }, 2, undefined, context);
+			const [task] = items;
+			const checkpoint = task?.state.checkpoint;
+			if (items.length !== 1 || !task || !checkpoint || typeof checkpoint !== "object" || !("phase" in checkpoint) || checkpoint.phase !== phase) {
+				throw new Error("cannot identify the model request's durable checkpoint");
+			}
+			const invocation = { input, task: task.id, checkpoint: checkpointKey(checkpoint) };
+			const data = JSON.stringify({ format: FORMAT, batches: [], invocation } satisfies Data);
+			const entry = { seq: this.#copy.at.seq + 1, id: randomUUID(), data };
+			await send(this.#log, entry);
+			this.#copy.at = { seq: entry.seq, id: entry.id };
+			this.#copy.bytes += data.length;
+			this.#copy.invocation = invocation;
+			this.#knownOutcome = false;
+		} catch (error) {
+			// Even a failed acknowledgement can mean the intent was kept.
+			this.#broken = error;
+			throw error;
+		} finally {
+			this.#writing = undefined;
+			written();
+		}
+		signal?.throwIfAborted();
+	}
+
+	get unresolvedInvocation() { return this.#copy.invocation !== undefined; }
+
+	confirmInvocation() { this.#knownOutcome = true; }
 
 	// All reads pass the same durability barrier. Keep the SDK's signatures
 	// (including entry's overloads) instead of duplicating its query API.

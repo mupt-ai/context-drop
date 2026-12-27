@@ -356,8 +356,14 @@ func (e *Ext) members(org string) []Member {
 // which message it is, so one message handed to several agents, or heard by several apps, is one message.
 func (e *Ext) asPerson(ctx context.Context, org, team string, ev event) context.Context {
 	ctx = extensionapi.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
-	if team, user := firstNonEmpty(ev.UserTeam, team), ev.User; team != "" && user != "" {
-		ctx = extensionapi.WithSender(ctx, team+"/"+user)
+	if workspace, user := firstNonEmpty(ev.UserTeam, team), ev.User; workspace != "" && user != "" && ev.Channel != "" {
+		// A DM's top-level messages share one context. A thread has its
+		// own context, and public/channel replies use the root timestamp.
+		root := ev.ThreadTS
+		if root == "" && ev.ChannelType != "im" {
+			root = ev.TS
+		}
+		ctx = extensionapi.WithSender(ctx, workspace+"/"+user+"/"+ev.Channel+"/"+root)
 	}
 	m, ok := e.Member(org, ev.User)
 	if !ok || m.AddedBy == "" {

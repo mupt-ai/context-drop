@@ -35,7 +35,7 @@ import (
 // requester and membership, and never started on its own.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
-		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Tries == 0 &&
+		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Sender == turn.Sender && waiting.Tries == 0 &&
 		(turn.Requester != "" || (turn.Sender != "" && turn.Sender == waiting.Sender))
 }
 
@@ -48,7 +48,7 @@ func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
 func (c *hire) opensSteering(turn string) bool {
 	t := c.turnJob()
-	return t != nil && turn != "" && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+	return t != nil && (t.Scope == "" || c.inputScope(*t) == t.Scope) && turn != "" && turn == c.Turn && c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
 }
 
 // steer hands the turn the messages that may join it, marking them, and returns those handed to it that the worker
@@ -59,14 +59,19 @@ func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
 		return nil, false
 	}
 	t := c.turnJob()
+	ready := c.runnable()
 	for i := range c.Pending {
 		j := &c.Pending[i]
+		if len(ready) == 0 || j.ID != ready[0].ID {
+			continue
+		}
+		ready = ready[1:]
 		switch {
 		case j.ID == t.ID:
 			continue
-		case steerable(*t, *j):
+		case steerable(*t, *j) && (t.Scope == "" || c.inputScope(*j) == t.Scope) && (j.Scope == "" || j.Scope == t.Scope):
 			if !c.steered(*j) {
-				j.Steer, changed = t.ID, true
+				j.Steer, j.Scope, changed = t.ID, t.Scope, true
 			}
 		default:
 			// Messages keep their order: what came after this one waits behind it.
@@ -173,7 +178,11 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 			var st orgState
 			err = e.host.UpdateWithMembership(ctx, Name, org, &st, func(check corehost.CheckMembership) error {
 				p := st.Agents[name]
-				if p == nil || !p.hosts(auth) || !p.opensSteering(in.Turn) {
+				if p == nil || !p.hosts(auth) {
+					return errNoAgent
+				}
+				e.bindPolicy(st, p)
+				if !p.opensSteering(in.Turn) {
 					return errNoAgent
 				}
 				// All eligible jobs share the turn's requester and epoch. Lock that

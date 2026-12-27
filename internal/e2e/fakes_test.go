@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"contextdrop.dev/context-drop/api/orgserver/orgtest/workertransport"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -475,6 +476,10 @@ func newFakeAgentsWorker(secret string) *fakeAgentsWorker {
 }
 
 func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/agent" {
+		workertransport.WorkerSession(w, r, f.secret, f)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if r.Header.Get("X-Agents-Token") != f.secret {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -482,8 +487,8 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Org, Agent, ID, Text, API, Token string
-		Tools                            []struct{ Name string }
+		Org, Agent, ID, Text, API, Token, Scope string
+		Tools                                   []struct{ Name string }
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 
@@ -505,9 +510,9 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// "call TOOL {…}" is the model deciding to call a tool, even one it was not offered.
 			if call, ok := strings.CutPrefix(in.Text[strings.LastIndex(in.Text, "\n")+1:], "call "); ok {
 				name, args, _ := strings.Cut(call, " ")
-				turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, name, json.RawMessage(args))
+				turn.Said = "tool " + name + ": " + f.callTool(in.API, in.Org, in.Token, in.ID, in.Scope, name, json.RawMessage(args))
 			}
-			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Text, turn.Said)
+			f.commitLogTurn(in.API, in.Org, in.Token, in.ID, in.Scope, in.Text, turn.Said)
 		}
 		f.mu.Lock()
 		f.turns = append(f.turns, turn)
@@ -520,8 +525,8 @@ func (f *fakeAgentsWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // callTool calls one of the hire's tools on the server, as the worker does for the model.
-func (f *fakeAgentsWorker) callTool(apiURL, org, token, turn, name string, args json.RawMessage) string {
-	raw, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": turn})
+func (f *fakeAgentsWorker) callTool(apiURL, org, token, turn, scope, name string, args json.RawMessage) string {
+	raw, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": turn, "scope": scope})
 	req, _ := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/tool", bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -541,7 +546,7 @@ func (f *fakeAgentsWorker) callTool(apiURL, org, token, turn, name string, args 
 	return out.Text
 }
 
-func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text, said string) {
+func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, scope, text, said string) {
 	post := func(path string, body any, out any) error {
 		raw, _ := json.Marshal(body)
 		req, err := http.NewRequest(http.MethodPost, apiURL+"/v1/"+org+"/agents/"+path, bytes.NewReader(raw))
@@ -569,7 +574,7 @@ func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text, said s
 			Seq int64 `json:"seq"`
 		} `json:"entries"`
 	}
-	if err := post("log/open", map[string]any{"seq": 0, "id": ""}, &opened); err != nil {
+	if err := post("log/open", map[string]any{"seq": 0, "id": "", "scope": scope, "turn": jobID}, &opened); err != nil {
 		return
 	}
 	var last int64
@@ -579,11 +584,11 @@ func (f *fakeAgentsWorker) commitLogTurn(apiURL, org, token, jobID, text, said s
 		}
 	}
 	userEntry, _ := json.Marshal(map[string]any{"role": "user", "job": jobID, "text": text})
-	if err := post("log/commit", map[string]any{"seq": last + 1, "id": fmt.Sprintf("u-%d", last+1), "data": string(userEntry)}, nil); err != nil {
+	if err := post("log/commit", map[string]any{"scope": scope, "turn": jobID, "seq": last + 1, "id": fmt.Sprintf("u-%d", last+1), "data": string(userEntry)}, nil); err != nil {
 		return
 	}
 	asstEntry, _ := json.Marshal(map[string]any{"role": "assistant", "text": said})
-	_ = post("log/commit", map[string]any{"seq": last + 2, "id": fmt.Sprintf("a-%d", last+2), "data": string(asstEntry)}, nil)
+	_ = post("log/commit", map[string]any{"scope": scope, "turn": jobID, "seq": last + 2, "id": fmt.Sprintf("a-%d", last+2), "data": string(asstEntry)}, nil)
 }
 
 func (f *fakeAgentsWorker) snapshotTurns() []workerTurnRecord {

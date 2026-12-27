@@ -1,5 +1,5 @@
 // The agents' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every org's agents and
-// keeps nothing they need (see session.ts), so any number of instances can run, and it can stop at any time.
+// keeps nothing they need (see agent.ts), so any number of instances can run, and it can stop at any time.
 //
 //   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?, steer_until?} → {failed, steered, computer_seconds?}
 //   POST /v1/turn/retire {org, agent, id, next, api, token, model}                            → {status}
@@ -16,12 +16,13 @@
 // org server for the agent: its log, and its tools. computer is {key, template?, metered?}: the E2B account the agent's
 // own computer is in, for an agent that has one (sandbox/). A metered computer is paused at the end of each message,
 // and computer_seconds is how long it ran for it, which the server bills the org for. steer_until lets other messages
-// join the turn until then, and steered names those that did (steer.ts).
+// join the turn until then, and steered names those that did (agent.ts).
 import { checkSavedKey } from "./credential-keys.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { WebSocketServer } from "ws";
 import { timingSafeEqual } from "node:crypto";
 import { check as checkComputer, kill } from "./sandbox/index.ts";
-import { check, forget, read, retireTurn, turn, turnStatus } from "./session.ts";
+import { check, forget, read, retireTurn, runConnection, turn, turnStatus } from "./agent.ts";
 import { writtenIn } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
 import { subscriptionRoutes } from "./subscriptions.ts";
@@ -106,6 +107,16 @@ export const server = createServer(async (req, res) => {
 		const refused = error instanceof HttpError ? error : undefined;
 		reply(res, refused ? refused.status : written ? 409 : 500, { error: messageOf(error), written, ...(refused?.code ? { code: refused.code } : {}) });
 	}
+});
+
+// The server authenticates the bridge; agent.ts owns the input lifecycle.
+const sockets = new WebSocketServer({ noServer: true, maxPayload: maxBody });
+server.on("upgrade", (req, socket, head) => {
+	if (req.url !== "/v1/agent" || !allowed(req.headers["x-agents-token"])) {
+		socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+		return;
+	}
+	sockets.handleUpgrade(req, socket, head, runConnection);
 });
 
 if (import.meta.url === `file://${process.argv[1]}`) {
