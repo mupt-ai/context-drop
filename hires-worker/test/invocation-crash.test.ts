@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { test, type TestContext } from "node:test";
-import { WebSocket } from "ws";
-import { listen, scriptedModel } from "./fakes.ts";
+import { connectAgent, listen, scriptedModel } from "./fakes.ts";
 import { scopedOrg } from "./scope-fixture.ts";
 
 const workerToken = "synthetic-intent-worker";
 const scope = "intent-scope";
 type Marker = { input: string; task: string; checkpoint: string };
-type Frame = { type: string; id?: string; status?: number; result?: { failed?: string } };
 
 async function startWorker(t: TestContext, opaqueUpstream?: string) {
 	const child = spawn(process.execPath, ["--input-type=module", "--eval", `
@@ -40,26 +38,7 @@ async function startWorker(t: TestContext, opaqueUpstream?: string) {
 	return { stop, messages, endpoint: `ws://127.0.0.1:${port}/v1/agent` };
 }
 
-async function connect(t: TestContext, endpoint: string) {
-	const socket = new WebSocket(endpoint, { headers: { "X-Agents-Token": workerToken } });
-	t.after(() => socket.terminate());
-	const frames: Frame[] = [];
-	socket.on("message", (raw) => frames.push(JSON.parse(raw.toString()) as Frame));
-	await once(socket, "open", { signal: AbortSignal.timeout(5000) });
-	const next = async () => {
-		if (!frames.length) await once(socket, "message", { signal: AbortSignal.timeout(4000) });
-		return frames.shift();
-	};
-	const send = (frame: object) => new Promise<void>((resolve, reject) => socket.send(JSON.stringify(frame), (err) => err ? reject(err) : resolve()));
-	return {
-		next,
-		async run(input: { id: string; [field: string]: unknown }) {
-			await send({ type: "available", id: input.id });
-			assert.deepEqual(await next(), { type: "claim", id: input.id });
-			await send({ type: "run", input });
-		},
-	};
-}
+const connect = (t: TestContext, endpoint: string) => connectAgent(endpoint, workerToken, t);
 
 // Forward only to a loopback fake. Once the fake CAS has appended a marker,
 // hold the commit acknowledgement: the worker is still at the pre-SDK barrier.

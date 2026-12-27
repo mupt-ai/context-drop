@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import type { AddressInfo } from "node:net";
-import { orgServer, scriptedModel } from "./fakes.ts";
+import { orgServer, runAgentTurn, scriptedModel } from "./fakes.ts";
 import type { Credentials, Sdk } from "../src/subscriptions.ts";
 
 // biome-ignore lint: untyped JSON
@@ -13,9 +13,12 @@ const { forget } = await import("../src/agent.ts");
 const { served, useSdk } = await import("../src/subscriptions.ts");
 
 let url = "";
+let ws = "";
 before(async () => {
 	await new Promise((resolve) => worker.listen(0, "127.0.0.1", () => resolve(undefined)));
-	url = `http://127.0.0.1:${(worker.address() as AddressInfo).port}`;
+	const { port } = worker.address() as AddressInfo;
+	url = `http://127.0.0.1:${port}`;
+	ws = `ws://127.0.0.1:${port}/v1/agent`;
 });
 after(() => worker.close());
 
@@ -23,6 +26,7 @@ const post = async (path: string, body: Body) => {
 	const res = await fetch(url + path, { method: "POST", headers: { "X-Agents-Token": "shared", "Content-Type": "application/json" }, body: JSON.stringify(body) });
 	return { status: res.status, body: (await res.json()) as Body };
 };
+const runTurn = (body: Body, t: TestContext) => runAgentTurn(ws, "shared", body, t);
 
 const soon = () => new Date(Date.now() + 3600_000).toISOString();
 const ada = (): Credentials => ({ provider: "openai_codex", accessToken: "at-1", refreshToken: "rt-1", expiresAt: soon(), accountId: "acct-ada", accountEmail: "ada@example.com" });
@@ -127,7 +131,7 @@ test("a message on a subscription is served by the SDK with that subscription, f
 	const { sdk, asked } = fakeSdk(model.url);
 	useSdk(sdk);
 	const credentials = ada();
-	const res = await post("/v1/turn", {
+	const res = await runTurn({
 		org: "acme",
 		agent: "sub",
 		id: "job-1",
@@ -138,7 +142,7 @@ test("a message on a subscription is served by the SDK with that subscription, f
 		key: JSON.stringify(credentials),
 		system: "You are the ops agent.",
 		tools: [{ name: "list_agents", description: "List the agents.", schema: { type: "object" }, safe: true }],
-	});
+	}, t);
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.equal(res.body.failed, "");
 	assert.equal(asked.length, 2);
@@ -169,11 +173,11 @@ for (const [name, vision] of [
 		const model = await scriptedModel([{ say: "OK" }]);
 		t.after(() => (org.server.close(), model.server.close(), forget("acme-sub-vision", "ops")));
 		useSdk(fakeSdk(model.url).sdk);
-		const res = await post("/v1/turn", {
+		const res = await runTurn({
 			org: "acme-sub-vision", agent: "ops", id: "job-1", text: "what is this?", api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
 			model: { provider: "subscription", model: name }, key: JSON.stringify(ada()),
 			images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
-		});
+		}, t);
 		assert.equal(res.body.failed, "", JSON.stringify(res.body));
 		const sent = JSON.stringify(model.seen[0].messages);
 		assert.equal(sent.includes(`data:image/png;base64,${PNG}`), vision);
@@ -192,8 +196,8 @@ test("an agent on a Grok subscription compacts before 200k", async (t) => {
 		org: "acme-sub-window", agent: "ops", id: "job-1", text: "a".repeat(100_000), api: org.url, token: "cdh_test", system: "You are the ops agent.", tools: [],
 		model: { provider: "subscription", model: "xai/grok-4.7" }, key: JSON.stringify({ ...ada(), provider: "xai_grok" }),
 	};
-	assert.equal((await post("/v1/turn", req)).body.failed, "");
-	assert.equal((await post("/v1/turn", { ...req, id: "job-2", text: "b".repeat(100_000) })).body.failed, "");
+	assert.equal((await runTurn(req, t)).body.failed, "");
+	assert.equal((await runTurn({ ...req, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, "");
 	assert.ok(model.seen.some(summary), "it sent the provider a prompt past its range");
 });
 
@@ -203,7 +207,7 @@ test("a message whose key is not a subscription's credentials gets no answer, an
 	t.after(() => (org.server.close(), model.server.close()));
 	const { sdk, asked } = fakeSdk(model.url);
 	useSdk(sdk);
-	const res = await post("/v1/turn", {
+	const res = await runTurn({
 		org: "acme",
 		agent: "nokey",
 		id: "job-1",
@@ -212,7 +216,7 @@ test("a message whose key is not a subscription's credentials gets no answer, an
 		token: "cdh_test",
 		model: { provider: "subscription", model: "openai/gpt-sol" },
 		key: JSON.stringify({ provider: "openai_codex" }),
-	});
+	}, t);
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.match(res.body.failed, /not a subscription's credentials/);
 	assert.deepEqual([asked.length, model.seen.length], [0, 0]);
@@ -270,10 +274,10 @@ test("two senders share one durable hire without carrying credentials across tur
 	const second = { ...ada(), provider: "xai_grok", accountId: "acct-bob", accountEmail: "bob@example.com", accessToken: "private-second", refreshToken: "refresh-second" };
 	const base = { org: "team", agent: "shared", api: org.url, token: "cdh_test" };
 	for (const [id, credentials, model] of [["one", first, "openai/gpt-sol"], ["two", second, "xai/grok-demo"]] as const) {
-		const res = await post("/v1/turn", {
+		const res = await runTurn({
 			...base, id, model: { provider: "subscription", model }, text: `hello ${id}`, key: JSON.stringify(credentials),
 			tools: [{ name: "list_agents", description: "List the agents.", schema: { type: "object" }, safe: true }],
-		});
+		}, t);
 		assert.equal(res.status, 200);
 		assert.equal(res.body.failed, "");
 	}

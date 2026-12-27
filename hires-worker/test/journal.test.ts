@@ -214,7 +214,9 @@ test("a log another instance wrote the next place of refuses the commit: the sto
 	const copy = await copyOf(log);
 	const storage = new JournalStorage(copy, log);
 	// The other instance commits first.
-	log.entries.push({ seq: 1, id: "other", data: JSON.stringify({ format: FORMAT, batches: [] }) });
+	const winner = new JournalStorage(await copyOf(log), log);
+	const winnerId = await winner.mintId<ConversationId>();
+	await winner.commit([[{ type: "conversation", value: { id: winnerId } as never }]], () => {}, ctx);
 	const id = await storage.mintId<ConversationId>();
 	await assert.rejects(storage.commit([[{ type: "conversation", value: { id } as never }]], () => {}, ctx), Written);
 	assert.ok(storage.broken);
@@ -223,25 +225,33 @@ test("a log another instance wrote the next place of refuses the commit: the sto
 	// pi-durable ends the session, and the calls after it reject with why: the Written is its cause.
 	assert.ok(writtenIn(new SessionFailed(new Written())));
 	assert.ok(!writtenIn(new Error("down")));
-	// Opened again, the copy is the log's.
+	// Opened again, the copy recovers the winner's durable state and nothing from the stale writer.
 	const again = await copyOf(log, copy);
-	assert.deepEqual(again.at, { seq: 1, id: "other" });
+	assert.deepEqual(again.at, { seq: 1, id: log.entries[0].id });
+	const recovered = new JournalStorage(again);
+	assert.equal((await recovered.conversation(winnerId, ctx))?.id, winnerId);
+	assert.equal((await recovered.scanConversations({}, 10, undefined, ctx)).items.length, 1);
+	assert.equal(log.entries.length, 1);
 });
 
 test("a commit the server failed is sent again, and one it kept without answering is found kept", async () => {
 	const log = new LogFake();
 	const storage = new JournalStorage(await copyOf(log), log);
-	const conversation = async () => ({ type: "conversation" as const, value: { id: await storage.mintId() } as never });
+	const conversation = async () => ({ type: "conversation" as const, value: { id: await storage.mintId<ConversationId>() } as never });
 	log.fail = 2;
 	await storage.commit([[await conversation()]], () => {}, ctx);
 	assert.equal(log.entries.length, 1);
 	assert.equal(log.commits, 3);
 	log.lose = 1;
+	const lostId = await storage.mintId<ConversationId>();
 	const receipts: number[] = [];
-	await storage.commit([[await conversation()]], (_, seq) => receipts.push(seq), ctx);
+	await storage.commit([[{ type: "conversation", value: { id: lostId } as never }]], (_, seq) => receipts.push(seq), ctx);
 	assert.equal(log.entries.length, 2, "the commit was kept twice");
 	assert.deepEqual(receipts, [2]);
 	assert.ok(!storage.broken);
+	const fresh = new JournalStorage(await copyOf(log));
+	assert.equal((await fresh.conversation(lostId, ctx))?.id, lostId);
+	assert.equal((await fresh.scanConversations({}, 10, undefined, ctx)).items.length, 2);
 	// One that fails every try breaks the storage.
 	log.fail = 3;
 	await assert.rejects(storage.commit([[await conversation()]], () => {}, ctx), /database down/);

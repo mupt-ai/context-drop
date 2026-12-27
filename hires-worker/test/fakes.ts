@@ -1,7 +1,11 @@
-// The org server's side of the worker's calls (the agent's log and tools), and an OpenAI-style model that
-// follows a script, both in memory.
+// The org server's side of the worker's calls (the agent's log and tools), an OpenAI-style model that
+// follows a script, and a shared WebSocket client for /v1/agent, all in memory.
+import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { TestContext } from "node:test";
+import { WebSocket } from "ws";
 
 // A request body as the fakes read it: whatever JSON the worker sent.
 // biome-ignore lint: test fakes read untyped JSON
@@ -10,6 +14,49 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<voi
 export interface Listening {
 	server: Server;
 	url: string;
+}
+
+export interface AgentFrame {
+	type: string;
+	id?: string;
+	status?: number;
+	result?: { failed: string; steered: string[]; computer_seconds?: number };
+}
+
+export async function connectAgent(endpoint: string, token: string, t: TestContext) {
+	const socket = new WebSocket(endpoint, { headers: { "X-Agents-Token": token } });
+	t.after(() => socket.terminate());
+	const frames: AgentFrame[] = [];
+	socket.on("message", (raw) => frames.push(JSON.parse(raw.toString()) as AgentFrame));
+	await once(socket, "open", { signal: AbortSignal.timeout(5000) });
+	const send = (frame: object) => new Promise<void>((resolve, reject) => socket.send(JSON.stringify(frame), (err) => (err ? reject(err) : resolve())));
+	const next = async (timeoutMs = 4000) => {
+		if (!frames.length) await once(socket, "message", { signal: AbortSignal.timeout(timeoutMs) });
+		return frames.shift();
+	};
+	return {
+		socket,
+		frames,
+		send,
+		next,
+		async run(input: Body) {
+			await send({ type: "available", id: input.id });
+			assert.deepEqual(await next(), { type: "claim", id: input.id });
+			await send({ type: "run", input });
+		},
+	};
+}
+
+export async function runAgentTurn(endpoint: string, token: string, input: Body, t: TestContext, timeoutMs = 15000) {
+	const conn = await connectAgent(endpoint, token, t);
+	try {
+		await conn.run({ scope: "default", ...input });
+		const receipt = await conn.next(timeoutMs);
+		assert.equal(receipt?.type, "receipt", JSON.stringify(receipt));
+		return { status: receipt.status ?? 0, body: (receipt.result ?? {}) as Body };
+	} finally {
+		conn.socket.terminate();
+	}
 }
 
 async function json(req: IncomingMessage): Promise<Body> {
@@ -25,12 +72,6 @@ export function listen(handler: Handler): Promise<Listening> {
 	});
 }
 
-/** A message the fake server hands a running turn to join it. */
-export interface SteerMessage {
-	id: string;
-	text: string;
-}
-
 // orgServer keeps one log and answers tool calls with `tools[name](args)`. A worker that asks for the log a page at
 // a time is given pageSize entries a page, so a short conversation takes several pages; opens are the asks.
 export async function orgServer(tools: Record<string, (args: Body) => string | Promise<string>> = {}, pageSize = 2) {
@@ -39,15 +80,6 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	const opens: Body[] = [];
 	let failCommits = 0;
 	let hidden = false;
-	const steers: SteerMessage[] = [];
-	const steerCalls: Body[] = [];
-	const polls: Body[] = [];
-	const subscribers = new Set<ServerResponse>();
-	const offer = (...messages: SteerMessage[]) => {
-		steers.push(...messages);
-		for (const stream of subscribers) stream.write(JSON.stringify(messages) + "\n");
-	};
-	let steering = true;
 	const { server, url } = await listen(async (req, res) => {
 		const send = (status: number, value: object) => {
 			res.writeHead(status, { "Content-Type": "application/json" });
@@ -74,16 +106,6 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 			log.push({ seq: body.seq, id: body.id, data: body.data });
 			return send(200, {});
 		}
-		if ((req.url ?? "").endsWith("/agents/steer")) polls.push(body);
-		if ((req.url ?? "").endsWith("/agents/steer/stream")) {
-			steerCalls.push(body);
-			if (!steering) return send(404, { error: { message: "not found" } });
-			res.writeHead(200, { "Content-Type": "application/x-ndjson" });
-			res.write(JSON.stringify(steers.filter((s) => !(body.have ?? []).includes(s.id))) + "\n");
-			subscribers.add(res);
-			res.on("close", () => subscribers.delete(res));
-			return;
-		}
 		if ((req.url ?? "").endsWith("/agents/tool")) {
 			calls.push(body);
 			const run = tools[body.tool];
@@ -98,15 +120,8 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 		log,
 		calls,
 		opens,
-		steers,
-		offer,
-		disconnect: () => { for (const stream of subscribers) stream.destroy(); },
-		steerCalls, polls,
 		failNextCommits: (n: number) => (failCommits = n),
 		hideFromOpen: () => (hidden = true),
-		noSteering: () => (steering = false),
-		/** Whether the log holds text: what a submission admitted the conversation wrote there. */
-		holds: (text: string) => log.some((e) => e.data.includes(text)),
 	};
 }
 

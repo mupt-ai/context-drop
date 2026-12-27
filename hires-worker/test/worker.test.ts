@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import { Sandbox } from "e2b";
 import type { AddressInfo } from "node:net";
-import { listen, orgServer, scriptedModel } from "./fakes.ts";
+import { listen, orgServer, runAgentTurn, scriptedModel } from "./fakes.ts";
 
 // A request or response body: whatever JSON the worker sent.
 // biome-ignore lint: untyped JSON
@@ -14,9 +14,12 @@ const { server: worker } = await import("../src/server.ts");
 const { forget } = await import("../src/agent.ts");
 
 let url = "";
+let ws = "";
 before(async () => {
 	await new Promise((resolve) => worker.listen(0, "127.0.0.1", () => resolve(undefined)));
-	url = `http://127.0.0.1:${(worker.address() as AddressInfo).port}`;
+	const { port } = worker.address() as AddressInfo;
+	url = `http://127.0.0.1:${port}`;
+	ws = `ws://127.0.0.1:${port}/v1/agent`;
 });
 after(() => worker.close());
 
@@ -24,6 +27,7 @@ const post = async (path: string, body: Body, token = "shared") => {
 	const res = await fetch(url + path, { method: "POST", headers: { "X-Agents-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 	return { status: res.status, body: (await res.json()) as Body };
 };
+const runTurn = (body: Body, t: TestContext) => runAgentTurn(ws, "shared", body, t);
 
 const tools = [
 	{
@@ -53,7 +57,7 @@ test("a message runs the model, its tool calls reach the org server, and the con
 	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
 	const model = await scriptedModel([{ call: ["list_agents", { machine: "laptop" }] }, { say: "cc-1 is working" }]);
 	t.after(() => (org.server.close(), model.server.close()));
-	const res = await post("/v1/turn", request(org, model));
+	const res = await runTurn(request(org, model), t);
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.equal(res.body.failed, "");
 	assert.deepEqual(org.calls.map((c) => [c.tool, c.args, c.turn]), [["list_agents", { machine: "laptop" }, "job-1"]]);
@@ -70,7 +74,7 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "first answer" }, { say: "second answer" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const base = { org: "acme2" };
-	assert.equal((await post("/v1/turn", request(org, model, base))).body.failed, "");
+	assert.equal((await runTurn(request(org, model, base), t)).body.failed, "");
 	// This instance's files are lost.
 	forget("acme2", "ops");
 	const { org: tenant, agent, api, token, model: spec } = request(org, model, base);
@@ -79,7 +83,7 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	assert.equal((await post("/v1/turn/status", { ...probe, id: "job-1" })).body.status, "done");
 	assert.equal((await post("/v1/turn/status", { ...probe, id: "other" })).body.status, "unknown");
 	assert.deepEqual([org.log.length, model.seen.length], before);
-	const second = await post("/v1/turn", request(org, model, { ...base, id: "job-2", text: "and now?" }));
+	const second = await runTurn(request(org, model, { ...base, id: "job-2", text: "and now?" }), t);
 	assert.equal(second.body.failed, "", JSON.stringify(second.body));
 	const sentLast = JSON.stringify(model.seen.at(-1));
 	assert.match(sentLast, /who is working\?/, "the second message did not see the first");
@@ -99,7 +103,7 @@ test("a fresh instance reads a conversation longer than a page a page at a time,
 	t.after(() => (org.server.close(), model.server.close()));
 	const base = { org: "paged" };
 	for (const [id, text] of [["job-1", "who is working?"], ["job-2", "and now?"], ["job-3", "and later?"]]) {
-		assert.equal((await post("/v1/turn", request(org, model, { ...base, id, text }))).body.failed, "");
+		assert.equal((await runTurn(request(org, model, { ...base, id, text }), t)).body.failed, "");
 		forget("paged", "ops");
 	}
 	assert.ok(org.log.length > 6, `only ${org.log.length} commits`);
@@ -140,9 +144,9 @@ test("an agent read before its first message can be read after it", async (t) =>
 	assert.deepEqual(await readAgent(), []);
 	assert.deepEqual(await readAgent(), []);
 	assert.equal(org.log.length, 0, "reading wrote to the log");
-	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-early" }))).body.failed, "");
+	assert.equal((await runTurn(request(org, model, { org: "acme-early" }), t)).body.failed, "");
 	assert.ok((await readAgent()).some((e) => e.role === "assistant" && e.text === "first answer"));
-	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-early", id: "job-2", text: "and now?" }))).body.failed, "");
+	assert.equal((await runTurn(request(org, model, { org: "acme-early", id: "job-2", text: "and now?" }), t)).body.failed, "");
 	const entries = await readAgent();
 	assert.ok(entries.some((e) => e.role === "user" && e.text === "who is working?"), JSON.stringify(entries));
 	assert.ok(entries.some((e) => e.role === "assistant" && e.text === "second answer"), JSON.stringify(entries));
@@ -153,7 +157,7 @@ test("an agent that keeps calling tools is stopped at its turn limit", async (t)
 	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
 	const model = await scriptedModel([{ call: ["list_agents", {}] }]);
 	t.after(() => (org.server.close(), model.server.close()));
-	const res = await post("/v1/turn", request(org, model, { org: "acme-loop" }));
+	const res = await runTurn(request(org, model, { org: "acme-loop" }), t);
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.match(res.body.failed, /turn_limit/);
 	assert.ok(org.calls.length < 60, `${org.calls.length} tool calls`);
@@ -165,8 +169,8 @@ test("sending the same message twice runs it once", async (t) => {
 	const model = await scriptedModel([{ say: "once" }, { say: "twice" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const req = request(org, model, { org: "acme3" });
-	await post("/v1/turn", req);
-	const again = await post("/v1/turn", req);
+	await runTurn(req, t);
+	const again = await runTurn(req, t);
 	assert.equal(again.body.failed, "");
 	assert.equal(model.seen.length, 1, "the model was asked twice for one message");
 	forget("acme3", "ops");
@@ -179,7 +183,7 @@ test("a model that fails is reported as why the message got no answer", async (t
 		res.end(JSON.stringify({ error: { message: "invalid x-api-key" } }));
 	});
 	t.after(() => (org.server.close(), server.close()));
-	const res = await post("/v1/turn", request(org, { url: bad }, { org: "acme4" }));
+	const res = await runTurn(request(org, { url: bad }, { org: "acme4" }), t);
 	assert.equal(res.status, 200);
 	assert.match(res.body.failed, /invalid x-api-key|401/);
 	forget("acme4", "ops");
@@ -216,8 +220,8 @@ for (const { name, prompt, compacts } of [
 		t.after(() => (org.server.close(), dari.server.close()));
 		const agent = `window-${prompt}`;
 		const req = request(org, dari, { org: "acme-window", agent, text: "a".repeat(100_000), model: { provider: "dari", model: "dari/routing", base_url: dari.url }, key: "dari_k" });
-		assert.equal((await post("/v1/turn", req)).body.failed, "");
-		assert.equal((await post("/v1/turn", { ...req, id: "job-2", text: "b".repeat(100_000) })).body.failed, "");
+		assert.equal((await runTurn(req, t)).body.failed, "");
+		assert.equal((await runTurn({ ...req, id: "job-2", text: "b".repeat(100_000) }, t)).body.failed, "");
 		assert.equal(dari.seen.some(summary), compacts, compacts ? "it sent Dari a prompt past its range" : "it compacted well within Dari's range");
 		forget("acme-window", agent);
 	});
@@ -228,7 +232,7 @@ test("a call without the shared secret is refused, and a tool the server refuses
 	const org = await orgServer({});
 	const model = await scriptedModel([{ call: ["message_agent", { id: "x/y", text: "hi" }] }, (body: Body) => ({ say: `told: ${JSON.stringify(body.messages.at(-1)).slice(0, 200)}` })]);
 	t.after(() => (org.server.close(), model.server.close()));
-	const res = await post("/v1/turn", request(org, model, { org: "acme5" }));
+	const res = await runTurn(request(org, model, { org: "acme5" }), t);
 	assert.equal(res.body.failed, "");
 	assert.match(JSON.stringify(model.seen.at(-1)), /you were not given message_agent/);
 	forget("acme5", "ops");
@@ -238,11 +242,11 @@ test("a new agent's log is pi-durable's writes, and an instance that kept its co
 	const org = await orgServer({});
 	const model = await scriptedModel([{ say: "first answer" }, { say: "second answer" }]);
 	t.after(() => (org.server.close(), model.server.close()));
-	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-new-log" }))).body.failed, "");
+	assert.equal((await runTurn(request(org, model, { org: "acme-new-log" }), t)).body.failed, "");
 	assert.ok(org.log.length > 0 && org.log.every((e) => JSON.parse(e.data).format === "pi-durable-writes/1"));
 	const last = org.log.at(-1)!;
 	org.opens.length = 0;
-	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-new-log", id: "job-2", text: "and now?" }))).body.failed, "");
+	assert.equal((await runTurn(request(org, model, { org: "acme-new-log", id: "job-2", text: "and now?" }), t)).body.failed, "");
 	assert.deepEqual({ seq: org.opens[0].seq, id: org.opens[0].id }, { seq: last.seq, id: last.id }, "the kept copy was not read from where it ended");
 	assert.match(JSON.stringify(model.seen.at(-1)), /first answer/);
 	forget("acme-new-log", "ops");
@@ -255,9 +259,8 @@ test("a log another worker has written to stops the message, and the caller is t
 	// Another instance has already written the log's first place.
 	org.log.push({ seq: 1, id: "other", data: "[]" });
 	org.hideFromOpen();
-	const res = await post("/v1/turn", request(org, model, { org: "acme6" }));
-	assert.equal(res.status, 409, JSON.stringify(res.body));
-	assert.equal(res.body.written, true);
+	const res = await runTurn(request(org, model, { org: "acme6" }), t);
+	assert.equal(res.status, 409, JSON.stringify(res));
 	forget("acme6", "ops");
 });
 
@@ -266,7 +269,7 @@ test("an agent with a computer is given pi-durable's own tools, the ones the ser
 	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const tools = [...request(org, model).tools, { name: "bash" }, { name: "read" }];
-	const res = await post("/v1/turn", request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no E2B key" } }));
+	const res = await runTurn(request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no E2B key" } }), t);
 	assert.equal(res.body.failed, "", JSON.stringify(res.body));
 	const offered = model.seen[0].tools.map((tool: Body) => tool.function.name).sort();
 	assert.deepEqual(offered, ["bash", "list_agents", "message_agent", "read"]);
@@ -307,25 +310,25 @@ test("a computer the org is billed for is paused after each message, which says 
 	const tools = [{ name: "bash" }];
 	const metered = { key: "e2b_server", metered: true };
 
-	const used = await post("/v1/turn", request(org, model, { org: "acme-bill", tools, computer: metered }));
+	const used = await runTurn(request(org, model, { org: "acme-bill", tools, computer: metered }), t);
 	assert.equal(used.body.failed, "", JSON.stringify(used.body));
 	assert.equal(used.body.computer_seconds, 1, "a message that used its computer for a moment ran it for one second");
 	assert.deepEqual(events, ["open acme-bill", "pause acme-bill"]);
 
 	// One that never opens its computer leaves it as it is, and ran it for none.
-	const idle = await post("/v1/turn", request(org, model, { org: "acme-bill", id: "job-2", tools, computer: metered }));
+	const idle = await runTurn(request(org, model, { org: "acme-bill", id: "job-2", tools, computer: metered }), t);
 	assert.equal(idle.body.computer_seconds, 0);
 	assert.equal(events.length, 2);
 
 	// One whose computer failed to start is billed for none, and paused all the same: it may have started.
-	const down = await post("/v1/turn", request(org, model, { org: "acme-down", id: "job-4", tools, computer: metered }));
+	const down = await runTurn(request(org, model, { org: "acme-down", id: "job-4", tools, computer: metered }), t);
 	assert.equal(down.body.failed, "", JSON.stringify(down.body));
 	assert.equal(down.body.computer_seconds, 0);
 	assert.deepEqual(events.slice(2), ["open acme-down", "pause acme-down"]);
 	events.splice(2);
 
 	// An org's own E2B account is neither paused nor timed.
-	const own = await post("/v1/turn", request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "e2b_theirs" } }));
+	const own = await runTurn(request(org, model, { org: "acme-own", id: "job-3", tools, computer: { key: "e2b_theirs" } }), t);
 	assert.equal(own.body.failed, "", JSON.stringify(own.body));
 	assert.equal(own.body.computer_seconds, undefined);
 	assert.deepEqual(events.slice(2), ["open acme-own"]);
@@ -346,13 +349,14 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 	t.after(() => (org.server.close(), model.server.close()));
 	const computer = { key: process.env.E2B_API_KEY };
 	const agent = `live-${process.pid}`;
+	const scopedAgent = `${agent}/scope/default`;
 	const req = request(org, model, { org: "acme-live", agent, tools: [], computer });
-	const kill = () => post("/v1/computer/kill", { org: "acme-live", agent, key: computer.key });
+	const kill = () => post("/v1/computer/kill", { org: "acme-live", agent: scopedAgent, key: computer.key });
 	t.after(kill);
 	// Its computer's tools are pi-durable's own: the server only names the ones it may use.
 	const sandboxTools = [{ name: "bash" }, { name: "write" }];
-	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools })).body.failed, "");
-	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools, id: "job-2", text: "read it back" })).body.failed, "");
+	assert.equal((await runTurn({ ...req, tools: sandboxTools }, t)).body.failed, "");
+	assert.equal((await runTurn({ ...req, tools: sandboxTools, id: "job-2", text: "read it back" }, t)).body.failed, "");
 	const last = JSON.stringify(model.seen.at(-1));
 	assert.match(last, /KEPT/, "the file was not on the computer the next message used");
 	assert.match(last, /exited with code 3/);
@@ -362,7 +366,7 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 	let left: unknown[] | undefined;
 	for (let i = 0; i < 40 && left?.length !== 0; i++) {
 		if (left) await new Promise((r) => setTimeout(r, 250));
-		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-agent": agent } } }).nextItems();
+		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-agent": scopedAgent } } }).nextItems();
 	}
 	assert.deepEqual(left, [], "its sandbox outlived it");
 	forget("acme-live", agent);
@@ -376,10 +380,10 @@ test("a Dari router receives the attached PNG", async (t) => {
 	const org = await orgServer({});
 	const endpoint = await scriptedModel([{ say: "OK" }]);
 	t.after(() => (org.server.close(), endpoint.server.close(), forget("acme-vision", "ops")));
-	const res = await post("/v1/turn", request(org, endpoint, {
+	const res = await runTurn(request(org, endpoint, {
 		org: "acme-vision", model: { provider: "dari", model: "dari/routing", base_url: endpoint.url },
 		images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
-	}));
+	}), t);
 	assert.equal(res.body.failed, "");
 	assert.ok(JSON.stringify(endpoint.seen[0].messages).includes(`data:image/png;base64,${PNG}`));
 });
@@ -392,7 +396,7 @@ test("a message's images are kept with its text, one that can't be read is left 
 		{ data: PNG, mime_type: "image/png", name: "shot.png" },
 		{ data: NOT_PNG, mime_type: "image/png", name: "fake.png" },
 	];
-	const res = await post("/v1/turn", request(org, model, { org: "acme-img", text: "this", images }));
+	const res = await runTurn(request(org, model, { org: "acme-img", text: "this", images }), t);
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.equal(res.body.failed, "");
 	const kept = org.log.map((e) => e.data).join("\n");
@@ -415,7 +419,7 @@ test("a message may come with up to 10 MB of images", async (t) => {
 	// Two of the largest the server gives, as base64; not images at all, so each is left out with a note.
 	const large = Buffer.alloc(5 << 20, 1).toString("base64");
 	const images = [large, large].map((data, i) => ({ data, mime_type: "image/png", name: `big${i}.png` }));
-	const res = await post("/v1/turn", request(org, model, { org: "acme-big", text: "these", images }));
+	const res = await runTurn(request(org, model, { org: "acme-big", text: "these", images }), t);
 	assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 300));
 	assert.equal(res.body.failed, "");
 	assert.match(JSON.stringify(model.seen[0]), /cannot be prepared for the model and was left out/);
@@ -455,7 +459,7 @@ test("a new sender fences an abandoned request without calling a model or resumi
 	const model = await scriptedModel([{ say: "old answer" }, { say: "new answer" }]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const first = request(org, model, { org: "interrupted", sender_plan: true });
-	assert.equal((await post("/v1/turn", first)).status, 200);
+	assert.equal((await runTurn(first, t)).status, 200);
 	const { org: tenant, agent, api, token, model: spec, id } = first;
 	const req = { org: tenant, agent, api, token, model: spec, id, next: "job-2" };
 	const saved = [...org.log];
@@ -474,6 +478,6 @@ test("a new sender fences an abandoned request without calling a model or resumi
 	}
 	assert.ok(states.has("unknown") && states.has("placed"));
 	org.log.splice(0, org.log.length, ...recovered);
-	assert.equal((await post("/v1/turn", { ...first, id: req.next, text: "new input" })).body.failed, "");
+	assert.equal((await runTurn({ ...first, id: req.next, text: "new input" }, t)).body.failed, "");
 	assert.equal(model.seen.length, 2);
 });
