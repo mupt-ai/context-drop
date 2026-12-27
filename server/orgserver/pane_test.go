@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
 )
 
@@ -75,10 +76,9 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	caller := Caller{Org: "acme", Name: "ops", Machine: "agent-ops", ReplyTo: me, Access: AccessRead, Machines: []string{"box"}, Starts: true, ByName: true}
+	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", Machine: "agent-ops", ReplyTo: me, Machines: []string{"box"}, Starts: true, ByName: true}}
 	call := func(c Caller, tool string, args string) (string, error) {
-		s, _, err := o.server.CallTool(ctx, c, tool, json.RawMessage(args))
-		return s, err
+		return o.server.CallTool(ctx, c, tool, json.RawMessage(args))
 	}
 	param := `{"id":"box/cc-00000001","key":"escape"}`
 	if s, err := call(caller, "peek_pane", param); err != nil || !strings.HasPrefix(s, "screen of") {

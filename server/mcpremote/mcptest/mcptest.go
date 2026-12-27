@@ -45,24 +45,26 @@ type Server struct {
 	calls []Call
 	key   string // the Authorization header it wants, when it takes a key
 	// The authorization server's state, when it signs people in.
-	oauth    bool
-	n        int
-	clients  map[string]string // client ID -> redirect URI
-	codes    map[string]code
-	access   map[string]time.Time // live access tokens and their ends
-	refresh  map[string]bool      // refresh tokens not yet spent
-	spent    int                  // refreshes that worked
-	reused   int                  // spent refresh tokens that came back
-	revoked  []string
-	lifetime time.Duration
-	issuer   string // the iss it answers with, when not its own
+	oauth   bool
+	n       int
+	clients map[string]string // client ID -> redirect URI
+	codes   map[string]code
+	access  map[string]time.Time // live access tokens and their ends
+	refresh map[string]bool      // refresh tokens not yet spent
+	spent   int                  // refreshes that worked
+	reused  int                  // spent refresh tokens that came back
+	revoked []string
+	issuer  string // the iss it answers with, when not its own
 }
 
 type code struct{ client, challenge, resource string }
 
+// accessTTL is how long the access tokens it gives last.
+const accessTTL = time.Hour
+
 // New starts an open server with tools.
 func New(tools ...Tool) *Server {
-	s := &Server{tools: tools, clients: map[string]string{}, codes: map[string]code{}, access: map[string]time.Time{}, refresh: map[string]bool{}, lifetime: time.Hour}
+	s := &Server{tools: tools, clients: map[string]string{}, codes: map[string]code{}, access: map[string]time.Time{}, refresh: map[string]bool{}}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return s.build(r.Header.Get("Authorization")) }, &mcp.StreamableHTTPOptions{Stateless: true})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -124,13 +126,6 @@ func (s *Server) SignOut() {
 	defer s.mu.Unlock()
 	clear(s.access)
 	clear(s.refresh)
-}
-
-// Lifetime sets how long the access tokens it gives from now on say they last.
-func (s *Server) Lifetime(d time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lifetime = d
 }
 
 // AnswerAs makes the authorization server name another issuer when it sends people back.
@@ -287,8 +282,8 @@ func (s *Server) authServer(mux *http.ServeMux) {
 		}
 		s.n++
 		access, refresh := fmt.Sprintf("access-%d", s.n), fmt.Sprintf("refresh-%d", s.n)
-		s.access[access], s.refresh[refresh] = time.Now().Add(s.lifetime), true
-		reply(w, 200, map[string]any{"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": int(s.lifetime.Seconds())})
+		s.access[access], s.refresh[refresh] = time.Now().Add(accessTTL), true
+		reply(w, 200, map[string]any{"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": int(accessTTL.Seconds())})
 	}))
 	mux.HandleFunc("POST /revoke", only(func(_ http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()

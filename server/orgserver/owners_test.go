@@ -351,11 +351,6 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 		t.Fatalf("tracker setup after approval: %v, connected %t, %d polls", err, trackerOn(), polls.Load())
 	}
 
-	// A CLI from before approvals is told to update, and no request is made for it.
-	if status, e := post(t, laptop, "tracker/uninstall", "", nil); status != http.StatusForbidden || e.Code != "approval_required" || e.Approval != nil ||
-		e.Message != "disconnecting tracker needs approval from an owner of lab; update cdrop (`cdrop update`), which asks for it" {
-		t.Fatalf("an older CLI disconnecting tracker: %d %+v", status, e)
-	}
 	// An approval is for the one change it was asked for, once.
 	status, e := post(t, laptop, "chat/uninstall", pool.ApprovalAsk, nil)
 	if status != http.StatusForbidden || e.Code != "approval_required" || e.Approval == nil {

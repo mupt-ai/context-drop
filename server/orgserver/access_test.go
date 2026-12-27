@@ -2,19 +2,15 @@ package orgserver
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"path"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/db"
 	api "contextdrop.dev/context-drop/server/drops"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
@@ -447,53 +443,5 @@ func TestTheActivityLogPagesAndForgetsAfterNinetyDays(t *testing.T) {
 	}
 	if events, _, _ := store.Activity("lab", ""); len(events) != total-(auditPage+20) {
 		t.Fatalf("after the sweep: %d events", len(events))
-	}
-}
-
-// A database from before invites were single-use keeps working: its invites and machines gain the new
-// columns, and an invite already handed out still admits a machine, once.
-func TestADatabaseFromBeforeSingleUseInvitesStillWorks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orgs.db")
-	old, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Migrate(allSchema); err != nil { // the tables, as the last version made them
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`INSERT INTO orgs VALUES ('acme', 'x', '2026-11-01T00:00:00Z')`,
-		`INSERT INTO machines VALUES ('acme', 'laptop', 'h1', '2026-11-01T00:00:00Z')`,
-		`INSERT INTO invites VALUES ('` + hash("cdi_old") + `', 'acme', 'laptop', ` + strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10) + `)`,
-		`INSERT INTO device_codes (code_hash, poll_hash, machine, expires) VALUES ('c', 'p', 'mini', 1)`,
-	} {
-		if _, err := old.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	old.Close()
-
-	store, err := OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if _, err := OpenStore(path); err != nil { // and again: adding columns twice is a no-op
-		t.Fatal(err)
-	}
-	if org, _, by, err := store.Join("cdi_old", "devbox"); err != nil || org != "acme" || by != "laptop" {
-		t.Fatalf("join with an old invite: %q %q %v", org, by, err)
-	}
-	var gone *goneError
-	if _, _, _, err := store.Join("cdi_old", "ci"); !errors.As(err, &gone) || gone.Code != "used" {
-		t.Fatalf("the old invite again: %v", err)
-	}
-	machines, err := store.Machines("acme")
-	if err != nil || len(machines) != 2 || machines[0].Accept != "" {
-		t.Fatalf("machines = %+v, %v", machines, err)
-	}
-	var ip sql.NullString
-	if err := store.db.QueryRow(`SELECT ip FROM device_codes WHERE code_hash = 'c'`).Scan(&ip); err != nil || ip.String != "" {
-		t.Fatalf("an old device code's address: %v %v", ip, err)
 	}
 }

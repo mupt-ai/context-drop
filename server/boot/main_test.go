@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/storage"
 )
 
@@ -135,7 +136,12 @@ func TestNewStore(t *testing.T) {
 
 func TestNewHTTPServerConfiguresServer(t *testing.T) {
 	cfg := config.ServerConfig{Addr: "127.0.0.1:0", BaseURL: "http://example.test", UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
-	server := newHTTPServer(cfg, storage.NewLocal(t.TempDir()), nil)
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := newHTTPServer(cfg, storage.NewLocal(t.TempDir()), orgserver.New(store, "", nil))
 	if server.Addr != cfg.Addr || server.Handler == nil {
 		t.Fatalf("server = %+v", server)
 	}

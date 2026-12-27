@@ -25,22 +25,13 @@ import (
 	"contextdrop.dev/context-drop/server/storage"
 )
 
-// Org is a tenant. Its join token is stored only as a hash.
-type Org struct {
-	ID            string    `json:"id"`
-	JoinTokenHash string    `json:"join_token_hash"`
-	CreatedAt     time.Time `json:"created_at"`
-}
-
 // Machine is a computer that joined an org.
 type Machine struct {
-	Org      string    `json:"org"`
-	Name     string    `json:"name"`
-	CredHash string    `json:"cred_hash"`
-	JoinedAt time.Time `json:"joined_at"`
+	Org, Name, CredHash string
+	JoinedAt            time.Time
 	// Node is the tailnet device the machine joined from, on a server inside a tailnet: its
 	// credential works from nowhere else. Empty when it joined some other way.
-	Node string `json:"-"`
+	Node string
 }
 
 // Store keeps orgs, machines, extensions' state, and which server each machine is connected to, in a
@@ -67,6 +58,11 @@ CREATE TABLE IF NOT EXISTS machines (
 	name TEXT NOT NULL,
 	cred_hash TEXT NOT NULL UNIQUE,
 	joined_at TEXT NOT NULL,
+	accept TEXT NOT NULL DEFAULT '',
+	added_by TEXT NOT NULL DEFAULT '',
+	node TEXT NOT NULL DEFAULT '',
+	node_name TEXT NOT NULL DEFAULT '',
+	allow_start TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (org, name)
 );
 CREATE TABLE IF NOT EXISTS extension_state (
@@ -97,7 +93,8 @@ CREATE TABLE IF NOT EXISTS extension_log (
 );
 CREATE TABLE IF NOT EXISTS servers (
 	id TEXT PRIMARY KEY,
-	seen BIGINT NOT NULL
+	seen BIGINT NOT NULL,
+	build TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS builds (
 	build TEXT PRIMARY KEY,
@@ -138,98 +135,24 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + dropSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema + ";" + mcpServersSchema + ";" + apiKeySchema + ";" + apiAgentSchema + ";" + apiSendSchema
+// schemas are the statements that make the tables.
+var schemas = []string{schema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, chatSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, apiKeySchema, apiAgentSchema, apiSendSchema}
 
-// addedColumns are the columns later versions added to tables earlier ones made. Every insert into
-// these tables names its columns, so a database from either version takes it.
-var addedColumns = []struct{ table, column, def string }{
-	{"machines", "accept", "TEXT NOT NULL DEFAULT ''"},
-	{"machines", "added_by", "TEXT NOT NULL DEFAULT ''"},
-	{"invites", "kind", "TEXT NOT NULL DEFAULT ''"},
-	{"invites", "created", "BIGINT NOT NULL DEFAULT 0"},
-	{"invites", "used_at", "BIGINT NOT NULL DEFAULT 0"},
-	{"invites", "used_by", "TEXT NOT NULL DEFAULT ''"},
-	{"invites", "revoked_at", "BIGINT NOT NULL DEFAULT 0"},
-	{"device_codes", "ip", "TEXT NOT NULL DEFAULT ''"},
-	{"device_codes", "os", "TEXT NOT NULL DEFAULT ''"},
-	{"device_codes", "version", "TEXT NOT NULL DEFAULT ''"},
-	{"device_codes", "created", "BIGINT NOT NULL DEFAULT 0"},
-	{"machines", "node", "TEXT NOT NULL DEFAULT ''"},
-	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
-	{"machines", "allow_start", "TEXT NOT NULL DEFAULT ''"},
-	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
-	{"org_members", "prefer", "TEXT NOT NULL DEFAULT ''"},
-	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
-	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
-	{"chat_messages", "sender_main", "TEXT NOT NULL DEFAULT ''"},
-	{"chat_messages", "recipient_main", "TEXT NOT NULL DEFAULT ''"},
-	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
-	{"approvals", "detail", "TEXT NOT NULL DEFAULT ''"},
-	{"approvals", "denied_by", "TEXT NOT NULL DEFAULT ''"},
-	{"api_keys", "can", "TEXT NOT NULL DEFAULT 'read'"},
-	{"api_keys", "approve", "BOOLEAN NOT NULL DEFAULT FALSE"},
-}
-
-// migrate makes the tables and adds the columns they lack.
-// Servers sharing Postgres take turns, so several starting at once don't trip on each other.
-func migrate(d *db.DB, schema string) error {
-	return d.Migrating(func(m db.Migration) error {
-		if err := m.Exec(schema); err != nil {
-			return err
-		}
-		for _, c := range addedColumns {
-			if err := m.AddColumn(c.table, c.column, c.def); err != nil {
-				return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
-			}
-		}
-		return nil
-	})
-}
-
-// pgSchema changes tables made by earlier versions; Postgres only, where servers share the relay.
-const pgSchema = `ALTER TABLE relay ADD COLUMN IF NOT EXISTS taken BOOLEAN NOT NULL DEFAULT FALSE`
-
-// OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file given with or without
-// .db. For SQLite, the JSON file older servers kept beside it (orgs.json for orgs.db) is copied in
-// once, then renamed to .json.imported.
+// OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file.
 func OpenStore(addr string) (*Store, error) {
-	if db.IsPostgres(addr) {
-		d, err := db.Open(addr)
-		if err != nil {
-			return nil, err
-		}
-		if err := migrate(d, allSchema+";"+pgSchema); err != nil {
-			d.Close()
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-		// Servers sharing Postgres must share a bucket too: the server sets it with SetObjects.
-		return &Store{db: d, objects: storage.NewMemoryObjects()}, nil
-	}
-	path := strings.TrimSuffix(addr, ".json")
-	if !strings.HasSuffix(path, ".db") {
-		path += ".db"
-	}
-	d, err := db.Open(path)
+	d, err := db.Open(addr)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(d, allSchema); err != nil {
+	if err := d.Migrate(strings.Join(schemas, ";")); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, fmt.Errorf("make the tables: %w", err)
 	}
-	s := &Store{db: d, path: path, objects: storage.NewLocal(filepath.Dir(path))}
-	legacy := strings.TrimSuffix(path, ".db") + ".json"
-	if _, err := os.Stat(legacy); err == nil {
-		if err := s.ImportJSON(legacy); err != nil {
-			d.Close()
-			return nil, fmt.Errorf("import %s: %w", legacy, err)
-		}
-		if err := os.Rename(legacy, legacy+".imported"); err != nil {
-			d.Close()
-			return nil, err
-		}
+	if d.PG {
+		// Servers sharing Postgres must share a bucket too: the server sets it with SetObjects.
+		return &Store{db: d, objects: storage.NewMemoryObjects()}, nil
 	}
-	return s, nil
+	return &Store{db: d, path: addr, objects: storage.NewLocal(filepath.Dir(addr))}, nil
 }
 
 // DB is the store's database, which mods keep their state in too.
@@ -240,88 +163,6 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Path is the SQLite file, or empty on Postgres.
 func (s *Store) Path() string { return s.path }
-
-// legacyState is the JSON file older servers kept.
-type legacyState struct {
-	Orgs       []Org                      `json:"orgs"`
-	Machines   []Machine                  `json:"machines"`
-	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
-}
-
-// ImportJSON copies the JSON state file older servers kept into the database. Orgs, machines, and
-// extension state the database already has are kept, so importing twice changes nothing.
-func (s *Store) ImportJSON(path string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var st legacyState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return err
-	}
-	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		for _, o := range st.Orgs {
-			if _, err := tx.Exec(`INSERT INTO orgs VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, o.ID, o.JoinTokenHash, o.CreatedAt.UTC().Format(time.RFC3339Nano)); err != nil {
-				return err
-			}
-		}
-		for _, m := range st.Machines {
-			if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, m.Org, m.Name, m.CredHash, m.JoinedAt.UTC().Format(time.RFC3339Nano)); err != nil {
-				return err
-			}
-		}
-		for name, blob := range st.Extensions {
-			perOrg, err := splitByOrg(blob)
-			if err != nil {
-				return fmt.Errorf("extension %s: %w", name, err)
-			}
-			for org, data := range perOrg {
-				if _, err := tx.Exec(`INSERT INTO extension_state VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, name, org, string(data)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	s.changed.Store(true)
-	return nil
-}
-
-// splitByOrg splits an extension's whole state, an object of lists of records that each carry an
-// "org", into one object per org.
-func splitByOrg(blob json.RawMessage) (map[string]json.RawMessage, error) {
-	var lists map[string][]json.RawMessage
-	if err := json.Unmarshal(blob, &lists); err != nil {
-		return nil, err
-	}
-	byOrg := map[string]map[string][]json.RawMessage{}
-	for key, list := range lists {
-		for _, rec := range list {
-			var r struct {
-				Org string `json:"org"`
-			}
-			if err := json.Unmarshal(rec, &r); err != nil {
-				return nil, err
-			}
-			if byOrg[r.Org] == nil {
-				byOrg[r.Org] = map[string][]json.RawMessage{}
-			}
-			byOrg[r.Org][key] = append(byOrg[r.Org][key], rec)
-		}
-	}
-	out := map[string]json.RawMessage{}
-	for org, lists := range byOrg {
-		b, err := json.Marshal(lists)
-		if err != nil {
-			return nil, err
-		}
-		out[org] = b
-	}
-	return out, nil
-}
 
 // EachExtension calls each with every org's saved state for an extension.
 func (s *Store) EachExtension(name string, each func(org string, data json.RawMessage) error) error {
@@ -504,8 +345,6 @@ var ErrWritten = errors.New("the log has an entry there")
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
 func (s *Store) AppendLog(name, org string, e sdk.Entry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
 	if err != nil {
 		return err
@@ -627,8 +466,6 @@ func (s *Store) Once(name, id string) bool {
 }
 
 func (s *Store) exec(q string, args ...any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, err := s.db.Exec(q, args...); err != nil {
 		return err
 	}
@@ -658,9 +495,6 @@ func (s *Store) CreateOrg(id string) (token string, err error) {
 	if !orgID.MatchString(id) || id == "orgs" { // "orgs" would collide with /v1/orgs/...
 		return "", ErrBadName
 	}
-	if s.HasOrg(id) {
-		return "", fmt.Errorf("org %s %w", id, ErrExists)
-	}
 	token = "cdj_" + secret()
 	if err := s.exec(`INSERT INTO orgs VALUES (?, ?, ?)`, id, hash(token), now()); err != nil {
 		if db.Duplicate(err) {
@@ -674,8 +508,6 @@ func (s *Store) CreateOrg(id string) (token string, err error) {
 // RotateJoinToken replaces an org's join token. Machines already joined keep working.
 func (s *Store) RotateJoinToken(id string) (string, error) {
 	token := "cdj_" + secret()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	res, err := s.db.Exec(`UPDATE orgs SET join_token_hash = ? WHERE id = ?`, hash(token), id)
 	if err != nil {
 		return "", err
@@ -694,8 +526,6 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 		return "", "", "", err
 	}
 	credential = "cdm_" + secret()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		owner := ""
 		if strings.HasPrefix(token, machineInvite) {
@@ -775,8 +605,6 @@ func (s *Store) Orgs() []string {
 // invite it made that nobody has used, and what it was waiting for an owner to approve: whoever holds
 // one got it from a machine the org no longer trusts.
 func (s *Store) Leave(org, machine string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var photos []string
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		res, err := tx.Exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
@@ -803,15 +631,14 @@ func (s *Store) Leave(org, machine string) error {
 	return err
 }
 
-// SetAccept records whose messages a machine's daemon says it accepts, for the console; empty is
-// unknown, from a daemon that predates the choice.
+// SetAccept records whose messages a machine's daemon says it accepts, for the console; empty is unknown.
 func (s *Store) SetAccept(org, machine, accept string) error {
 	_, err := s.db.Exec(`UPDATE machines SET accept = ? WHERE org = ? AND name = ? AND accept <> ?`, accept, org, machine, accept)
 	return err
 }
 
 // SetAllowStart records who a machine's daemon says may start agents on it, joined with commas
-// (pool.StartNobody for nobody); empty is unknown, from a daemon that does not say.
+// (pool.StartNobody for nobody); empty is unknown.
 func (s *Store) SetAllowStart(org, machine, allow string) error {
 	_, err := s.db.Exec(`UPDATE machines SET allow_start = ? WHERE org = ? AND name = ? AND allow_start <> ?`, allow, org, machine, allow)
 	return err
@@ -830,6 +657,42 @@ func (s *Store) Owner(org, machine string) string {
 	var id string
 	_ = s.db.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, org, machine).Scan(&id)
 	return id
+}
+
+// Owns reports whether a person added a machine.
+func (s *Store) Owns(org, userID, machine string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
+	return err == nil && n > 0
+}
+
+// Sweep deletes the rows of each table that are older than it keeps them.
+func (s *Store) Sweep() error {
+	for _, old := range []struct {
+		table, column string
+		kept          time.Duration
+	}{
+		{"servers", "seen", 24 * time.Hour},
+		{"mod_instances", "seen", 24 * time.Hour},
+		{"relay", "created", time.Hour},
+		{"web_tokens", "expires", 0},
+		{"user_sessions", "expires", 0},
+		{"device_codes", "expires", 0},
+		{"approvals", "expires", 0},
+		{"revoked_mod_calls", "expires", 0},
+		{"invites", "expires", inviteKept},
+		{"audit", "at", auditKept},
+		{"trends", "at", trendKept},
+		{"agent_starters", "at", starterKept},
+		{"pending_starts", "at", pendingKept},
+		{"api_sends", "at", apiSendKept},
+		{"extension_once", "at", onceTTL},
+	} {
+		if _, err := s.db.Exec(`DELETE FROM `+old.table+` WHERE `+old.column+` < ?`, time.Now().Add(-old.kept).UnixMilli()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -867,10 +730,3 @@ func (s *Store) Snapshot(path string, force bool) (bool, error) {
 // Unsnapshotted marks the database as changed again, so the next Snapshot writes a copy; for when
 // the last copy never reached its backup.
 func (s *Store) Unsnapshotted() { s.changed.Store(true) }
-
-// Owns reports whether a person added a machine.
-func (s *Store) Owns(org, userID, machine string) bool {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
-	return err == nil && n > 0
-}

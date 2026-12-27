@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -38,7 +37,9 @@ CREATE TABLE IF NOT EXISTS approvals (
 	ip TEXT NOT NULL,
 	created BIGINT NOT NULL,
 	expires BIGINT NOT NULL,
-	approved_by TEXT NOT NULL DEFAULT ''
+	approved_by TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	denied_by TEXT NOT NULL DEFAULT ''
 )`
 
 // The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect".
@@ -65,7 +66,7 @@ const (
 // the same subject, and where the subject does not pin it down, the same binding.
 type change struct{ action, subject, binding string }
 
-// phrase says a change as the refusal an older CLI prints: "deploying the mod standup".
+// phrase says a change in a sentence: "deploying the mod standup".
 func (c change) phrase() string {
 	switch c.action {
 	case actModDeploy:
@@ -138,11 +139,7 @@ func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
 	if err == nil && req.Action == actAgentStart && detail != "" {
 		var stored storedStart
 		if json.Unmarshal([]byte(detail), &stored) == nil {
-			d := stored.startDetail
-			req.Start = &d
-			if stored.Run != nil {
-				req.startReplyTo = stored.Run.ReplyTo
-			}
+			req.Start, req.startReplyTo = &stored.startDetail, stored.Run.ReplyTo
 		}
 	}
 	return req, err
@@ -212,9 +209,7 @@ func (s *Server) approveChange(w http.ResponseWriter, r *http.Request, org, mach
 	}
 	needs := c.phrase() + " needs approval from an owner of " + org
 	switch tok := r.Header.Get(pool.ApprovalHeader); tok {
-	case "":
-		writeError(w, http.StatusForbidden, "approval_required", needs+"; update cdrop (`cdrop update`), which asks for it")
-	case pool.ApprovalAsk:
+	case "", pool.ApprovalAsk:
 		if !s.devices.allow("approval:"+org+"/"+machine, approvalStarts) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests for approval from this machine; try again in an hour")
 			return false
@@ -354,73 +349,29 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusForbidden, "forbidden", "only "+who+" decides on this")
 		return
 	}
-	var (
-		event     = evChangeDenied
-		startRun  *pendingStartRun
-		startCh   change
-		bgBase    context.Context
-		bgRelease func()
-		err       error
-	)
-	defer func() {
-		if bgRelease != nil {
-			bgRelease()
-		}
-	}()
-	switch {
-	case req.Action == actAgentStart && in.Approve:
-		var ok bool
-		bgBase, bgRelease, ok = s.acquireBG()
-		if !ok {
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try approving again in a moment")
-			return
-		}
-		if req.startReplyTo != "" {
-			if _, _, _, err := s.resolveAgent(req.Org, req.startReplyTo); err != nil {
-				var perr *pool.Error
-				if errors.As(err, &perr) && perr.Code == "not_found" {
-					writeError(w, http.StatusGone, "expired", "the hire that requested this start is no longer running")
-					return
-				}
-				writeError(w, http.StatusServiceUnavailable, "unavailable", "could not reach the requesting hire right now; try approving again")
-				return
-			}
-		}
-		event = evChangeApproved
-		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
-	case req.Action == actAgentStart:
-		var ok bool
-		bgBase, bgRelease, ok = s.acquireBG()
-		if !ok {
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try again in a moment")
-			return
-		}
-		// The hire waiting on it is told it was turned down, rather than finding it gone.
-		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
-	case in.Approve:
-		event = evChangeApproved
+	if req.Action == actAgentStart {
+		s.decideStart(w, r, c.user, req, in.Code, in.Approve)
+		return
+	}
+	var err error
+	if in.Approve {
 		err = s.store.Approve(in.Code, c.user.ID)
-	default:
+	} else {
 		err = s.store.DenyApproval(in.Code)
 	}
 	if err != nil {
 		approvalError(w, err)
 		return
 	}
-	s.log.Info(event, "org", req.Org, "machine", req.Machine, "action", req.Action, "subject", req.Subject, "user", c.user.ID)
-	detail := req.Action
-	if req.Subject != "" {
-		detail += " " + req.Subject
-	}
-	s.record(r, req.Org, Event{Event: event, Actor: c.user.Name, Target: req.Machine, Detail: detail})
-	if startRun != nil {
-		rel := bgRelease
-		bgRelease = nil
-		if in.Approve {
-			s.launchApprovedStart(bgBase, rel, req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
-		} else {
-			s.launchStartDenied(bgBase, rel, req.Org, c.user.Name, startRun)
-		}
-	}
+	s.recordDecision(r, req, c.user, in.Approve)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) recordDecision(r *http.Request, req ApprovalRequest, by *User, approve bool) {
+	event := evChangeDenied
+	if approve {
+		event = evChangeApproved
+	}
+	s.log.Info(event, "org", req.Org, "machine", req.Machine, "action", req.Action, "subject", req.Subject, "user", by.ID)
+	s.record(r, req.Org, Event{Event: event, Actor: by.Name, Target: req.Machine, Detail: strings.TrimSpace(req.Action + " " + req.Subject)})
 }

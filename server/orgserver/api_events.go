@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,7 +85,7 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request, c apiCa
 		return
 	}
 	cleared := false
-	if place := firstOf(after, before); place != "" {
+	if place := cmp.Or(after, before); place != "" {
 		of, seq, ok := splitEventID(place)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "bad_request", "after and before take the id of an event")
@@ -305,7 +306,7 @@ func (s *Server) handleAgentEvents(w http.ResponseWriter, r *http.Request, c cal
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(apiEventsWait + time.Minute))
 	out, perr := s.machineEvents(r.Context(), c.org, machine, in)
 	if perr != nil {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

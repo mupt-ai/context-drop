@@ -44,9 +44,7 @@ func TestGCSObjectName(t *testing.T) {
 		object string
 		want   string
 	}{
-		{name: "no prefix root", store: GCSStore{}, want: "drops/"},
 		{name: "no prefix blob", store: GCSStore{}, id: "ABCDEFGHIJKLMNOP", object: drop.BlobName, want: "drops/ABCDEFGHIJKLMNOP/blob"},
-		{name: "with prefix root", store: GCSStore{prefix: "prefix"}, want: "prefix/drops/"},
 		{name: "with prefix metadata", store: GCSStore{prefix: "prefix"}, id: "ABCDEFGHIJKLMNOP", object: drop.MetaName, want: "prefix/drops/ABCDEFGHIJKLMNOP/meta.json"},
 	}
 	for _, tt := range tests {

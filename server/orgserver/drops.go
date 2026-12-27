@@ -25,7 +25,7 @@ func (s *Server) setDropPolicy(w http.ResponseWriter, r *http.Request, c webCall
 	switch in.Policy {
 	case "public", "private", "decide":
 	default:
-		writeError(w, 400, "bad_request", "Choose a file link policy.")
+		writeError(w, http.StatusBadRequest, "bad_request", "Choose a file link policy.")
 		return
 	}
 	err := s.store.inOrg(org, func(tx *db.Tx) error {
@@ -37,7 +37,7 @@ func (s *Server) setDropPolicy(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	s.record(r, org, Event{Event: "org.drop_policy", Actor: c.user.Name, Detail: in.Policy})
-	writeJSON(w, 200, in)
+	writeJSON(w, http.StatusOK, in)
 }
 
 // DropPolicy binds a link to this incarnation of the org, not a reusable name.
@@ -92,7 +92,7 @@ func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Me
 		}
 		webHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(401)
+		w.WriteHeader(http.StatusUnauthorized)
 		fmt.Fprint(w, `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Private file · Context Drop</title><h1>Private file</h1><p>Sign in with an account in the sharing org.</p>`)
 		for _, login := range s.Logins {
 			fmt.Fprintf(w, `<p><a href="/auth/%s/start?next=%s">Sign in with %s</a></p>`, login.Name, path, login.Name)
@@ -102,7 +102,7 @@ func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Me
 	var role string
 	err := s.store.db.QueryRow(`SELECT m.role FROM org_members m JOIN orgs o ON o.id=m.org WHERE m.org=? AND o.created_at=? AND m.user_id=?`, m.PrivateOrg, m.OrgCreated, c.user.ID).Scan(&role)
 	if err != nil || role == "" {
-		http.Error(w, "Only current members of the sharing org can open this file.", 403)
+		http.Error(w, "Only current members of the sharing org can open this file.", http.StatusForbidden)
 		return false
 	}
 	return true

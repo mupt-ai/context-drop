@@ -1302,11 +1302,11 @@ unknown: online, lets you start agents, 0 active agents
 	send("force call list_machines {}")
 	said(t, o.c, ops, "tool list_machines: refused: you were not given list_machines")
 
-	caller := Caller{Org: "acme", ReplyTo: ops, UserID: "u_ada", Access: AccessRead, Mine: true}
-	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: owned by Ada, who you are working for now, online, does not let you start agents, 1 active agent" {
+	caller := Caller{"acme", sdk.ToolCaller{ReplyTo: ops, UserID: "u_ada", Mine: true}}
+	if got, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: owned by Ada, who you are working for now, online, does not let you start agents, 1 active agent" {
 		t.Fatalf("only Ada's machines: %q, %v", got, err)
 	}
-	console := o.server.AgentMachines(ctx, caller)
+	console := o.server.AgentMachines(ctx, caller, true)
 	if mini.asks.Load() != 2 || mini.details.Load() != 1 {
 		t.Fatalf("list_machines and Console requested details %d times across %d calls", mini.details.Load(), mini.asks.Load())
 	}
@@ -1316,12 +1316,8 @@ unknown: online, lets you start agents, 0 active agents
 		}
 	}
 	caller.Machines = []string{}
-	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "You were not given any machines." {
+	if got, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "You were not given any machines." {
 		t.Fatalf("no machines given: %q, %v", got, err)
-	}
-	caller.ReplyTo = ""
-	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err == nil {
-		t.Fatalf("a caller that is no hire reached list_machines: %q", got)
 	}
 }
 
@@ -1411,8 +1407,7 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 
 // A hire may start an agent through a launcher it names, `dari pi --private` on the
 // machine's local model, and the machine holds the words it gives to its owner's say. A launcher's words
-// that cannot be read, or a launcher that is not one, start nothing, and neither does a machine too old
-// to start it as asked.
+// that cannot be read, or a launcher that is not one, start nothing.
 func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
@@ -1426,12 +1421,9 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	}
 	desk := &startingMachine{fakeMachine: &fakeMachine{name: "desk"}}
 	join("desk", desk)
-	// A machine that cannot start the agent the way it was asked answers unsupported, as a daemon from
-	// before start_launch answers that call.
-	join("old", &fakeMachine{name: "old"})
 	waitFor(t, "the machines to connect", func() bool {
 		list, err := o.c.Machines(ctx)
-		return err == nil && len(list) >= 3 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
+		return err == nil && len(list) >= 2 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
 	})
 	call := func(args string) {
 		t.Helper()
@@ -1503,9 +1495,6 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	letArgs = false
 	mu.Unlock()
 	refused(`{`+base+`, "args": ["--add-dir", "/"]}`, "cdrop hire start-here ops --args")
-
-	// A machine that cannot start it as asked refuses before anything runs, and ops is told why.
-	refused(`{"machine": "old", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week", "launcher": "dari", "launcher_args": ["--private"]}`, "too old to start an agent through a launcher")
 }
 
 // Machine/CLI `agents/create` calls AddApp on every ready source extension (just as the console

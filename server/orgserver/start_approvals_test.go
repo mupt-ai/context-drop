@@ -119,14 +119,10 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 		t.Fatalf("Bob's start again said %q, and mini started %d agents", again, mini.starts())
 	}
 
-	// Asked again while Ada has yet to decide, start_agent waits for her, and starts it when she approves.
+	// Asked again while Ada has yet to decide, nothing starts, and she is not asked twice.
 	o.personDM(t, "u_bob", bobs)
-	time.Sleep(100 * time.Millisecond)
-	if err := store.Approve(next[1], "u_ada"); err != nil {
-		t.Fatal(err)
-	}
-	if got := toolSaid(t, o, ops, "start_agent", 5); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 3 {
-		t.Fatalf("Bob's start, approved while ops waited, said %q, and mini started %d agents", got, mini.starts())
+	if got := toolSaid(t, o, ops, "start_agent", 5); !strings.Contains(got, "Ada has not decided") || mini.starts() != 2 {
+		t.Fatalf("Bob's start, while Ada has yet to decide, said %q, and mini started %d agents", got, mini.starts())
 	}
 
 	// Turned down, it does not start, and ops hears who turned it down.
@@ -136,11 +132,11 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 	if denied == nil {
 		t.Fatal("Bob's other start asked nobody")
 	}
-	if err := store.denyStart(denied[1], "u_ada"); err != nil {
+	if _, err := store.denyStart(denied[1], "u_ada"); err != nil {
 		t.Fatal(err)
 	}
 	o.personDM(t, "u_bob", other)
-	if got := toolSaid(t, o, ops, "start_agent", 7); !strings.Contains(got, "Ada turned down starting this agent on mini, so nothing started") || mini.starts() != 3 {
+	if got := toolSaid(t, o, ops, "start_agent", 7); !strings.Contains(got, "Ada turned down starting this agent on mini, so nothing started") || mini.starts() != 2 {
 		t.Fatalf("Bob's turned-down start said %q, and mini started %d agents", got, mini.starts())
 	}
 	// An approval nobody may give now changes nothing.
@@ -236,7 +232,7 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	ask := func(binding string) (change, string) {
 		t.Helper()
 		c := change{action: actAgentStart, subject: "bobbox", binding: binding}
-		code, err := store.openStart("lab", hires.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"})
+		code, err := store.openStart("lab", hires.Machine("ops"), c, startDetail{Requester: "Ada Lovelace", Harness: "claude", Name: "Fix It", Cwd: "/work", Prompt: "fix it"}, pendingStartRun{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,8 +260,8 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 		t.Fatalf("a decided request is still shown: %d", status)
 	}
 	second, code := ask("two")
-	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil); status != http.StatusNoContent {
-		t.Fatalf("Bob approving it: %d", status)
+	if err := store.Approve(code, bobID); err != nil {
+		t.Fatal(err)
 	}
 	d, row, _, err := store.startRequest("lab", hires.Machine("ops"), second)
 	if err != nil || d != startApproved {
@@ -286,8 +282,8 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	if d, _, _, err := store.startRequest("lab", hires.Machine("ops"), third); err != nil || d != startWaiting {
 		t.Fatalf("with both waiting, the start is %v (%v)", d, err)
 	}
-	if status := l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil); status != http.StatusNoContent {
-		t.Fatalf("Bob approving the older request: %d", status)
+	if err := store.Approve(older, bobID); err != nil {
+		t.Fatal(err)
 	}
 	d, row, _, err = store.startRequest("lab", hires.Machine("ops"), third)
 	if err != nil || d != startApproved {
@@ -506,19 +502,13 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusGone {
 		t.Fatalf("second POST approval: %d, want 410", status)
 	}
-	// Repeating the same start_agent call after /approve claimed it says it is already starting rather than
-	// claiming the approval expired or opening a duplicate request.
-	o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
-	if got := toolSaid(t, o, ops, "start_agent", 2); !strings.Contains(got, "Ada already approved this start on mini and the server is starting it automatically") || approvalCodeRE.MatchString(got) {
-		t.Fatalf("repeat start_agent after claim said %q", got)
-	}
 	if mini.starts() != 1 {
 		t.Fatalf("duplicate approval started %d agents, want 1", mini.starts())
 	}
 
 	// Turning a start down notifies ops immediately and starts nothing.
 	o.personDM(t, "u_bob", "start codex on mini as Clean Up: delete old branches")
-	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 3))
+	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 2))
 	if denied == nil {
 		t.Fatal("Bob's second start asked nobody")
 	}

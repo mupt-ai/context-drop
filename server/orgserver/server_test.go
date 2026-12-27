@@ -30,11 +30,8 @@ type fakeMachine struct {
 	agents []pool.Agent
 	sent   []pool.LocalSend
 	asked  []pool.LocalAsk
-	// entries replaces the default transcript; withoutTools reads like a machine that predates
-	// ReadOptions.Tools.
-	entries      []pool.Entry
-	withoutTools bool
-	reads        []pool.ReadOptions
+	// entries replaces the default transcript.
+	entries []pool.Entry
 	// confirms makes it tell when its agents take messages in, as a machine on this version does; one
 	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
 	confirms bool
@@ -93,7 +90,6 @@ func (f *fakeMachine) Agents(context.Context) ([]pool.Agent, error) {
 func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reads = append(f.reads, in.ReadOptions)
 	for _, a := range f.agents {
 		if a.ID == f.name+"/"+in.ID {
 			entries := []pool.Entry{
@@ -103,9 +99,6 @@ func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResul
 			}
 			if f.entries != nil {
 				entries = f.entries
-			}
-			if f.withoutTools {
-				in.Tools = 0
 			}
 			return pool.Narrow(a, entries, in.ReadOptions), nil
 		}

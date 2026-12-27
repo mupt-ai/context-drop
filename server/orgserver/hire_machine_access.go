@@ -3,7 +3,6 @@ package orgserver
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -11,7 +10,7 @@ import (
 )
 
 func (h host) ConsoleBase() string {
-	return strings.TrimRight(firstOf(h.s.ConsoleURL, h.s.PublicURL), "/")
+	return h.s.consoleBase()
 }
 
 func (h host) MachineAccessTargets(org string) ([]corehost.MachineAccessTarget, error) {
@@ -95,7 +94,7 @@ func (h host) UpdateMachineAccess(ctx context.Context, name, org string, v any, 
 // hirePolicy is resolved from the live hire, machine instance and owner rather than from a worker's
 // tool inputs or the copy of the caller saved with a per-start approval.
 func (s *Server) hirePolicy(c Caller, machine string) corehost.MachineAccess {
-	if c.hire() == "" || pool.IsAgentMachine(machine) {
+	if pool.IsAgentMachine(machine) {
 		return corehost.MachineAccess{}
 	}
 	for _, ext := range s.Extensions {
@@ -111,18 +110,19 @@ func (s *Server) hirePolicy(c Caller, machine string) corehost.MachineAccess {
 					return policy
 				}
 			}
-			return corehost.MachineAccess{ID: "unavailable"} // fail closed, even for a legacy grant
+			return corehost.MachineAccess{ID: "unavailable"} // fail closed
 		}
 	}
 	return corehost.MachineAccess{}
 }
 
-func (s *Server) hireStarter(c Caller, machine string, given func(string) bool, p corehost.MachineAccess) (string, error) {
+// mayStart is mayControl for starting agents, which an owner-approved policy may allow too.
+func (s *Server) mayStart(c Caller, machine string, given func(string) bool, p corehost.MachineAccess) error {
 	if p.ID == "" {
-		return s.starter(c, machine, given)
+		return s.mayControl(c, machine, given)
 	}
 	if !c.Starts || p.Start == nil {
-		return "", pool.Errorf("forbidden", "%s does not have approved start access on %s; request it in Hire Settings", c.Name, machine)
+		return pool.Errorf("forbidden", "%s does not have approved start access on %s; request it in Hire Settings", c.Name, machine)
 	}
-	return c.hire(), nil
+	return nil
 }

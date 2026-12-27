@@ -199,8 +199,7 @@ func TestAMachineRemovedThroughAnotherServerHearsWhoRemovedIt(t *testing.T) {
 }
 
 // A server is one a deploy is replacing when its build was deployed before the asking server's: any
-// recorded earlier, and the servers from before builds were recorded, which name none. The same build,
-// a later one, and one that was never recorded are not; and a server that names no build replaces nobody.
+// recorded earlier. The same build, a later one, and one that was never recorded are not; and a server that names no build replaces nobody.
 func TestAServerIsOutdatedOnlyForABuildDeployedAfterIts(t *testing.T) {
 	st := testStore(t)
 	for _, build := range []string{"rev-1", "rev-2"} {
@@ -208,7 +207,7 @@ func TestAServerIsOutdatedOnlyForABuildDeployedAfterIts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for server, build := range map[string]string{"before-builds": "", "one": "rev-1", "two": "rev-2", "unrecorded": "rev-x"} {
+	for server, build := range map[string]string{"one": "rev-1", "two": "rev-2", "unrecorded": "rev-x"} {
 		if err := st.Beat(server, build); err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +217,6 @@ func TestAServerIsOutdatedOnlyForABuildDeployedAfterIts(t *testing.T) {
 		want           bool
 	}{
 		{"one", "rev-2", true},
-		{"before-builds", "rev-2", true},
 		{"two", "rev-2", false},
 		{"two", "rev-1", false},
 		{"unrecorded", "rev-2", false},

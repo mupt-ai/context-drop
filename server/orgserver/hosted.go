@@ -245,17 +245,11 @@ func (h host) Member(org, userID string) (name, since string, ok bool, err error
 	return name, since, err == nil, err
 }
 
-// toolCaller is an extension's caller of the org's tools as the server knows callers.
-func toolCaller(org string, c sdk.ToolCaller) Caller {
-	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName, Requester: c.Requester}
-}
 func (h host) CallTool(ctx context.Context, org string, c sdk.ToolCaller, name string, args json.RawMessage) (string, error) {
-	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)
-	return text, err
+	return h.s.CallTool(ctx, Caller{org, c}, name, args)
 }
 func (h host) AgentMachines(ctx context.Context, org string, c sdk.ToolCaller) []corehost.AgentMachine {
-	return h.s.AgentMachines(ctx, toolCaller(org, c))
+	return h.s.AgentMachines(ctx, Caller{org, c}, true)
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (corehost.Hosting, error) {
 	return h.s.hostMachine(ctx, org, machine, local)

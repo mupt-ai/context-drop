@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
 )
 
@@ -213,9 +214,9 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	}
 
 	// The same agent's caller, in an org where ops is not, reaches nothing.
-	other := Caller{Org: "globex", Name: "qa", Machine: hires.Machine("qa"), ReplyTo: hires.Machine("qa") + "/pi-0badc0de",
-		Access: AccessSend, Machines: []string{"laptop"}}
-	if _, _, err := o.server.CallTool(context.Background(), other, "send_to_agent", json.RawMessage(`{"id":"`+ops+`","text":"from another org"}`)); err == nil {
+	other := Caller{"globex", sdk.ToolCaller{Name: "qa", Machine: hires.Machine("qa"), ReplyTo: hires.Machine("qa") + "/pi-0badc0de",
+		Access: accessSend, Machines: []string{"laptop"}}}
+	if _, err := o.server.CallTool(context.Background(), other, "send_to_agent", json.RawMessage(`{"id":"`+ops+`","text":"from another org"}`)); err == nil {
 		t.Fatal("an agent in another org messaged ops")
 	}
 	if holds(t, o.c, ops, "from another org") {

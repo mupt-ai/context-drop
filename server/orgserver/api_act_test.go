@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,8 +128,6 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	if status != http.StatusAccepted || out["status"] != "delivered" || len(out) != 2 {
 		t.Fatalf("send: %d, %v", status, out)
 	}
-	receipt, _ := json.Marshal(out)
-	t.Logf("Legacy daemon | HTTP %d | %s", status, receipt)
 	if got := desk.sent[0]; got.Text != "Also check mobile" || got.From != "" || got.ReplyTo != "" {
 		t.Errorf("the agent was sent %+v", got)
 	}
@@ -469,19 +466,5 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	}
 	if last := desk.stopped[len(desk.stopped)-1]; last.ID != "cc-00000001" || !last.RemoveWorktree {
 		t.Errorf("the machine was asked to stop %+v", last)
-	}
-}
-
-// A machine on a cdrop from before people could start agents there says only machines may.
-func TestAnOldMachineIsNotAPermissionProblem(t *testing.T) {
-	for message, want := range map[string]string{
-		"only a machine in the org can start agents on desk": "machine_outdated",
-		"desk does not let Bob start agents on it":           "not_allowed",
-	} {
-		w := httptest.NewRecorder()
-		apiFail(w, "desk", pool.Errorf("forbidden", "%s", message))
-		if !strings.Contains(w.Body.String(), want) {
-			t.Errorf("%q is answered %s", message, w.Body)
-		}
 	}
 }

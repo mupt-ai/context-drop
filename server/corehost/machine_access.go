@@ -30,7 +30,7 @@ type MachineAccessHost interface {
 }
 
 // MachineAccess is a current owner-approved policy for one hire/machine pair.
-// A zero policy with a nonempty ID is an explicit denial, not legacy fallback.
+// A zero policy with a nonempty ID is a denial, where an empty ID is no policy at all.
 type MachineAccess struct {
 	ID    string
 	Read  bool

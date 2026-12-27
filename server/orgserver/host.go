@@ -416,13 +416,3 @@ func (c caller) ext() sdk.Caller {
 	ext.OriginHost = c.host
 	return ext
 }
-
-// extension returns the extension that owns a send target.
-func (s *Server) extension(target string) sdk.Extension {
-	for _, e := range s.Extensions {
-		if e.Owns(target) {
-			return e
-		}
-	}
-	return nil
-}

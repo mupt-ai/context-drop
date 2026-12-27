@@ -80,11 +80,7 @@ func (s *Server) handleAPIApprovals(w http.ResponseWriter, r *http.Request, c ap
 			mu.Lock()
 			defer mu.Unlock()
 			if perr != nil {
-				message := perr.Message
-				if perr.Code == "unsupported" {
-					message = machine + " runs a cdrop too old for this; run `cdrop update` on it"
-				}
-				unavailable = append(unavailable, apiUnavailable{machine, message})
+				unavailable = append(unavailable, apiUnavailable{machine, perr.Message})
 				return
 			}
 			for _, p := range out.Approvals {

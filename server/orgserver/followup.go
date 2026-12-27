@@ -152,7 +152,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g sdk.Ho
 	}
 	in.Org = org
 	if err := (host{s: s, ext: g.Extension}).redeem(r.Context(), in, true); err != nil {
-		sdk.Fail(w, pool.AsError(err))
+		fail(w, pool.AsError(err))
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

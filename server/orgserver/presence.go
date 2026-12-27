@@ -36,20 +36,14 @@ func (s *Store) Built(build string) error {
 }
 
 // Outdated reports whether a server runs a build deployed before this one: a server a deploy is
-// replacing. A server from before builds were recorded names none, which is before them all. A later
-// server of an earlier build (the old revision replacing an instance of its own) is no newer for it,
-// and a build that could not be recorded is not known to be older than any.
+// replacing. A later server of an earlier build (the old revision replacing an instance of its own) is
+// no newer for it, and a build that could not be recorded is not known to be older than any.
 func (s *Store) Outdated(server, build string) bool {
-	var theirs string
-	if build == "" || s.db.QueryRow(`SELECT build FROM servers WHERE id = ?`, server).Scan(&theirs) != nil || theirs == build {
-		return false
-	}
-	seq := func(build string) (n int64) {
-		_ = s.db.QueryRow(`SELECT seq FROM builds WHERE build = ?`, build).Scan(&n)
-		return n
-	}
-	mine, was := seq(build), seq(theirs)
-	return mine > 0 && was < mine && (was > 0 || theirs == "")
+	var earlier bool
+	err := s.db.QueryRow(`SELECT theirs.seq < ours.seq FROM servers v
+		JOIN builds theirs ON theirs.build = v.build JOIN builds ours ON ours.build = ?
+		WHERE v.id = ?`, build, server).Scan(&earlier)
+	return err == nil && earlier
 }
 
 // Take makes conn, held by server, a machine's connection in place of from, and reports whether it
@@ -76,7 +70,7 @@ func (s *Store) Stopped(server string) error {
 // Connected records that a machine's connection conn is held by server. Its last agents are kept until
 // it reports again.
 func (s *Store) Connected(org, machine, server, conn string) error {
-	_, err := s.db.Exec(`INSERT INTO presence VALUES (?, ?, ?, ?, '[]', ?)
+	_, err := s.db.Exec(`INSERT INTO presence (org, machine, server, conn, agents, seen) VALUES (?, ?, ?, ?, '[]', ?)
 		ON CONFLICT (org, machine) DO UPDATE SET server = excluded.server, conn = excluded.conn, seen = excluded.seen`,
 		org, machine, server, conn, time.Now().UnixMilli())
 	return err
@@ -86,7 +80,7 @@ func (s *Store) Connected(org, machine, server, conn string) error {
 // it: of two servers that find it free at once, one gets it and the other gets false. One that hosted both
 // would give its worker two credentials, and the last written would lock the other server's worker out.
 func (s *Store) Claim(org, machine, server, conn string) (bool, error) {
-	res, err := s.db.Exec(`INSERT INTO presence VALUES (?, ?, ?, ?, '[]', ?)
+	res, err := s.db.Exec(`INSERT INTO presence (org, machine, server, conn, agents, seen) VALUES (?, ?, ?, ?, '[]', ?)
 		ON CONFLICT (org, machine) DO UPDATE SET server = excluded.server, conn = excluded.conn, seen = excluded.seen
 		WHERE presence.conn = '' OR presence.server = excluded.server
 			OR NOT EXISTS (SELECT 1 FROM servers v WHERE v.id = presence.server AND v.seen > ?)`,
@@ -101,7 +95,7 @@ func (s *Store) Claim(org, machine, server, conn string) (bool, error) {
 // Reclaim records conn as a machine's connection only if no other connection is recorded, for a socket
 // whose presence write failed. It never takes the row from a newer connection.
 func (s *Store) Reclaim(org, machine, server, conn string) error {
-	_, err := s.db.Exec(`INSERT INTO presence VALUES (?, ?, ?, ?, '[]', ?)
+	_, err := s.db.Exec(`INSERT INTO presence (org, machine, server, conn, agents, seen) VALUES (?, ?, ?, ?, '[]', ?)
 		ON CONFLICT (org, machine) DO UPDATE SET server = excluded.server, conn = excluded.conn, seen = excluded.seen
 		WHERE presence.conn = ''`, org, machine, server, conn, time.Now().UnixMilli())
 	return err
@@ -210,46 +204,4 @@ func agentsOf(q querier, org string) ([]pool.Agent, error) {
 		}
 	}
 	return out, rows.Err()
-}
-
-// Sweep forgets servers silent for a day, old relay rows and webhook IDs, invites a week past expiry,
-// activity older than 90 days, trend samples older than a week, who started agents a month ago, and expired dashboard sign-ins, machine approvals, and requests for an
-// owner's approval.
-func (s *Store) Sweep() error {
-	now := time.Now()
-	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM mod_instances WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
-		return err
-	}
-	for _, table := range []string{"web_tokens", "user_sessions", "device_codes", "approvals", "revoked_mod_calls"} {
-		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE expires < ?`, now.UnixMilli()); err != nil {
-			return err
-		}
-	}
-	// An invite is kept a while after it can no longer be used, so whoever tries it hears why.
-	if _, err := s.db.Exec(`DELETE FROM invites WHERE expires < ?`, now.Add(-inviteKept).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, now.Add(-auditKept).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM trends WHERE at < ?`, now.Add(-trendKept).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM agent_starters WHERE at < ?`, now.Add(-starterKept).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM pending_starts WHERE at < ?`, now.Add(-pendingKept).UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM api_sends WHERE at < ?`, now.Add(-apiSendKept).UnixMilli()); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM extension_once WHERE at < ?`, now.Add(-onceTTL).UnixMilli())
-	return err
 }

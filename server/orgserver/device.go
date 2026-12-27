@@ -138,8 +138,6 @@ func (s *Store) PollDevice(poll string) (m pool.JoinResponse, userID string, app
 		return m, "", false, err
 	}
 	m.Credential = "cdm_" + secret()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		res, err := tx.Exec(`DELETE FROM device_codes WHERE poll_hash = ?`, hash(poll))
 		if err != nil {

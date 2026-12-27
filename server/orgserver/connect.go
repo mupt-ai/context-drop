@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/tailnet"
 )
@@ -72,16 +71,6 @@ func (s *Server) itemConnecter(name string) (sdk.Extension, sdk.ItemConnecter) {
 	return nil, nil
 }
 
-// connecter is the extension named name, if an owner can connect it from the dashboard.
-func (s *Server) connecter(name string) (sdk.Extension, sdk.Connecter) {
-	for _, e := range s.Extensions {
-		if x, ok := e.(sdk.Connecter); ok && e.Name() == name {
-			return e, x
-		}
-	}
-	return nil, nil
-}
-
 // handleWebSetup sets a connection up with what an owner filled in on the dashboard (FeatureForm):
 // for Slack, the org's own app, from a name and a configuration token. Connecting it is the next click.
 func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -104,12 +93,7 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	if err := b.SetupForm(r.Context(), org, s.store.nameOf(c.user.ID), in.Values); err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) {
-			writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		failAs(w, err, http.StatusInternalServerError, "failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
@@ -144,12 +128,7 @@ func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	if err := b.SetIcon(r.Context(), org, r.PathValue("app"), raw); err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) {
-			writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
-			return
-		}
-		writeError(w, http.StatusBadGateway, "failed", err.Error())
+		failAs(w, err, http.StatusBadGateway, "failed")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -163,16 +142,10 @@ type connectGrant struct {
 	// browser is a hash of the cookie's nonce, or on a tailnet the device's node ID.
 	browser string
 	expires time.Time
-	// old says the owner clicked Connect on the host the dashboard used to be at (OldConsoleURL), where
-	// the cookie is and where the provider's answer is handed on to.
-	old bool
 }
 
 func (s *Server) sealConnect(g connectGrant) (string, error) {
 	fields := []string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}
-	if g.old {
-		fields = append(fields, "old")
-	}
 	sealed, err := s.store.Seal(strings.Join(fields, "\n"))
 	if err != nil {
 		return "", err
@@ -195,14 +168,14 @@ func (s *Server) openConnect(state string) (connectGrant, bool) {
 		return connectGrant{}, false
 	}
 	p := strings.Split(raw, "\n")
-	if (len(p) != 7 && (len(p) != 8 || p[7] != "old")) || p[0] != connectKind {
+	if len(p) != 7 || p[0] != connectKind {
 		return connectGrant{}, false
 	}
 	exp, err := strconv.ParseInt(p[5], 10, 64)
 	if err != nil {
 		return connectGrant{}, false
 	}
-	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6], old: len(p) == 8}, true
+	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6]}, true
 }
 
 func (s *Server) connectCookie(r *http.Request, value string, age int) *http.Cookie {
@@ -266,12 +239,7 @@ func (s *Server) handleWebConnectItem(w http.ResponseWriter, r *http.Request, c 
 	}
 	link, err := x.ConnectItem(r.Context(), sdk.WebCaller{Org: org, UserID: c.user.ID, Name: c.user.Name, Owner: role == roleOwner}, item, state)
 	if err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) {
-			writeError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		failAs(w, err, http.StatusInternalServerError, "failed")
 		return
 	}
 	s.sendToProvider(w, r, nonce, link)
@@ -291,7 +259,6 @@ func (s *Server) startConnect(w http.ResponseWriter, r *http.Request, c webCalle
 		nonce = secret()
 		g.browser = hash(nonce)
 	}
-	g.old = s.onOldConsole(r)
 	state, err := s.sealConnect(*g)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -310,19 +277,13 @@ func (s *Server) sendToProvider(w http.ResponseWriter, r *http.Request, nonce, l
 }
 
 // handOff sends a provider's callback for a connection started in the dashboard on to the dashboard's
-// host, with its query (the code, the state, or the provider's error) as it came. A dashboard that
-// moved has two hosts, and the answer goes to the one the owner clicked Connect on.
+// host, with its query (the code, the state, or the provider's error) as it came.
 func (s *Server) handOff(w http.ResponseWriter, r *http.Request) bool {
-	state := r.URL.Query().Get("state")
-	if !strings.HasPrefix(state, connectState) {
+	if !strings.HasPrefix(r.URL.Query().Get("state"), connectState) {
 		return false
 	}
-	to := s.consoleOrigin(r)
-	if g, ok := s.openConnect(state); ok && g.old && s.OldConsoleURL != "" {
-		to = s.OldConsoleURL
-	}
 	webHeaders(w)
-	http.Redirect(w, r, to+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
+	http.Redirect(w, r, s.consoleOrigin(r)+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
 	return true
 }
 

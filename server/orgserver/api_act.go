@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -59,18 +60,11 @@ const apiStarting = "starting"
 
 // apiFail answers a call a machine refused or could not take.
 func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
-	code := perr.Code
-	if code == "forbidden" && strings.HasPrefix(perr.Message, "only a machine in the org can") {
-		// What a daemon from before people could start agents says of them.
-		code = "unsupported"
-	}
-	switch code {
+	switch perr.Code {
 	case "forbidden":
 		writeError(w, http.StatusForbidden, "not_allowed", perr.Message)
 	case "offline":
 		writeError(w, http.StatusServiceUnavailable, "machine_offline", machine+" is asleep or disconnected")
-	case "unsupported":
-		writeError(w, http.StatusConflict, "machine_outdated", machine+" runs a cdrop too old for this; run `cdrop update` on it")
 	case pool.CodeNotAsking:
 		writeError(w, http.StatusConflict, pool.CodeNotAsking, perr.Message)
 	case "busy":
@@ -78,7 +72,7 @@ func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
 	case pool.CodeUncommitted:
 		writeError(w, http.StatusConflict, "uncommitted", "the agent has work it has not committed; add ?force=true to stop it and throw that work away")
 	default:
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		fail(w, perr)
 	}
 }
 
@@ -161,7 +155,7 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 	writeJSON(w, http.StatusAccepted, out)
 }
 
-// apiDelivery only forwards known categories, never the daemon's legacy Via label or other data.
+// apiDelivery forwards only the categories the API documents, never anything else a daemon says.
 // Missing or unfamiliar metadata does not turn an already delivered message into a failed send.
 func apiDelivery(raw json.RawMessage, own bool) (method, fallback string) {
 	var sent pool.SendResult
@@ -329,7 +323,7 @@ func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCal
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWaitFor(0) + time.Minute))
-	raw, perr := s.startOn(r.Context(), c.org, "", "", c.user, s.apiOrigin(c, in.Machine), req)
+	raw, perr := s.startOn(r.Context(), c.org, "", "", c.user, s.apiOrigin(c, in.Machine), req, nil)
 	s.recordAPI(r, c, in.Machine, "start", perr)
 	if perr != nil {
 		apiFail(w, in.Machine, perr)
@@ -359,7 +353,7 @@ func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCal
 // apiStarted is an agent that was just started: as the org lists it, once its machine has reported it, or
 // else as it was asked for.
 func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResult, req pool.StartRequest) (apiAgent, error) {
-	as := pool.Agent{ID: res.ID, Machine: req.Machine, Kind: req.Kind, Role: pool.RoleMain, Name: req.Name, Cwd: firstOf(res.Worktree, req.Dir)}
+	as := pool.Agent{ID: res.ID, Machine: req.Machine, Kind: req.Kind, Role: pool.RoleMain, Name: req.Name, Cwd: cmp.Or(res.Worktree, req.Dir)}
 	if res.Mux != "" {
 		as.Location = &pool.Location{Mux: res.Mux}
 	}

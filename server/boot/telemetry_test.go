@@ -55,14 +55,9 @@ func TestTheEnvironmentTurnsTelemetryOn(t *testing.T) {
 
 func TestSignupAlertsProductionOnly(t *testing.T) {
 	t.Setenv("K_SERVICE", "context-drop")
-	prod := config.ServerConfig{BaseURL: "https://contextdrop.dev", ConsoleURL: "https://console.contextdrop.dev"}
+	prod := config.ServerConfig{BaseURL: "https://cdrop.dev", ConsoleURL: "https://app.cdrop.dev"}
 	if !productionConsole(prod) {
 		t.Fatal("production console not recognized")
-	}
-	prod.BaseURL = "https://cdrop.dev"
-	prod.ConsoleURL = "https://app.cdrop.dev"
-	if !productionConsole(prod) {
-		t.Fatal("new production origins not recognized")
 	}
 	for _, change := range []func(*config.ServerConfig){
 		func(c *config.ServerConfig) { c.BaseURL = "https://example.org" },

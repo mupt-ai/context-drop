@@ -184,8 +184,6 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 	sort.Strings(join)
 	sort.Strings(leave)
 	var events []Event
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		events = nil
 		for _, org := range join {
@@ -344,8 +342,6 @@ func (s *Store) TailnetJoin(org, machine string, id tailnet.Identity, userID str
 		return "", ErrBadName
 	}
 	credential = "cdm_" + secret()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	made := false
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		made = false

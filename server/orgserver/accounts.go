@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS org_members (
 	user_id TEXT NOT NULL,
 	role TEXT NOT NULL,
 	added_at TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT '',
+	prefer TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (org, user_id)
 );
 CREATE INDEX IF NOT EXISTS org_members_user ON org_members(user_id);
@@ -50,7 +52,11 @@ CREATE TABLE IF NOT EXISTS device_codes (
 	machine TEXT NOT NULL,
 	org TEXT NOT NULL DEFAULT '',
 	user_id TEXT NOT NULL DEFAULT '',
-	expires BIGINT NOT NULL
+	expires BIGINT NOT NULL,
+	ip TEXT NOT NULL DEFAULT '',
+	os TEXT NOT NULL DEFAULT '',
+	version TEXT NOT NULL DEFAULT '',
+	created BIGINT NOT NULL DEFAULT 0
 )`
 
 const (
@@ -188,8 +194,6 @@ func (s *Store) CreateOrgFor(org, userID string) error {
 	if !orgID.MatchString(org) || org == "orgs" {
 		return ErrBadName
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		// Nobody needs the org's own join token: machines are approved in the browser.
 		if _, err := tx.Exec(`INSERT INTO orgs VALUES (?, ?, ?)`, org, hash("cdj_"+secret()), now()); err != nil {
@@ -244,8 +248,6 @@ func (s *Store) People(org string) ([]Person, error) {
 // AddPerson adds a person to an org as a member. The first person in an org that has none, one
 // started from a machine, becomes its owner. Adding someone already in it changes nothing.
 func (s *Store) AddPerson(org, userID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error { return addPerson(tx, org, userID) })
 	if err == nil {
 		s.changed.Store(true)
@@ -306,8 +308,6 @@ func disown(tx *db.Tx, org, userID string) error {
 // inOrg runs a change to an org's people while holding the org's row, so two servers never each see
 // an owner the other is taking away.
 func (s *Store) inOrg(org string, fn func(tx *db.Tx) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		var id string
 		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id = ?`+tx.ForUpdate(), org).Scan(&id); db.NoRows(err) {
@@ -529,8 +529,6 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	if !isPeopleLink(code) {
 		return "", "", errNoInvite
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		inv, err := takeInvite(tx, code, userID)
 		if err != nil {
@@ -556,8 +554,6 @@ func (s *Store) SpendPersonLink(code, userID string, claim bool) error {
 	if !strings.HasPrefix(code, personLink) {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		inv, err := takeInvite(tx, code, userID)
 		if err != nil || !claim {
@@ -582,7 +578,7 @@ func (s *Store) SpendPersonLink(code, userID string, claim bool) error {
 }
 
 // UnownedLinkMachine is the machine that opened a `cdrop web` link when nobody has added it (an org's
-// first machine from before people signed in, say), or "" for any other link. Such a machine is
+// first machine, say), or "" for any other link. Such a machine is
 // nobody's, so `--allow-start mine` on it lets no other machine start agents there.
 func (s *Store) UnownedLinkMachine(code string) string {
 	if !strings.HasPrefix(code, personLink) {

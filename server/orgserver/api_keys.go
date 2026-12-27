@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 	"strings"
@@ -165,7 +166,7 @@ func (s *Server) handleWebAPIKeys(w http.ResponseWriter, r *http.Request, c webC
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "url": firstOf(s.PublicURL, s.consoleOrigin(r))})
+	writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "url": cmp.Or(s.PublicURL, s.consoleOrigin(r))})
 }
 
 func (s *Server) handleWebMakeAPIKey(w http.ResponseWriter, r *http.Request, c webCaller) {

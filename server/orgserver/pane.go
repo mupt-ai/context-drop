@@ -69,8 +69,7 @@ func (s *Server) handleKeys(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	origin := &pool.Origin{Machine: c.machine, Owner: s.store.Owner(c.org, c.machine), SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
-	perr := s.press(r.Context(), c.org, machine, session, in.Key, origin)
+	perr := s.press(r.Context(), c.org, machine, session, in.Key, s.originOn(c, machine))
 	s.recordMessage(r, c.org, c.machine, in.ID, "keys", perr)
 	if perr != nil {
 		writeAgentError(w, perr)

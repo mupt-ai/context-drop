@@ -120,7 +120,7 @@ func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g 
 		perr = h.Deliver(r.Context(), org, in.Agent, in.Text, in.From)
 	}
 	if perr != nil {
-		sdk.Fail(w, perr)
+		fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"delivered": true})
@@ -143,7 +143,7 @@ func (s *Server) handleExtHostAsk(w http.ResponseWriter, r *http.Request, g sdk.
 	h := host{s: s, ext: g.Extension}
 	ans, perr := h.Ask(r.Context(), org, in.Agent, in.Question, in.From)
 	if perr != nil {
-		sdk.Fail(w, perr)
+		fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"answer": ans})
@@ -163,7 +163,7 @@ func (s *Server) handleExtHostAddress(w http.ResponseWriter, r *http.Request, g 
 	}
 	id, perr := s.address(org, in.Address)
 	if perr != nil {
-		sdk.Fail(w, perr)
+		fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"id": id})
