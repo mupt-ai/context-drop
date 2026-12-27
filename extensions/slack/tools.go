@@ -8,19 +8,19 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 var (
-	_ extensionapi.Manifested  = (*Ext)(nil)
-	_ extensionapi.ToolHandler = (*Ext)(nil)
+	_ sdk.Manifested  = (*Ext)(nil)
+	_ sdk.ToolHandler = (*Ext)(nil)
 )
 
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
 // readForCaller executes a Slack read on behalf of c, including hire bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *Client
 	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
@@ -39,9 +39,9 @@ func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadR
 	return out, nil
 }
 
-// CallTool implements extensionapi.ToolHandler for both agent MCP tools (slack_read) and
+// CallTool implements sdk.ToolHandler for both agent MCP tools (slack_read) and
 // hire tools (message_slack, read_slack).
-func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
+func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json.RawMessage) (string, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
@@ -142,17 +142,17 @@ func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, 
 
 // handleHireToolMethod handles message_slack and read_slack when called via HandleMethod /
 // RemoteBinding.CallTool (POST /call/{method}).
-func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, tool string) {
+func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, tool string) {
 	var raw json.RawMessage
-	if !extensionapi.Decode(w, r, &raw) {
+	if !sdk.Decode(w, r, &raw) {
 		return
 	}
 	text, err := e.CallTool(r.Context(), c, tool, raw)
 	if err != nil {
-		extensionapi.Fail(w, asPoolError(err))
+		sdk.Fail(w, asPoolError(err))
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, text)
+	sdk.WriteJSON(w, http.StatusOK, text)
 }
 
 // parseHireSlackTarget mirrors hires.slackTarget for message_slack and read_slack.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/server/hires"
 )
 
 func newFakeSlackServer(t *testing.T, fs *fakeSlack) string {

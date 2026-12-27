@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // DefaultAppName is the app's name in Slack when the org picks none.
@@ -56,18 +56,18 @@ type SetupResult struct {
 // created first without events, so its signing secret is saved before Slack sends the first signed
 // request to the events URL; then it is pointed at the server. An org that has its app already only
 // hands over a fresh token, unless it asks for a new app.
-func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in SetupRequest
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	e.forgetGoneApp(r.Context(), c.Org, true)
 	plan, perr := e.planSetup(c.Org, in)
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
 	if !e.shost.Approved(w, r, c, Name+".connect", plan.subject) {
@@ -75,10 +75,10 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensionapi
 	}
 	res, perr := e.setUp(r.Context(), c.Org, c.Machine, plan)
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, res)
+	sdk.WriteJSON(w, http.StatusOK, res)
 }
 
 // tryRefresh starts at most one check for a key. The console polls again, so never
@@ -322,7 +322,7 @@ func (e *Ext) giveDefaultIcon(ctx context.Context, org, token, app string) bool 
 	return true
 }
 
-// SetupForm implements extensionapi.Former: an owner gives the org its own app from the dashboard, with the
+// SetupForm implements sdk.Former: an owner gives the org its own app from the dashboard, with the
 // name and the configuration token's refresh token that Summary's form asks for. Being the owner, they
 // need nobody's approval.
 func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]string) error {

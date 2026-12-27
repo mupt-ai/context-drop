@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 // TestEachOrgsExtensionStateIsSavedApart checks that one org's change writes only its own row, and

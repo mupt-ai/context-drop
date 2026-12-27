@@ -10,60 +10,60 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Version is the semantic version advertised in Linear's extension manifest.
 const Version = "1.0.0"
 
-// Manifest implements extensionapi.Manifested. It declares Linear's send targets, tools,
+// Manifest implements sdk.Manifested. It declares Linear's send targets, tools,
 // mod capabilities, declarative CLI commands, webhooks, console descriptors, and host needs.
-func (e *Ext) Manifest() extensionapi.Manifest {
+func (e *Ext) Manifest() sdk.Manifest {
 	connectKind := "command"
 	if e != nil && e.oauth() {
 		connectKind = "oauth"
 	}
-	return extensionapi.Manifest{
+	return sdk.Manifest{
 		Name:        Name,
-		APIVersion:  extensionapi.ManifestAPIVersion,
+		APIVersion:  sdk.ManifestAPIVersion,
 		Version:     Version,
 		Title:       "Linear",
 		Description: "Agents comment on issues and hear the replies.",
-		Targets: []extensionapi.TargetSpec{
+		Targets: []sdk.TargetSpec{
 			{
 				Prefix:      Prefix,
 				Example:     "linear:ENG-123",
 				Description: "Comment on a Linear issue; later comments on that issue come back to the agent.",
 			},
 		},
-		SendWording: &extensionapi.SendWording{
+		SendWording: &sdk.SendWording{
 			Place:      "Linear",
 			Usage:      "on Linear, linear:ENG-123 comments on that issue",
 			TargetHint: "a Linear issue: linear:ENG-123",
 			ReplyHint:  "later comments on that issue",
 			Format:     "Linear Markdown",
 		},
-		Features: []extensionapi.Feature{
-			extensionapi.FeatureSend,
-			extensionapi.FeatureTools,
-			extensionapi.FeatureCapabilities,
-			extensionapi.FeatureConnect,
-			extensionapi.FeatureSummary,
-			extensionapi.FeatureDisconnect,
-			extensionapi.FeatureWebhooks,
-			extensionapi.FeatureBackground,
-			extensionapi.FeatureCommands,
+		Features: []sdk.Feature{
+			sdk.FeatureSend,
+			sdk.FeatureTools,
+			sdk.FeatureCapabilities,
+			sdk.FeatureConnect,
+			sdk.FeatureSummary,
+			sdk.FeatureDisconnect,
+			sdk.FeatureWebhooks,
+			sdk.FeatureBackground,
+			sdk.FeatureCommands,
 		},
 		Tools: linearToolSpecs(),
-		Capabilities: []extensionapi.CapabilitySpec{
+		Capabilities: []sdk.CapabilitySpec{
 			{
 				Name:        Name,
 				Description: "Comment on Linear issues.",
 			},
 		},
 		Commands: linearCommandSpecs(),
-		Webhooks: []extensionapi.WebhookSpec{
+		Webhooks: []sdk.WebhookSpec{
 			{
 				Path:        "/events",
 				Methods:     []string{http.MethodPost},
@@ -77,19 +77,19 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Description: "Linear OAuth authorization callback",
 			},
 		},
-		Summary: &extensionapi.SummaryDescriptor{
+		Summary: &sdk.SummaryDescriptor{
 			Title: "Linear",
 			Icon:  "list-check",
 			Setup: "cdrop linear install",
 		},
-		Connect: &extensionapi.ConnectDescriptor{
+		Connect: &sdk.ConnectDescriptor{
 			Kind:         connectKind,
 			CallbackPath: "/v1/linear/oauth",
 			Command:      "cdrop linear install",
 		},
-		Needs: []extensionapi.Need{
-			extensionapi.NeedDeliver,
-			extensionapi.NeedApprovals,
+		Needs: []sdk.Need{
+			sdk.NeedDeliver,
+			sdk.NeedApprovals,
 		},
 	}
 }
@@ -102,8 +102,8 @@ func mustSchema(v any) json.RawMessage {
 	return b
 }
 
-func linearToolSpecs() []extensionapi.ToolSpec {
-	return []extensionapi.ToolSpec{
+func linearToolSpecs() []sdk.ToolSpec {
+	return []sdk.ToolSpec{
 		{
 			Name:        "message_linear",
 			Label:       "Comment",
@@ -116,15 +116,15 @@ func linearToolSpecs() []extensionapi.ToolSpec {
 					"text":  map[string]any{"type": "string", "description": "The comment"},
 				},
 			}),
-			Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires},
+			Audience: []sdk.ToolAudience{sdk.AudienceHires},
 			Method:   "message_linear",
 			Sends:    true,
 		},
 	}
 }
 
-func linearCommandSpecs() []extensionapi.CommandSpec {
-	return []extensionapi.CommandSpec{
+func linearCommandSpecs() []sdk.CommandSpec {
+	return []sdk.CommandSpec{
 		{
 			Name:  "install",
 			Use:   "install",
@@ -132,7 +132,7 @@ func linearCommandSpecs() []extensionapi.CommandSpec {
 			Long: "Opens Linear so a workspace admin can approve Context Drop; agents' comments then appear as the app.\n" +
 				"On a server without a Linear app, paste a workspace admin's personal API key instead (Settings →\n" +
 				"Security & access → Personal API keys), or pass it with --key.",
-			Flags: []extensionapi.FlagSpec{
+			Flags: []sdk.FlagSpec{
 				{
 					Name:        "key",
 					Type:        "string",
@@ -154,8 +154,8 @@ func linearCommandSpecs() []extensionapi.CommandSpec {
 	}
 }
 
-// CallTool implements extensionapi.ToolHandler for both agent and hire Linear tools.
-func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, toolName string, args json.RawMessage) (string, error) {
+// CallTool implements sdk.ToolHandler for both agent and hire Linear tools.
+func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, toolName string, args json.RawMessage) (string, error) {
 	if !c.May(Name) {
 		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 	}
@@ -195,11 +195,11 @@ func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, toolName stri
 	}
 }
 
-// HandleCommand implements extensionapi.CommandHandler for declarative CLI commands
+// HandleCommand implements sdk.CommandHandler for declarative CLI commands
 // (install, uninstall, status).
-func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
+func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	if len(req.Command) == 0 {
-		return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "missing command name")
+		return sdk.CommandResponse{}, pool.Errorf("bad_request", "missing command name")
 	}
 	c := req.Caller
 	if c.Org == "" {
@@ -214,33 +214,33 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest
 	case "status":
 		return e.commandStatus(c)
 	default:
-		return extensionapi.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
+		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
 	}
 }
 
-func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
+func (e *Ext) commandInstall(ctx context.Context, c sdk.Caller, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	if c.Mod != "" {
-		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	// Continuation polling after an open_and_wait OAuth step.
 	if req.Continuation != "" || req.Poll {
 		beforeSince := strings.TrimPrefix(req.Continuation, "oauth:")
 		if in, ok := e.install(c.Org); ok && in.InstalledAt.UTC().Format(time.RFC3339Nano) != beforeSince {
-			return extensionapi.CommandResponse{
+			return sdk.CommandResponse{
 				Done: true,
-				Steps: []extensionapi.CommandStep{
+				Steps: []sdk.CommandStep{
 					{
-						Kind: extensionapi.StepText,
+						Kind: sdk.StepText,
 						Text: fmt.Sprintf("Org %s is connected to Linear workspace %s.", c.Org, in.Name),
 					},
 				},
 			}, nil
 		}
-		return extensionapi.CommandResponse{
+		return sdk.CommandResponse{
 			Done: false,
-			Steps: []extensionapi.CommandStep{
+			Steps: []sdk.CommandStep{
 				{
-					Kind:         extensionapi.StepOpenAndWait,
+					Kind:         sdk.StepOpenAndWait,
 					Continuation: req.Continuation,
 					PollSeconds:  2,
 					TimeoutSec:   int(oauthStateTTL.Seconds()),
@@ -257,14 +257,14 @@ func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req ext
 
 	// Without a Linear OAuth app and without a key, ask the CLI to prompt via a declarative form step.
 	if key == "" && !e.oauth() {
-		return extensionapi.CommandResponse{
+		return sdk.CommandResponse{
 			Done: false,
-			Steps: []extensionapi.CommandStep{
+			Steps: []sdk.CommandStep{
 				{
-					Kind:  extensionapi.StepForm,
+					Kind:  sdk.StepForm,
 					Title: "Connect Linear with a personal API key",
 					Note:  "This server has no Linear app. Paste a workspace admin's personal API key (Settings → Security & access → Personal API keys).",
-					Fields: []extensionapi.Field{
+					Fields: []sdk.Field{
 						{
 							Name:   "key",
 							Label:  "Linear API key",
@@ -278,7 +278,7 @@ func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req ext
 	}
 
 	if err := e.checkApproval(ctx, c, Name+".connect", key); err != nil {
-		return extensionapi.CommandResponse{}, err
+		return sdk.CommandResponse{}, err
 	}
 
 	if key == "" {
@@ -288,11 +288,11 @@ func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req ext
 		}
 		st := e.state(c.Org, c.Machine, time.Now().Add(oauthStateTTL))
 		link := AuthorizeURL(e.ClientID, e.redirect(ctx), st)
-		return extensionapi.CommandResponse{
+		return sdk.CommandResponse{
 			Done: false,
-			Steps: []extensionapi.CommandStep{
+			Steps: []sdk.CommandStep{
 				{
-					Kind:         extensionapi.StepOpenAndWait,
+					Kind:         sdk.StepOpenAndWait,
 					URL:          link,
 					Label:        fmt.Sprintf("Approve Context Drop in Linear to connect org %s", c.Org),
 					Open:         true,
@@ -306,53 +306,53 @@ func (e *Ext) commandInstall(ctx context.Context, c extensionapi.Caller, req ext
 
 	who, err := e.installWithKey(ctx, nil, c, key)
 	if err != nil {
-		return extensionapi.CommandResponse{}, err
+		return sdk.CommandResponse{}, err
 	}
-	return extensionapi.CommandResponse{
+	return sdk.CommandResponse{
 		Done: true,
-		Steps: []extensionapi.CommandStep{
+		Steps: []sdk.CommandStep{
 			{
-				Kind: extensionapi.StepText,
+				Kind: sdk.StepText,
 				Text: fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, who.OrgName, who.UserName),
 			},
 		},
 	}, nil
 }
 
-func (e *Ext) commandUninstall(ctx context.Context, c extensionapi.Caller) (extensionapi.CommandResponse, error) {
+func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandResponse, error) {
 	if c.Mod != "" {
-		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	if err := e.checkApproval(ctx, c, Name+".disconnect", ""); err != nil {
-		return extensionapi.CommandResponse{}, err
+		return sdk.CommandResponse{}, err
 	}
 	if _, err := e.Disconnect(ctx, c.Org); err != nil {
-		return extensionapi.CommandResponse{}, pool.Errorf("failed", "%v", err)
+		return sdk.CommandResponse{}, pool.Errorf("failed", "%v", err)
 	}
 	e.recordConnection(ctx, nil, c.Org, c.Machine, "Linear", "", false)
-	return extensionapi.CommandResponse{
+	return sdk.CommandResponse{
 		Done: true,
-		Steps: []extensionapi.CommandStep{
+		Steps: []sdk.CommandStep{
 			{
-				Kind: extensionapi.StepText,
+				Kind: sdk.StepText,
 				Text: fmt.Sprintf("Org %s is disconnected from Linear. Revoke the API key in Linear too.", c.Org),
 			},
 		},
 	}, nil
 }
 
-func (e *Ext) commandStatus(c extensionapi.Caller) (extensionapi.CommandResponse, error) {
+func (e *Ext) commandStatus(c sdk.Caller) (sdk.CommandResponse, error) {
 	if c.Mod != "" {
-		return extensionapi.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
 	}
 	in, ok := e.install(c.Org)
 	text := fmt.Sprintf("Org %s is not connected to Linear. Run `cdrop linear install`.", c.Org)
 	if ok {
 		text = fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, in.Name, in.UserName)
 	}
-	return extensionapi.CommandResponse{
+	return sdk.CommandResponse{
 		Done:  true,
-		Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: text}},
+		Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: text}},
 	}, nil
 }
 
@@ -381,20 +381,20 @@ func firstNonEmpty(vs ...string) string {
 
 // Compile-time checks that Ext satisfies the manifest, tool, command, and background contracts.
 var (
-	_ extensionapi.Extension      = (*Ext)(nil)
-	_ extensionapi.Manifested     = (*Ext)(nil)
-	_ extensionapi.Capable        = (*Ext)(nil)
-	_ extensionapi.MethodHandler  = (*Ext)(nil)
-	_ extensionapi.ToolHandler    = (*Ext)(nil)
-	_ extensionapi.CommandHandler = (*Ext)(nil)
-	_ extensionapi.Publisher      = (*Ext)(nil)
-	_ extensionapi.Summarizer     = (*Ext)(nil)
-	_ extensionapi.Disconnecter   = (*Ext)(nil)
-	_ extensionapi.Connecter      = (*Ext)(nil)
-	_ extensionapi.Background     = (*Ext)(nil)
+	_ sdk.Extension      = (*Ext)(nil)
+	_ sdk.Manifested     = (*Ext)(nil)
+	_ sdk.Capable        = (*Ext)(nil)
+	_ sdk.MethodHandler  = (*Ext)(nil)
+	_ sdk.ToolHandler    = (*Ext)(nil)
+	_ sdk.CommandHandler = (*Ext)(nil)
+	_ sdk.Publisher      = (*Ext)(nil)
+	_ sdk.Summarizer     = (*Ext)(nil)
+	_ sdk.Disconnecter   = (*Ext)(nil)
+	_ sdk.Connecter      = (*Ext)(nil)
+	_ sdk.Background     = (*Ext)(nil)
 )
 
-// isTakenError reports whether err is errTaken or extensionapi.ErrTaken.
+// isTakenError reports whether err is errTaken or sdk.ErrTaken.
 func isTakenError(err error) bool {
-	return errors.Is(err, errTaken) || errors.Is(err, extensionapi.ErrTaken)
+	return errors.Is(err, errTaken) || errors.Is(err, sdk.ErrTaken)
 }

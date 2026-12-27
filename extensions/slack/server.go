@@ -20,20 +20,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "slack"
 
 func init() {
-	extensionapi.Register(Name, Build)
+	sdk.Register(Name, Build)
 }
 
 // Build constructs the in-process Slack extension from environment configuration.
-func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Extension, error) {
+func Build(_ context.Context, cfg sdk.BuildContext) (sdk.Extension, error) {
 	clientID := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_SECRET"))
 	signingSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_SIGNING_SECRET"))
@@ -74,7 +74,7 @@ type Ext struct {
 	// Relevant reports whether a message nobody tagged is for an agent that may hear it, and if not, a
 	// reason why not, counted with the others (see hear.go). Nil means agents hear a channel only when
 	// someone addresses them.
-	Relevant func(ctx context.Context, l extensionapi.Listener, text string) (hear bool, why string, err error)
+	Relevant func(ctx context.Context, l sdk.Listener, text string) (hear bool, why string, err error)
 	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
 	// link. Only apps Slack's partner program enrolled may; see bots.go.
 	ManagedInstall bool
@@ -82,7 +82,7 @@ type Ext struct {
 	// reason, is logged; zero means once a minute.
 	HeardEvery time.Duration
 
-	host  extensionapi.Host
+	host  sdk.Host
 	shost SlackHost
 	heard tally
 	// ready is set once Register has loaded the extension's state.
@@ -102,14 +102,14 @@ type Ext struct {
 	iconsSet map[string]int
 }
 
-// Name implements extensionapi.Extension.
+// Name implements sdk.Extension.
 func (e *Ext) Name() string { return Name }
 
-// Capabilities implements extensionapi.Capable.
+// Capabilities implements sdk.Capable.
 func (e *Ext) Capabilities() []string { return []string{Name} }
 
-// HandleMethod implements extensionapi.MethodHandler.
-func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
+// HandleMethod implements sdk.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
 	switch method {
 	case "read":
 		e.handleRead(w, r, c)
@@ -193,8 +193,8 @@ func (e *Ext) redirect() string {
 	return e.publicURL() + "/v1/slack/oauth"
 }
 
-// Register implements extensionapi.Extension for bundled in-process operation.
-func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
+// Register implements sdk.Extension for bundled in-process operation.
+func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	e.host = h
 	e.shost = newInProcessHost(h)
 	if err := e.index(); err != nil {
@@ -219,7 +219,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensionapi.Host) error {
 	return nil
 }
 
-// Public implements extensionapi.Publisher: Slack's servers deliver events, and fetch the pictures
+// Public implements sdk.Publisher: Slack's servers deliver events, and fetch the pictures
 // agents post under.
 func (e *Ext) Public(mux *http.ServeMux) {
 	if !e.ready {
@@ -288,11 +288,11 @@ func asPoolError(err error) *pool.Error {
 // the org and machine (or appID) that asked, and when the request expires, so Slack hands it back
 // unchanged and unread.
 func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
-	return extensionapi.SealState(e.host, exp, kind, org, machine)
+	return sdk.SealState(e.host, exp, kind, org, machine)
 }
 
 func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
-	f, ok := extensionapi.OpenState(e.host, state, 3)
+	f, ok := sdk.OpenState(e.host, state, 3)
 	if !ok {
 		return "", "", "", false
 	}
@@ -318,20 +318,20 @@ func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
 	return AuthorizeURL(app.ClientID, e.redirect(), state), nil
 }
 
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	link, perr := e.installURL(c.Org, c.Machine)
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
 	// The link is what connects a workspace, so an owner approves before the machine gets it.
 	if !e.shost.Approved(w, r, c, Name+".connect", "install") {
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
+	sdk.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
 }
 
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
@@ -339,7 +339,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := func(status int, title, body string) {
-		extensionapi.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
+		sdk.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
 	}
 	if msg := r.URL.Query().Get("error"); msg != "" {
 		page(http.StatusBadRequest, "Not connected", "Slack said: "+msg)
@@ -402,7 +402,7 @@ func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked s
 	return got.TeamName, linked, nil
 }
 
-// ConnectURL implements extensionapi.Connecter. An owner installs the org's own app from the dashboard
+// ConnectURL implements sdk.Connecter. An owner installs the org's own app from the dashboard
 // when setup made it and the workspace doesn't have it yet.
 func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	if !e.canInstall(org) {
@@ -415,7 +415,7 @@ func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	return AuthorizeURL(app.ClientID, e.redirect(), state), true
 }
 
-// FinishConnect implements extensionapi.Connecter.
+// FinishConnect implements sdk.Connecter.
 func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	_, _, err := e.installFrom(r, org, by, code)
 	return err
@@ -437,15 +437,15 @@ func (e *Ext) onShared(org string) bool {
 	return err == nil && e.ClientID != "" && st.App == nil && len(st.Installs) > 0 && st.Installs[0].AppID == ""
 }
 
-func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		App bool `json:"app"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	// Forgetting the org's own app is a different change from disconnecting: an approval for one is not
@@ -458,11 +458,11 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	if err := e.uninstall(c.Org, in.App); err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.shost.Connection(r.Context(), r, c.Org, c.Machine, "Slack", "", false)
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // Disconnect takes the org's workspace away, as `slack uninstall` does.
@@ -497,14 +497,14 @@ type Status struct {
 	Members   []Member `json:"members"`
 }
 
-func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	e.forgetGoneApp(r.Context(), c.Org, false)
 	st, err := e.get(c.Org)
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	out := Status{Configured: st.App != nil || e.onShared(c.Org), BotsReady: st.BotConfig != nil, Members: e.members(c.Org)}
@@ -521,47 +521,47 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensionap
 		out.Restricted, out.Mode = st.Policy.Restricted, modeOf(Workspace{Mode: st.Policy.Mode})
 	}
 	out.Classifier = e.Classify != nil
-	extensionapi.WriteJSON(w, http.StatusOK, out)
+	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
 // handleRestrict turns the linked-members-only rule on or off. Only machines may change who reaches agents.
-func (e *Ext) handleRestrict(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleRestrict(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		Restricted bool `json:"restricted"`
 	}
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	if err := e.setRestricted(c.Org, in.Restricted); err != nil {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]bool{"restricted": in.Restricted})
+	sdk.WriteJSON(w, http.StatusOK, map[string]bool{"restricted": in.Restricted})
 }
 
 // handleMode sets what people's messages to agents become. Only machines may change it.
-func (e *Ext) handleMode(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleMode(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		Mode string `json:"mode"`
 	}
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	if !ValidMode(in.Mode) {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mode %q is not send or auto", in.Mode))
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mode %q is not send or auto", in.Mode))
 		return
 	}
 	if err := e.setMode(c.Org, in.Mode); err != nil {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, map[string]any{"mode": in.Mode, "classifier": e.Classify != nil})
+	sdk.WriteJSON(w, http.StatusOK, map[string]any{"mode": in.Mode, "classifier": e.Classify != nil})
 }
 
 func modeOf(in Workspace) string {
@@ -573,52 +573,52 @@ func modeOf(in Workspace) string {
 
 // handleMembers links and unlinks the Slack users whose DMs and thread replies reach agents. Only
 // machines may change it: who can prompt the org's agents is not a mod's call.
-func (e *Ext) handleMembers(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleMembers(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		Op   string `json:"op"` // add, remove, list
 		User string `json:"user"`
 	}
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	if in.Op == "" || in.Op == "list" {
-		extensionapi.WriteJSON(w, http.StatusOK, e.members(c.Org))
+		sdk.WriteJSON(w, http.StatusOK, e.members(c.Org))
 		return
 	}
 	cl, _, perr := e.client(c.Org)
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
 	id, name, err := e.findUser(r.Context(), cl, c.Org, in.User)
 	if err != nil {
-		extensionapi.Fail(w, asPoolError(err))
+		sdk.Fail(w, asPoolError(err))
 		return
 	}
 	switch in.Op {
 	case "add":
 		m := Member{Org: c.Org, UserID: id, Name: name, AddedBy: c.Machine}
 		if err := e.addMember(m); err != nil {
-			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		}
-		extensionapi.WriteJSON(w, http.StatusOK, m)
+		sdk.WriteJSON(w, http.StatusOK, m)
 	case "remove":
 		ok, err := e.removeMember(c.Org, id)
 		if err != nil {
-			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		}
 		if !ok {
-			extensionapi.WriteError(w, http.StatusNotFound, "not_found", name+" is not linked to this org")
+			sdk.WriteError(w, http.StatusNotFound, "not_found", name+" is not linked to this org")
 			return
 		}
-		extensionapi.WriteJSON(w, http.StatusOK, map[string]string{"user_id": id, "name": name})
+		sdk.WriteJSON(w, http.StatusOK, map[string]string{"user_id": id, "name": name})
 	default:
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", "op is add, remove, or list")
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "op is add, remove, or list")
 	}
 }
 
@@ -769,12 +769,12 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 }
 
 // reachOf is a conversation as an extension that limits where machines reach is told of it.
-func (e *Ext) reachOf(org string, conv conversation, read bool) extensionapi.Reach {
+func (e *Ext) reachOf(org string, conv conversation, read bool) sdk.Reach {
 	tool := "message_slack"
 	if read {
 		tool = "read_slack"
 	}
-	r := extensionapi.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
+	r := sdk.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
 	if m, ok := e.Member(org, conv.user); ok && conv.user != "" {
 		r.UserMachine = m.AddedBy
 	}
@@ -940,7 +940,7 @@ func ref(channel, ts string) string {
 
 // Send posts a message for people. When an agent sends, replies in the thread it starts (or
 // continues), and in a DM it opens, are routed back to that agent.
-func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
 	if b, tok, ok := e.botFor(c.Org, replyTo); ok {
 		return e.sendAsBot(ctx, c.Org, b, tok, target, text, replyTo)
 	}
@@ -1053,12 +1053,12 @@ type ReadResult struct {
 	Messages []ReadMessage `json:"messages"`
 }
 
-func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.Allowed(w, c, Name) {
+func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.Allowed(w, c, Name) {
 		return
 	}
 	var in ReadRequest
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	cl, inst, perr := e.client(c.Org)
@@ -1072,21 +1072,21 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensionapi.
 		}
 	}
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
 	out, err := e.read(r.Context(), cl, inst, c, in, bot)
 	if err != nil {
-		extensionapi.Fail(w, asPoolError(err))
+		sdk.Fail(w, asPoolError(err))
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, out)
+	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
 // read reads a conversation with cl, or, for a channel the caller's agent's own bot is in, with bot: the
 // bot finds the private channels it was invited to, reads where the org's app is not, and its being there
 // lets the agent read the channel.
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensionapi.Caller, in ReadRequest, bot *Client) (ReadResult, error) {
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller, in ReadRequest, bot *Client) (ReadResult, error) {
 	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
 	member := false
@@ -1167,24 +1167,24 @@ func MethodAllowed(m string) bool {
 }
 
 // handleAPI calls one Slack Web API method with the org's bot token, for mods and tools.
-func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.Allowed(w, c, Name) {
+func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.Allowed(w, c, Name) {
 		return
 	}
 	var in struct {
 		Method string         `json:"method"`
 		Args   map[string]any `json:"args"`
 	}
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	if !MethodAllowed(in.Method) {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Slack method %q is not available (allowed: %s)", in.Method, strings.Join(methods, ", ")))
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Slack method %q is not available (allowed: %s)", in.Method, strings.Join(methods, ", ")))
 		return
 	}
 	cl, _, perr := e.client(c.Org)
 	if perr != nil {
-		extensionapi.Fail(w, perr)
+		sdk.Fail(w, perr)
 		return
 	}
 	if in.Args == nil {
@@ -1192,7 +1192,7 @@ func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensionapi.C
 	}
 	raw, err := cl.Call(r.Context(), in.Method, in.Args)
 	if err != nil {
-		extensionapi.Fail(w, asPoolError(err))
+		sdk.Fail(w, asPoolError(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1230,7 +1230,7 @@ func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
 	org := r.PathValue("org")
 	st, err := e.get(org)
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	var sealed []string
@@ -1241,14 +1241,14 @@ func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
 		sealed = append(sealed, st.Installs[0].SigningSealed)
 	}
 	if len(sealed) == 0 {
-		extensionapi.WriteError(w, http.StatusNotFound, "not_found", "no Slack app for this org")
+		sdk.WriteError(w, http.StatusNotFound, "not_found", "no Slack app for this org")
 		return
 	}
 	var secrets []string
 	for _, s := range sealed {
 		secret, err := e.unseal(s)
 		if err != nil {
-			extensionapi.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		}
 		secrets = append(secrets, secret)
@@ -1275,7 +1275,7 @@ func (e *Ext) verified(w http.ResponseWriter, r *http.Request, secrets ...string
 	var env envelope
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return env, false
 	}
 	err = errors.New("no signing secret is configured")
@@ -1285,11 +1285,11 @@ func (e *Ext) verified(w http.ResponseWriter, r *http.Request, secrets ...string
 		}
 	}
 	if err != nil {
-		extensionapi.WriteError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		sdk.WriteError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return env, false
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
-		extensionapi.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return env, false
 	}
 	if env.Type == "url_verification" {
@@ -1346,7 +1346,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	dm := ev.ChannelType == "im"
 	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
 	linked, _ := e.Member(org, ev.User)
-	front, hasFront := e.shost.Front(ctx, org, extensionapi.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
+	front, hasFront := e.shost.Front(ctx, org, sdk.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
@@ -1429,7 +1429,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 			react(ctx, "add", reactDelivered)
 		})
 	}
-	watch := extensionapi.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
+	watch := sdk.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
 	// A question for someone else is not one for the agents' copies to answer.
 	ask := note == "" && e.asks(ctx, org, inst, ev.Text)
 	if !ask {
@@ -1528,7 +1528,7 @@ func unwatched(s string) (channel, ts, app string) {
 // has done one or the other, when any took it in. What was said to an agent's own bot is marked and
 // answered by that bot, under its name. A message watched with no conversation, one an agent overheard,
 // gets 👀 alone, beside the 📨 it keeps.
-func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receipt) {
+func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 	// The org's app, or a bot by its app: nil where it has no token to speak with.
 	type speaker struct {
 		cl   Client
@@ -1565,7 +1565,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 		_, err := s.cl.Call(ctx, "chat.postMessage", args)
 		return err
 	}
-	slow := map[string][]extensionapi.Receipt{}
+	slow := map[string][]sdk.Receipt{}
 	var convs []string
 	for _, r := range rs {
 		channel, ts, app := unwatched(r.Message)
@@ -1581,9 +1581,9 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 			r.Agent = s.name
 		}
 		switch r.State {
-		case extensionapi.ReceiptRead:
+		case sdk.ReceiptRead:
 			react("add", reactRead)
-		case extensionapi.ReceiptSlow:
+		case sdk.ReceiptSlow:
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
 			}
@@ -1592,7 +1592,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensionapi.Receip
 			}
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
-		case extensionapi.ReceiptEnded:
+		case sdk.ReceiptEnded:
 			if r.Conversation == "" {
 				break // the same: no route to drop and no one to tell
 			}
@@ -1691,7 +1691,7 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 // reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
 // can't answer or the answer can't be posted, it queues the message for the agent itself, after
 // handOff marks the message as handed over. It reports whether it queued it.
-func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch extensionapi.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
+func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch sdk.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
 	if ask {
 		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
 		answer, perr := e.shost.Ask(actx, org, id, question, who)
@@ -1778,8 +1778,8 @@ func frontText(m Member, opened, note string, ev event) string {
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
-func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
-	out := extensionapi.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1, FrontPicker: true}
+func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
+	out := sdk.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1, FrontPicker: true}
 	st, err := e.get(org)
 	if err != nil {
 		out.Detail = "Could not read the org's Slack state."
@@ -1843,16 +1843,16 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 		} else {
 			out.Detail += " · open to the workspace"
 		}
-		out.Facts = []extensionapi.Fact{{Label: "Workspace", Value: in.TeamName}}
+		out.Facts = []sdk.Fact{{Label: "Workspace", Value: in.TeamName}}
 		if app != "" {
-			out.Facts = append(out.Facts, extensionapi.Fact{Label: "App", Value: app})
+			out.Facts = append(out.Facts, sdk.Fact{Label: "App", Value: app})
 		}
-		out.Facts = append(out.Facts, extensionapi.Fact{Label: "Who Reaches Agents", Value: reach})
+		out.Facts = append(out.Facts, sdk.Fact{Label: "Who Reaches Agents", Value: reach})
 		mode := modeLabel[modeOf(in)]
 		if modeOf(in) == ModeAuto && e.Classify == nil {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
-		out.Facts = append(out.Facts, extensionapi.Fact{Label: "Messages to Agents", Value: mode})
+		out.Facts = append(out.Facts, sdk.Fact{Label: "Messages to Agents", Value: mode})
 		// This is the org's app: hires with installed bots of their own hear where their bots were
 		// invited, whatever the mode. Other agents' bots overhear nothing.
 		heard := "Heard by Hires When Relevant"
@@ -1864,7 +1864,7 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 		} else if !on {
 			heard = "Not Heard (" + off + ")"
 		}
-		out.Facts = append(out.Facts, extensionapi.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})
+		out.Facts = append(out.Facts, sdk.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})
 		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
@@ -1872,8 +1872,8 @@ func (e *Ext) Summary(ctx context.Context, org string) extensionapi.Summary {
 
 // setupForm puts on a summary the form an owner fills in to give the org its own app from the dashboard:
 // what `slack setup` asks at a terminal.
-func (e *Ext) setupForm(out *extensionapi.Summary, org string) {
-	out.Form = []extensionapi.Field{
+func (e *Ext) setupForm(out *sdk.Summary, org string) {
+	out.Form = []sdk.Field{
 		{Name: "name", Label: "App Name", Value: DefaultAppName},
 		{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true},
 	}

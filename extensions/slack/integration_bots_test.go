@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/server/hires"
 )
 
 // botEvent sends an event as a bot's app: to its own events path, signed with its secret.

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // ApprovalChallenge is returned when an owner must approve a privileged action (such as setup or
@@ -19,43 +19,43 @@ type ApprovalChallenge struct {
 	Code string `json:"code"`
 }
 
-// SlackHost is the narrow host interface Slack uses in-process against extensionapi.Host.
+// SlackHost is the narrow host interface Slack uses in-process against sdk.Host.
 type SlackHost interface {
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
-	DeliverWatched(ctx context.Context, org, agent, text, from string, w extensionapi.Watch, files ...pool.Attachment) *pool.Error
+	DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...pool.Attachment) *pool.Error
 	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
 	Address(ctx context.Context, org, address string) (string, *pool.Error)
 	AgentName(ctx context.Context, org, agent string) string
 	MachinePhoto(ctx context.Context, org, machine string) string
-	Front(ctx context.Context, org string, from extensionapi.Sender) (agent string, ok bool)
+	Front(ctx context.Context, org string, from sdk.Sender) (agent string, ok bool)
 	AsApp(ctx context.Context, org, agent string) bool
 	Reached(ctx context.Context, org, agent, channel string)
-	Listeners(ctx context.Context, org string, from extensionapi.Sender) []extensionapi.Listener
-	MayReach(ctx context.Context, org, machine string, r extensionapi.Reach) error
+	Listeners(ctx context.Context, org string, from sdk.Sender) []sdk.Listener
+	MayReach(ctx context.Context, org, machine string, r sdk.Reach) error
 	Style(ctx context.Context, org string) string
 	HasOrg(ctx context.Context, org string) bool
-	Approved(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, action, what string) bool
-	CheckApproval(ctx context.Context, c extensionapi.Caller, action, what string) (*ApprovalChallenge, error)
+	Approved(w http.ResponseWriter, r *http.Request, c sdk.Caller, action, what string) bool
+	CheckApproval(ctx context.Context, c sdk.Caller, action, what string) (*ApprovalChallenge, error)
 	Connection(ctx context.Context, r *http.Request, org, by, name, workspace string, connected bool)
 	PublicURL() string
 	HandOff(w http.ResponseWriter, r *http.Request) bool
 	Log() *slog.Logger
 }
 
-// inProcessHost adapts the core extensionapi.Host to the narrowed SlackHost interface.
+// inProcessHost adapts the core sdk.Host to the narrowed SlackHost interface.
 type inProcessHost struct {
-	h extensionapi.Host
+	h sdk.Host
 }
 
 var _ SlackHost = (*inProcessHost)(nil)
 
-func newInProcessHost(h extensionapi.Host) *inProcessHost { return &inProcessHost{h: h} }
+func newInProcessHost(h sdk.Host) *inProcessHost { return &inProcessHost{h: h} }
 
 func (h *inProcessHost) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
 	return h.h.Deliver(ctx, org, agent, text, from)
 }
 
-func (h *inProcessHost) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensionapi.Watch, files ...pool.Attachment) *pool.Error {
+func (h *inProcessHost) DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...pool.Attachment) *pool.Error {
 	return h.h.DeliverWatched(ctx, org, agent, text, from, w, files...)
 }
 
@@ -75,7 +75,7 @@ func (h *inProcessHost) MachinePhoto(_ context.Context, org, machine string) str
 	return h.h.MachinePhoto(org, machine)
 }
 
-func (h *inProcessHost) Front(_ context.Context, org string, from extensionapi.Sender) (string, bool) {
+func (h *inProcessHost) Front(_ context.Context, org string, from sdk.Sender) (string, bool) {
 	return h.h.Front(org, from)
 }
 
@@ -87,11 +87,11 @@ func (h *inProcessHost) Reached(_ context.Context, org, agent, channel string) {
 	h.h.Reached(org, agent, channel)
 }
 
-func (h *inProcessHost) Listeners(_ context.Context, org string, from extensionapi.Sender) []extensionapi.Listener {
+func (h *inProcessHost) Listeners(_ context.Context, org string, from sdk.Sender) []sdk.Listener {
 	return h.h.Listeners(org, from)
 }
 
-func (h *inProcessHost) MayReach(_ context.Context, org, machine string, r extensionapi.Reach) error {
+func (h *inProcessHost) MayReach(_ context.Context, org, machine string, r sdk.Reach) error {
 	return h.h.MayReach(org, machine, r)
 }
 
@@ -103,19 +103,19 @@ func (h *inProcessHost) HasOrg(_ context.Context, org string) bool {
 	return h.h.HasOrg(org)
 }
 
-func (h *inProcessHost) Approved(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, action, what string) bool {
+func (h *inProcessHost) Approved(w http.ResponseWriter, r *http.Request, c sdk.Caller, action, what string) bool {
 	return h.h.Approved(w, r, c, action, what)
 }
 
-// CheckApproval invokes extensionapi.Host.Approved via a synthetic recorder so declarative commands
+// CheckApproval invokes sdk.Host.Approved via a synthetic recorder so declarative commands
 // can surface owner-approval challenges as open_and_wait steps without an HTTP ResponseWriter.
-func (h *inProcessHost) CheckApproval(ctx context.Context, c extensionapi.Caller, action, what string) (*ApprovalChallenge, error) {
+func (h *inProcessHost) CheckApproval(ctx context.Context, c sdk.Caller, action, what string) (*ApprovalChallenge, error) {
 	rec := &approvalRecorder{header: http.Header{}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/"+url.PathEscape(c.Org)+"/slack/"+action, nil)
 	if err != nil {
 		return nil, err
 	}
-	if hdr := extensionapi.ApprovalHeader(ctx); hdr != "" {
+	if hdr := sdk.ApprovalHeader(ctx); hdr != "" {
 		req.Header.Set(pool.ApprovalHeader, hdr)
 	}
 	if h.h.Approved(rec, req, c, action, what) {

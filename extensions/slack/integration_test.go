@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // fakeSlack is the slice of the Web API the server uses, recording every call.
@@ -552,7 +552,7 @@ func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
 	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state)); code != http.StatusOK {
 		t.Fatalf("callback %d: %s", code, page)
 	}
-	people := []extensionapi.PersonInfo{
+	people := []sdk.PersonInfo{
 		{UserID: "u_alex", Email: "alex@acme.dev", Machines: []string{"devbox", "laptop"}},
 		{UserID: "u_sam", Email: "sam@acme.dev", Machines: []string{"sambox"}},
 		{UserID: "u_kim"},
@@ -1058,7 +1058,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 	o, _, _, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
 	for _, s := range o.Server.Extensions {
-		sum, ok := s.(extensionapi.Summarizer)
+		sum, ok := s.(sdk.Summarizer)
 		if !ok {
 			continue
 		}

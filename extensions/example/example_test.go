@@ -9,18 +9,18 @@ import (
 	// Register the example extension via one blank import.
 	_ "contextdrop.dev/context-drop/extensions/example"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/orgserver/orgtest"
 )
 
 func TestBlankImportRegistersAndServesExampleExtension(t *testing.T) {
 	ctx := context.Background()
-	built, err := extensionapi.BuildAll(ctx, extensionapi.BuildContext{})
+	built, err := sdk.BuildAll(ctx, sdk.BuildContext{})
 	if err != nil {
 		t.Fatalf("BuildAll: %v", err)
 	}
-	if !slices.ContainsFunc(built, func(e extensionapi.Extension) bool { return e.Name() == "example" }) {
+	if !slices.ContainsFunc(built, func(e sdk.Extension) bool { return e.Name() == "example" }) {
 		t.Fatalf("example extension not registered by blank import")
 	}
 
@@ -60,8 +60,8 @@ func TestBlankImportRegistersAndServesExampleExtension(t *testing.T) {
 	}
 
 	// 4. Invoke the declarative CLI command.
-	var cmdRes extensionapi.CommandResponse
-	if err := c.Post(ctx, "extensions/example/command", extensionapi.CommandRequest{
+	var cmdRes sdk.CommandResponse
+	if err := c.Post(ctx, "extensions/example/command", sdk.CommandRequest{
 		Command: []string{"ping"},
 		Flags:   map[string]any{"text": "from-test"},
 	}, &cmdRes); err != nil {

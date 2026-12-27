@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/api/orgserver/logintest"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/server/hires"
+	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/server/orgserver/orgtest"
 )
 
 func init() {
@@ -49,14 +49,14 @@ const (
 	evChanged      = orgserver.EventChanged
 )
 
-func newOrg(t *testing.T, exts ...extensionapi.Extension) *org {
+func newOrg(t *testing.T, exts ...sdk.Extension) *org {
 	return &org{Org: orgtest.NewOrg(t, exts...)}
 }
-func newAccounts(t *testing.T, exts ...extensionapi.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...sdk.Extension) (*org, *logintest.Provider) {
 	o, p := orgtest.NewAccounts(t, exts...)
 	return &org{Org: o}, p
 }
-func newLab(t *testing.T, exts ...extensionapi.Extension) lab { return orgtest.NewLab(t, exts...) }
+func newLab(t *testing.T, exts ...sdk.Extension) lab { return orgtest.NewLab(t, exts...) }
 func newFakeWorker(t *testing.T) *fakeWorker {
 	return orgtest.NewFakeWorker(t, "message_slack", "read_slack")
 }
@@ -81,7 +81,7 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 func logged(t *testing.T, b *browser, orgName, event string) []string {
 	return orgtest.Logged(t, b, orgName, event)
 }
-func integration(t *testing.T, b *browser, orgName, name string) extensionapi.Summary {
+func integration(t *testing.T, b *browser, orgName, name string) sdk.Summary {
 	return orgtest.Integration(t, b, orgName, name)
 }
 func clickConnect(t *testing.T, b *browser, orgName, name string) (int, *url.URL) {

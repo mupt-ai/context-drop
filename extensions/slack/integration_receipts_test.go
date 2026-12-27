@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 // reactions lists the reactions added to (or, with remove, taken off) one Slack message, in order.

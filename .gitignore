@@ -1,8 +1,5 @@
 # Binaries
-/cli/bin/
-/cli/cdrop
-/cli/context-drop
-/cli/context-drop-server
+/bin/
 /dist/
 
 # Local env/secrets
@@ -14,7 +11,6 @@
 *.key
 
 # Local dev storage
-/cli/.data/
 /.data/
 /.data-mods/
 

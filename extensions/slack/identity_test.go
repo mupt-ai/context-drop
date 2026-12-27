@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/client/agents"
 )
 
 // Every harness has a picture its agents post under, and it is one Slack takes: a PNG, square.

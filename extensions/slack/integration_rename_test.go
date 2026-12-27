@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 type renamed struct{ Name, Agent, Apps string }

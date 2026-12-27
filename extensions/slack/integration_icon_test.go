@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
 )
 
@@ -121,7 +121,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	shown := func(name string) string {
 		return "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png "+name))
 	}
-	bot := func() extensionapi.App {
+	bot := func() sdk.App {
 		t.Helper()
 		return consoleAgents(t, l.Ada)["ops"].Sources[0].Apps[0]
 	}
@@ -140,7 +140,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	fs.mu.Unlock()
 	// The roster must return the installed bot even while its decorative picture
 	// is still held at the provider. Subsequent reads should pick up the image.
-	list := make(chan extensionapi.App, 1)
+	list := make(chan sdk.App, 1)
 	go func() {
 		defer close(list)
 		list <- bot()

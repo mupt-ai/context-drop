@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 const Name = "github"
@@ -24,7 +24,7 @@ type Ext struct {
 	API string
 	// AgentScope checks current repository grants and, on direct calls, the named tool.
 	AgentScope  func(org, machine, host, tool string) ([]string, error)
-	host        extensionapi.Host
+	host        sdk.Host
 	base, login string
 	mu          sync.Mutex
 	tokens      map[tokenKey]cachedToken
@@ -40,7 +40,7 @@ type install struct {
 func (e *Ext) Name() string           { return Name }
 func (e *Ext) Capabilities() []string { return []string{"github:read", "github:write"} }
 func (e *Ext) Owns(string) bool       { return false }
-func (e *Ext) Send(context.Context, extensionapi.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "use a named GitHub tool")
 }
 func (e *Ext) Public(m *http.ServeMux) {
@@ -48,7 +48,7 @@ func (e *Ext) Public(m *http.ServeMux) {
 		m.HandleFunc("GET /v1/github/oauth", e.callback)
 	}
 }
-func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
+func (e *Ext) Register(m *http.ServeMux, h sdk.Host) error {
 	if err := e.App.Validate(); err != nil {
 		return err
 	}
@@ -66,16 +66,16 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 	}
 	e.Public(m)
 	m.HandleFunc("POST /v1/{org}/github/install", h.Authed(e.handleInstall))
-	m.HandleFunc("POST /v1/{org}/github/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-		if extensionapi.MachinesOnly(w, c) {
-			extensionapi.WriteJSON(w, 200, struct {
-				extensionapi.Summary
+	m.HandleFunc("POST /v1/{org}/github/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+		if sdk.MachinesOnly(w, c) {
+			sdk.WriteJSON(w, 200, struct {
+				sdk.Summary
 				AppAvailable bool `json:"app_available"`
 			}{e.Summary(r.Context(), c.Org), e.App.Slug != ""})
 		}
 	}))
-	m.HandleFunc("POST /v1/{org}/github/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-		if !extensionapi.MachinesOnly(w, c) || !h.Approved(w, r, c, "github.disconnect", "") {
+	m.HandleFunc("POST /v1/{org}/github/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+		if !sdk.MachinesOnly(w, c) || !h.Approved(w, r, c, "github.disconnect", "") {
 			return
 		}
 		if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
@@ -83,9 +83,9 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 			return
 		}
 		h.Connection(r, c.Org, c.Machine, "GitHub", "", false)
-		extensionapi.WriteJSON(w, 200, map[string]bool{"ok": true})
+		sdk.WriteJSON(w, 200, map[string]bool{"ok": true})
 	}))
-	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c extensionapi.WebCaller) {
+	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 		i, err := e.load(c.Org)
 		if err != nil {
 			fail(w, err)
@@ -102,18 +102,18 @@ func (e *Ext) Register(m *http.ServeMux, h extensionapi.Host) error {
 				return
 			}
 		}
-		extensionapi.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
+		sdk.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
 	}))
 	for _, tool := range slices.Concat(Reads, Writes) {
-		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
+		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 			e.handleTool(w, r, c, tool)
 		}))
 	}
 	return nil
 }
 
-// HandleMethod implements extensionapi.MethodHandler.
-func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, method string) bool {
+// HandleMethod implements sdk.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
 	if !slices.Contains(Reads, method) && !slices.Contains(Writes, method) {
 		return false
 	}
@@ -121,18 +121,18 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensionap
 	return true
 }
 
-func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, tool string) {
+func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller, tool string) {
 	write := slices.Contains(Writes, tool)
 	if write {
-		if !extensionapi.Allowed(w, c, "github:write") {
+		if !sdk.Allowed(w, c, "github:write") {
 			return
 		}
 	} else if !c.May("github:read") && !c.May("github") {
-		extensionapi.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", c.Mod, "github:read"))
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", c.Mod, "github:read"))
 		return
 	}
 	var in Input
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	machine := c.Machine
@@ -164,7 +164,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensionapi.
 		fail(w, err)
 		return
 	}
-	extensionapi.WriteJSON(w, 200, out)
+	sdk.WriteJSON(w, 200, out)
 }
 func (a App) Validate() error {
 	if a == (App{}) {
@@ -179,10 +179,10 @@ func (a App) Validate() error {
 func fail(w http.ResponseWriter, err error) {
 	var p *pool.Error
 	if errors.As(err, &p) {
-		extensionapi.Fail(w, p)
+		sdk.Fail(w, p)
 		return
 	}
-	extensionapi.WriteError(w, 422, "github", err.Error())
+	sdk.WriteError(w, 422, "github", err.Error())
 }
 func (e *Ext) load(org string) (install, error) {
 	var i install
@@ -268,12 +268,12 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	}
 	return e.save(ctx, org, install{PAT: sealed, Account: me.Login, By: by, Since: time.Now().UTC()})
 }
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensionapi.Caller) {
-	if !extensionapi.MachinesOnly(w, c) {
+func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !sdk.MachinesOnly(w, c) {
 		return
 	}
 	var in struct{ Token string }
-	if !extensionapi.Decode(w, r, &in) {
+	if !sdk.Decode(w, r, &in) {
 		return
 	}
 	if !e.host.Approved(w, r, c, "github.connect", in.Token) {
@@ -285,28 +285,28 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensiona
 			return
 		}
 		e.host.Connection(r, c.Org, c.Machine, "GitHub", "", true)
-		extensionapi.WriteJSON(w, 200, map[string]bool{"connected": true})
+		sdk.WriteJSON(w, 200, map[string]bool{"connected": true})
 		return
 	}
-	state, err := extensionapi.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
+	state, err := sdk.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	link, ok := e.ConnectURL(c.Org, state)
 	if !ok {
-		extensionapi.WriteError(w, 400, "bad_request", "this server has no GitHub App; use a fine-grained token")
+		sdk.WriteError(w, 400, "bad_request", "this server has no GitHub App; use a fine-grained token")
 		return
 	}
-	extensionapi.WriteJSON(w, 200, map[string]string{"url": link})
+	sdk.WriteJSON(w, 200, map[string]string{"url": link})
 }
 
-// NormalizeRepo implements extensionapi.RepoProvider.
+// NormalizeRepo implements sdk.RepoProvider.
 func (e *Ext) NormalizeRepo(raw string) (string, error) { return RepoName(raw) }
 
-func (e *Ext) Summary(_ context.Context, org string) extensionapi.Summary {
+func (e *Ext) Summary(_ context.Context, org string) sdk.Summary {
 	i, _ := e.load(org)
-	s := extensionapi.Summary{
+	s := sdk.Summary{
 		Title:         "GitHub",
 		Icon:          "github",
 		Docs:          "github",

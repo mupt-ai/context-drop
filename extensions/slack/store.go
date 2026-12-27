@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Workspace is an org's connection to one Slack workspace. The bot token is stored sealed.
@@ -203,7 +203,7 @@ type taken struct{ team string }
 func (t taken) Error() string {
 	return "Slack workspace " + t.team + " is already connected to another org"
 }
-func (taken) Unwrap() error { return extensionapi.ErrTaken }
+func (taken) Unwrap() error { return sdk.ErrTaken }
 
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
@@ -215,7 +215,7 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensionapi.ErrTaken) {
+	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, sdk.ErrTaken) {
 		return taken{in.TeamName}
 	} else if err != nil {
 		return err
@@ -359,13 +359,13 @@ func (e *Ext) members(org string) []Member {
 // machine their Slack account was linked from. Someone nobody linked is nobody the org knows. It also says
 // which message it is, so one message handed to several agents, or heard by several apps, is one message.
 func (e *Ext) asPerson(ctx context.Context, org string, ev event) context.Context {
-	ctx = extensionapi.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
+	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
 	m, ok := e.Member(org, ev.User)
 	if !ok || m.AddedBy == "" {
 		return ctx
 	}
 	id, _ := e.host.Person(org, m.AddedBy)
-	return extensionapi.WithRequester(ctx, id)
+	return sdk.WithRequester(ctx, id)
 }
 
 // Member returns the linked member with this Slack user ID.
