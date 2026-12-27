@@ -1,5 +1,5 @@
 ---
-title: "Message agents"
+title: "Message Agents"
 description: "Your words become the agent's next prompt."
 icon: "paper-plane"
 ---
@@ -12,14 +12,14 @@ curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
 
 A busy agent takes the message in without dropping what it is doing.
 
-## Send safely
+## Send Safely
 
 If you did not get an answer, retry with the same `Idempotency-Key` header. Within a day the message is delivered once, and the retry answers `200` with `"duplicate": true`. The retry does not replay delivery details.
 
 - `409 unconfirmed`: the first try is still on its way, or its machine never answered. Look at the agent before sending with a new key.
 - `409 conflict`: that key was used for a different message.
 
-## The "another session" note
+## The "Another Session" Note
 
 cdrop adds nothing to your message. Claude Code adds its own note to anything not typed into it, so on your own machine cdrop types your message into an idle Claude Code, and it arrives as if you wrote it there.
 
@@ -30,7 +30,7 @@ The note stays when:
 - your message starts with `/`, `!` or `#`
 - it is a teammate's agent
 
-## See how a message was sent
+## See How a Message Was Sent
 
 A `202` response can include `delivery_method`, the transport the daemon actually used. `claude_terminal` means cdrop submitted the message in Claude Code's input box, without peer framing. `claude_peer_socket` means it used Claude Code's peer messaging instead. For a subagent, the method describes how the message reached its parent, not whether the parent forwarded it.
 

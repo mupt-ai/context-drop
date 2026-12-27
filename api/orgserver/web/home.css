@@ -21,13 +21,14 @@
 .band h1 { font-size: 48px; line-height: 1.1; font-weight: 450; letter-spacing: -0.035em; }
 .band h1 u { text-decoration: underline; text-decoration-color: hsl(var(--brand)); text-decoration-thickness: 2px; text-underline-offset: 8px; }
 .band-sub { margin-top: 16px; text-wrap: balance; font-size: 16px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
-.install { display: grid; gap: 12px; min-width: 0; }
+.install { display: grid; gap: 28px; min-width: 0; }
+.way { display: grid; gap: 8px; min-width: 0; }
+.way h2 { font-size: 13px; font-weight: 500; color: hsl(var(--foreground)); }
+.way p { font-size: 13px; color: hsl(var(--faint)); }
 .install .command { background: hsl(var(--background)); }
-.then { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: hsl(var(--faint)); }
+.install .prompt-cmd { border-color: hsl(var(--brand) / 0.45); }
 /* A narrow phone breaks the URL rather than pushing the box past the screen. */
 .install .command .text { overflow-wrap: anywhere; }
-.chip-cmd.command { width: auto; padding: 4px 8px 4px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; align-items: center; }
-.chip-cmd .icon { width: 12px; height: 12px; margin: 0; }
 
 /* ——— Works with: each agent's mark beside the command that starts it. ——— */
 .works { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 20px var(--gutter); border-bottom: 1px solid hsl(var(--border)); }

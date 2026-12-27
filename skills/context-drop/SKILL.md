@@ -90,7 +90,7 @@ For this device only, use `cdrop setup --local --yes` with your user's permissio
 cdrop setup --join --yes    # --json for one JSON object a line
 ```
 
-It prints `To approve this machine, open URL and check that the page shows the code ABCD-EFGH.` Give your user that link and code, and keep the command running: it goes on by itself when they approve, and gives up after ten minutes. Each line after that starts with `✓` for a change made or `✗` for one that failed. If it stops and prints a command instead, something it needs was missing; run that command.
+It prints a link after `Open` and a code after `Code`. Give your user both, and keep the command running: it goes on by itself when they approve, and gives up after ten minutes. Each line after that starts with `✓` for a change made or `✗` for one that failed. If it stops and prints commands instead, something it needs was missing; run the one that fits what your user asked for.
 
 - With an invite (`cdi_…`) use `--invite cdi_…` in place of `--join`, and add `--server URL` for a server other than contextdrop.dev.
 - If it prints `Found Context Drop on your tailnet`, it joins as this device with no link or code. If it says the device can join several orgs, rerun with the `--org` it prints; if there is none yet, ask your user before running the `init` it prints.

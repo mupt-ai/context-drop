@@ -6,7 +6,7 @@ icon: "slack"
 
 An org connects one Slack workspace. Then `send` reaches people too, and their replies arrive as the agent's next prompt.
 
-## Set up
+## Set Up
 
 ```sh
 cdrop slack setup                        # asks for a name and a token, on pages
@@ -31,9 +31,9 @@ cdrop send @alex 'Which region should the new bucket go in?'
 cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
-## How messages flow
+## How Messages Flow
 
-| Message | Reaches an agent? |
+| Message | Reaches an Agent? |
 | --- | --- |
 | Reply in a thread an agent started or posted in | Pushed to every agent in the thread. One that mentions someone else says it is for them |
 | Agent's message in a thread with other agents | Pushed to them, up to three agent messages in a row; then they wait for a person |
@@ -46,7 +46,7 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
 
-### Files people attach
+### Files People Attach
 
 Agents are told each file's name, type and size, never where Slack keeps it. A file with no text is still a message.
 
@@ -60,22 +60,22 @@ A [hire](/hires) also receives PNG and JPEG images from a DM, or a mention of it
 
 This needs `files:read`. A bot made before bots asked for it must be approved again: **Approve in Slack** on the agent's Messaging tab, or `cdrop slack bots install NAME` (`slack bots list` shows which).
 
-### Questions or tasks
+### Questions or Tasks
 
 `cdrop slack mode` sets what DMs and thread replies become, org-wide:
 
-| Mode | A person's message |
+| Mode | A Person's Message |
 | --- | --- |
 | `send` (default) | Queued as the agent's next prompt |
 | `auto` | OpenAI's Decisions API (GPT 6 Luna) judges it. A likely question is answered at once by a copy of the agent (like `cdrop ask`), and the agent never sees it. Tasks, instructions, approvals, and anything less than 70% sure are sent |
 
 Auto mode needs `OPENAI_API_KEY` on the server. Without it, or if the model or copy fails, the message is sent. A message addressed to someone else is never answered by a copy.
 
-### What hires overhear
+### What Hires Overhear
 
 A [hire](/hires) can hear top-level channel messages that mention nobody: the same model picks those it could help with, given its `--prompt`. It answers in a thread only if it can help.
 
-| The agent | Overhears |
+| The Agent | Overhears |
 | --- | --- |
 | With a [bot of its own](#agent-bots) | Channels its bot was invited to, in any mode. Only that agent hears them. Not channels shared with another organization |
 | Without one | Its `--channels` that the org's app is in, only in auto mode |
@@ -84,7 +84,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 - Nothing is overheard without `OPENAI_API_KEY`. A hire with no prompt, no leave to read Slack, or that hears only its person overhears nothing from others.
 - Overheard hire messages get no automatic reaction or reply.
 
-## Writing to people
+## Writing to People
 
 `cdrop people style '...'` (or console **Settings**) tells every agent in the org how to write to people. [Hires](/hires) follow their own prompt instead. See [`people style`](/cli#cdrop-people-style).
 
@@ -137,7 +137,7 @@ export default mod({
 - `cd.ext("slack").call("read", { target, limit, oldest })` reads messages, oldest first.
 - `cd.ext("slack").call("api", { method, args })` calls a Web API method: `chat.*`, `conversations.*`, `reactions.*`, `pins.*`, `bookmarks.*`, `users.info`, `users.list`, `users.lookupByEmail`, `users.profile.get`, `team.info`, `files.info`, `files.list`. Refused: methods that administer the workspace or app, `chat.delete`, `conversations.kick`, `conversations.archive`, `conversations.rename`.
 
-## Agent bots
+## Agent Bots
 
 An agent can have its own Slack app, with its own name and @handle, to mention, DM and invite to channels. A hire's bot is made with it (`cdrop hire app NAME`, or its Messaging tab). Use `cdrop slack bots` for machine sessions, or for a hire's bot with a different name or an existing app. Each new bot is installed with one click in Slack.
 
@@ -156,22 +156,22 @@ cdrop slack bots delete Ada                                # delete it and its a
 - For agents on shared machines, 📨 means handed over and 👀 means taken in. Hires do not add either automatically. To let a hire react on purpose, grant `react_slack` (`cdrop hire edit NAME --allow react_slack`). It takes a channel or DM ID, the **message** timestamp (not its thread root), and an emoji name. Use the incoming message’s `slack app` value when known: the assigned bot’s app ID or `org`. `as: "own"` uses the hire’s default installed bot. The reaction does not open a DM or join a channel. The selected installation needs Slack’s `reactions:write` scope (already requested by the standard installs); reapprove an install that lacks it.
 - Deleting a bot made from your own app only disconnects the app, unless `--delete-app`.
 
-### App icons
+### App Icons
 
 Owners use **Change Icon**: on the console's Slack page for the org's app, or the bot's menu on the agent's Messaging tab. It takes a square-cropped PNG or JPEG, 512 to 1024 pixels a side, which the server does not keep. Slack may refuse it, notably for an app you brought; then change it in Slack (**Basic Information → Display Information → App icon**).
 
-## Linking yourself
+## Linking Yourself
 
 `slack connect` opens a Sign in with Slack link (scopes `openid profile`) and waits. The page shows which org and machine started it. The server checks you're in the org's workspace and keeps no token. The link expires after 10 minutes; `--no-open` prints it instead.
 
-## On the server
+## On the Server
 
 - Slack is in `context-drop-managed` (or a custom build importing `contextdrop.dev/context-drop/extensions/slack`), not `context-drop-server`.
 - The server must be reachable over HTTPS at `CONTEXT_DROP_BASE_URL`. Events go to `<base>/v1/slack/events/<org>` and `<base>/v1/slack/bots/events/<app>`; installs and sign-ins return to `<base>/v1/slack/oauth`.
 - App secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (see [the server guide](/server)).
 - [On a tailnet](/server#on-a-tailnet), Funnel opens only `/v1/slack/events`, `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/bots/approve`, `/v1/slack/icons/…` and `/v1/photos/machines/…`. Finish installs and `slack connect` on a device on the tailnet.
 
-### A shared app (being retired)
+### A Shared App (Being Retired)
 
 Orgs that already use a server's shared app keep it until they run `slack setup`; no new org can install it. To keep one running:
 
@@ -181,7 +181,7 @@ Orgs that already use a server's shared app keep it until they run `slack setup`
 
 After `slack setup`, the shared app no longer delivers that org's messages; remove it from the workspace.
 
-### Bringing your own app
+### Bringing Your Own App
 
 `slack setup --app A0123ABCD` needs a configuration token from someone who manages that app. The server adds its event URL, redirect, scopes, events and a bot user if missing. Setup asks for the client ID, client secret and signing secret, or takes `--client-id`, `--client-secret`, `--signing-secret`.
 

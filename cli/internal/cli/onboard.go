@@ -31,6 +31,7 @@ const (
 	howBrowser = "browser" // a person approves it on the console
 	howInvite  = "invite"  // with an invite another machine made
 	howNewOrg  = "new"     // by starting an org
+	howLocal   = "local"   // not at all: this device only
 )
 
 // machineFlags are every choice setup takes as a flag.
@@ -568,7 +569,7 @@ func runMachineSetup(cmd *cobra.Command, f *machineFlags) error {
 	return runSetupLines(cmd, p)
 }
 
-const sessionHint = "Try your running sessions first. Restart a session only if it needs to load a new integration."
+const sessionHint = "If a running agent can't find cdrop, restart it."
 
 // runSetupLines is setup with nobody to ask: it never waits for a key. What it was not told and cannot
 // default stops it before anything changes, with the command that says it.
@@ -595,9 +596,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 		}
 	}
 	if !f.agentsOnly && !p.state.joined && p.how == "" {
-		return fmt.Errorf("this machine is not in an org yet, and setup has no terminal to ask how it gets into one. "+
-			"For this device only, run `cdrop setup --local --yes`. With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
-			"with an invite from `cdrop machines invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
+		return errors.New(p.waysIn())
 	}
 	// Changing a person's harness config takes their say-so: --yes, or naming the harnesses.
 	todo := p.harnessTodo()
@@ -607,9 +606,8 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 			for _, s := range todo {
 				lines = append(lines, "  - "+harnessNames[s.Kind]+": "+s.What)
 			}
-			return fmt.Errorf("setup would change these agent harnesses, and has no terminal to ask first:\n%s\n\n"+
-				"--agents claude,codex names the harnesses to change, --no-mcp, --no-reply, --no-briefing, and --no-deliver leave a part out, and --no-agents changes none. "+
-				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
+			return fmt.Errorf("setup needs your say-so to change these, and has no terminal to ask. Nothing was changed.\n\n%s\n\n"+
+				"To change fewer, name the agents with --agents claude,codex, or use --no-agents for none. To make these changes, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
 		}
 		p.kinds = map[string]bool{}
 		defer fmt.Fprintf(out, "To install the cdrop skill, run `cdrop setup agents`.\n")
@@ -620,52 +618,76 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	if !f.agentsOnly && !p.state.joined {
 		err := p.connect(cmd.Context(), func(req pool.DeviceStart, opened bool) {
 			emit(map[string]any{"event": "approval", "url": req.URL, "code": req.Code, "expires_in_seconds": int(approvalWait.Seconds())})
-			fmt.Fprintf(out, "To approve this machine, open %s and check that the page shows the code %s. If you are an agent, give your person that link and code. Waiting up to 10 minutes.\n", req.URL, req.Code)
+			fmt.Fprint(out, approvalText(paintFor(out), req))
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "✓ "+p.joinedLine())
+		sayStep(out, "✓ "+p.joinedLine())
 	}
 	changed := 0
 	p.apply(func(c setupChange) {
 		changed++
-		fmt.Fprintln(out, c.line())
+		sayStep(out, c.line())
 	})
 	emit(p.result)
 	if err := p.failed(); err != nil {
 		return err
 	}
 	if changed == 0 && !p.connected {
-		fmt.Fprintln(out, "✓ Nothing to change: this machine is set up.")
+		sayStep(out, "✓ Nothing to change: this machine is set up.")
 	}
-	if len(todo) > 0 && len(p.kinds) > 0 {
-		fmt.Fprintln(out, sessionHint)
-	}
-	if f.local || p.connected || changed > 0 {
-		for _, line := range p.afterLines() {
+	if after := p.afterLines(); len(after) > 0 && (f.local || p.connected || changed > 0) {
+		fmt.Fprintln(out, "\nNext:")
+		for _, line := range paintFor(out).pairs(after, paintFor(out).cyan) {
 			fmt.Fprintln(out, line)
 		}
+	}
+	if len(todo) > 0 && len(p.kinds) > 0 {
+		fmt.Fprintln(out, "\n"+sessionHint)
 	}
 	return nil
 }
 
-// afterLines say what to do next, once a machine is set up.
-func (p *setupPlan) afterLines() []string {
+// approvalText asks for a person to approve this machine: the link and the code each on a line of their own,
+// for an agent to pass on.
+func approvalText(p painter, req pool.DeviceStart) string {
+	return fmt.Sprintf("\nApprove this machine in a browser:\n\n  Open  %s\n  Code  %s\n\n"+
+		"Check that the page shows the same code. If you are an agent, give your person both.\n"+
+		"Waiting up to 10 minutes. This goes on by itself once it is approved.\n\n", p.cyan(req.URL), p.bold(req.Code))
+}
+
+// waysIn is what setup says when it was not told how to set this machine up and has nobody to ask: a command
+// for each way, the likeliest last, where an agent looks.
+func (p *setupPlan) waysIn() string {
+	join := p.command(true)
+	as := func(flag string) string { return strings.Replace(join, "--join", flag, 1) }
+	rows := [][2]string{{"cdrop setup --local --yes", "this computer only, no account"},
+		{as("--invite cdi_…"), "join an org with an invite"}, {as("--new-org NAME"), "start an org"}}
+	return "setup has no terminal to ask how to set this machine up. Nothing was changed.\n\n" +
+		strings.Join(painter(false).pairs(rows, func(s string) string { return s }), "\n") +
+		"\n\n--yes lets the agents here run cdrop without asking, and adds a cdrop skill to each.\n\n" +
+		"To join an org by approving this machine in a browser, run:\n\n  " + join
+}
+
+// afterLines are the commands to run next, once a machine is set up, and what each does.
+func (p *setupPlan) afterLines() [][2]string {
+	list := [2]string{"cdrop list --all", "see your agents"}
 	if p.flags.local {
-		return []string{"Local only: no org, daemon, sharing or uploads.", `Run cdrop list --all, then cdrop read ID or cdrop send ID "hello".`}
+		return [][2]string{list, {`cdrop send ID "hello"`, "message one"}}
 	}
 	if p.flags.agentsOnly || !p.state.joined {
 		return nil
 	}
-	var lines []string
-	if !p.share.all && !p.flags.noDaemon {
-		lines = append(lines, "No agent is on the org's network until you add it: run `cdrop share` to pick some, or `cdrop share self` from inside an agent.")
+	lines := [][2]string{list}
+	switch {
+	case p.flags.noDaemon:
+		lines = append(lines, [2]string{"cdrop setup", "keep this machine connected: the daemon is not installed"})
+	case !p.share.all:
+		lines = append(lines, [2]string{"cdrop share", "pick agents for the org to see: none are shared until you do"},
+			[2]string{"cdrop share self", "the same, for the agent that runs it"})
 	}
-	if p.flags.noDaemon {
-		lines = append(lines, "The daemon is not installed; run `cdrop setup` to keep this machine connected.")
-	}
-	return append(lines, "Try `cdrop list`, then `cdrop send TARGET \"hello\"`.")
+	return lines
 }
 
 // command is the setup command that says what this run was told, and yes: what to run instead. join
@@ -709,41 +731,25 @@ func (p *setupPlan) command(join bool) string {
 	return strings.Join(append(words, "--yes"), " ")
 }
 
-const setupLong = "For this device only, run `cdrop setup --local`. No account, server, sharing or daemon.\n" +
-	"Installs the CLI skill, permissions and Pi messaging extension. MCP and briefings stay optional.\n" +
-	"Local setup disables uploads and refuses machines already in an org.\n\n" +
-	"Without --local, setup does three things:\n\n" +
-	"  1. Puts the machine in an org: a person approves it in their browser (--join), or it uses an invite\n" +
-	"     (--invite cdi_…, from `cdrop machines invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
-	"  2. Runs the daemon in the background from login on, which keeps the machine connected. A connected\n" +
-	"     machine shares no agents: the org reaches only the ones you add with `cdrop share`.\n" +
-	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
-	"     --accept says who may message shared agents: org (the default), mine, or none. --allow-start\n" +
-	"     says who may start new agents here with `cdrop start --machine`: org, mine, machine names, or\n" +
-	"     people's IDs. Nobody may by default. They choose the command line that starts the agent too\n" +
-	"     (start --command), so it is any program run as you, and may stop the agents this machine shares\n" +
-	"     (`cdrop stop`).\n" +
-	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Antigravity)\n" +
-	"     the cdrop CLI skill and allows Context Drop commands and tools without approval prompts.\n" +
-	"     MCP (--mcp) and session-start briefings (--briefing) are separate opt-ins, even with --yes.\n" +
-	"     On a machine that takes messages it also sets Claude Code to take them without asking, so they\n" +
-	"     reach sessions that run commands without asking; `setup agents --help` says what that lets in.\n\n" +
-	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
-	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
-	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
-	"  cdrop setup --join --yes\n\n" +
-	"On a server in your tailnet (found by itself when --server is not given) it joins as this device, with no\n" +
-	"link or code; --org names the org when the device can join several.\n\n" +
-	"Elsewhere it prints `To approve this machine, open URL … code ABCD-EFGH`: give your person that link and code,\n" +
-	"and keep the command running; it goes on by itself when they approve, and gives up after 10 minutes. Every\n" +
-	"line it prints after that starts with ✓ for a change made or ✗ for one that failed, and it exits non-zero\n" +
-	"if any failed. --json prints one JSON object a line instead: {\"event\":\"approval\",\"url\":…,\"code\":…} as soon\n" +
-	"as there is a link, then {\"event\":\"done\",\"org\":…,\"machine\":…,\"daemon\":{…},\"agents\":[…]}. When setup is not\n" +
-	"told something it needs, it changes nothing, exits non-zero, and prints the command to run instead.\n" +
-	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp, --no-reply, --no-briefing, and\n" +
-	"--no-deliver leave a part out, and --no-daemon and --no-agents skip a whole step. Running it again changes\n" +
-	"only what is missing.\n\n" +
-	"Then add agents to the org: `cdrop share` (from inside an agent, `cdrop share self`)."
+const setupLong = "Set up cdrop on this machine. Run it alone in a terminal, and it asks one thing at a time.\n\n" +
+	"  cdrop setup                  asks\n" +
+	"  cdrop setup --local --yes    this computer only: no account, no daemon\n" +
+	"  cdrop setup --join --yes     join an org; you approve this machine in a browser\n\n" +
+	"What it does:\n\n" +
+	"  1. Joins your org: --join, --invite or --new-org. On a tailnet server it needs none of them.\n" +
+	"  2. Runs a daemon in the background that keeps this machine connected. No agent is shared until\n" +
+	"     you run `cdrop share`, or pass --share or --share-all.\n" +
+	"  3. Gives the coding agents here a cdrop skill, and lets them run cdrop without asking. Claude Code\n" +
+	"     also takes messages without asking. `cdrop setup agents --help` says what that lets in.\n\n" +
+	"Whoever --allow-start names can run any program here as you, and stop the agents you share.\n\n" +
+	"For agents and scripts:\n\n" +
+	"  - With no terminal, or with --yes, it never asks. If something is missing it changes nothing and\n" +
+	"    prints the command to run.\n" +
+	"  - --join prints a link and a code. Give your person both, and keep the command running: it goes on\n" +
+	"    once they approve, and gives up after 10 minutes.\n" +
+	"  - Then each change is a line that starts with ✓, or ✗ if it failed. It exits non-zero if any did.\n" +
+	"  - --json prints one JSON object a line instead: an \"approval\" event, then a \"done\" event.\n\n" +
+	"Run it again to change something. It changes only what you say."
 
 func newInitCommand() *cobra.Command {
 	f := machineFlags{mustJoin: true, lenient: true}

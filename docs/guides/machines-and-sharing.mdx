@@ -1,5 +1,5 @@
 ---
-title: "Machines and sharing"
+title: "Machines and Sharing"
 description: "Each machine's owner decides what the org can see and do."
 icon: "desktop"
 ---
@@ -11,7 +11,9 @@ curl -fsSL https://cdrop.dev/install.sh | bash
 cdrop setup
 ```
 
-## Share agents
+Or have your coding agent do it: "Set up cdrop for me. Read https://cdrop.dev/agents.md and follow it."
+
+## Share Agents
 
 A connected machine shares nothing until you say so.
 
@@ -22,9 +24,9 @@ A connected machine shares nothing until you say so.
 | `cdrop setup --share-all` | Every agent on the machine |
 | `cdrop unshare` | Takes it back |
 
-## Who can do what
+## Who Can Do What
 
-| Choice | Set with |
+| Choice | Set With |
 | --- | --- |
 | Who can message your agents: the org, only your own machines, or nobody | `cdrop setup --accept org\|mine\|none` |
 | Who can start and stop agents on your machine | `cdrop setup --allow-start` |

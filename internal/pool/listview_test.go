@@ -31,3 +31,17 @@ func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 }
+
+func TestStatusAndOwnerFilterBeforeTheCap(t *testing.T) {
+	listed := func(id, status, owner string) Listed {
+		return Listed{Agent: Agent{ID: id, Status: status}, Owner: &Owner{ID: owner}}
+	}
+	list := []Listed{listed("m/cc-1", "idle", "u_a"), listed("m/cc-2", "blocked", "u_a"), listed("m/cc-3", "blocked", "u_b")}
+	page := ListQuery{View: View{All: true}, Limit: 1, Statuses: []string{"blocked"}, Owner: "u_a"}.Page(list)
+	if page.Matched != 1 || len(page.Agents) != 1 || page.Agents[0].ID != "m/cc-2" {
+		t.Fatalf("page = %+v", page)
+	}
+	if list[0].ID != "m/cc-1" {
+		t.Fatalf("Page changed the list it was given: %+v", list)
+	}
+}

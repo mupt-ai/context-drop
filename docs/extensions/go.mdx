@@ -1,13 +1,13 @@
 ---
-title: "Compiled-in extensions"
-sidebarTitle: "Go package"
+title: "Compiled-In Extensions"
+sidebarTitle: "Go Package"
 description: "Write an extension as a Go package and compile it into your own server build with one blank import."
 icon: "golang"
 ---
 
 A Go package that runs inside the org server, sharing its database. It requires building your own server binary; otherwise write a [remote extension](/extensions/remote).
 
-## Register a package
+## Register a Package
 
 Register a factory in `init()` using `contextdrop.dev/context-drop/extensionapi`. A complete example is [`extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/extensions/example/example.go):
 
@@ -79,11 +79,11 @@ func main() {
 
 `server.Main` builds every registered extension with a `BuildContext`: config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
-## Feature to Go interface mapping
+## Feature to Go Interface Mapping
 
 Each optional interface in `extensionapi` maps to a manifest `Feature`:
 
-| Feature | Go interface | Purpose |
+| Feature | Go Interface | Purpose |
 | --- | --- | --- |
 | `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
 | `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and hires |

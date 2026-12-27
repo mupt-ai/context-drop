@@ -16,6 +16,6 @@ func errListTooLong(n int) error {
 // sayHidden tells how many agents a list without --all left out.
 func sayHidden(w io.Writer, hidden int, what string) {
 	if hidden > 0 {
-		fmt.Fprintf(w, "%d more %s %s; --all lists them.\n", hidden, map[bool]string{true: "is", false: "are"}[hidden == 1], what)
+		fmt.Fprintln(w, paintFor(w).dim(fmt.Sprintf("%d more %s %s; --all lists them.", hidden, map[bool]string{true: "is", false: "are"}[hidden == 1], what)))
 	}
 }

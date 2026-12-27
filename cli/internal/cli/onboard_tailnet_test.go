@@ -176,7 +176,7 @@ func TestSetupOnATailnetWhereYouCanJoinSeveralOrgsAsksWhich(t *testing.T) {
 	}
 	// At a terminal it asks, and nothing asks for an approval in a browser.
 	_, screen, err := atTerminal(t, []press{
-		{"Use your tailnet", enter}, // the first choice, which says who the tailnet signs in
+		{"over your tailnet", enter}, // the first choice, which says who the tailnet signs in
 		{"Which org?", down + enter},
 		{pageDone, ""},
 	}, "setup", "--name", "mini", "--no-daemon")
@@ -223,7 +223,7 @@ func TestSetupKeepsItsDefaultServerUnlessTheTailnetHasOne(t *testing.T) {
 			start := time.Now()
 			_, stderr, err := executeRoot(t, append([]string{"setup", "--name", "laptop", "--no-daemon", "--yes"}, tc.args...)...)
 			// Not told how to join, it stops where it always has: nothing about Tailscale, nothing joined.
-			if err == nil || !strings.Contains(err.Error(), "this machine is not in an org yet") || strings.Contains(stderr, "tailnet") {
+			if err == nil || !strings.Contains(err.Error(), "To join an org by approving this machine in a browser") || strings.Contains(stderr, "tailnet") {
 				t.Fatalf("setup: %v\n%s", err, stderr)
 			}
 			if tc.args != nil && !strings.Contains(err.Error(), "--server "+elsewhere.URL) {

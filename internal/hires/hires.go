@@ -635,8 +635,12 @@ func from(st orgState, id string) string {
 
 // statusIn is status, with the org's saved credentials as st has them and its tools as tools has them.
 func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, tools toolCatalog) Status {
+	return e.statusWith(st, org, c, tools, e.agentToolsFrom(ctx, org, c, tools))
+}
+
+func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, allowed []string) Status {
 	out := Status{SenderPlan: c.ModelFrom == senderPlan, Name: c.preferred(), Names: c.Names, Agent: c.id(org), ByName: c.Session == "", Permissions: c.Permissions, Owner: c.OwnerName, Model: c.Model,
-		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.agentToolsFrom(ctx, org, c, tools),
+		OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom), Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: allowed,
 		Denied: tools.denied(c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.SenderPlan {

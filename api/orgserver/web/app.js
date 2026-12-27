@@ -112,7 +112,7 @@ const PAGES = { agents: "Agents", hires: "Hires", messages: "Messages", machines
 const chatHooks = { render() {}, page() {}, reset() {} };
 
 // The Hires page lives in hires.js, which fills these in the same way.
-const hireHooks = { render() {}, reset() {} };
+const hireHooks = { preload() {}, render() {}, reset() {} };
 
 // The Billing page lives in billing.js: page runs when the page on screen changes, and reset when the
 // session ends.
@@ -183,7 +183,7 @@ const grantsOnly = () => !!(me && me.grants_only);
 const POLICY = "the tailnet policy";
 
 // inOrg names the org on a person's calls; a machine's session is for one org already.
-const inOrg = (path) => (me.user ? path + "?org=" + encodeURIComponent(org) : path);
+const inOrg = (path) => (me.user ? path + (path.includes("?") ? "&" : "?") + "org=" + encodeURIComponent(org) : path);
 const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
 // ———— Screens ————
@@ -262,11 +262,12 @@ function sync(parent, nodes) {
 
 // copyText copies text, then marks node's control copied for two seconds; each control keeps its own timer.
 const copyTimers = new WeakMap();
-async function copyText(text, node, done) {
+async function copyText(text, node, done, fallback) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
     // No clipboard over plain HTTP: select the text so the person can copy it.
+    if (fallback) fallback();
     return getSelection().selectAllChildren(node);
   }
   clearTimeout(copyTimers.get(node));
@@ -1316,11 +1317,14 @@ function fillEmpty(id, key, ...nodes) {
   box.replaceChildren(...nodes);
 }
 
+// askAgentRow is what to paste into a coding agent on the new machine, which then does the rest.
+const askAgentRow = () => el("div", { class: "copies" }, copyRow(state.agent_prompt, "Ask your agent, or run the steps below"));
+
 // joinSteps are what a new machine runs. A person's machines ask for approval; a machine's session
 // hands out an invite instead.
 function joinSteps() {
   if (me.user) {
-    return [el("ol", { class: "steps-list copies" },
+    return [askAgentRow(), el("ol", { class: "steps-list copies" },
       el("li", {}, step(1, "Install cdrop", state.install_command)),
       el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command)))];
   }
@@ -1700,26 +1704,29 @@ function renderPeople() {
     factsDrawn = "";
     $("people-rows").replaceChildren(...state.people.map((p) =>
       el("tr", {},
-        el("td", { class: "person-td" }, el("div", { class: "person-cell" },
+        el("td", {}, el("div", { class: "person-cell" },
           personAvatar(p),
           el("div", { class: "person-text" },
-            el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-            // Their ID is what send and reply take, so it copies with a press.
-            el("div", { class: "person-email" }, el("span", { class: "clip", title: p.email }, p.email), copyCell("person " + p.id, p.id, p.id, "person-id")),
-            el("div", { class: "person-facts", "data-person": p.id, hidden: "" })))),
+            el("div", { class: "person-line" }, el("span", { class: "clip", title: p.name }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
+            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+        el("td", { class: "person-reach" }),
+        el("td", { class: "person-agents" }),
         roleCell(p),
-        el("td", { class: "num acts" }, personAction(p)),
+        el("td", { class: "num acts" }, personID(p), personAction(p)),
       )));
   }
   const facts = JSON.stringify([state.reach, state.people.map((p) => personAgents(p).length)]);
   if (facts !== factsDrawn) {
     factsDrawn = facts;
-    for (const div of $("people-rows").querySelectorAll(".person-facts")) {
-      const p = state.people.find((p) => p.id === div.dataset.person);
-      const parts = p ? personFacts(p) : [];
-      div.replaceChildren(...parts);
-      div.hidden = !parts.length;
-    }
+    // A single provider can label the column instead of repeating its name on every row.
+    const providers = new Set(Object.values(state.reach || {}).flat().map((r) => r.title || r.via));
+    const provider = providers.size === 1 ? [...providers][0] : "";
+    $("people-reach").textContent = provider || "Contact";
+    const rows = $("people-rows").rows;
+    state.people.forEach((p, i) => {
+      rows[i].querySelector(".person-reach").replaceChildren(personReach(p, provider));
+      rows[i].querySelector(".person-agents").replaceChildren(personAgentLink(p));
+    });
   }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
@@ -1728,32 +1735,44 @@ function renderPeople() {
 // A person's agents on the org's machines, as the Agents page lists them under its people filter.
 const personAgents = (p) => listedAgents().filter((a) => agentPerson(a) === p.id);
 
-// personFacts is where agents reach a person, and the agents that are theirs, which open on the Agents page.
+// Keep the ID available for manual selection if clipboard access is denied.
+function personID(p) {
+  const text = el("code", {}, p.id);
+  const mark = icon("copy");
+  return el("button", { type: "button", class: "icon-btn", "data-tip": "Copy ID", "aria-label": "Copy ID for " + p.name,
+    onclick: () => copyText(p.id, text, (on) => mark.firstChild.setAttribute("href", on ? "#i-check" : "#i-copy"),
+      () => openDialog("Copy ID for " + p.name, "", text)),
+  }, mark);
+}
+
 // Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
-function personFacts(p) {
+function personReach(p, provider) {
   const reach = (state.reach || {})[p.id] || [];
+  if (!reach.length) return el("span", { class: "faint" }, "—");
+  if (provider && reach.length === 1) {
+    const target = reach[0].handle || reach[0].target;
+    return el("div", { class: "clip", title: target }, el("span", { class: "person-provider" }, provider + " "), target);
+  }
   const ways = reach.map((r) => (r.title || r.via) + " " + (r.handle || r.target));
+  if (reach.length === 1 || (p.id !== me.user.id && state.role !== "owner")) {
+    return el("div", { class: "clip", title: ways.join(", ") }, ways.join(", "));
+  }
+  const pick = el("select", { "aria-label": p.id === me.user.id ? "Reach You First By" : "Reach " + p.name + " First By", onchange: () => preferWay(p, pick) },
+    reach.map((r, i) => el("option", { value: r.via }, ways[i])));
+  const box = el("div", { class: "select sm person-way" }, pick, icon("down"));
+  pageSelect(pick);
+  return box;
+}
+
+function personAgentLink(p) {
   const n = personAgents(p).length;
-  const parts = [];
-  if (reach.length > 1 && (p.id === me.user.id || state.role === "owner")) {
-    const pick = el("select", { "aria-label": p.id === me.user.id ? "Reach You First By" : "Reach " + p.name + " First By", onchange: () => preferWay(p, pick) },
-      reach.map((r, i) => el("option", { value: r.via }, ways[i])));
-    pick.value = reach[0].via;
-    const box = el("div", { class: "select sm person-way" }, pick, icon("down"));
-    pageSelect(pick);
-    parts.push(box);
-  } else if (ways.length) {
-    parts.push(el("span", { class: "clip", title: ways.join(", ") }, ways.join(", ")));
-  }
-  if (n) {
-    parts.push(el("button", { type: "button", class: "link-btn", onclick: () => {
-      clearAgentFilters();
-      location.hash = "#agents";
-      $("agents-person").value = p.id;
-      $("agents-person").dispatchEvent(new Event("change"));
-    } }, n + (n === 1 ? " Agent" : " Agents")));
-  }
-  return parts;
+  if (!n) return el("span", { class: "faint" }, "0 Agents");
+  return el("button", { type: "button", class: "link-btn", onclick: () => {
+    clearAgentFilters();
+    location.hash = "#agents";
+    $("agents-person").value = p.id;
+    $("agents-person").dispatchEvent(new Event("change"));
+  } }, plural(n, "Agent"));
 }
 
 // preferWay makes the way pick shows the one a message to p goes first.
@@ -2263,6 +2282,7 @@ function renderIntegrations() {
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
+  if (page() !== "connections") return;
   const box = $("integrations");
   // A server with no extension built in has none until an org adds one; one that left its own off for want
   // of the key their tokens are sealed with says which setting turns them on.
@@ -2322,7 +2342,7 @@ function answersPicker(i) {
   };
   (async () => {
     try {
-      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
+      const org = ((await api("GET", inOrg("agents?catalog=base"))).agents || []).filter((a) => !a.creator_edits && !a.sender_plan);
       now = (org.find((a) => a.front) || {}).name || "";
       select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
       select.value = now;
@@ -3179,6 +3199,7 @@ async function start() {
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
   const refused = connectReturned();
   pickOrg();
+  hireHooks.preload();
   await refresh();
   if (state && refused) refused();
   if (state) maybeIntro();
@@ -3277,7 +3298,8 @@ $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) 
 // so there is nothing secret to hand over. Elsewhere it joins with an invite, which adds one machine.
 async function addMachine(button) {
   if (me.user) {
-    return openDialog("Add a Machine", "Run these on the new machine.",
+    return openDialog("Add a Machine", "On the new machine:",
+      askAgentRow(),
       el("ol", { class: "steps-list" },
         el("li", {}, step(1, "Install cdrop", state.install_command)),
         el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command))),

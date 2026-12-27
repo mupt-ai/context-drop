@@ -39,7 +39,8 @@ type fakeSlack struct {
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
 	// avatar is what Slack's file host gives for a bot's picture; nil gives bytes that name it.
-	avatar []byte
+	avatar     []byte
+	avatarGate <-chan struct{}
 	// invited are the channels agents' own bots were invited to: conversations.info says a bot is a
 	// member of those, and the org's app of none.
 	invited []string
@@ -193,7 +194,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method == "apps.manifest.create" {
 		f.apps++
 	}
-	appID, stuck := fmt.Sprintf("A%07d", f.apps), f.stuck
+	appID, stuck, avatarGate := fmt.Sprintf("A%07d", f.apps), f.stuck, f.avatarGate
 	f.mu.Unlock()
 	user := map[string]any{"id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
 	var out map[string]any
@@ -202,6 +203,13 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{"members": []any{user, map[string]any{"id": "U0000BOB", "name": "bob"}}}
 	case "users.info":
 		if args["user"] == "U0000BOT" {
+			if avatarGate != nil {
+				select {
+				case <-avatarGate:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			// A bot's picture changes with each icon Slack takes.
 			out = map[string]any{"user": map[string]any{"id": "U0000BOT", "is_bot": true,
 				"profile": map[string]any{"image_72": fmt.Sprintf("http://%s/avatars/bot-%d_72.png", r.Host, len(f.called("apps.icon.set")))}}}

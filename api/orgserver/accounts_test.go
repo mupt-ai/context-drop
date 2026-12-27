@@ -761,10 +761,16 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 
 	// The base host has the home page, which sends people to the console, and the files it uses.
 	code, home := get(base + "/")
-	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "cdrop join --server "+base) ||
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "/install.sh | bash -s setup --server "+base+"<") || !strings.Contains(home, "Read "+base+"/agents.md and follow it.") ||
 		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
 	}
+	// What the home page has an agent read names this server in every command, and leaves nothing unfilled.
+	if code, guide := get(base + "/agents.md"); code != http.StatusOK || !strings.Contains(guide, "curl -fsSL "+base+"/install.sh | bash") ||
+		!strings.Contains(guide, "cdrop setup --server "+base+" --join --yes") || strings.Contains(guide, "{{") {
+		t.Errorf("agents.md: %d\n%s", code, guide)
+	}
+	get(base + "/")
 	// Only the home page may ask GitHub for the repository's stars; the console reaches this server alone.
 	if !strings.Contains(policy, "connect-src 'self' https://api.github.com;") {
 		t.Errorf("the home page's policy does not let it read the star count: %s", policy)

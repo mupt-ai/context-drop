@@ -1,6 +1,6 @@
 ---
-title: "Use extensions from a mod"
-sidebarTitle: "Use extensions"
+title: "Use Extensions from a Mod"
+sidebarTitle: "Use Extensions"
 description: "Reach connected extensions from a mod with cd.send and cd.ext."
 icon: "plug"
 ---
@@ -10,9 +10,9 @@ A mod reaches outside services through [extensions](/extensions) the org has con
 - `cd.send(target, text)` posts to a target such as `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`, naming the mod as sender.
 - `cd.ext(name).call(method, input)` calls a method (`POST /v1/{org}/ext/{name}/{method}`) and returns its result.
 
-## First-party capabilities
+## First-Party Capabilities
 
-| Extension | `can` | Send targets | Methods |
+| Extension | `can` | Send Targets | Methods |
 | --- | --- | --- | --- |
 | [Slack](/slack#mods) | `slack` | `#channel`, `@person`, `slack:C/TS` | `read`, `api` |
 | [Linear](/linear) | `linear` | `linear:ENG-123` | None |
@@ -24,7 +24,7 @@ const messages = await cd.ext("slack").call("read", { target: "#deploys" })
 const pr = await cd.ext("github").call("read_pr", { repo, pr })
 ```
 
-## MCP servers
+## MCP Servers
 
 Each tool of an added [MCP server](/mcp) is a method, under the server's own name for it. `<name>:read` covers its read-only tools, `<name>:write` the rest. Types are at `@contextdrop/ext/<name>`:
 
@@ -45,11 +45,11 @@ export default mod({
 
 A call returns the tool's structured content, else its text. A failed tool throws what it said.
 
-## Owner-gated capabilities
+## Owner-Gated Capabilities
 
 Some capabilities need an org owner, such as `github:write` and every MCP `<name>:write`. Claim org ownership before deploying such a mod; an owner then approves its source.
 
-## Versions and types
+## Versions and Types
 
 `requires` maps extension names to semver ranges, checked at deploy. Extensions can publish types at `@contextdrop/ext/<name>`. Here for a [remote extension](/extensions/remote):
 

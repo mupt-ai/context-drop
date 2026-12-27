@@ -387,7 +387,7 @@ func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
 
 // Apps implements extensionapi.Source: an agent's apps on Slack are its bots, which the org makes once it
 // has an app of its own.
-func (e *Ext) Apps(ctx context.Context, org, agent string) extensionapi.AgentSource {
+func (e *Ext) Apps(_ context.Context, org, agent string) extensionapi.AgentSource {
 	out := extensionapi.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
 	st, err := e.get(org)
 	if err != nil {
@@ -396,13 +396,13 @@ func (e *Ext) Apps(ctx context.Context, org, agent string) extensionapi.AgentSou
 	if out.Ready = st.BotConfig != nil; out.Ready {
 		out.Setup = ""
 	}
-	in, _, werr := e.workspace(org)
+	in, _, werr := e.workspaceIn(st)
 	out.Connected = werr == nil
 	ownBot := false
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
 			app := appOf(e.view(org, b, false))
-			app.Icon = e.botIcon(ctx, org, b)
+			app.Icon = e.cachedBotIcon(org, b)
 			out.Apps = append(out.Apps, app)
 			ownBot = ownBot || app.Installed
 		}

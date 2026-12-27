@@ -101,6 +101,24 @@ func (c teammate) reaches(id string) bool {
 	return false
 }
 
+// connected waits until a machine is online and an agent on it can be asked for: just after a daemon starts,
+// one of those can be so before the other.
+func (c teammate) connected(machine string) {
+	c.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		machines, err := c.Machines(context.Background())
+		i := indexOfMachine(machines, machine)
+		_, readErr := c.Read(context.Background(), machine+"/cc-00000000", pool.ReadOptions{})
+		var perr *pool.Error
+		if err == nil && i >= 0 && machines[i].Online && errors.As(readErr, &perr) && perr.Code == "not_found" {
+			return
+		}
+		if err != nil || time.Now().After(deadline) {
+			c.t.Fatalf("%s never connected: %+v, %v, %v", machine, machines, err, readErr)
+		}
+	}
+}
+
 func TestAConnectedMachineSharesOnlyTheAgentsSomeoneAdds(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	app, taxes := f.agent(42, "/work/app"), f.agent(43, "/home/me/taxes")
@@ -112,15 +130,7 @@ func TestAConnectedMachineSharesOnlyTheAgentsSomeoneAdds(t *testing.T) {
 	org := joinTeammate(t, server, token)
 
 	// Connected, and sharing nothing: the machine is in the org, its agents are not.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		machines, err := org.Machines(context.Background())
-		if err != nil || time.Now().After(deadline) {
-			t.Fatalf("laptop never connected: %+v, %v", machines, err)
-		}
-		if i := indexOfMachine(machines, "laptop"); i >= 0 && machines[i].Online {
-			break
-		}
-	}
+	org.connected("laptop")
 	org.lists("laptop")
 	if org.reaches("laptop/"+app) || org.reaches("laptop/"+taxes) {
 		t.Fatal("the org reaches an agent nobody added")
@@ -184,6 +194,7 @@ func TestAConnectedMachineSharesOnlyTheAgentsSomeoneAdds(t *testing.T) {
 	}
 	runDaemon(t)
 	org.lists("laptop", "laptop/"+app, "laptop/"+taxes)
+	org.connected("laptop") // what it reported is listed a moment before it can be reached
 	if !org.reaches("laptop/" + app) {
 		t.Fatal("a machine that shares every agent does not share one nobody added")
 	}

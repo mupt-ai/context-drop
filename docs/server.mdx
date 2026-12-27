@@ -6,12 +6,12 @@ icon: "server"
 
 The server coordinates orgs of coding agents across machines (messaging, start/stop, mods, extensions, hires, web console) and serves expiring file drops.
 
-| Binary | First-party extensions |
+| Binary | First-Party Extensions |
 |---|---|
 | `context-drop-server` (`api/cmd/context-drop-server`) | None. Add [remote](/extensions/remote) ones with `cdrop extension add`, or compile in [Go](/extensions/go) ones |
 | `context-drop-managed` (`api/cmd/context-drop-managed`, `make build-managed`) | Slack, Linear, GitHub |
 
-## Self-host in a minute
+## Self-Host in a Minute
 
 With nothing configured, orgs live in a SQLite file and drops on disk, both under `CONTEXT_DROP_DATA_DIR`.
 
@@ -34,6 +34,7 @@ The org API has [its own page](/api). The server also serves:
 | Endpoint | Behaviour |
 |---|---|
 | `GET /health`, `/healthz` | Returns `ok` |
+| `GET /agents.md` | Setup steps for a coding agent, with this server's address in them |
 | `GET /install.sh` | CLI installer: `curl -fsSL https://your-server/install.sh \| bash` |
 | `POST /v1/{org}/drops` | Upload with a machine credential. Optional `X-Visibility: private` or `public`, subject to [org policy](/cli#cdrop-upload). If the server also requires an upload token, send it in `X-Upload-Token` |
 | `POST /v1/drops` | Self-hosted only. Unscoped upload of a non-empty body (see below) |
@@ -45,7 +46,7 @@ The org API has [its own page](/api). The server also serves:
 - Safe image, PDF and text types may render inline. Others download. There is no listing endpoint.
 - Local storage deletes expired drops hourly. GCS needs a lifecycle rule.
 
-## Public hosting
+## Public Hosting
 
 - The managed service rejects unscoped uploads. Update servers before clients.
 - On a self-hosted server, set `CONTEXT_DROP_UPLOAD_TOKEN` to restrict unscoped uploads.
@@ -66,7 +67,7 @@ gcloud storage buckets update gs://your-bucket --lifecycle-file=lifecycle.json
 
 With `CONTEXT_DROP_GCS_PREFIX`, the prefix is `your-prefix/drops/`. Keep the rule scoped: `photos/` (people, machines, orgs) must not expire. The server warns at startup if it finds no rule, or cannot check (that needs `storage.buckets.get`).
 
-## Run locally
+## Run Locally
 
 ```sh
 CONTEXT_DROP_UPLOAD_TOKEN='replace-with-a-long-random-secret' \
@@ -129,9 +130,9 @@ docker run --rm --network context-drop -p 8080:8080 \
 
 Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the server runs the mods service in-process on loopback.
 
-## Server environment
+## Server Environment
 
-### Core and storage
+### Core and Storage
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -159,7 +160,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR` | `262144000` | Anonymous bytes per IP; `0` disables |
 | `CONTEXT_DROP_PROXY_HOPS` | `0` | Trusted proxies in front; set it behind any proxy |
 
-### Access and sign-in
+### Access and Sign-In
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -193,7 +194,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_MODS_IAM_AUTH` | auto for `*.run.app` | `true`/`false` forces or disables Cloud Run IAM identity tokens to the mods service |
 | `CONTEXT_DROP_MODS_DIR` | `<data dir>/mods` | Legacy mods directory, imported once |
 
-### Hires, integrations, telemetry
+### Hires, Integrations, Telemetry
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -208,7 +209,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_POSTHOG_KEY`, `CONTEXT_DROP_POSTHOG_HOST` | unset, `https://us.i.posthog.com` | [Product analytics](#telemetry). Needs `CONTEXT_DROP_TOKEN_KEY` |
 | `CONTEXT_DROP_SENTRY_DSN`, `CONTEXT_DROP_SENTRY_ENVIRONMENT` | unset, `production` | [Error reporting](#telemetry) |
 
-### Standalone mods service (`context-drop-mods`)
+### Standalone Mods Service (`context-drop-mods`)
 
 Runs Deno apart from the org server, with its own database. Serves `GET /health`, `/healthz` and mod KV.
 
@@ -240,7 +241,7 @@ cdrop machines invite    # prints the join command for the next machine
 - Remove machines from the console (owners any, members their own) or with [`cdrop machines rm`](/cli#cdrop-machines-rm). Removal revokes the credential, its sessions and its unused invites, and disconnects the daemon (within 10 to 20 seconds across servers).
 - The **Activity** page logs membership, invites, approvals, sign-ins, Slack/Linear connections and every agent message (time, sender, recipient, kind, refused or not, never content), with source addresses. Kept 90 days.
 
-### The Messages page
+### The Messages Page
 
 A read-only chat view of what agents said to each other, visible to anyone who can open the console.
 
@@ -249,11 +250,11 @@ A read-only chat view of what agents said to each other, visible to anyone who c
 - Same-machine messages are reported by the CLI (`POST /v1/{org}/messages`), only when both agents are shared with the org. Older CLIs report nothing.
 - Messages are stored as sent for `CONTEXT_DROP_MESSAGE_DAYS` (default 30) and deleted with the org. `0` keeps none; Activity still lists who messaged whom.
 
-### Sign-in
+### Sign-In
 
 Accounts are optional. Configure GitHub, Google or both to have people sign in to the dashboard.
 
-| Provider | Where to make the app | Callback URL |
+| Provider | Where to Make the App | Callback URL |
 |---|---|---|
 | GitHub | Settings → Developer settings → OAuth Apps | `<console URL>/auth/github/callback` |
 | Google | Google Auth Platform → Clients → Web application | `<console URL>/auth/google/callback` |
@@ -269,7 +270,7 @@ With sign-in on:
 - **`cdrop web`** asks the person to sign in and adds them to the org (one person, within 10 minutes). The first to join an `init` org owns it.
 - **Deleting an org** is owner-only, in **Settings → Delete Org**. It revokes machine credentials, disconnects Slack and Linear and deletes its people, invites, mods, data and activity log. The name becomes free.
 
-### A host for the dashboard
+### A Host for the Dashboard
 
 `CONTEXT_DROP_CONSOLE_URL` (an origin on a different host from the base URL) serves the dashboard and sign-in callbacks there. The base URL then serves a short home page and the machine API. Point both hosts at the same server.
 
@@ -279,7 +280,7 @@ With sign-in on:
 - Multiple servers must share `CONTEXT_DROP_DATABASE_URL`; they relay through Postgres. Keep at least one always on.
 - On Cloud Run, daemon connections end at the request timeout (at most an hour) and reconnect. On a deploy, a new revision takes over each [hire](/hires) once it is between messages.
 
-## On a tailnet
+## On a Tailnet
 
 `CONTEXT_DROP_TAILSCALE=true` serves only inside your Tailscale network. Tailscale identifies the device and person on each request, so no accounts, invites or admin token are needed.
 
@@ -309,7 +310,7 @@ Differences from an internet server:
 - **The local listener (`127.0.0.1:8080`) has no identity.** It is for health checks and mod callbacks; no credential or console sign-in works there. Tailnet port 80 redirects to HTTPS.
 - Uploaded files are reachable only from the tailnet.
 
-### People from the tailnet policy
+### People from the Tailnet Policy
 
 The policy file can set org membership with an [app capability](https://tailscale.com/kb/1537/grants-app-capabilities):
 
@@ -333,11 +334,11 @@ The policy file can set org membership with an [app capability](https://tailscal
 - Invalid roles or org names are logged and skipped.
 - Give each org an owner to [approve machine changes](#sign-in). A deleted org still named by a grant comes back empty.
 
-### Slack and Linear on a tailnet
+### Slack and Linear on a Tailnet
 
 `CONTEXT_DROP_TAILSCALE_FUNNEL=true` opens a second listener through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) serving only the signed event webhooks and the pictures Slack shows. The console, API and org routes are not served there. The policy file must grant the `funnel` node attribute. Without Funnel, nothing from Slack or Linear reaches agents. See [Slack](/slack) and [Linear](/linear).
 
-### What a tailnet does not change
+### What a Tailnet Does Not Change
 
 - The server still reads every message it relays (no end-to-end encryption), and keeps [Messages](#the-messages-page).
 - `--accept` and owner approvals matter as much as before.
@@ -359,13 +360,13 @@ IDs are hashes keyed with `CONTEXT_DROP_TOKEN_KEY`. No names, emails, message co
 
 **Sentry** receives server panics, logged errors and console script errors, scrubbed of quoted text, addresses, emails, paths, IPs, tokens and long numbers. Logged values, request addresses and bodies are never sent. Limits: 30 a minute from the server, 10 from consoles.
 
-### Dashboard signups
+### Dashboard Signups
 
 `console_signed_up` counts a new account at its first verified OAuth sign-in (not returns, provider links or org joins). DNT or GPC suppresses it. It is best effort with no backfill. `console_signed_in` instead counts sign-ins per org.
 
 On the hosted console it carries `deployment=hosted` and a random single-use ID, with person processing off, and may trigger an internal "someone signed up" Slack alert with no email, name or org. Self-hosted, it uses the same person hash as `console_viewed`.
 
-### Messages sent
+### Messages Sent
 
 `message_sent` is one event per message that reached at least one recipient, with no content or names.
 

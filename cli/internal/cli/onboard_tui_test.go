@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -31,9 +32,9 @@ const (
 
 // Setup's pages, by their titles.
 const (
-	pageHow      = "How do you want to connect this machine?"
+	pageHow      = "Where will you use cdrop?"
 	pageInvite   = "Paste your invite"
-	pageShare    = "Which of your agents can acme reach?"
+	pageShare    = "Which agents can acme see?"
 	pageFolders  = "Which folders?"
 	pageAccept   = "Who can message them?"
 	pageStart    = "Who can start agents here?"
@@ -90,7 +91,7 @@ func TestAFirstSetupAsksLittleAndChangesNothingBeforeItsLastAnswer(t *testing.T)
 	// Up to the last question, where the terminal goes away: the machine is in the org, and nothing else
 	// on it has changed.
 	first := []press{
-		{pageHow, "2"},
+		{pageHow, "3"},
 		{pageInvite, "cdrop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
 		{pageShare, "3"},     // the agents in some folders
 		{pageFolders, enter}, // ~/code is offered, because an agent works there, and checked
@@ -181,7 +182,7 @@ func TestAFirstSetupAloneInAnOrgIsNotAskedWhatToShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, screen)
 	}
-	if !strings.Contains(screen, "cdrop CLI skill") || !strings.Contains(screen, "◻ Add MCP server") || strings.Contains(f.commands(), "mcp add") || strings.Contains(f.read(t, ".claude/settings.json"), "SessionStart") {
+	if !strings.Contains(screen, "They get a cdrop skill, and can run cdrop without asking you.") || !strings.Contains(screen, "◻ Add MCP server") || strings.Contains(f.commands(), "mcp add") || strings.Contains(f.read(t, ".claude/settings.json"), "SessionStart") {
 		t.Errorf("first setup did not default to CLI skill only:\n%s", screen)
 	}
 	for _, page := range []string{pageShare, pageAccept} {
@@ -194,7 +195,7 @@ func TestAFirstSetupAloneInAnOrgIsNotAskedWhatToShare(t *testing.T) {
 		t.Errorf("the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	left := leftOn(screen)
-	for _, want := range []string{"◇  Joined acme\n│  this machine is laptop\n", "acme is ready", "Nobody else is in it yet.", "cdrop machines invite", "cdrop setup"} {
+	for _, want := range []string{"◇  Joined acme\n│  this machine is laptop\n", "acme is ready", "Nobody else is in it yet.", "cdrop machines invite"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -310,6 +311,43 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	}
 }
 
+// Staying on this computer is a choice on the first page: it joins nothing and runs no daemon, and going back
+// over it leaves the ways into an org as they were.
+func TestSetupPagesOfferThisComputerOnly(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	_, screen, err := atTerminal(t, []press{
+		{pageHow, "2"},
+		{pageHarness, esc},
+		{pageHow, enter}, // still the one chosen
+		{pageHarness, enter},
+		{pageDone, ""},
+	}, "setup", "--server", "http://127.0.0.1:1") // no server is asked for anything
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	if _, isJoined, _ := joined(); isJoined || strings.Contains(f.commands(), "launchctl") {
+		t.Errorf("joined = %v, ran:\n%s", isJoined, f.commands())
+	}
+	if cfg, err := config.LoadCLIConfigFile(); err != nil || !cfg.LocalOnly {
+		t.Errorf("config = %+v, %v; want local only", cfg, err)
+	}
+	if left := leftOn(screen); strings.Count(left, "On this computer only") != 1 || !strings.Contains(left, "Local messaging is set up") {
+		t.Errorf("the terminal was left with:\n%s", left)
+	}
+
+	// Chosen and taken back, it changes nothing about joining an org.
+	newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	_, screen, err = atTerminal(t, []press{{pageHow, "2"}, {pageHarness, esc}, {pageHow, "3"}, {pageInvite, token + enter}, {pageHarness, enter}, {pageDone, ""}},
+		"setup", "--server", server, "--name", "laptop")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	if m, isJoined, _ := joined(); !isJoined || m.Org != "acme" || !strings.Contains(leftOn(screen), "Running in the background") {
+		t.Errorf("joined = %+v, %v:\n%s", m, isJoined, leftOn(screen))
+	}
+}
+
 func TestSetupPagesShowTheCodeToApproveAndGoOnWhenItIs(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	srv, _, opened := labWithItsOwnersBrowser(t)
@@ -321,7 +359,7 @@ func TestSetupPagesShowTheCodeToApproveAndGoOnWhenItIs(t *testing.T) {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
 	code := strings.TrimPrefix(*opened, srv+"/device?code=")
-	if !strings.Contains(screen, "Check the page shows the code "+code+", then approve laptop.") || !strings.Contains(screen, *opened) {
+	if !strings.Contains(screen, "│  "+code+"\n") && !strings.Contains(screen, "│  "+code+"\r\n") || !strings.Contains(screen, "Then approve laptop.") || !strings.Contains(screen, *opened) {
 		t.Errorf("the page did not show the code %s and the link %s:\n%s", code, *opened, screen)
 	}
 	if m, isJoined, _ := joined(); !isJoined || m.Org != "lab" || m.Machine != "laptop" {
@@ -334,7 +372,7 @@ func TestSetupPagesOnAServerWithNoSignInSayWhyAndTakeAnInvite(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageHow, "1"},                     // sign in with your browser: this server has nobody to approve it
-		{"has no sign-in, so nobody", "2"}, // back on the same page, which says so: an invite, then
+		{"has no sign-in, so nobody", "3"}, // back on the same page, which says so: an invite, then
 		{pageInvite, "cdi_mistyped" + enter},
 		{"Invite not found", ctrlU + token + enter}, // back on the invite's page, with what was typed to fix
 		{pageDone, ""},
@@ -587,7 +625,7 @@ func TestACheckPageRunsAnActionLineOnEnter(t *testing.T) {
 		lines = append(lines, strings.TrimSpace(stripANSI(l)))
 	}
 	screen := strings.Join(lines, "\n")
-	if !strings.Contains(screen, "◼ ~/code\n◻ ~/work\n\n+ Add a folder…\n↑↓ move • enter add a folder • tab submit 1 folder • esc back") {
+	if !strings.Contains(screen, "◼ ~/code\n◻ ~/work\n\n+ Add a folder…\n\n↑↓ move • enter add a folder • tab submit 1 folder • esc back") {
 		t.Errorf("the action line is not set apart, or the keys do not say what enter does on it:\n%s", screen)
 	}
 	if n := p.key(keyPress{name: "text", text: " "}); n != navStay {
@@ -822,7 +860,7 @@ func TestLocalSetupHintFitsTerminal(t *testing.T) {
 	for _, cols := range []int{48, 80} {
 		s := setupPages{p: p, t: &tui{cols: cols}}
 		s.finish()
-		if !strings.Contains(strings.Join(s.t.outro, " "), sessionHint) {
+		if !strings.Contains(stripANSI(strings.Join(s.t.outro, " ")), sessionHint) {
 			t.Fatal("missing restart guidance")
 		}
 		for _, line := range flowNote(s.t.outroTitle, s.t.outro) {

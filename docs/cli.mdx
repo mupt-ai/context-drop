@@ -20,7 +20,7 @@ An org is a pool of agents across many machines. Each machine joins once.
 
 ### `cdrop setup`
 
-Set this machine up, or change how it is set up. At a terminal it asks one question at a time, and a flag answers its question. Bare `cdrop` runs it on a machine nobody has set up.
+Set this machine up, or change how it is set up. At a terminal it asks one question at a time, and a flag answers its question. Bare `cdrop` runs it on a machine nobody has set up. To have a coding agent do it, point it at [cdrop.dev/agents.md](https://cdrop.dev/agents.md).
 
 It joins an org, installs the [daemon](#cdrop-daemon-install) as a background service, and [sets up the agent harnesses](#cdrop-setup-agents). A connected machine shares no agents until you [share](#cdrop-share) them.
 
@@ -28,7 +28,7 @@ It joins an org, installs the [daemon](#cdrop-daemon-install) as a background se
 cdrop setup --join --yes
 ```
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--join` | Join by approving this machine in a browser. Needs a server where people sign in. |
 | `--invite INVITE` | Join with an invite from `cdrop machines invite`. No browser needed. |
@@ -69,10 +69,10 @@ Whoever may start agents here also chooses the command line, so they can run any
 
 **From a script or an agent.** With no terminal, or with `--yes`, setup never asks:
 
-- It prints the approval link and code. Give them to your person, and keep the command running.
+- It prints the approval link after `Open` and the code after `Code`. Give both to your person, and keep the command running.
 - It needs `--join`, `--invite`, or `--new-org` on a machine in no org, unless the server is on its tailnet.
 - It needs `--yes` or `--agents` before it changes a harness.
-- If something is missing, it changes nothing and prints the command to run.
+- If something is missing, it changes nothing and prints the commands that would work.
 - It exits non-zero when anything failed.
 
 `--json` writes events to standard output, and text for people to standard error:
@@ -133,7 +133,7 @@ cdrop web [--print]
 
 Open the org's [console](/server#the-messages-page): machines, agents, messages, people, and connections. `--print` prints the link instead.
 
-| Server | The link |
+| Server | The Link |
 | --- | --- |
 | Where people sign in | Asks you to sign in, and to join the org if you are not in it. Works once, within 10 minutes. |
 | No sign-in | Opens the console as this machine for 12 hours. Works once, within 2 minutes. |
@@ -153,7 +153,7 @@ It needs no open port. While it is not running, the machine's agents show as `of
 
 A message becomes the agent's next prompt, which it may act on with its own permissions. `--accept` chooses who may send one:
 
-| `--accept` | Takes messages from |
+| `--accept` | Takes Messages From |
 | --- | --- |
 | `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear. |
 | `mine` | This machine, and machines added by the person who added it. A machine nobody added takes only its own. Slack, Linear, and mods are refused. |
@@ -161,7 +161,7 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 
 The choice also governs `ask`. It is enforced on this machine, so nobody else in the org can change it.
 
-#### Agent names
+#### Agent Names
 
 The daemon names agents for what they are doing, like "Slack read receipts", and updates the name at most every 10 minutes. A name you gave stays.
 
@@ -226,12 +226,12 @@ cdrop machines rm NAME... [--yes]
 
 Take other machines out of the org. It asks first. `--yes` skips the question, and is needed without a terminal. To add a removed machine back, run `cdrop leave --force` and then `cdrop setup` on it. To remove this machine, use `cdrop leave`.
 
-| The machine to remove | Who may remove it |
+| The Machine to Remove | Who May Remove It |
 | --- | --- |
 | `--accept org`, or has not said | Any machine in the org. |
 | `--accept mine` or `none` | A machine added by the same person. From any other, [an owner approves it](#changes-an-owner-approves). An org with no owner refuses. |
 
-### Changes an owner approves
+### Changes an Owner Approves
 
 Once an org has an owner, these changes from a machine need an owner's approval:
 
@@ -279,7 +279,7 @@ Run a mod. `cdrop NAME ...` does the same when `NAME` is not a built-in command,
 - `--json` passes the whole input as JSON.
 - `--print-json` always prints JSON.
 
-#### Tools for agents
+#### Tools for Agents
 
 `setup --mcp` gives agents these commands as MCP tools: `list`, `people`, `read`, `send`, `ask`, `start`, `stop`, `machines`, `mods`, `upload`, and `slack_read` (while Slack is connected). They also get every mod, and the tools of the org's [MCP servers](/mcp) that are open to machines. New mods reach running agents without a restart.
 
@@ -316,7 +316,7 @@ extension add URL | list | refresh NAME | edit NAME | remove NAME
 
 Hires are agents the org's server keeps running. See the [hire guide](/hires) for their flags.
 
-| Command | What it does |
+| Command | What It Does |
 | --- | --- |
 | `cdrop hire create [NAME]`, `edit NAME` | Make or change a hire: its machines (`--machines`), people (`--people`), Slack channels (`--channels`), tools (`--allow`, `--deny`), and prompt (`--prompt`, `--prompt-file`). |
 | `cdrop hire list`, `remove NAME` | List hires, or delete one and its Slack bot. |
@@ -337,7 +337,7 @@ See the [Slack guide](/slack).
 - `read TARGET` reads a channel, DM, or thread.
 - `manifest` prints the manifest of a Slack app shared by every org on a server.
 
-### Across the org
+### Across the Org
 
 - An org ID works in `read`, `send`, `ask`, and `stop`.
 - Sessions here that the org cannot reach show as `here only` in `list`. Commands on this machine still reach them.
@@ -347,6 +347,7 @@ See the [Slack guide](/slack).
 
 ```text
 cdrop list [SEARCH...] [--all] [--json] [--agent KIND] [--started-by ID-OR-NAME] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]
+cdrop list [SEARCH...] --status S,... | --owner PERSON | --conversations [--since D]
 ```
 
 List sessions with their ID, status (`idle`, `working`, `blocked`, `unknown`, `offline`), last activity, directory, name, and where they run. `cdrop ls` is the same.
@@ -365,6 +366,8 @@ cdrop list devbox billing
 | `--machine M`, `--cwd PATH` | Agents on that machine, or in that directory or below. |
 | `--started-by WHO` | Agents started by a hire, session ID, or machine, and their descendants. Needs an org. |
 | `--top-level` | No subagents. |
+| `--status S,...` | Agents in these statuses, however long idle: `blocked`, `working`, `idle`, `unknown`, `offline`. |
+| `--owner PERSON` | A person's agents, idle and offline ones too: an ID, a name, an email, or `me`. Needs an org. |
 | `--local` | This machine only, with local IDs and why each is shared. |
 | `--in`, `--session`, `--window`, `--pane` | Sessions in that place. In an org they need `--local`. |
 
@@ -382,23 +385,29 @@ cdrop list devbox billing
 
 A T3 Code thread that `cdrop start` opened stays listed after its agent exits, until you stop it or 14 days pass without a message.
 
+`--conversations` lists who has been writing to whom in the org instead: each pair of agents, how many messages passed, and when the last did, never what was said. `SEARCH` keeps the pairs whose IDs have every word, and `--since 24h` counts only recent messages. It takes no other filter.
+
 ### `cdrop read`
 
 ```text
-cdrop read TARGET [-n N] [--json] [--screen]
+cdrop read TARGET [-n N] [--json] [--screen | --full | --follow]
 ```
 
 Print an agent's status, directory, and recent messages, with its tool calls summarized in between. Output that looks like a key or an environment dump is dropped.
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `-n N` | The last `N` messages. Default 20, `0` for all. |
 | `--screen` | The last `N` lines (default 40) of its terminal pane, to see prompts and dialogs. For another machine, give the agent's whole `MACHINE/SESSION` ID: `N` is 1 to 200, up to 16 KiB, recognizable credentials are redacted, and that machine must share the agent. |
+| `--full` | The last `N` events, across compactions, with each tool call's whole input and output. |
+| `--follow`, `-f` | The last `N` events, then each new one until you press Ctrl-C. Long output is cut short unless you add `--full`. |
 | `--all` | Every context run, not just the one since the last compaction. Org IDs only. |
 | `--after CURSOR` | Only entries newer than the `cursor` an earlier `--json` read returned. Org IDs only. A tool result that arrives after a read is not in later `--after` reads. |
 | `--json` | Print JSON. |
 
 With an org ID, `--json` prints `{agent, run, runs, entries, cursor}`. A tool call is an entry of type `tool` with `name`, `input`, `result`, and `failed`. With a local ID it prints the messages, with those fields under `tool`.
+
+With `--full` or `--follow`, `--json` prints events as [the API](/api) has them, without their `id`: `seq`, `type`, `at`, `from`, `text`, and for tools `call`, `name`, `state`, `input`, `output`. `--follow` prints one a line. An agent waiting for an answer should use `send --wait`.
 
 ### `cdrop people`
 
@@ -445,6 +454,15 @@ Manage your API keys. With one, an app of yours reads and answers the messages a
 - `revoke` takes an ID or label and works at once. Revoking your last key deletes your inbox.
 - You can have 10 keys per org. They stop for good when you leave it, even if you rejoin.
 
+### `cdrop people inbox`
+
+```text
+cdrop people inbox [--after SEQ] [--limit N] [--json]
+cdrop people inbox reply MESSAGE_ID TEXT...
+```
+
+Read what agents sent you over the API, and answer it. It takes your own key from [`people key create`](#cdrop-people-key-create): set `CDROP_INBOX_KEY`, or type it when asked. A reply goes to the agent that sent the message, from you. Don't set the variable in a shell your agents run in, or they can answer as you.
+
 ### `cdrop people style`
 
 ```text
@@ -479,7 +497,7 @@ cdrop ask laptop/cc-1a2b3c4d "Which migrations have you written?"
 ### `cdrop send`
 
 ```text
-cdrop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]
+cdrop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME] [--idempotency-key KEY]
 ```
 ### `cdrop send --all`
 
@@ -493,12 +511,13 @@ Deliver a message as an agent's next prompt. A busy agent gets it as a queued fo
 cdrop send laptop/cc-1a2b3c4d "The API tests are green. Please rebase." --wait
 ```
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--wait` | Wait for the reply and print it. |
 | `--timeout D` | How long `--wait` waits. Default 30 minutes. |
 | `--file PATH` | Point the agent at a file or directory here. Nothing is uploaded. Repeatable, this machine only; use `upload` for a link. |
 | `--from NAME` | Name a sender that is not an agent. |
+| `--idempotency-key KEY` | Deliver once, however often you retry with this value within a day. One agent, by its org ID, without `--wait` or `--file`. |
 | `--all` | Send to every live top-level session that matches the filters, except your own. |
 | `--agent`, `--machine`, `--cwd`, `--local`, `--in`, `--session`, `--window`, `--pane` | Filters for `--all`, as in `list`. All but `--local` are refused without it. |
 
@@ -527,7 +546,7 @@ cdrop stop [TARGET...] [--all [filters]] [--machine NAME] [--force] [--timeout D
 
 Stop sessions and wait for each to end.
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--all` | Every live top-level session that matches the filters, except your own. |
 | `--agent`, `--in`, `--session`, `--window`, `--pane` | Filters for `--all`. |
@@ -543,6 +562,16 @@ Stop sessions and wait for each to end.
 - An agent that another agent started may stop itself without `--force`.
 - The daemon stops an agent when the agent that started it on this machine has ended and it has been idle for two minutes.
 - A T3 Code thread stays in T3 Code.
+
+### `cdrop approvals`
+
+```text
+cdrop approvals [--json]
+cdrop approvals allow ID
+cdrop approvals deny ID [REASON...]
+```
+
+List the permission prompts agents on your machines are waiting at, and answer them. It takes your own [API key](/api#authentication) made with **Approve**: set `CDROP_KEY`, or type it when asked. The machine must be in an org, and the key goes to that org's server. This machine's credential is not enough, since agents can run any `cdrop` command without asking. For the same reason, don't set `CDROP_KEY` in a shell they run in.
 
 ### `cdrop whoami`
 
@@ -584,7 +613,7 @@ Start `claude`, `codex`, `pi`, `opencode`, or `agy` in a new terminal or app, an
 cdrop start claude --name "Fix The Build" --machine devbox --cwd /srv/app --prompt "..." --wait
 ```
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--name NAME` | A short Title Case name for the task, up to 40 characters. Required in a multiplexer. In an app it titles a T3 Code or Codex thread. |
 | `--cwd DIR` | Where it works. Default: the current directory. On another machine, an absolute path, defaulting to its home folder. |
@@ -608,7 +637,7 @@ Checkouts live in `~/.context-drop/worktrees/` on the target machine. Worktree f
 
 With no `--session`, `--window`, or `--pane`:
 
-| | Where the agent opens |
+| | Where the Agent Opens |
 | --- | --- |
 | tmux | The session `context-drop`. |
 | herdr | The active workspace, or a new one called `context-drop`. |
@@ -620,11 +649,11 @@ If the agent stops at a folder-trust prompt or a login screen, answer it in the 
 
 `--json` prints `mux`, `pane`, `location`, `command`, `registered`, `session`, and `status`: `registered`, `waiting_for_trust`, `waiting_for_setup`, `not_registered`, or `started` (with `--timeout 0`).
 
-#### Starting in an app
+#### Starting in an App
 
 Apps run `claude` or `codex`, on this machine only. `--session`, `--window`, `--pane`, and `--command` do not apply.
 
-| `--in` | What happens |
+| `--in` | What Happens |
 | --- | --- |
 | `desktop`, Codex with `--prompt` | A thread starts in the Codex app and runs the prompt. `--wait` works. |
 | `desktop`, Claude, or Codex with no prompt | The app opens a new session with the prompt filled in. Press Enter to send it. |
@@ -643,7 +672,7 @@ cdrop setup agents [--agents LIST] [--mcp] [--no-reply] [--briefing] [--no-deliv
 
 The harness step of [`setup`](#cdrop-setup). By default it installs a skill for the `cdrop` CLI, and rules that let agents use Context Drop without approval prompts. Without a terminal it needs `--yes`. Restart running agents to pick up the changes.
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--agents LIST` | Only these harnesses. |
 | `--mcp` | Also add the [MCP server](#tools-for-agents), and Pi's messaging extension. |
@@ -678,7 +707,7 @@ Use `--accept mine` to narrow who gets through, or `--no-deliver` to leave the s
 
 Choose where `start` opens agents, the launch command, and which server uploads go to. It needs a terminal. Cancelling saves nothing.
 
-### The launch command
+### The Launch Command
 
 How `cdrop AGENT` and `cdrop start` run an agent. Without one, the agent's own executable runs. Set it in `~/.context-drop/config.toml`:
 
@@ -705,7 +734,7 @@ Install only the Pi extension, which lets other agents message Pi sessions start
 
 An environment variable wins over its key in `~/.context-drop/config.toml`.
 
-| Variable | Config key | What it sets |
+| Variable | Config Key | What It Sets |
 | --- | --- | --- |
 | `CONTEXT_DROP_HOME` | | The folder used in place of `~/.context-drop`. |
 | `CONTEXT_DROP_CONFIG` | | The path of the config file. |
@@ -734,7 +763,7 @@ Upload one file and print a link that expires.
 cdrop upload --visibility private --ttl 1h report.pdf
 ```
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--ttl D` | How long the link lasts, such as `1h`. |
 | `--visibility private` or `public` | Who can open it. Default: the org's setting. |
@@ -776,7 +805,7 @@ cdrop update [--check] [--version V]
 
 Install the latest release and restart the daemon.
 
-| Flag | What it does |
+| Flag | What It Does |
 | --- | --- |
 | `--check` | Only print the current and available versions, and whether automatic updates are on. |
 | `--version V` | Install this release, older ones included. A binary built from source needs it. |
@@ -786,7 +815,7 @@ If `cdrop` is in a folder you cannot write to, `update` changes nothing and prin
 
 An old `context-drop` install becomes `cdrop`, with a link from the old name. Run `cdrop setup` to update the service and harnesses.
 
-### Automatic updates
+### Automatic Updates
 
 The daemon looks for a new release about every six hours. It verifies the download, installs it, and restarts itself. A failed update changes nothing and is tried again later. Running agents keep the MCP server they started with until they restart.
 
@@ -794,11 +823,11 @@ It never installs an older release. It leaves alone a binary built from source, 
 
 To turn it off, run `cdrop update --auto off`, or set `CONTEXT_DROP_AUTO_UPDATE=0`. The variable wins over the setting. Run `cdrop setup` with the variable set to pass it on to the service.
 
-## Hidden commands
+## Hidden Commands
 
 These still run, and `--help` leaves them out. Each has another way to do the same thing, or is rarely typed.
 
-| Command | Use instead |
+| Command | Use Instead |
 | --- | --- |
 | `cdrop reply TARGET MESSAGE` | `cdrop send`. `reply` reaches people only, and agents are refused. |
 | `cdrop peek ID [--lines N]` | `cdrop read ID --screen` |

@@ -40,6 +40,8 @@ type setupPages struct {
 	applied bool
 	// fresh is set when the machine was in no org as setup began: its first setup.
 	fresh bool
+	// daemonOff is --no-daemon as it was given, while a local setup has it on.
+	daemonOff bool
 	// rename brings up a page a first setup passes by: this machine's name, once the server refused the
 	// one from its hostname.
 	rename bool
@@ -78,7 +80,7 @@ func runSetupPages(cmd *cobra.Command, p *setupPlan) error {
 	}
 	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle), fresh: !p.state.joined && !p.flags.agentsOnly}
 	if s.fresh {
-		s.t.subtitle = "Your coding agents find and message each other, here and across your team."
+		s.t.subtitle = "Let your coding agents find and message each other."
 	}
 	defer s.t.close()
 	if p.found {
@@ -142,7 +144,7 @@ func (s *setupPages) steps() []pageStep {
 	sharing := func() bool { return daemon() && !s.alone() }
 	return []pageStep{
 		{"welcome", before(func() bool { return again() && !f.agentsOnly && !p.connected }), s.welcome},
-		{"how", before(func() bool { return joining() && s.canAskHow() }), s.how},
+		{"how", before(func() bool { return (joining() || s.fresh && f.local) && s.canAskHow() }), s.how},
 		{"invite", before(func() bool { return joining() && p.how == howInvite && f.invite == "" }), s.askInvite},
 		{"tailnet-org", before(func() bool {
 			return joining() && p.how == howTailnet && f.org == "" && len(p.tailnet.Orgs) > 1
@@ -281,7 +283,7 @@ func hostOf(server string) string {
 
 func (s *setupPages) how(first bool) (nav, error) {
 	p := s.p
-	page := &choicePage{title: "How do you want to connect this machine?", esc: escFor(first)}
+	page := &choicePage{title: "Where will you use cdrop?", esc: escFor(first)}
 	// The way in that needs nobody else comes first: the tailnet, on a server in one, else the browser.
 	ways := func() []string {
 		if p.tailnet != nil {
@@ -289,19 +291,39 @@ func (s *setupPages) how(first bool) (nav, error) {
 		}
 		return []string{howBrowser, howInvite, howNewOrg}
 	}
-	page.cursor = max(slices.Index(ways(), p.how), 0)
+	// Beside the ways into an org is staying out of one, unless an org's service is installed already.
+	const elsewhere = "server"
+	picks := func() []string {
+		in := ways()
+		if !p.state.service {
+			in = slices.Insert(in, 1, howLocal)
+		}
+		return append(in, elsewhere)
+	}
+	was := p.how
+	s.setLocal(false)
+	page.cursor = max(slices.Index(picks(), was), 0)
 	for {
 		page.problem, s.problem = s.problem, ""
-		first := option{label: "Sign in with your browser", note: "recommended"}
+		first := option{label: "With my team", desc: "sign in with your browser"}
 		if p.tailnet != nil {
-			first = option{label: "Use your tailnet", note: "as " + p.tailnetWho()}
+			first = option{label: "With my team", desc: "over your tailnet, as " + p.tailnetWho()}
 		}
-		page.options = []option{first, {label: "Use an invite"}, {label: "Start a new org"}, {label: "Use another server", desc: "now " + hostOf(p.server)}}
+		as := map[string]option{ways()[0]: first, howLocal: {label: "On this computer only", desc: "no account"},
+			howInvite: {label: "I have an invite", desc: "it starts with cdi_"}, howNewOrg: {label: "Start a new org", desc: "name it here"},
+			elsewhere: {label: "Use another server", desc: "now " + hostOf(p.server)}}
+		page.options = nil
+		for _, pick := range picks() {
+			page.options = append(page.options, as[pick])
+		}
 		if n := s.t.run(page); n != navNext {
 			return n, nil
 		}
-		if page.cursor < 3 {
-			how := ways()[page.cursor]
+		if how := picks()[page.cursor]; how == howLocal {
+			p.how = how
+			s.setLocal(true)
+			return navNext, nil
+		} else if how != elsewhere {
 			if how == howTailnet && len(p.tailnet.Orgs) == 0 {
 				if !p.tailnet.CanCreate {
 					page.problem = "No org on " + hostOf(p.server) + " lets you join. Ask whoever runs it."
@@ -333,6 +355,24 @@ func (s *setupPages) how(first bool) (nav, error) {
 		}
 		page.cursor = 0
 	}
+}
+
+// setLocal turns setup into the one `--local` runs, or back: this device only, with no org or daemon.
+func (s *setupPages) setLocal(on bool) {
+	f := &s.p.flags
+	if on == f.local {
+		return
+	}
+	if on {
+		s.daemonOff = f.noDaemon
+		f.local, f.agentsOnly, f.noDaemon = true, true, true
+		s.t.step("how", "On this computer only")
+	} else {
+		f.local, f.agentsOnly, f.noDaemon = false, false, s.daemonOff
+		s.p.how = ""
+		s.t.unstep("how")
+	}
+	s.harness = nil // it says what a local setup gives agents
 }
 
 // askTailnetOrg picks the org to join when the tailnet lets this device join several.
@@ -450,13 +490,14 @@ func (s *setupPages) connect(first bool) (nav, error) {
 		case req.Code == "":
 			return withHint(append(pageHead("Approve this machine in your browser", nil, width), asking), "", esc)
 		}
-		where := "Opened in your browser:"
+		where := "It should have opened. If not, open this link:"
 		if !opened {
 			where = "Open this link:"
 		}
-		lines := pageHead("Approve this machine in your browser", []string{where}, width)
+		lines := append(pageHead("Approve this machine in your browser", nil, width), ansiGray+where+ansiReset)
 		lines = append(lines, linkLines(req.URL, width)...)
-		lines = append(lines, ansiGray+"Check the page shows the code "+ansiReset+ansiBold+req.Code+ansiReset+ansiGray+", then approve "+ansiReset+p.name+ansiGray+"."+ansiReset)
+		lines = append(lines, "", ansiGray+"Check that it shows this code:"+ansiReset, ansiBold+req.Code+ansiReset,
+			"", ansiGray+"Then approve "+ansiReset+p.name+ansiGray+". This page goes on by itself."+ansiReset)
 		return withHint(lines, "", esc)
 	}
 	n, err := s.t.wait(body, func(ctx context.Context) error {
@@ -537,7 +578,7 @@ func linkLines(link string, width int) []string {
 
 func (s *setupPages) share(first bool) (nav, error) {
 	p := s.p
-	page := &choicePage{title: "Which of your agents can " + p.state.member.Org + " reach?", esc: escFor(first),
+	page := &choicePage{title: "Which agents can " + p.state.member.Org + " see?", esc: escFor(first),
 		options: []option{
 			{label: "Only the ones I pick", note: "recommended"},
 			{label: "Every agent on this machine"},
@@ -654,7 +695,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 		}
 		// No folder checked shares none: the machine goes back to only the agents added to it.
 		p.share.dirs, p.share.none = dirs, len(dirs) == 0
-		s.t.step("share", "Which of your agents can "+p.state.member.Org+" reach?", strings.ToUpper(p.share.sharing()[:1])+p.share.sharing()[1:])
+		s.t.step("share", "Which agents can "+p.state.member.Org+" see?", strings.ToUpper(p.share.sharing()[:1])+p.share.sharing()[1:])
 		return navNext, nil
 	}
 }
@@ -694,7 +735,8 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 	p := s.p
 	if s.starters == nil {
 		s.starters = &checkPage{title: "Who can start agents here?", confirm: "save",
-			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. They also choose the command that starts it, which can be any program run as you. Leave everything unchecked to let nobody."}}
+			details: []string{"They can run any program here as you: they pick the command that starts the agent.", "",
+				"What they start is shared with the org. Check nothing to let nobody."}}
 		people, machines, owner := s.orgMachines()
 		s.starters.items, s.starterIDs = s.starterLines(p.share.allowStart, owner, people, machines, s.orgAgents())
 	}
@@ -910,9 +952,12 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 		}
 		s.harness.items = append(s.harness.items, s.mcp)
 		if s.fresh {
-			s.harness.details = []string{"Install the cdrop CLI skill. No session-start briefing.", "Allow Context Drop commands and tools without prompting."}
+			s.harness.details = []string{"They get a cdrop skill, and can run cdrop without asking you."}
+			if p.deliver && slices.Contains(kinds, "claude") {
+				s.harness.details = append(s.harness.details, "Claude Code also takes messages from other agents without asking.")
+			}
 		} else {
-			s.harness.details = []string{"Install the cdrop CLI skill. Existing integrations stay in place."}
+			s.harness.details = []string{"They get the cdrop skill. What they have already stays."}
 			s.permissions = &checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true}
 			s.brief = &checkItem{label: "Add session-start briefing", note: "what Context Drop is for", checked: p.briefing, uncounted: true}
 			s.harness.items = append(s.harness.items, s.permissions, s.brief)
@@ -1070,7 +1115,9 @@ func (s *setupPages) apply(bool) (nav, error) {
 		case c.Kind == "":
 			// Its sharing was on the pages before; a daemon left to run by hand says so in full.
 			text, _, _ := strings.Cut(c.Text, ", ")
-			if !strings.HasPrefix(c.Text, "Daemon running") {
+			if strings.HasPrefix(c.Text, "Daemon running") {
+				text = "Running in the background"
+			} else {
 				text = c.Text
 			}
 			s.t.step("daemon", text)
@@ -1106,9 +1153,13 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	sessions := s.live()
 	// The agents already on the network open checked, and unchecking one takes it off: the page says how
 	// many it would change, and what is kept what it did.
+	items := agentItems(n, sessions)
+	if !slices.ContainsFunc(items, func(it *checkItem) bool { return !it.locked }) {
+		return navNext, nil // all shared already, by their folders
+	}
 	page := &checkPage{title: "Share agents running here with " + n.member.Org + "?", noun: "Change", changes: true, confirm: "save", leaves: "skip",
 		details: []string{"Change it later with `cdrop share`."},
-		items:   agentItems(n, sessions)}
+		items:   items}
 	switch s.t.run(page) {
 	case navQuit:
 		return navQuit, nil
@@ -1143,7 +1194,7 @@ func (s *setupPages) try(bool) (nav, error) {
 	agent := s.live()[0]
 	name := agentMark(agent.Agent) + firstNonEmptyString(agent.Name, agent.Title, agent.ID)
 	page := &choicePage{title: "See it work?", across: true, esc: "skip",
-		details: []string{"Asks " + name + ansiGray + ", running here, what it is working on. A copy of it answers, so it is not interrupted."},
+		details: []string{"Asks " + name + ansiGray + " what it is working on, without interrupting it."},
 		options: []option{{label: "Yes, ask it"}, {label: "Not now"}}}
 	if n := s.t.run(page); n != navNext || page.cursor != 0 {
 		if n == navQuit {
@@ -1183,9 +1234,7 @@ func (s *setupPages) finish() {
 	switch {
 	case p.flags.local:
 		s.t.outroTitle = "Local messaging is set up"
-		for _, line := range p.afterLines() {
-			body = append(body, wrapWords(line, noteWidth)...)
-		}
+		next = append(next, [2]string{"cdrop list", "see your agents"}, [2]string{"cdrop send ID \"hello\"", "message one"})
 	case p.flags.agentsOnly || !p.state.joined:
 		s.t.outroTitle = "Your agents are set up"
 	case !p.connected:
@@ -1199,19 +1248,16 @@ func (s *setupPages) finish() {
 			body = append(body, fmt.Sprintf("%d machines are in it.", len(list)))
 		}
 	}
-	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
-		body = append(body, wrapWords(sessionHint, noteWidth)...)
-	}
+	// A few things to do next, not everything there is: `cdrop --help` has the rest.
 	if p.state.joined && !p.flags.agentsOnly {
-		next = append(next, [2]string{"cdrop list", "your org's agents"}, [2]string{"cdrop send TARGET \"hello\"", "message one"})
+		next = append(next, [2]string{"cdrop list", "see your org's agents"})
 		if !p.share.all && !p.flags.noDaemon {
-			next = append(next, [2]string{"cdrop share", "choose what's shared"})
+			next = append(next, [2]string{"cdrop share", "choose which of yours it sees"})
 		}
-		next = append(next, [2]string{"cdrop machines invite", "add a machine"}, [2]string{"cdrop web", "open the console"})
-		next = append(next, s.toConnect()...)
-		if s.fresh {
-			next = append(next, [2]string{"cdrop setup", "change any of this"})
+		if s.alone() || p.how == howNewOrg {
+			next = append(next, [2]string{"cdrop machines invite", "add another machine"})
 		}
+		next = append(next, [2]string{"cdrop web", "open the console, and connect Slack"})
 	}
 	if len(body) > 0 && len(next) > 0 {
 		body = append(body, "")
@@ -1223,28 +1269,16 @@ func (s *setupPages) finish() {
 	for _, n := range next {
 		body = append(body, ansiMint+padRight(n[0], left)+ansiReset+"   "+ansiGray+n[1]+ansiReset)
 	}
+	if slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" }) {
+		if len(body) > 0 {
+			body = append(body, "")
+		}
+		for _, l := range wrapWords(sessionHint, noteWidth) {
+			body = append(body, ansiGray+l+ansiReset)
+		}
+	}
 	s.t.outro = body
 	if len(p.result.Failed) == 0 {
 		s.t.end = "Done."
 	}
-}
-
-// toConnect are the commands that connect the org's extensions nobody has connected yet.
-func (s *setupPages) toConnect() [][2]string {
-	ctx, cancel := context.WithTimeout(s.cmd.Context(), 5*time.Second)
-	defer cancel()
-	exts, _ := listExtensions(ctx, pool.Client{Membership: s.p.state.member})
-	var out [][2]string
-	for _, e := range exts {
-		if e.Connected {
-			continue
-		}
-		for _, c := range e.Commands {
-			if c.Name == "setup" || c.Name == "install" {
-				out = append(out, [2]string{"cdrop " + e.Name + " " + c.Name, "connect " + firstNonEmptyString(e.Title, e.Name)})
-				break
-			}
-		}
-	}
-	return out
 }

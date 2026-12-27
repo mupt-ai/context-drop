@@ -348,6 +348,10 @@ func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
 }
 
 func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools []extensionapi.RegisteredTool) []string {
+	return agentToolsWithSources(c, extTools, func() []extensionapi.AgentSource { return e.host.Sources(ctx, org, c.id(org)) })
+}
+
+func agentToolsWithSources(c hire, extTools []extensionapi.RegisteredTool, sources func() []extensionapi.AgentSource) []string {
 	out := c.tools()
 	extByName := make(map[string]extensionapi.RegisteredTool, len(extTools))
 	for _, rt := range extTools {
@@ -357,7 +361,7 @@ func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools [
 	hasSourceApp := func(extName string) bool {
 		if sourceApps == nil {
 			sourceApps = map[string]bool{}
-			for _, src := range e.host.Sources(ctx, org, c.id(org)) {
+			for _, src := range sources() {
 				for _, app := range src.Apps {
 					if app.Installed {
 						sourceApps[src.Kind] = true

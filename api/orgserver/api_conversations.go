@@ -5,18 +5,13 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // apiConversation is two agents that have written to each other: an edge of the graph whose nodes are
-// GET /v1/agents. It says who and how often, never what was said.
-type apiConversation struct {
-	// Agents are the two agents' API IDs, in order.
-	Agents [2]string `json:"agents"`
-	// Messages counts the sends and questions that got through, either way.
-	Messages  int    `json:"messages"`
-	StartedAt string `json:"started_at"`
-	LastAt    string `json:"last_at"`
-}
+// GET /v1/agents.
+type apiConversation = pool.Conversation
 
 func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	if !s.keepsChat() {
@@ -32,7 +27,12 @@ func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	out, err := s.apiConversations(c.org, since)
+	_, ids, err := s.store.APIAgents(c.org)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	out, err := s.apiConversations(c.org, since, ids)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -45,11 +45,8 @@ func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, 
 
 // apiConversations are the pairs of listed agents with messages since a time, the latest first. A
 // subagent's messages are its agent's, as in the list of agents.
-func (s *Server) apiConversations(org string, since time.Time) ([]apiConversation, error) {
-	_, ids, err := s.store.APIAgents(org)
-	if err != nil {
-		return nil, err
-	}
+// ids is what each listed agent is told as, by its org ID.
+func (s *Server) apiConversations(org string, since time.Time, ids map[string]string) ([]apiConversation, error) {
 	var from int64
 	if !since.IsZero() {
 		from = since.UnixMilli()
@@ -100,4 +97,37 @@ func (s *Server) apiConversations(org string, since time.Time) ([]apiConversatio
 		out = append(out, apiConversation{Agents: k, Messages: p.n, StartedAt: stamp(p.first), LastAt: stamp(p.last)})
 	}
 	return out, nil
+}
+
+// handleConversations is `cdrop list --conversations`: the same pairs, by the IDs the CLI lists agents by.
+func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	var in pool.ConversationsRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	if !s.keepsChat() {
+		writeError(w, http.StatusBadRequest, "unsupported", "this server keeps no messages between agents")
+		return
+	}
+	_, ids, err := s.store.APIAgents(c.org)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	for id := range ids {
+		ids[id] = id
+	}
+	var since time.Time
+	if in.Since > 0 {
+		since = time.UnixMilli(in.Since)
+	}
+	out, err := s.apiConversations(c.org, since, ids)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pool.ConversationsResult{Conversations: out})
 }

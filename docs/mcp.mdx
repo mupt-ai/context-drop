@@ -1,5 +1,5 @@
 ---
-title: "MCP servers"
+title: "MCP Servers"
 description: "Add a remote MCP server by URL; hires, mods, agents and people can use its tools."
 icon: "plug"
 ---
@@ -12,7 +12,7 @@ cdrop extension add https://mcp.linear.app/mcp
 
 An owner approves it (and, where the server has sign-in, connects it in the browser). In the console: **Connections → Add MCP Server**.
 
-| The server takes | Do this |
+| The Server Takes | Do This |
 | --- | --- |
 | A sign-in (OAuth) | Nothing: the browser opens. If it only accepts pre-registered clients, pass `--client-id` and `--client-secret` |
 | A key | `--header 'Authorization: Bearer KEY'`, or whichever header it reads |
@@ -20,7 +20,7 @@ An owner approves it (and, where the server has sign-in, connects it in the brow
 
 It must use Streamable HTTP at a public `https://` address. A self-hosted server can [allow private addresses](/server#server-environment).
 
-## Who can use its tools
+## Who Can Use Its Tools
 
 Adding a server gives its tools to nobody. Tools are prefixed with the server's name: `ListIssues` of `linear` is `linear_list_issues`.
 
@@ -38,12 +38,12 @@ Plain inputs are flags; nested ones go in `--input`.
 
 Calls are made as whoever connected the server, or with its key, whoever they are for. Activity logs the tool, caller, and whom it was for.
 
-## When its tools change
+## When Its Tools Change
 
 The tool list refreshes about hourly, or with `cdrop extension refresh linear`. A hire must be granted again any tool that is new, was removed, or is no longer read-only.
 
 If a sign-in ends or a key fails, the server shows as not connected until an owner reconnects it.
 
-## Remove one
+## Remove One
 
 `cdrop extension remove linear`, or **Remove** in the console, ends its sign-in where possible and removes its tools and grants.

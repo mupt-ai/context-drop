@@ -15,6 +15,7 @@ func TestRetireLegacyHosts(t *testing.T) {
 	}{
 		{"GET", "contextdrop.dev", "/?from=a%2Fb&from=c", "", 302, "https://cdrop.dev/?from=a%2Fb&from=c"},
 		{"HEAD", "WWW.ContextDrop.dev:443", "/install.sh", "", 302, "https://cdrop.dev/install.sh"},
+		{"GET", "contextdrop.dev", "/agents.md", "", 302, "https://cdrop.dev/agents.md"},
 		{"GET", "www.cdrop.dev", "/d/abcdefghijklmnop", "", 302, "https://cdrop.dev/d/abcdefghijklmnop"},
 		{"GET", "console.contextdrop.dev", "/new?org=lab", "", 302, "https://app.cdrop.dev/new?org=lab"},
 		{"GET", "console.cdrop.dev", "/", "", 302, "https://app.cdrop.dev/"},

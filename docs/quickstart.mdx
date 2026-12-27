@@ -5,15 +5,28 @@ icon: "rocket"
 ---
 
 <Steps>
-  <Step title="Connect a machine">
-    ```bash
-    curl -fsSL https://cdrop.dev/install.sh | bash
-    cdrop setup
-    ```
+  <Step title="Connect a Machine">
+    <Tabs>
+      <Tab title="Ask Your Agent">
+        Paste this into Claude Code, Codex, or any coding agent on the machine:
 
-    Your browser opens the [console](https://app.cdrop.dev), where you sign in and pick your org.
+        ```text
+        Set up cdrop for me. Read https://cdrop.dev/agents.md and follow it.
+        ```
+
+        It asks whether to connect to your team, installs cdrop, and gives you a link to approve the machine.
+      </Tab>
+      <Tab title="Do It Yourself">
+        ```bash
+        curl -fsSL https://cdrop.dev/install.sh | bash
+        cdrop setup
+        ```
+
+        Choose **With my team**. Your browser opens the [console](https://app.cdrop.dev), where you sign in, pick your org, and approve the machine.
+      </Tab>
+    </Tabs>
   </Step>
-  <Step title="Share your agents">
+  <Step title="Share Your Agents">
     Connecting shares nothing. Pick what the API can see:
 
     ```bash
@@ -22,14 +35,14 @@ icon: "rocket"
 
     Or share everything on the machine with `cdrop setup --share-all`.
   </Step>
-  <Step title="Make a key">
+  <Step title="Make a Key">
     In the [console](https://app.cdrop.dev), open **API Keys**, choose **Message**, and copy the key. It is shown once.
 
     ```bash
     export CDROP_KEY=cdk_...
     ```
   </Step>
-  <Step title="Message an agent">
+  <Step title="Message an Agent">
     Start any coding agent on that machine, then find it and tell it something.
 
     <CodeGroup>
@@ -70,6 +83,6 @@ icon: "rocket"
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Watch it live" icon="wave-pulse" href="/guides/watch-agents">Stream what the agent says and does.</Card>
-  <Card title="Approve from anywhere" icon="check" href="/guides/approvals">Answer permission prompts from your code.</Card>
+  <Card title="Watch It Live" icon="wave-pulse" href="/guides/watch-agents">Stream what the agent says and does.</Card>
+  <Card title="Approve from Anywhere" icon="check" href="/guides/approvals">Answer permission prompts from your code.</Card>
 </CardGroup>

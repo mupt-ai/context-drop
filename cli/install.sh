@@ -111,6 +111,20 @@ fi
 if ! command -v cdrop >/dev/null 2>&1; then
   echo "Add ${install_dir} to your PATH to run 'cdrop' from anywhere."
 fi
-"${install_dir}/cdrop" version
-echo "For this device only, run: cdrop setup --local"
-echo "To connect to an org, run: cdrop setup"
+"${install_dir}/cdrop" version >/dev/null
+
+# `curl … | bash -s setup` goes on to run `cdrop setup`, by its full path, since it may not be on PATH yet.
+# This script is what is on standard input, so setup is given the terminal, when there is one.
+if [[ $# -gt 0 ]]; then
+  # exec, so a signal reaches setup and not a shell in front of it. No trap runs after that, so clean up now.
+  input=/dev/null
+  if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; fi
+  rm -rf "$tmpdir"
+  trap - EXIT
+  exec "${install_dir}/cdrop" "$@" <"$input"
+fi
+echo
+echo "Next, run:"
+echo "  cdrop setup"
+echo
+echo "Coding agents: 'cdrop setup --help' has the commands that need no terminal."

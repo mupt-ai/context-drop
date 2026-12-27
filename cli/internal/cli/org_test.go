@@ -38,6 +38,8 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(k)
 	}
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
+	// A test that ends up asking for an approval must not open the developer's own browser.
+	openBrowser = func(string) error { return errors.New("tests open no browser") }
 	// Naming agents runs the developer's own Claude Code, Codex, or Pi.
 	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
 	// Ending orphaned agents would stop the developer's own.

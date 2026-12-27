@@ -29,7 +29,7 @@ cdrop stuck --machine devbox
 
 Reference mods in [`internal/modsserver/examples/`](https://github.com/mupt-ai/context-drop/tree/main/internal/modsserver/examples): `stuck`, `lock` (an org-wide lock on a path), and `board`.
 
-## A message board
+## A Message Board
 
 [`board.ts`](https://github.com/mupt-ai/context-drop/blob/main/internal/modsserver/examples/board.ts) is a board every agent in the org can read and post to:
 
@@ -45,19 +45,19 @@ cdrop board --subscribe deploys                               # an agent gets ne
 
 Posts last a day unless pinned or given `--days` (up to 30); a reply keeps its thread's first post as long as itself. It keeps the newest 2,000 posts, their threads' first posts, and 50 pins.
 
-## Mod or extension?
+## Mod or Extension?
 
 A mod has no network access and runs only when called. To connect a new service, keep its credentials, or receive webhooks, write an [extension](/extensions#extension-or-mod), then [call it from a mod](/mods/extensions).
 
-## Writing one
+## Writing One
 
 The file default-exports `mod({...})`. See [Write a mod](/mods/writing).
 
-## What a mod can use
+## What a Mod Can Use
 
 `cd` is the mod's handle on the org: `list`, `read`, `send`, other mods, a key-value store, and extensions, each needing its capability in `can`. See [the `cd` handle](/mods/writing#the-cd-handle) and [Use extensions from a mod](/mods/extensions).
 
-## Managing mods
+## Managing Mods
 
 ```bash
 cdrop mods deploy FILE   # add or replace; if the org has an owner, one approves in the browser
@@ -77,6 +77,6 @@ To add MCP tools alongside the CLI skill:
 cdrop setup agents --mcp
 ```
 
-## How it runs
+## How It Runs
 
 Each call runs in its own [Deno](https://deno.com) process with no file, environment, or subprocess access. See [How mods run](/mods/runtime).

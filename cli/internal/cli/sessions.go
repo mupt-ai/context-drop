@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 
 func printWarnings(w io.Writer, idx agents.Index) {
 	for _, warning := range idx.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warning)
+		sayWarning(w, "%s", warning)
 	}
 }
 
@@ -44,7 +45,10 @@ func newListCommand() *cobra.Command {
 	var startedBy string
 	var filter sessionFilter
 	var org orgFlags
-	var all bool
+	var all, conversations bool
+	var statuses []string
+	var owner string
+	var since time.Duration
 	cmd := &cobra.Command{
 		Use:     "list [SEARCH...]",
 		Aliases: []string{"ls"},
@@ -65,13 +69,26 @@ func newListCommand() *cobra.Command {
 			"working, then the idle ones active in the last hour. --all lists the rest of the idle ones too, and in\n" +
 			"an org the offline. SEARCH keeps the agents whose ID,\n" +
 			"name, machine, directory, agent kind, or WHERE has every word in it, ignoring case. List prints at most\n" +
-			"1000 agents: past that, search or filter for the ones you want.",
+			"1000 agents: past that, search or filter for the ones you want.\n\n" +
+			"--status and --owner keep the agents in those statuses, or of that person, idle and offline ones included.\n" +
+			"--conversations lists who has been writing to whom in the org instead: pairs of agents, how many messages\n" +
+			"and when the last was, never what was said. SEARCH then keeps the pairs whose IDs have every word.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("started-by") && (strings.TrimSpace(startedBy) == "" || startedBy == "me") {
 				return fmt.Errorf("--started-by takes an explicit agent ID, hire name, or machine name")
 			}
-			view := pool.View{All: all, Search: searchWords(args), TopLevel: topLevelOnly}
+			if conversations {
+				return listConversations(cmd, searchWords(args), since, asJSON)
+			}
+			if since != 0 {
+				return fmt.Errorf("--since goes with --conversations")
+			}
+			if err := checkStatuses(statuses); err != nil {
+				return err
+			}
+			// Asking for a status or a person's agents asks for all of them, however long idle.
+			view := pool.View{All: all || len(statuses) > 0 || owner != "", Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
 				m, isJoined, err := joined()
 				if err != nil {
@@ -82,11 +99,20 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy}, asJSON)
+					var ownedBy string
+					if owner != "" {
+						if ownedBy, err = ownerID(cmd.Context(), m, owner); err != nil {
+							return err
+						}
+					}
+					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: ownedBy}, asJSON)
 				}
 			}
 			if startedBy != "" {
 				return fmt.Errorf("--started-by requires an org connection and cannot be used with --local")
+			}
+			if owner != "" {
+				return fmt.Errorf("--owner requires an org connection and cannot be used with --local")
 			}
 			if org.machine != "" {
 				return fmt.Errorf("--machine works across an org; this machine has not joined one, or --local was given")
@@ -98,6 +124,9 @@ func newListCommand() *cobra.Command {
 			printWarnings(cmd.ErrOrStderr(), idx)
 			agents.Locate(cmd.Context(), env, idx.Sessions)
 			sessions := filter.apply(cmd.Context(), env, idx.Sessions)
+			if len(statuses) > 0 {
+				sessions = slices.DeleteFunc(slices.Clone(sessions), func(s agents.Session) bool { return !slices.Contains(statuses, s.Status) })
+			}
 			if org.cwd != "" {
 				dir, err := filepath.Abs(org.cwd)
 				if err != nil {
@@ -181,8 +210,16 @@ func newListCommand() *cobra.Command {
 	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, hire name, or machine in the org")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
+	cmd.Flags().StringSliceVar(&statuses, "status", nil, "only show agents in these statuses: blocked, working, idle, unknown, offline")
+	cmd.Flags().StringVar(&owner, "owner", "", "only show this person's agents: an ID, a name, an email, or me")
+	cmd.Flags().BoolVar(&conversations, "conversations", false, "list who has been writing to whom instead")
+	cmd.Flags().DurationVar(&since, "since", 0, "with --conversations, only messages this recent, such as 24h")
 	filter.register(cmd, "only show")
 	org.register(cmd, "only show")
+	// --conversations is its own listing, of pairs: what picks among agents does not apply to it.
+	for _, name := range []string{"all", "status", "owner", "started-by", "top-level", "agent", "in", "session", "window", "pane", "machine", "cwd", "local"} {
+		cmd.MarkFlagsMutuallyExclusive("conversations", name)
+	}
 	return cmd
 }
 
@@ -190,6 +227,7 @@ func newReadCommand() *cobra.Command {
 	var count int
 	var asJSON, screen, allRuns bool
 	var after string
+	var full, follow bool
 	cmd := &cobra.Command{
 		Use:   "read TARGET",
 		Short: "Print an agent's recent transcript",
@@ -198,11 +236,21 @@ func newReadCommand() *cobra.Command {
 			"or rex pane the session runs in instead (-n lines, default 40), which shows prompts and dialogs that\n" +
 			"never reach the transcript. For an agent on another machine, name it by its whole ID and ask for at\n" +
 			"most 200 lines; recognizable credentials are redacted.\n\n" +
+			"--full prints each tool call with all of its input and output, and --follow goes on printing what the\n" +
+			"agent says and does until you stop it (Ctrl-C); an agent should use `send --wait` instead. Both print\n" +
+			"the last -n events across compactions, and --json prints them as events.\n\n" +
 			"An org agent ID (<machine>/<session>) reads that agent wherever it runs. It shows the current context\n" +
 			"run, from the last compaction on; --all shows every run, and --after shows only entries newer than the\n" +
 			"cursor a previous `read --json` returned.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if full || follow {
+				id, read, err := agentEvents(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				return printEvents(cmd.Context(), cmd.OutOrStdout(), id, read, count, full, follow, asJSON)
+			}
 			m, machine, session, isOrg, err := orgID(args[0])
 			if err != nil {
 				return err
@@ -282,9 +330,15 @@ func newReadCommand() *cobra.Command {
 	cmd.Flags().IntVarP(&count, "messages", "n", 20, "number of recent messages to print (0 for all), or lines with --screen")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().BoolVar(&screen, "screen", false, "print the session's terminal pane instead of its transcript")
+	cmd.Flags().BoolVar(&full, "full", false, "print each tool call with all of its input and output")
+	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "go on printing what the agent says and does")
 	cmd.Flags().BoolVar(&allRuns, "all", false, "with an org agent ID, every context run, not just the one since the last compaction")
 	cmd.Flags().StringVar(&after, "after", "", "with an org agent ID, only entries newer than this cursor")
 	cmd.MarkFlagsMutuallyExclusive("screen", "json")
+	for _, name := range []string{"screen", "all", "after"} {
+		cmd.MarkFlagsMutuallyExclusive("full", name)
+		cmd.MarkFlagsMutuallyExclusive("follow", name)
+	}
 	return cmd
 }
 
@@ -326,6 +380,7 @@ func newSendCommand() *cobra.Command {
 	var files []string
 	var wait, all, ask bool
 	var timeout time.Duration
+	var key string
 	var filter sessionFilter
 	var org orgFlags
 	cmd := &cobra.Command{
@@ -364,6 +419,12 @@ func newSendCommand() *cobra.Command {
 				text = string(data)
 			}
 			text = strings.TrimSpace(text)
+			if key != "" {
+				if all || wait || ask || len(files) > 0 || filter.set() || org.set() {
+					return fmt.Errorf("--idempotency-key takes one TARGET and a message, without --all, --wait, --file, or filters")
+				}
+				return sendOnce(cmd, args[0], text, from, key)
+			}
 			// A person's whole ID goes to the org as it is, so answering one never depends on finding agents here.
 			if !all && (pool.IsPeopleTarget(args[0]) || wholePersonID.MatchString(args[0])) {
 				if wait || ask || len(files) > 0 || filter.set() || org.set() {
@@ -483,14 +544,14 @@ func newSendCommand() *cobra.Command {
 						report(outcomes)
 						return err
 					}
-					fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %v\n", target.ID, err)
+					sayFailed(cmd.ErrOrStderr(), "failed to send to %s: %v", target.ID, err)
 					failed++
 					continue
 				}
 				if got.ID != target.ID {
 					fmt.Fprintf(cmd.ErrOrStderr(), "relayed to %s through parent %s via %s\n", target.ID, got.ID, got.Delivery)
 				} else {
-					fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via %s\n", got.ID, got.Delivery)
+					sayDone(cmd.ErrOrStderr(), "sent to %s via %s", got.ID, got.Delivery)
 				}
 				delivered = append(delivered, sent{got, since, prior})
 			}
@@ -521,7 +582,7 @@ func newSendCommand() *cobra.Command {
 						if !all {
 							return r.err
 						}
-						fmt.Fprintf(cmd.ErrOrStderr(), "no reply from %s: %v\n", delivered[i].got.ID, r.err)
+						sayFailed(cmd.ErrOrStderr(), "no reply from %s: %v", delivered[i].got.ID, r.err)
 						failed++
 						continue
 					}
@@ -541,6 +602,7 @@ func newSendCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&files, "file", nil, "attach a local file by its absolute path (repeatable)")
 	cmd.Flags().StringVar(&from, "from", "", "name the sender when it is not an agent (an agent sending is named by its ID)")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the reply and print it")
+	cmd.Flags().StringVar(&key, "idempotency-key", "", "to an org agent ID: send once however often you retry with this value, within a day")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	cmd.Flags().BoolVar(&all, "all", false, "send to every live top-level session that matches the filters, except your own")
 	// `cdrop ask` is the name for this. The flag stays, out of the help, for the scripts that use it.

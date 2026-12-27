@@ -175,6 +175,22 @@ type shownIcon struct {
 // iconFresh is how long what Slack says a bot's picture is holds before it is asked again.
 const iconFresh = 10 * time.Minute
 
+// cachedBotIcon returns immediately; a cold result leaves the hire's initials in
+// place until a poll can show its picture. Only installed bots can have one.
+func (e *Ext) cachedBotIcon(org string, b Bot) string {
+	if b.TokenSealed == "" || b.BotUserID == "" {
+		return ""
+	}
+	key := org + "|" + b.AppID
+	e.iconMu.Lock()
+	had := e.icons[key]
+	e.iconMu.Unlock()
+	if time.Since(had.at) >= iconFresh {
+		e.tryRefresh("icon/"+key, func() { e.botIcon(context.Background(), org, b) })
+	}
+	return had.url
+}
+
 // botIcon is the picture b shows people in Slack, its bot user's, as Slack says with b's own token, as a
 // data: address: the console loads pictures from the server alone. Slack is asked at most every few
 // minutes; a bot not installed yet has no picture, and one Slack could not be asked about keeps the one it
