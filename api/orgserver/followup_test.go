@@ -139,7 +139,7 @@ func TestFollowUp(t *testing.T) {
 			if err := h.FollowUp(ctx, req); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "delivery", func() bool { return handledOnce(c, id, req.Text) })
+			waitFor(t, "delivery", func() bool { return fixtureHandledOnce(t, o, "acme", id, req.Text) })
 			grants([]string{"item/2"}, nil)
 			if h.FollowUp(ctx, req) == nil {
 				t.Fatal("revoked repository accepted")

@@ -121,7 +121,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
 	case appTool:
-		return e.appReply(org, ch, a.Text)
+		return e.appReply(ctx, auth, org, ch, a.Text)
 	case "list_mods":
 		var res json.RawMessage
 		if err := server("mods", struct{}{}, &res); err != nil {

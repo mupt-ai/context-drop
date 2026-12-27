@@ -370,10 +370,11 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
 		full := false
 		err := e.updateInbox(context.Background(), org, cur.Name, func(c *hire) error {
+			sameInput := func(p job) bool { return p.ID == j.ID }
 			switch {
 			case c.key(k.ID) == nil:
 				return errNoAgent
-			case slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID }), slices.Contains(c.APIDone, j.ID):
+			case slices.ContainsFunc(c.Pending, sameInput), slices.ContainsFunc(c.Archived, sameInput), slices.Contains(c.APIDone, j.ID):
 				return errNoChange
 			case len(c.Pending) >= maxPending:
 				full = true
@@ -548,40 +549,6 @@ func (e *Ext) dropAPIWhere(org, agent string, drop func(key string) bool) {
 	e.dropLogs(org, agent, dropped, false)
 }
 
-// event adds an event to a conversation's log, at the place after its last.
-func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
-	name := convLog(agent, ref.Key, ref.Conversation)
-	ev.Message, ev.Request, ev.At = ref.Message, ref.Request, time.Now().UTC()
-	for range 10 {
-		ents, err := e.host.Entries(name, org, 0)
-		if err != nil {
-			return err
-		}
-		// The same answer, or the same message done, is written once: a tool call cut off by a restart may
-		// be made again, and a message finished again after one.
-		for _, en := range ents {
-			var was apiEvent
-			if json.Unmarshal([]byte(en.Data), &was) == nil && was.Message == ev.Message && was.Type == ev.Type && was.Text == ev.Text {
-				return nil
-			}
-		}
-		ev.Seq = 1
-		if len(ents) > 0 {
-			ev.Seq = ents[len(ents)-1].Seq + 1
-		}
-		data, _ := json.Marshal(ev)
-		err = e.host.Append(name, org, extensionapi.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
-		if errors.Is(err, extensionapi.ErrWritten) {
-			continue
-		}
-		if err == nil && ev.Seq > maxEvents {
-			err = e.host.Trim(name, org, ev.Seq-maxEvents+1)
-		}
-		return err
-	}
-	return errors.New("the conversation is being written too fast; try again")
-}
-
 // answered reports whether a conversation's log has an event of a message.
 func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	ents, err := e.host.Entries(convLog(agent, ref.Key, ref.Conversation), org, 0)
@@ -597,27 +564,41 @@ func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	return false
 }
 
-// apiDone does not publish a stale attempt's result. If a host dies between
-// this append and removing the input, a retry finds the same receipt by ID.
+// apiDone publishes an idempotent receipt before removing the input.
 func (r *runner) apiDone(ctx context.Context, j job, failed string) error {
 	r.mu.Lock()
 	token := r.token
 	r.mu.Unlock()
+	return r.e.writeAppEvent(ctx, token, r.org, r.name, r.session, j, apiEvent{Type: "done", Error: failed})
+}
+
+// A reply and a completion both require the current lease, input attempt,
+// and key in the same transaction as their event. A dead worker cannot leave
+// a stale reply behind after a replacement claims the same input.
+func (e *Ext) writeAppEvent(ctx context.Context, auth, org, name, session string, j job, ev apiEvent) error {
 	ref := *j.API
+	eventLog := convLog(name, ref.Key, ref.Conversation)
 	var st orgState
-	err := r.e.host.FencedLog(ctx, Name, r.org, Machine(r.name), token, &st, func(_ corehost.CheckMembership) (string, error) {
-		c := st.Agents[r.name]
-		if c == nil || c.session(r.org) != r.session || !c.hosts(token) {
+	var trim int64
+	err := e.host.FencedLog(ctx, Name, org, Machine(name), auth, &st, func(_ corehost.CheckMembership) (string, error) {
+		c := st.Agents[name]
+		if c == nil || c.session(org) != session || !c.hosts(auth) {
 			return "", errNoAgent
 		}
 		p := c.turnJob()
-		if p == nil || p.ID != j.ID || p.Tries != j.Tries || p.API == nil || *p.API != ref {
+		if p == nil || p.ID != j.ID || p.Tries != j.Tries || p.Scope != j.Scope || p.API == nil || *p.API != ref {
 			return "", errNoAgent
 		}
 		if c.key(ref.Key) == nil {
 			return "", errNoChange
 		}
-		return convLog(r.name, ref.Key, ref.Conversation), nil
+		if ev.Type == "reply" {
+			e.bindPolicy(st, c)
+			if c.ScopedWorker && (p.Scope == "" || c.inputScope(*p) != p.Scope) {
+				return "", errNoAgent
+			}
+		}
+		return eventLog, nil
 	}, func(log corehost.LockedLog) error {
 		entries, err := log.Entries(0)
 		if err != nil {
@@ -629,34 +610,37 @@ func (r *runner) apiDone(ctx context.Context, j job, failed string) error {
 			if entry.ID != ref.Message {
 				continue
 			}
-			var event apiEvent
-			if json.Unmarshal([]byte(entry.Data), &event) == nil && event.Type == "done" {
+			var was apiEvent
+			if json.Unmarshal([]byte(entry.Data), &was) == nil && was.Type == ev.Type && (ev.Type == "done" || was.Text == ev.Text) {
 				return nil
 			}
+			if was.Type == "done" {
+				return errNoAgent
+			}
 		}
-		data, err := json.Marshal(apiEvent{Type: "done", Seq: seq, Message: ref.Message, Request: ref.Request, At: time.Now().UTC(), Error: failed})
+		ev.Seq, ev.Message, ev.Request, ev.At = seq, ref.Message, ref.Request, time.Now().UTC()
+		data, err := json.Marshal(ev)
 		if err != nil {
 			return err
 		}
+		if seq > maxEvents {
+			trim = seq - maxEvents + 1
+		}
 		return log.Append(extensionapi.Entry{Seq: seq, ID: ref.Message, Data: string(data)})
 	})
-	if errors.Is(err, errNoChange) {
-		return nil
+	if errors.Is(err, errNoChange) && ev.Type == "done" {
+		return nil // a revoked key cannot receive a receipt
 	}
 	if errors.Is(err, corehost.ErrHeld) {
 		return errNoAgent
 	}
+	if err == nil && trim != 0 {
+		_ = e.host.Trim(eventLog, org, trim)
+	}
 	return err
 }
 
-// appReply is message_app: an answer to the app whose message the hire is working on.
-//
-// Revoking a key takes it off the record, then deletes its conversations. An answer that raced it is
-// deleted either way: written before the deletion, the deletion takes it; written after, the record read
-// here after writing it has no key, as the revocation was written before the deletion began. Only the key
-// itself reads its conversation, and every read checks the key first, so no request made after the
-// revocation sees the answer; one that checked the key just before may see what was written until then.
-func (e *Ext) appReply(org string, c hire, text string) (string, error) {
+func (e *Ext) appReply(ctx context.Context, auth, org string, c hire, text string) (string, error) {
 	j := c.turnJob()
 	switch {
 	case j == nil || j.API == nil:
@@ -668,14 +652,11 @@ func (e *Ext) appReply(org string, c hire, text string) (string, error) {
 	case len(text) > maxAPIText || !utf8.ValidString(text):
 		return "", fmt.Errorf("an answer is at most %d bytes of UTF-8; send a long one in parts", maxAPIText)
 	}
-	if err := e.event(org, c.Name, *j.API, apiEvent{Type: "reply", Text: text}); err != nil {
+	if err := e.writeAppEvent(ctx, auth, org, c.Name, c.session(org), *j, apiEvent{Type: "reply", Text: text}); err != nil {
+		if errors.Is(err, errNoChange) {
+			return "", errors.New("this app's key was revoked; nothing was sent")
+		}
 		return "", err
-	}
-	// A key revoked while the answer was written has its conversations deleted already: this one goes too.
-	// Not knowing is no reason to delete an app's conversation: a log a revoked key left is read by nobody.
-	if now, err := e.get(org, c.Name); err == nil && now.key(j.API.Key) == nil {
-		e.dropLogs(org, c.Name, []string{convKey(j.API.Key, j.API.Conversation)}, false)
-		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
 	}
 	return "Sent to the app, in its conversation " + j.API.Conversation + ".", nil
 }

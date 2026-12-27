@@ -172,55 +172,46 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 	if err == nil && (!ch.hosts(auth) || !ch.opensSteering(in.Turn)) {
 		err = errNoAgent
 	}
-	var given []job
-	if err == nil {
-		var changed bool
-		if given, changed = ch.steer(in.Turn, in.Have); changed {
-			var st orgState
-			err = e.host.UpdateAsHostWithMembership(ctx, Name, org, Machine(name), strings.TrimPrefix(auth, "Bearer "), &st, func(check corehost.CheckMembership) error {
-				p := st.Agents[name]
-				if p == nil || !p.hosts(auth) {
-					return errNoAgent
-				}
-				e.bindPolicy(st, p)
-				if !p.opensSteering(in.Turn) {
-					return errNoAgent
-				}
-				// All eligible jobs share the turn's requester and epoch. Lock that
-				// membership through commit, not just before waiting for the hire row.
-				if t := p.turnJob(); t != nil && t.MemberSince != "" {
-					who := firstOf(t.KeyOwner, t.Requester)
-					if ok, err := check(who, t.MemberSince, t.OrgKey); err != nil {
-						return err
-					} else if !ok {
-						return errNoAgent
-					}
-				}
-				if given, changed = p.steer(in.Turn, in.Have); !changed {
-					return errNoChange
-				}
-				return nil
-			})
-			if errors.Is(err, errNoChange) {
-				err = nil
-			}
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
-	// A replay may not have written. Recheck after potentially slow attachment reads as well.
-	current := func() error {
-		if len(given) == 0 {
+	if offered, changed := ch.steer(in.Turn, in.Have); len(offered) == 0 && !changed {
+		return nil, nil // no payload to publish
+	}
+	var given []job
+	fenced := func(mark bool) error {
+		var st orgState
+		err := e.host.UpdateAsHostWithMembership(ctx, Name, org, Machine(name), strings.TrimPrefix(auth, "Bearer "), &st, func(check corehost.CheckMembership) error {
+			p := st.Agents[name]
+			if p == nil || !p.hosts(auth) {
+				return errNoAgent
+			}
+			e.bindPolicy(st, p)
+			if !p.opensSteering(in.Turn) {
+				return errNoAgent
+			}
+			t := p.turnJob() // all eligible offers share this authority
+			if t.MemberSince != "" {
+				if ok, err := check(firstOf(t.KeyOwner, t.Requester), t.MemberSince, t.OrgKey); err != nil {
+					return err
+				} else if !ok {
+					return errNoAgent
+				}
+			}
+			if mark {
+				var changed bool
+				if given, changed = p.steer(in.Turn, in.Have); changed {
+					return nil
+				}
+			}
+			return errNoChange
+		})
+		if errors.Is(err, errNoChange) {
 			return nil
-		}
-		ok, err := e.currentMember(org, given[0])
-		if err == nil && !ok {
-			return errNoAgent
 		}
 		return err
 	}
-	if err := current(); err != nil {
+	if err := fenced(true); err != nil {
 		return nil, err
 	}
 	fetched := false
@@ -238,11 +229,7 @@ func (e *Ext) steerOffers(ctx context.Context, org, name, auth string, in steerS
 		out = append(out, s)
 	}
 	if fetched {
-		latest, err := e.get(org, name)
-		if err != nil || !latest.hosts(auth) || !latest.opensSteering(in.Turn) {
-			return nil, errNoAgent
-		}
-		if err := current(); err != nil {
+		if err := fenced(false); err != nil {
 			return nil, err
 		}
 	}

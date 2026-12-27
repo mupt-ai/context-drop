@@ -74,5 +74,5 @@ func TestAPersonalHireIsReadThroughToolsOnlyByItsPerson(t *testing.T) {
 	if err != nil || !strings.Contains(text, "Delivered to "+ada) || !strings.Contains(text, "not yours to read") || strings.Contains(text, "handled:") {
 		t.Fatalf("Bob's connector messaging Ada's own agent: %q, %v", text, err)
 	}
-	waitFor(t, "Ada's agent to take Bob's message", func() bool { return handledOnce(o.c, ada, "placeholder request") })
+	waitFor(t, "Ada's agent to take Bob's message", func() bool { return fixtureHandledOnce(t, o.org, "acme", ada, "placeholder request") })
 }

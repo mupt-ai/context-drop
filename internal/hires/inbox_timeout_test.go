@@ -43,9 +43,12 @@ func (h *timeoutInboxHost) UpdateAsHost(_ context.Context, _, _, _, credential s
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
 	return fn()
 }
-func (h *timeoutInboxHost) UpdateAsHostWithMembership(_ context.Context, _, _, _, _ string, v any, fn func(corehost.CheckMembership) error) error {
+func (h *timeoutInboxHost) UpdateAsHostWithMembership(_ context.Context, _, _, _, credential string, v any, fn func(corehost.CheckMembership) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.agent.hosts(credential) {
+		return corehost.ErrHeld
+	}
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
 	return fn(func(string, string, string) (bool, error) { return true, nil })
 }

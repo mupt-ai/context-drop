@@ -139,13 +139,14 @@ var (
 
 // entry is what the stand-in keeps in the hire's log, and what the worker reads out of it.
 type entry struct {
-	Role   string `json:"role"`
-	Job    string `json:"job,omitempty"`
-	Text   string `json:"text,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Input  string `json:"input,omitempty"`
-	Result string `json:"result,omitempty"`
-	Failed bool   `json:"failed,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+	Role   string    `json:"role"`
+	Job    string    `json:"job,omitempty"`
+	Text   string    `json:"text,omitempty"`
+	Name   string    `json:"name,omitempty"`
+	Input  string    `json:"input,omitempty"`
+	Result string    `json:"result,omitempty"`
+	Failed bool      `json:"failed,omitempty"`
 	// Images are the images a message came with, kept with it in the conversation as pi-durable keeps them.
 	Images []workerImage `json:"images,omitempty"`
 }
@@ -219,6 +220,7 @@ func (l *logAt) load() error {
 
 // add commits one entry. It reports 409 when another worker wrote the place first.
 func (l *logAt) add(en entry) (int, error) {
+	en.At = time.Now()
 	data, _ := json.Marshal(en)
 	code, err := l.call("log/commit", map[string]any{"turn": l.turn, "scope": l.scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
 	if err == nil {

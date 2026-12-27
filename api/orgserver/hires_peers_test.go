@@ -66,17 +66,17 @@ func TestAPersonalHireMessagesTheOrgsHire(t *testing.T) {
 	ops := o.ops(t)
 	ada := o.create(t, o.c, hires.Settings{Name: "ada", People: hires.PeopleOwner})
 	tell(t, o.c, ada, "tell "+ops+": is the deploy done?")
-	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q, want it from Ada's agent", got)
 	}
-	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
 		t.Fatalf("ops answering Ada's agent: %q, want it refused", got)
 	}
 	if holds(t, o.c, ada, "you said:") {
 		t.Fatal("Ada's agent took ops's answer")
 	}
 	tell(t, o.c, ada, "tell "+hires.Machine("ops")+": and the migration?")
-	if got := said(t, o.c, ops, "and the migration?"); !strings.Contains(got, "From agent "+ada+".") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "and the migration?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q by name, want it from Ada's agent", got)
 	}
 }
@@ -89,16 +89,12 @@ func TestHiresTalkForAsLongAsTheyChoose(t *testing.T) {
 	qa := o.create(t, o.c, hires.Settings{Name: "qa"})
 	tell(t, o.c, qa, "tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": is the build green?")
 	// qa→ops, ops→qa, qa→ops, ops→qa, qa→ops, ops→qa, and qa's answer to ops: seven messages.
-	if got := said(t, o.c, ops, "you said: is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "you said: is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
 		t.Fatalf("ops was told %q, want qa's answer", got)
 	}
 	for _, a := range []string{ops, qa} {
-		res, err := o.c.Read(context.Background(), a, pool.ReadOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
 		heard := 0
-		for _, e := range res.Entries {
+		for _, e := range fixtureEntries(t, o.org, "acme", a) {
 			if !strings.Contains(e.Text, "From agent ") {
 				continue
 			}
@@ -126,7 +122,7 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	bob := o.create(t, desk, hires.Settings{Name: "bob", People: hires.PeopleOwner})
 
 	tell(t, o.c, ops, "tell "+ada+": are you free?")
-	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
 		t.Fatalf("ops messaging Ada's agent: %q, want it refused", got)
 	}
 
@@ -179,14 +175,14 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	cos := o.create(t, o.c, hires.Settings{Name: "ada-cos", Machines: []string{"laptop"}})
 
 	tell(t, o.c, qa, "tell "+ops+": is the build green?")
-	if got := said(t, o.c, ops, "is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
 		t.Fatalf("ops was told %q, want it from qa, which was given only the laptop", got)
 	}
-	if got := said(t, o.c, qa, "you said: is the build green?"); !strings.Contains(got, "From agent "+ops+".") {
+	if got := fixtureSaid(t, o.org, "acme", qa, "you said: is the build green?"); !strings.Contains(got, "From agent "+ops+".") {
 		t.Fatalf("qa was told %q, want ops's answer", got)
 	}
 	tell(t, o.c, cos, "tell "+hires.Machine("ops")+": is the deploy done?")
-	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+cos+".") {
+	if got := fixtureSaid(t, o.org, "acme", ops, "is the deploy done?"); !strings.Contains(got, "From agent "+cos+".") {
 		t.Fatalf("ops was told %q by name, want it from Ada's agent, which was given only the laptop", got)
 	}
 

@@ -92,12 +92,14 @@ type hire struct {
 	// Legacy shared ModelFrom values alone never authorize spending.
 	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
-	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
-	Unsettled      string    `json:"unsettled,omitempty"`
-	UnsettledScope string    `json:"unsettled_scope,omitempty"`
-	Scopes         []string  `json:"scopes,omitempty"`
-	By             string    `json:"by,omitempty"`
-	At             time.Time `json:"at,omitzero"`
+	PersonalPlanAt  time.Time         `json:"personal_plan_at,omitzero"`
+	Unsettled       string            `json:"unsettled,omitempty"`
+	UnsettledScope  string            `json:"unsettled_scope,omitempty"`
+	Scopes          []string          `json:"scopes,omitempty"`
+	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
+	Archived        []job             `json:"archived_parked,omitempty"`
+	By              string            `json:"by,omitempty"`
+	At              time.Time         `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
@@ -223,6 +225,7 @@ func (e *Ext) updateInbox(ctx context.Context, org, name string, fn func(*hire) 
 		if c == nil {
 			return errNoAgent
 		}
+		e.bindPolicy(st, c)
 		return fn(c)
 	})
 	if errors.Is(err, errNoChange) {

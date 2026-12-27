@@ -86,25 +86,24 @@ func TestAHireMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
 	worker := fakeWorkerOf(t, ext)
+	worker.stall, worker.stalled, worker.resume = true, make(chan struct{}), make(chan struct{})
+	defer close(worker.resume)
 	o := staffedOrg(t, ext)
 	ctx := context.Background()
 	ops := o.ops(t)
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
-		t.Fatal(err)
-	}
-	said(t, o.c, ops, "hello")
-	turns := worker.given()
-	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turns[len(turns)-1].Token}}
-	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}}
+	stalledOn(t, worker, func() { tell(t, o.c, ops, "stall once") })
+	turn := worker.given()[0]
+	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turn.Token}}
+	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}, "turn": turn.ID, "scope": turn.Scope}
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
 		t.Fatalf("the worker's call as the hire: %v", err)
 	}
-	// Changing it keeps the worker its own.
+	// Changing the policy invalidates the old tool scope even under the same lease.
 	if err := o.c.Post(ctx, "agents/edit", hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
-		t.Fatalf("the worker's call as the hire, once it was changed: %v", err)
+	if err := as.Post(ctx, "agents/tool", tool, nil); code(err) != "forbidden" {
+		t.Fatalf("the previous tool scope survived a policy change: %v", err)
 	}
 	// Another hosting is the agent's now; or none yet, as for one just made under the name of one removed.
 	for _, host := range []any{"another hosting's", nil} {
@@ -123,8 +122,8 @@ func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 		if err := as.Post(ctx, "agents/tool", tool, nil); code(err) != "not_found" {
 			t.Fatalf("a tool call with an earlier hosting's credential, the agent's host %v: %v, want not_found", host, err)
 		}
-		if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0}, nil); code(err) != "not_found" {
-			t.Fatalf("opening the log with an earlier hosting's credential, the agent's host %v: %v, want not_found", host, err)
+		if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0}, nil); code(err) != "written" {
+			t.Fatalf("opening the log with an earlier hosting's credential, the agent's host %v: %v, want fenced journal", host, err)
 		}
 	}
 }

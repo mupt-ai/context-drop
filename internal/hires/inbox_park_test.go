@@ -107,3 +107,26 @@ func TestInboxLockedReceiptParksJournalAndDispatchesOtherScope(t *testing.T) {
 		t.Fatalf("parking lost or changed unresolved inputs: turn=%q pending=%+v", h.agent.Turn, p)
 	}
 }
+
+func TestArchiveParkedFencesOldScopeWithoutReplayingInputs(t *testing.T) {
+	c := hire{}
+	primary := job{ID: "old", Sender: "alpha", Parked: true}
+	primary.Scope = c.inputScope(primary)
+	linked := job{ID: "joined", Sender: "alpha", Scope: primary.Scope, Steer: primary.ID}
+	later := job{ID: "later", Sender: "alpha"}
+	other := job{ID: "live", Sender: "beta"}
+	other.Scope = c.inputScope(other)
+	c.Scopes, c.Pending, c.Turn = []string{primary.Scope, other.Scope}, []job{primary, linked, later, other}, other.ID
+	if err := c.archiveParked(primary.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c.Turn != other.ID || c.inputScope(other) != other.Scope || c.inputScope(later) == primary.Scope {
+		t.Fatal("archive missed its own scope or touched another authority")
+	}
+	if len(c.Archived) != 2 || c.Archived[0].ID != primary.ID || c.Archived[1].Steer != primary.ID || len(c.Scopes) != 2 {
+		t.Fatalf("lost unresolved admissions or journal: %+v", c.Archived)
+	}
+	if ready := c.runnable(); len(ready) != 2 || ready[0].ID != later.ID || ready[1].ID != other.ID {
+		t.Fatalf("queue after archive: %+v", ready)
+	}
+}

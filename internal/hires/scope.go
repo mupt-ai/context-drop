@@ -11,6 +11,15 @@ import (
 // execution context. Anonymous inputs get an isolated journal, never a shared
 // anonymous conversation. API replies and subscription consent remain per input.
 func (c hire) inputScope(j job) string {
+	scope := c.baseInputScope(j)
+	for c.ScopeGeneration[scope] != "" {
+		h := sha256.Sum256([]byte(scope + "/after-archive/" + c.ScopeGeneration[scope]))
+		scope = hex.EncodeToString(h[:])
+	}
+	return scope
+}
+
+func (c hire) baseInputScope(j job) string {
 	var authority []any
 	switch {
 	case j.Grant != nil:
@@ -33,8 +42,19 @@ func (c hire) inputScope(j job) string {
 	}
 	// Switching the hire's payer or access configuration must not make an old
 	// conversation (potentially containing tool outputs) part of the new run.
+	// Pending requests are workflow, not changes to execution access.
+	var access map[string]machineAccessPolicy
+	for name, entry := range c.MachineAccess {
+		if entry.Generation != "" || entry.Grant != nil {
+			if access == nil {
+				access = make(map[string]machineAccessPolicy)
+			}
+			entry.Request = nil
+			access[name] = entry
+		}
+	}
 	data, _ := json.Marshal([]any{"hire-input/1", authority, c.scopePolicy, c.Model, c.ModelFrom, c.KeySealed, c.PersonalPlanAt, c.SharedPlanAt,
-		c.Permissions, c.Owner, c.People, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, c.Machines, c.MachineAccess})
+		c.Permissions, c.Owner, c.People, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, c.Machines, access})
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
 }
@@ -92,11 +112,13 @@ func (e *Ext) bindPolicy(st orgState, c *hire) {
 	default:
 		if cr := st.Creds[c.ModelFrom]; cr != nil {
 			if k := cr.Keys[c.Model.slot()]; k != nil {
-				value := k.Sealed
 				if k.Sub != nil {
-					value = ""
+					// The hire already names the requested model. Renewal can change
+					// the slot's suggested default without replacing the sign-in.
+					policy = append(policy, cr.Since, k.At)
+				} else {
+					policy = append(policy, cr.Since, k.At, k.Model, k.Sealed)
 				}
-				policy = append(policy, cr.Since, k.At, k.Model, value)
 			}
 		}
 	}

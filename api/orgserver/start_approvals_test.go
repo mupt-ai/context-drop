@@ -61,12 +61,8 @@ func toolSaid(t *testing.T, o *staffed, agent, tool string, n int) string {
 	t.Helper()
 	var got []string
 	waitFor(t, fmt.Sprintf("%s's answer %d", tool, n), func() bool {
-		res, err := o.c.Read(context.Background(), agent, pool.ReadOptions{Last: 200})
-		if err != nil {
-			return false
-		}
 		got = got[:0]
-		for _, e := range res.Entries {
+		for _, e := range fixtureEntries(t, o.org, o.c.Org, agent) {
 			if strings.HasPrefix(e.Text, "tool "+tool+": ") {
 				got = append(got, e.Text)
 			}
@@ -484,11 +480,7 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 		t.Fatalf("POST approval approve: %d", status)
 	}
 	waitFor(t, "ops to be notified of the auto-started agent", func() bool {
-		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
-		if err != nil {
-			return false
-		}
-		for _, e := range res.Entries {
+		for _, e := range fixtureEntries(t, o.org, "acme", ops) {
 			if strings.Contains(e.Text, `Ada approved your start of claude ("Fix Login") on mini.`) && strings.Contains(e.Text, "Started mini/cc-0000000a") {
 				return true
 			}
@@ -526,11 +518,7 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 		t.Fatalf("POST approval deny: %d", status)
 	}
 	waitFor(t, "ops to be notified of the denial", func() bool {
-		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
-		if err != nil {
-			return false
-		}
-		for _, e := range res.Entries {
+		for _, e := range fixtureEntries(t, o.org, "acme", ops) {
 			if strings.Contains(e.Text, `Ada turned down starting codex ("Clean Up") on mini, so nothing started.`) {
 				return true
 			}
@@ -559,7 +547,7 @@ func TestApprovedStartCannotRestoreRevokedGrant(t *testing.T) {
 			if status := ada.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
 				t.Fatal(status)
 			}
-			said(t, o.c, ops, "was not given machine mini")
+			fixtureSaid(t, o.org, "acme", ops, "was not given machine mini")
 			if mini.starts() != 0 {
 				t.Fatal("revoked grant used")
 			}

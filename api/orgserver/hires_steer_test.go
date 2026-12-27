@@ -151,6 +151,7 @@ func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.Worker = w.URL
 	o := staffedOrg(t, ext)
+	o.people(t)
 	agent := o.ops(t)
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
 	sent := time.Now().UnixMilli()
@@ -164,7 +165,7 @@ func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
 	tookNoSteer(t, w)
 	close(w.resume)
 	waitFor(t, "each message to be answered once", func() bool {
-		return handledOnce(o.c, agent, "stall once") && handledOnce(o.c, agent, "bob's question") && handledOnce(o.c, agent, "ada again") && waiting(o.c) == 0
+		return fixtureHandledOnce(t, o.org, "acme", agent, "stall once") && fixtureHandledOnce(t, o.org, "acme", agent, "bob's question") && fixtureHandledOnce(t, o.org, "acme", agent, "ada again") && waiting(o.c) == 0
 	})
 	if n := len(w.given()); n < 2 || !strings.HasSuffix(w.given()[1].Text, "\n\nbob's question") {
 		t.Fatalf("bob's message did not have a turn of its own: %d turns", n)
@@ -178,6 +179,7 @@ func TestAPersonsMessageNeverJoinsAnAppsTurn(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.Worker, ext.TurnTimeout = w.URL, time.Hour
 	o := staffedOrg(t, ext)
+	o.people(t)
 	agent := o.ops(t)
 	term := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "terminal").Key)
 	var s sent
@@ -187,7 +189,7 @@ func TestAPersonsMessageNeverJoinsAnAppsTurn(t *testing.T) {
 	close(w.resume)
 	term.done("tty", s.Message)
 	waitFor(t, "the person's message to be answered in a turn of its own", func() bool {
-		return handledOnce(o.c, agent, "a person's question") && waiting(o.c) == 0
+		return fixtureHandledOnce(t, o.org, "acme", agent, "a person's question") && waiting(o.c) == 0
 	})
 	if n := len(w.given()); n != 2 {
 		t.Fatalf("the worker was given %d turns, want 2", n)
@@ -199,6 +201,7 @@ func TestAnAppsMessageNeverJoinsAPersonsTurn(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.Worker, ext.TurnTimeout = w.URL, time.Hour
 	o := staffedOrg(t, ext)
+	o.people(t)
 	o.ops(t)
 	term := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "terminal").Key)
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })

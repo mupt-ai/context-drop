@@ -301,7 +301,7 @@ func TestTheConsoleShowsWhereAHireStartsAgents(t *testing.T) {
 // A person messages a hire from its page in the console, as they would on Slack, and its answer
 // is in its conversation. One that hears only from its person takes no message from anyone else there.
 func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
-	l, _, _, laptop, desk := staffedLab(t)
+	l, _, _, _, desk := staffedLab(t)
 	say := func(b *browser, agent, text string) int {
 		return b.call("POST", "agents/"+agent+"/messages?org=lab", true, map[string]string{"text": text}, nil)
 	}
@@ -317,8 +317,12 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
-	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, hires.Machine("ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, hires.Machine("bob"), "summarize my day") })
+	waitFor(t, "ops to answer Bob", func() bool {
+		return fixtureHandledOnce(t, l.org, "lab", consoleAgents(t, l.bob)["ops"].Agent, "what is deploying?")
+	})
+	waitFor(t, "bob to answer Bob", func() bool {
+		return fixtureHandledOnce(t, l.org, "lab", consoleAgents(t, l.bob)["bob"].Agent, "summarize my day")
+	})
 	res, err := desk.Read(context.Background(), hires.Machine("bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +383,7 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 }
 
 func TestOrgHireConsoleAccessIsNotAMachineGrant(t *testing.T) {
-	l, _, _, laptop, desk := staffedLab(t)
+	l, _, _, _, desk := staffedLab(t)
 	in := hires.Settings{People: hires.PeopleOwner, Machines: []string{"laptop"}}
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, in, nil); code != 200 {
 		t.Fatal(code)
@@ -400,12 +404,12 @@ func TestOrgHireConsoleAccessIsNotAMachineGrant(t *testing.T) {
 			t.Fatalf("%s: got %d want %d", org, got, want)
 		}
 	}
-	waitFor(t, "shared reply", func() bool { return handledOnce(laptop.Client, a.Agent, "hello from Bob") })
+	waitFor(t, "shared reply", func() bool { return fixtureHandledOnce(t, l.org, "lab", a.Agent, "hello from Bob") })
 	for _, msg := range []struct{ text, tool string }{{"tell desk/cc-00000002: hello", "message_agent"}, {"start claude on desk as Fix Build: fix it", "start_agent"}} {
 		if got := l.bob.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": msg.text, "requester": "Ada"}, nil); got != 202 {
 			t.Fatal(got)
 		}
-		if got := said(t, laptop.Client, a.Agent, "tool "+msg.tool+":"); !strings.Contains(got, "was not given machine desk") {
+		if got := fixtureSaid(t, l.org, "lab", a.Agent, "tool "+msg.tool+":"); !strings.Contains(got, "was not given machine desk") {
 			t.Fatalf("%s: %q", msg.tool, got)
 		}
 	}

@@ -85,9 +85,9 @@ func TestSenderPlans(t *testing.T) {
 	if m, key := givenKey(t, w, 1); m.Model != grok || key != "at-2" {
 		t.Fatal("not Bob's plan")
 	}
-	waitFor(t, "stale grant refused", func() bool {
+	waitFor(t, "stale queued grant refused and unresolved active input parked", func() bool {
 		a := consoleAgents(t, l.ada)["team"]
-		return a.Waiting == 0 && strings.Contains(a.Failed, "Connect")
+		return a.Waiting == 1 && strings.Contains(a.Failed, "conversation is paused")
 	})
 	if len(w.given()) != 2 {
 		t.Fatal("queued message used later sign-in")
@@ -100,7 +100,7 @@ func TestSenderPlans(t *testing.T) {
 	if err := (host{s: l.server}).Deliver(extensionapi.WithRequester(context.Background(), "claimed"), "lab", made.Agent, "follow-up", "Ada"); err == nil {
 		t.Fatal("forwarded requester accepted")
 	}
-	waitFor(t, "retry settled", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
+	waitFor(t, "retry settled", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 1 })
 	// The worker might have accepted a previous request without confirming completion.
 	changeAgentsState(t, l, func(st map[string]any) {
 		st["agents"].(map[string]any)["team"].(map[string]any)["unsettled"] = "previous-job"
@@ -108,7 +108,7 @@ func TestSenderPlans(t *testing.T) {
 	send(l.bob, "do not resume someone else's work", made.Agent, 202)
 	waitFor(t, "ambiguous resume blocked", func() bool {
 		a := consoleAgents(t, l.ada)["team"]
-		return a.Waiting == 0 && strings.Contains(a.Failed, "unresolved")
+		return a.Waiting == 1 && strings.Contains(a.Failed, "conversation is paused")
 	})
 	if len(w.given()) != 3 {
 		t.Fatal("unsettled work charged to another message")
@@ -173,7 +173,7 @@ func TestSenderLosesMembershipWhileQueued(t *testing.T) {
 	close(w.resume)
 	waitFor(t, "former member refused", func() bool {
 		a := consoleAgents(t, l.ada)["team"]
-		return a.Waiting == 0 && strings.Contains(a.Failed, "Connect")
+		return a.Waiting == 0 && strings.Contains(a.Failed, "org membership changed")
 	})
 	if len(w.given()) != 1 {
 		t.Fatal("charged former member")

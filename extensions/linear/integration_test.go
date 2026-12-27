@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/extensions/linear"
-	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/api/orgserver"
 	"contextdrop.dev/context-drop/api/orgserver/logintest"
 	"contextdrop.dev/context-drop/api/orgserver/orgtest"
+	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/linear"
+	"contextdrop.dev/context-drop/internal/hires"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -169,8 +169,32 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	if code := commentWebhook(t, o.Srv.URL, fl.secret, "c-9", "us-east-1, please"); code != http.StatusOK {
 		t.Fatalf("webhook status %d", code)
 	}
-	if got := orgtest.Said(t, c, ops, "Linear comment from Sam"); !strings.Contains(got, "us-east-1, please") || strings.Contains(got, pool.StyleNote(style)) {
-		t.Fatalf("the hire got %q, want the comment without the org's style", got)
+	// Observe the fake worker's journal without treating Linear as part of
+	// the machine author's private conversation.
+	machine, session, _ := pool.SplitID(ops)
+	prefix := hires.Name + "-log/" + strings.TrimPrefix(machine, pool.AgentPrefix) + "/" + session + "/scope/"
+	orgtest.WaitFor(t, "the hire's Linear comment", func() bool {
+		var data string
+		err := o.Server.Store().DB().QueryRowContext(ctx, `SELECT data FROM extension_log
+			WHERE org = ? AND substr(name, 1, ?) = ? AND data LIKE ? LIMIT 1`,
+			"acme", len(prefix), prefix, "%Linear comment from Sam%").Scan(&data)
+		if err != nil {
+			return false
+		}
+		var e struct{ Text string }
+		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") || strings.Contains(e.Text, pool.StyleNote(style)) {
+			t.Fatalf("the hire got %q, want the comment without the org's style: %v", e.Text, err)
+		}
+		return true
+	})
+	transcript, err := c.Read(ctx, ops, pool.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range transcript.Entries {
+		if strings.Contains(e.Text, "Linear comment from Sam") {
+			t.Fatal("machine transcript exposed the Linear scope")
+		}
 	}
 	orgtest.WaitFor(t, "the comment to reach the laptop's agent", func() bool {
 		laptop.Mu.Lock()
