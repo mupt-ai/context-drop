@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,7 +47,7 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 		args = json.RawMessage("{}")
 	}
 	switch tool {
-	case "slack_read", "read":
+	case "slack_read":
 		if !c.May(Name) {
 			return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 		}
@@ -66,12 +67,9 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 
 	case "message_slack":
 		var in struct {
-			To      string `json:"to"`
-			Text    string `json:"text"`
-			Thread  string `json:"thread"`
-			Agent   string `json:"agent,omitempty"`
-			ReplyTo string `json:"reply_to,omitempty"`
-			From    string `json:"from,omitempty"`
+			To     string `json:"to"`
+			Text   string `json:"text"`
+			Thread string `json:"thread"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", pool.Errorf("bad_request", "invalid arguments for message_slack: %v", err)
@@ -81,30 +79,14 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 			return "", pool.Errorf("bad_request", "%v", err)
 		}
 		replyTo := c.ReplyTo
-		if replyTo == "" {
-			replyTo = in.ReplyTo
-		}
-		if replyTo == "" && in.Agent != "" {
-			if strings.Contains(in.Agent, "/") {
-				replyTo = in.Agent
-			} else if c.Machine != "" {
-				replyTo = c.Machine + "/" + in.Agent
-			}
-		}
 		if replyTo == "" && pool.IsAgentMachine(c.Machine) {
-			if resolved, perr := e.shost.Address(ctx, c.Org, c.Machine); perr == nil && resolved != "" {
+			if resolved, perr := e.host.Address(c.Org, c.Machine); perr == nil && resolved != "" {
 				replyTo = resolved
 			}
 		}
-		from := in.From
-		if from == "" {
-			if replyTo != "" {
-				from = e.shost.AgentName(ctx, c.Org, replyTo)
-			} else if c.Machine != "" {
-				from = c.Machine
-			} else {
-				from = Name
-			}
+		from := cmp.Or(c.Machine, Name)
+		if replyTo != "" {
+			from = e.host.AgentName(c.Org, replyTo)
 		}
 		res, perr := e.Send(ctx, c, target, in.Text, from, replyTo)
 		if perr != nil {
@@ -199,15 +181,15 @@ func formatHireSlackLines(res ReadResult) string {
 		b.WriteString("\n(no messages)")
 	}
 	for _, m := range res.Messages {
-		who := firstNonEmpty(m.Name, m.User, "someone")
+		who := cmp.Or(m.Name, m.User, "someone")
 		if m.Bot {
-			who = firstNonEmpty(m.Name, "app") + " (app)"
+			who = cmp.Or(m.Name, "app") + " (app)"
 		} else if m.User != "" {
 			who += " (" + m.User + ")"
 		}
 		replies := ""
 		if m.Replies > 0 {
-			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, firstNonEmpty(m.ThreadTS, m.TS))
+			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, cmp.Or(m.ThreadTS, m.TS))
 		}
 		fmt.Fprintf(&b, "\nts %s · %s%s\n%s\n", m.TS, who, replies, m.Text)
 	}
@@ -216,13 +198,4 @@ func formatHireSlackLines(res ReadResult) string {
 		return "… (earlier part cut)\n" + s[len(s)-hireToolBudget:]
 	}
 	return s
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

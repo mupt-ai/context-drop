@@ -126,8 +126,7 @@ func TestABroughtAppKeepsItsNameWhenItsAgentIsRenamed(t *testing.T) {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Agent: "agent-ops", App: "A0BROUGHT",
-		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"})
+	bots(t, o.c, slack.BotsRequest{Op: "create", Name: "ops", Agent: "agent-ops", BroughtApp: theirApp})
 	before := len(o.slack.called("apps.manifest.update"))
 	got := renameAgent(t, o.c, "ops", "dispatch")
 	if got.Name != "dispatch" || !strings.Contains(got.Apps, "one the org brought") || !strings.Contains(got.Apps, "cdrop slack bots rename A0BROUGHT dispatch") {

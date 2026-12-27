@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"html"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
@@ -13,25 +11,6 @@ import (
 
 // connectTTL is how long a person has to finish signing in after a machine starts a link.
 const connectTTL = 10 * time.Minute
-
-// handleConnect starts a person's sign-in: a machine asks for a link for its own person. The link is
-// for whoever is at that machine, so the person signs in as themselves, not as someone else.
-func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	if _, _, err := e.workspace(c.Org); err != nil {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	}
-	state, err := e.state("connect", c.Org, c.Machine, time.Now().Add(connectTTL))
-	if err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	base := strings.TrimRight(e.publicURL(), "/")
-	sdk.WriteJSON(w, http.StatusOK, map[string]string{"url": base + "/v1/slack/link?state=" + url.QueryEscape(state)})
-}
 
 // handleLink shows who is asking before it sends the person to Slack. Without this step, a link sent
 // to someone else would link them to an org they never chose.
@@ -89,7 +68,7 @@ func (e *Ext) finishConnect(w http.ResponseWriter, r *http.Request, org, machine
 		sdk.Page(w, http.StatusInternalServerError, "Not linked", "<p>"+html.EscapeString(err.Error())+"</p>")
 		return
 	}
-	e.log().Info("slack member linked", "org", org, "user", person.ID, "by", machine)
+	e.host.Log().Info("slack member linked", "org", org, "user", person.ID, "by", machine)
 	sdk.Page(w, http.StatusOK, "You're connected",
 		fmt.Sprintf("<p><b>%s</b> is linked to <b>%s</b>. Agents there can now reach you on Slack. You can also DM the app to message them.</p>"+
 			"<p>You can close this tab.</p>", html.EscapeString(name), html.EscapeString(org)))

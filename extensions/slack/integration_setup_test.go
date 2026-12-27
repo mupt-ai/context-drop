@@ -12,48 +12,11 @@ import (
 	"contextdrop.dev/context-drop/extensions/slack"
 )
 
-// No org installs the server's shared app new; one that has it keeps it until it runs setup.
-// The server's shared app is for the orgs that have it. They keep it, are told to move to their own, and
-// may install it again; an org without it gets nothing from it, and makes its own with `slack setup`.
-func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
-	_, _, _, c, ext := slackOrgExt(t) // acme has the shared app
-	ctx := context.Background()
-	var link map[string]string
-	if err := c.Post(ctx, "slack/install", struct{}{}, &link); err != nil || !strings.Contains(link["url"], "client_id=cid") {
-		t.Fatalf("reinstalling the shared app: %v %v", link, err)
-	}
-	if sum := ext.Summary(ctx, "acme"); !sum.Connected || !strings.Contains(sum.SetupNote, "retired") || !strings.Contains(sum.Setup, "slack setup") {
-		t.Fatalf("summary %+v, want the org told to move to its own app", sum)
-	}
-	// A bot of an agent's own takes the org's own app, and says so.
-	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Agent: "agent-ops"}, nil)
-	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
-		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
-	}
-	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	// An org without it is offered nothing of it: not by a command, not in the console.
-	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
-		t.Fatalf("installing the shared app new: %v, want a pointer to slack setup", err)
-	}
-	if _, ok := ext.ConnectURL("acme", "s"); ok {
-		t.Fatal("the console offers the shared app to an org without it")
-	}
-	if sum := ext.Summary(ctx, "acme"); sum.Connected || sum.Connect || !strings.Contains(sum.Setup, "slack setup") {
-		t.Fatalf("summary %+v, want setup and no button", sum)
-	}
-	var st slack.Status
-	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Configured {
-		t.Fatalf("status %+v %v, want not configured", st, err)
-	}
-}
-
 func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	o, fs, _, c := slackOrg(t)
 	ctx := context.Background()
 	var made slack.SetupResult
-	req := slack.SetupRequest{Refresh: "xoxe-refresh-1", App: "A0BROUGHT", ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}
+	req := slack.SetupRequest{Refresh: "xoxe-refresh-1", BroughtApp: theirApp}
 	if err := c.Post(ctx, "slack/setup", req, &made); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +67,7 @@ func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Maya", Agent: "cc-00000001", App: "A0BROUGHT",
-		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}).Bots[0]
+	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Maya", Agent: "cc-00000001", BroughtApp: theirApp}).Bots[0]
 	if made.AppID != "A0BROUGHT" || approvalOf(t, made.InstallURL).Query().Get("client_id") != "their-cid" {
 		t.Fatalf("made %+v", made)
 	}
@@ -179,9 +141,7 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.InstalledAppID != first.AppID {
 		t.Fatalf("status %+v %v, want the org's app installed", st, err)
 	}
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "restricted"})
 	// Status found the app a moment ago, and it is cached; the app is deleted after that.
 	fs.mu.Lock()
 	fs.missing = first.AppID
@@ -194,12 +154,8 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 		t.Fatalf("status %+v %v, want the deleted app's install gone and its rule kept", st, err)
 	}
 	// The rule can still be changed meanwhile, and what is set is what the next install takes.
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": false}, nil); err != nil {
-		t.Fatalf("changing the rule with no install: %v", err)
-	}
-	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "open"})
+	slackCommand(t, c, []string{"access", "restricted"})
 	if sum := ext.Summary(ctx, "acme"); sum.Connected {
 		t.Fatalf("summary %+v, want not connected", sum)
 	}

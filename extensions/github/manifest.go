@@ -1,13 +1,10 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"time"
@@ -285,31 +282,19 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 	if !ok || (!slices.Contains(Reads, method) && !slices.Contains(Writes, method)) {
 		return "", fmt.Errorf("github: unknown tool %q", tool)
 	}
-	if len(bytes.TrimSpace(args)) == 0 {
-		args = json.RawMessage("{}")
+	var in Input
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/"+c.Org+"/github/"+method, bytes.NewReader(args))
+	result, err := e.call(ctx, c, method, in)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	e.handleTool(rec, req, c, method)
-	if rec.Code >= 300 {
-		var fail struct {
-			Error *pool.Error `json:"error"`
-		}
-		if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
-			return "", errors.New(fail.Error.Message)
-		}
-		return "", fmt.Errorf("github/%s failed (%d): %s", method, rec.Code, strings.TrimSpace(rec.Body.String()))
+	raw, err := json.MarshalIndent(result, "", " ")
+	if err != nil {
+		return "", err
 	}
-	var pretty bytes.Buffer
-	raw := rec.Body.Bytes()
 	out := string(raw)
-	if json.Indent(&pretty, raw, "", " ") == nil {
-		out = pretty.String()
-	}
 	if len(out) > toolBudget {
 		out = "… (earlier part cut)\n" + out[len(out)-toolBudget:]
 	}
@@ -318,159 +303,96 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 
 // HandleCommand implements sdk.CommandHandler for `cdrop github install|status|uninstall`.
 func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
-	org := req.Org
-	if org == "" {
-		org = req.Caller.Org
-	}
-	sub := ""
-	if len(req.Command) > 0 {
-		sub = req.Command[0]
-	}
-	switch sub {
+	switch sub := strings.Join(req.Command, " "); sub {
 	case "status":
-		sum := e.Summary(ctx, org)
-		if b, _ := req.Flags["json"].(bool); b {
-			raw, _ := json.Marshal(struct {
-				sdk.Summary
-				AppAvailable bool `json:"app_available"`
-			}{sum, e.App.Slug != ""})
-			return sdk.CommandResponse{
-				Done:  true,
-				Steps: []sdk.CommandStep{{Kind: sdk.StepJSON, JSON: raw}},
-			}, nil
-		}
-		if !sum.Connected {
-			if !sum.Connect {
-				return sdk.CommandResponse{Done: true, Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: sum.Detail}}}, nil
-			}
-			return sdk.CommandResponse{
-				Done:  true,
-				Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", org)}},
-			}, nil
-		}
-		return sdk.CommandResponse{
-			Done:  true,
-			Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: fmt.Sprintf("Org %s is connected to GitHub (%s).", org, sum.Detail)}},
-		}, nil
-
+		return e.commandStatus(ctx, req), nil
 	case "uninstall":
-		if perr := e.checkApproval(ctx, req.Caller, "github.disconnect", ""); perr != nil {
-			return sdk.CommandResponse{}, perr
-		}
-		if _, err := e.Disconnect(ctx, org); err != nil {
-			return sdk.CommandResponse{}, err
-		}
-		e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", false)
-		return sdk.CommandResponse{
-			Done:  true,
-			Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: fmt.Sprintf("Org %s is disconnected from GitHub.", org)}},
-		}, nil
-
+		return e.commandUninstall(ctx, req.Caller)
 	case "install":
-		usePAT, _ := req.Flags["token"].(bool)
-		pat := strings.TrimSpace(req.FormValues["token"])
-		if pat != "" && !usePAT {
-			return sdk.CommandResponse{}, pool.Errorf("bad_request", "token setup requires --token")
+		if usePAT, _ := req.Flags["token"].(bool); usePAT {
+			return e.commandInstallToken(ctx, req)
 		}
-		if pat != "" {
-			if perr := e.checkApproval(ctx, req.Caller, "github.connect", pat); perr != nil {
-				return sdk.CommandResponse{}, perr
-			}
-			if err := e.SetupForm(ctx, org, req.Caller.Machine, map[string]string{"token": pat}); err != nil {
-				return sdk.CommandResponse{}, err
-			}
-			e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", true)
-			return sdk.CommandResponse{
-				Done:  true,
-				Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: "GitHub connected."}},
-			}, nil
-		}
-		if usePAT {
-			return sdk.CommandResponse{
-				Steps: []sdk.CommandStep{{
-					Kind:  sdk.StepForm,
-					Title: "Connect GitHub",
-					Note:  "Give a fine-grained GitHub personal access token with read access to the repositories agents may use.",
-					Fields: []sdk.Field{{
-						Name:   "token",
-						Label:  "Fine-Grained Token",
-						Hint:   "github_pat_...",
-						Secret: true,
-					}},
-				}},
-			}, nil
-		}
-		if e.App.Slug == "" {
-			return sdk.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
-		}
-		if req.Poll && req.Continuation != "" {
-			var prev time.Time
-			if raw, err := e.host.Unseal(req.Continuation); err == nil {
-				_ = prev.UnmarshalText([]byte(raw))
-			}
-			sum := e.Summary(ctx, org)
-			if sum.Connected && !sum.Since.Equal(prev) {
-				return sdk.CommandResponse{
-					Done:  true,
-					Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: "GitHub connected."}},
-				}, nil
-			}
-			return sdk.CommandResponse{
-				Steps: []sdk.CommandStep{{
-					Kind:         sdk.StepOpenAndWait,
-					Continuation: req.Continuation,
-					PollSeconds:  2,
-					TimeoutSec:   600,
-				}},
-			}, nil
-		}
-		if perr := e.checkApproval(ctx, req.Caller, "github.connect", ""); perr != nil {
-			return sdk.CommandResponse{}, perr
-		}
-		before := e.Summary(ctx, org)
-		sinceRaw, _ := before.Since.MarshalText()
-		cont, err := e.host.Seal(string(sinceRaw))
-		if err != nil {
-			return sdk.CommandResponse{}, err
-		}
-		state, err := sdk.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", org, req.Caller.Machine)
-		if err != nil {
-			return sdk.CommandResponse{}, err
-		}
-		link, ok := e.ConnectURL(org, state)
-		if !ok {
-			return sdk.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; use --token")
-		}
-		return sdk.CommandResponse{
-			Steps: []sdk.CommandStep{{
-				Kind:         sdk.StepOpenAndWait,
-				Label:        "Complete the GitHub App installation in your browser.",
-				URL:          link,
-				Open:         true,
-				Continuation: cont,
-				PollSeconds:  2,
-				TimeoutSec:   600,
-			}},
-		}, nil
+		return e.commandInstallApp(ctx, req)
+	default:
+		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
 	}
-	return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
 }
 
-func (e *Ext) checkApproval(ctx context.Context, c sdk.Caller, action, what string) *pool.Error {
-	approvalHdr := sdk.ApprovalHeader(ctx)
-	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/github", nil).WithContext(ctx)
-	if approvalHdr != "" {
-		req.Header.Set(pool.ApprovalHeader, approvalHdr)
+func (e *Ext) commandStatus(ctx context.Context, req sdk.CommandRequest) sdk.CommandResponse {
+	sum := e.Summary(ctx, req.Caller.Org)
+	if asJSON, _ := req.Flags["json"].(bool); asJSON {
+		raw, _ := json.Marshal(struct {
+			sdk.Summary
+			AppAvailable bool `json:"app_available"`
+		}{sum, e.App.Slug != ""})
+		return sdk.StepResponse(sdk.CommandStep{Kind: sdk.StepJSON, JSON: raw})
 	}
-	rec := httptest.NewRecorder()
-	if e.host.Approved(rec, req, c, action, what) {
-		return nil
+	switch {
+	case sum.Connected:
+		return sdk.TextResponse(fmt.Sprintf("Org %s is connected to GitHub (%s).", req.Caller.Org, sum.Detail))
+	case sum.Connect:
+		return sdk.TextResponse(fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", req.Caller.Org))
 	}
-	var fail struct {
-		Error *pool.Error `json:"error"`
+	return sdk.TextResponse(sum.Detail)
+}
+
+func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandResponse, error) {
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.disconnect", ""); err != nil {
+		return sdk.CommandResponse{}, err
 	}
-	if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil {
-		return fail.Error
+	if _, err := e.Disconnect(ctx, c.Org); err != nil {
+		return sdk.CommandResponse{}, err
 	}
-	return pool.Errorf("approval_required", "owner approval required for %s", action)
+	e.host.Connection(nil, c.Org, c.Machine, "GitHub", "", false)
+	return sdk.TextResponse(fmt.Sprintf("Org %s is disconnected from GitHub.", c.Org)), nil
+}
+
+// commandInstallToken connects the org with a fine-grained personal access token, which it asks for first.
+func (e *Ext) commandInstallToken(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	c, pat := req.Caller, strings.TrimSpace(req.FormValues["token"])
+	if pat == "" {
+		return sdk.CommandResponse{Steps: []sdk.CommandStep{{
+			Kind:   sdk.StepForm,
+			Title:  "Connect GitHub",
+			Note:   "Give a fine-grained GitHub personal access token with read access to the repositories agents may use.",
+			Fields: []sdk.Field{{Name: "token", Label: "Fine-Grained Token", Hint: "github_pat_...", Secret: true}},
+		}}}, nil
+	}
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.connect", pat); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	if err := e.SetupForm(ctx, c.Org, c.Machine, map[string]string{"token": pat}); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	e.host.Connection(nil, c.Org, c.Machine, "GitHub", "", true)
+	return sdk.TextResponse("GitHub connected."), nil
+}
+
+// commandInstallApp has the person install the server's GitHub App in their browser, and waits. The
+// continuation is when the org was connected before, so a poll can tell a new connection from that one.
+func (e *Ext) commandInstallApp(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	c := req.Caller
+	if e.App.Slug == "" {
+		return sdk.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
+	}
+	sum := e.Summary(ctx, c.Org)
+	since := sum.Since.Format(time.RFC3339Nano)
+	wait := sdk.CommandStep{Kind: sdk.StepOpenAndWait, Continuation: since, PollSeconds: 2, TimeoutSec: 600}
+	if req.Continuation != "" {
+		if sum.Connected && since != req.Continuation {
+			return sdk.TextResponse("GitHub connected."), nil
+		}
+		wait.Continuation = req.Continuation
+		return sdk.CommandResponse{Steps: []sdk.CommandStep{wait}}, nil
+	}
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.connect", ""); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	state, err := sdk.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
+	if err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	wait.URL, _ = e.ConnectURL(c.Org, state)
+	wait.Label, wait.Open = "Complete the GitHub App installation in your browser.", true
+	return sdk.CommandResponse{Steps: []sdk.CommandStep{wait}}, nil
 }

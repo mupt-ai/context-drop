@@ -86,6 +86,16 @@ func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
 	return &linear.Ext{ClientID: "lin-cid", ClientSecret: "lin-cs", WebhookSecret: "app-hook", API: api.URL, TokenURL: api.URL + "/oauth/token"}, fl
 }
 
+// run is `cdrop linear command`, which must succeed; it returns the command's one step.
+func run(t *testing.T, c pool.Client, command string, flags map[string]any) sdk.CommandStep {
+	t.Helper()
+	var out sdk.CommandResponse
+	if err := c.Post(context.Background(), "extensions/linear/command", map[string]any{"command": []string{command}, "flags": flags}, &out); err != nil {
+		t.Fatalf("linear %s: %v", command, err)
+	}
+	return out.Steps[0]
+}
+
 func linearOrg(t *testing.T, more ...sdk.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
@@ -95,9 +105,7 @@ func linearOrg(t *testing.T, more ...sdk.Extension) (*orgtest.Org, *fakeLinear, 
 	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
-	if err := c.Post(context.Background(), "linear/install", map[string]string{"key": "lin_api_x"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	run(t, c, "install", map[string]any{"key": "lin_api_x"})
 	return o, fl, laptop, c
 }
 
@@ -222,10 +230,7 @@ func TestAnAdminConnectsLinearByApprovingTheApp(t *testing.T) {
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 
-	var start struct{ URL string }
-	if err := c.Post(context.Background(), "linear/install", map[string]string{}, &start); err != nil {
-		t.Fatal(err)
-	}
+	start := run(t, c, "install", nil)
 	u, _ := url.Parse(start.URL)
 	if u.Host != "linear.app" || u.Query().Get("actor") != "app" {
 		t.Fatalf("install link %s, want Linear's approval page acting as the app", start.URL)
@@ -447,12 +452,8 @@ func TestPreMoveBundledLinearStateUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := pool.Client{Membership: m}
-	var st linear.Status
-	if err := c.Post(context.Background(), "linear/status", struct{}{}, &st); err != nil {
-		t.Fatal(err)
-	}
-	if !st.Installed || st.Workspace != "Acme PreMove" {
-		t.Fatalf("status from pre-move state = %+v, want Installed=true Workspace=Acme PreMove", st)
+	if st := run(t, c, "status", nil); !strings.Contains(st.Text, "Acme PreMove") {
+		t.Fatalf("status from pre-move state = %q, want the workspace Acme PreMove", st.Text)
 	}
 	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "hello from moved ext"}); err != nil {
 		t.Fatal(err)

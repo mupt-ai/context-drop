@@ -417,9 +417,7 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" || s.OverhearSetup != "" {
 		t.Fatalf("before Slack is connected: %+v, want it said that nobody reaches the agent there", s)
 	}
-	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		t.Fatal(err)
-	}
+	connect(t, l.Org, ext, "lab")
 	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
 		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
 	}

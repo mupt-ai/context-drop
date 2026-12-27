@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -75,29 +73,11 @@ type Ext struct {
 	RefreshWindow   time.Duration
 
 	host sdk.Host
-	// ready is set once Register has loaded the extension's state.
-	ready bool
 }
 
 func (e *Ext) oauth() bool { return e.ClientID != "" }
 
-func (e *Ext) log() *slog.Logger {
-	if e.host != nil {
-		return e.host.Log()
-	}
-	return slog.Default()
-}
-
-func (e *Ext) publicURL(_ context.Context) string {
-	if e.host != nil {
-		return strings.TrimRight(strings.TrimSpace(e.host.PublicURL()), "/")
-	}
-	return ""
-}
-
-func (e *Ext) eventsURL(ctx context.Context) string {
-	return e.publicURL(ctx) + "/v1/linear/events"
-}
+func (e *Ext) publicURL() string { return strings.TrimRight(e.host.PublicURL(), "/") }
 
 // Install is an org's connection to a Linear workspace. Its key and webhook secret are sealed.
 type Install struct {
@@ -135,9 +115,6 @@ type state struct {
 // routeTTL is how long a route lives after its last use.
 const routeTTL = 30 * 24 * time.Hour
 
-// errTaken means another org connected the same Linear workspace first.
-var errTaken = errors.New("workspace taken")
-
 // ErrNotInstalled means the org has not connected Linear.
 var ErrNotInstalled = errors.New("this org has not connected Linear; run `cdrop linear install`")
 
@@ -149,46 +126,21 @@ func (e *Ext) Capabilities() []string { return []string{Name} }
 
 // HandleMethod implements sdk.MethodHandler.
 func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
-	switch method {
-	case "message_linear":
-		e.handleToolMethod(w, r, c, "message_linear")
-		return true
-	case "install":
-		e.handleInstall(w, r, c)
-		return true
-	case "uninstall":
-		e.handleUninstall(w, r, c)
-		return true
-	case "status":
-		e.handleStatus(w, r, c)
-		return true
+	if method != "message_linear" {
+		return false
 	}
-	return false
-}
-
-func (e *Ext) handleToolMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, toolName string) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
-		return
+		return true
 	}
-	out, err := e.CallTool(r.Context(), c, toolName, raw)
+	said, err := e.CallTool(r.Context(), c, method, raw)
 	if err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) {
-			sdk.Fail(w, perr)
-			return
-		}
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+		sdk.Fail(w, asPoolError(err))
+		return true
 	}
-	if json.Valid([]byte(out)) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(out))
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, out)
+	sdk.WriteJSON(w, http.StatusOK, said)
+	return true
 }
 
 // Owns reports whether a target is a Linear issue.
@@ -197,34 +149,15 @@ func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, Prefix
 // Register implements sdk.Extension.
 func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	e.host = h
-	err := h.Each(Name, func(org string, data json.RawMessage) error {
-		var st state
-		if err := json.Unmarshal(data, &st); err != nil {
-			return err
-		}
-		for _, i := range st.Installs {
-			if err := h.Claim(Name, i.LinearOrg, org); err != nil {
-				h.Log().Warn("linear workspace held by two orgs", "workspace", i.LinearOrg, "org", org, "err", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	e.ready = true
 	e.Public(mux)
 	// A person's browser opens this, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/linear/oauth", e.handleOAuth)
-	mux.HandleFunc("POST /v1/{org}/linear/install", h.Authed(e.handleInstall))
-	mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
-	mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
 	return nil
 }
 
 // Public implements sdk.Publisher: Linear's servers deliver comment webhooks.
 func (e *Ext) Public(mux *http.ServeMux) {
-	if !e.ready {
+	if e.host == nil {
 		return
 	}
 	mux.HandleFunc("POST /v1/linear/events", e.handleEvents)
@@ -329,9 +262,7 @@ func (e *Ext) storeToken(in *Install, tok Token) error {
 
 // saveInstall records an install unless another org already has that Linear workspace.
 func (e *Ext) saveInstall(inst Install) error {
-	if err := e.host.Claim(Name, inst.LinearOrg, inst.Org); errors.Is(err, sdk.ErrTaken) {
-		return errTaken
-	} else if err != nil {
+	if err := e.host.Claim(Name, inst.LinearOrg, inst.Org); err != nil {
 		return err
 	}
 	var old string
@@ -355,6 +286,10 @@ func (e *Ext) saveInstall(inst Install) error {
 }
 
 func asPoolError(err error) *pool.Error {
+	var perr *pool.Error
+	if errors.As(err, &perr) {
+		return perr
+	}
 	var le *Error
 	if errors.As(err, &le) {
 		if strings.Contains(strings.ToLower(le.Message), "not found") || strings.HasPrefix(le.Message, "no issue") {
@@ -365,77 +300,9 @@ func asPoolError(err error) *pool.Error {
 	return pool.Errorf("internal", "%v", err)
 }
 
-// ── approvals & audit helpers ───────────────────────────────────────────────
-
-func (e *Ext) approvedHTTP(w http.ResponseWriter, r *http.Request, c sdk.Caller, action, what string) bool {
-	return e.host.Approved(w, r, c, action, what)
-}
-
-func (e *Ext) checkApproval(ctx context.Context, c sdk.Caller, action, what string) *pool.Error {
-	approvalHdr := sdk.ApprovalHeader(ctx)
-	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/linear", nil).WithContext(ctx)
-	if approvalHdr != "" {
-		req.Header.Set(pool.ApprovalHeader, approvalHdr)
-	}
-	rec := httptest.NewRecorder()
-	if e.host.Approved(rec, req, c, action, what) {
-		return nil
-	}
-	var fail struct {
-		Error *pool.Error `json:"error"`
-	}
-	if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil {
-		return fail.Error
-	}
-	return pool.Errorf("approval_required", "owner approval required for %s", action)
-}
-
-func (e *Ext) recordConnection(_ context.Context, r *http.Request, org, by, name, workspace string, connected bool) {
-	if e.host != nil {
-		e.host.Connection(r, org, by, name, workspace, connected)
-	}
-}
-
 // ── install ─────────────────────────────────────────────────────────────────
 
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Key string `json:"key"`
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	in.Key = strings.TrimSpace(in.Key)
-	if in.Key == "" && !e.oauth() {
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
-		return
-	}
-	if !e.approvedHTTP(w, r, c, Name+".connect", in.Key) { // with this key, or with the server's app
-		return
-	}
-	if in.Key == "" {
-		state := e.state(c.Org, c.Machine, time.Now().Add(oauthStateTTL))
-		sdk.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(r.Context()), state)})
-		return
-	}
-	who, perr := e.installWithKey(r.Context(), r, c, in.Key)
-	if perr != nil {
-		status := sdk.StatusFor(perr)
-		if perr.Code == "exists" {
-			status = http.StatusConflict
-		} else if perr.Code == "failed" {
-			status = http.StatusInternalServerError
-		}
-		sdk.WriteError(w, status, perr.Code, perr.Message)
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]string{"workspace": who.OrgName, "user": who.UserName})
-}
-
-func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c sdk.Caller, key string) (Workspace, *pool.Error) {
+func (e *Ext) installWithKey(ctx context.Context, c sdk.Caller, key string) (Workspace, *pool.Error) {
 	cl := Client{Auth: key, URL: e.API}
 	who, err := cl.Whoami(ctx)
 	if err != nil {
@@ -451,7 +318,7 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c sdk.Caller,
 		return Workspace{}, pool.Errorf("failed", "%v", err)
 	}
 	secret := hex.EncodeToString(buf)
-	hook, err := cl.CreateWebhook(ctx, e.eventsURL(ctx), secret)
+	hook, err := cl.CreateWebhook(ctx, e.publicURL()+"/v1/linear/events", secret)
 	if err != nil {
 		return Workspace{}, pool.Errorf("bad_request", "Linear did not create the webhook (the key must belong to a workspace admin): %v", err)
 	}
@@ -466,14 +333,14 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c sdk.Caller,
 	}
 	if err != nil {
 		_ = cl.DeleteWebhook(ctx, hook)
-		if isTakenError(err) {
+		if errors.Is(err, sdk.ErrTaken) {
 			return Workspace{}, pool.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
 		}
 		return Workspace{}, pool.Errorf("failed", "%v", err)
 	}
 	e.deleteWebhook(ctx, old)
-	e.log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
-	e.recordConnection(ctx, r, c.Org, c.Machine, "Linear", who.OrgName, true)
+	e.host.Log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
+	e.host.Connection(nil, c.Org, c.Machine, "Linear", who.OrgName, true)
 	return who, nil
 }
 
@@ -488,20 +355,8 @@ func (e *Ext) deleteWebhook(ctx context.Context, in Install) {
 		return
 	}
 	if err := (Client{Auth: key, URL: e.API}).DeleteWebhook(ctx, in.WebhookID); err != nil {
-		e.log().Warn("linear webhook not deleted", "org", in.Org, "err", err)
+		e.host.Log().Warn("linear webhook not deleted", "org", in.Org, "err", err)
 	}
-}
-
-func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) || !e.approvedHTTP(w, r, c, Name+".disconnect", "") {
-		return
-	}
-	if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	e.recordConnection(r.Context(), r, c.Org, c.Machine, "Linear", "", false)
-	sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // Disconnect takes the org's workspace away, with the webhook an API key made for it.
@@ -515,22 +370,6 @@ func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
 		_ = e.host.Release(Name, in.LinearOrg, org)
 	}
 	return ok, err
-}
-
-// Status is what `linear status` returns.
-type Status struct {
-	Installed bool      `json:"installed"`
-	Workspace string    `json:"workspace,omitempty"`
-	User      string    `json:"user,omitempty"`
-	Since     time.Time `json:"since,omitempty"`
-}
-
-func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	in, ok := e.install(c.Org)
-	sdk.WriteJSON(w, http.StatusOK, Status{Installed: ok, Workspace: in.Name, User: in.UserName, Since: in.InstalledAt})
 }
 
 // ── send and read ───────────────────────────────────────────────────────────
@@ -554,10 +393,10 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	e.markSeen(c.Org, cm.ID)
+	e.host.Once(Name, cm.ID) // its webhook is nobody's news
 	if replyTo != "" {
 		if err := e.route(c.Org, issue, replyTo); err != nil {
-			e.log().Warn("linear route", "err", err)
+			e.host.Log().Warn("linear route", "err", err)
 		}
 	}
 	return pool.SendResult{ID: Prefix + issue.Identifier, Delivered: true, Via: Name}, nil
@@ -593,11 +432,6 @@ func (e *Ext) routed(org, issueID string) (Route, bool) {
 }
 
 // ── webhooks: people answering agents ───────────────────────────────────────
-
-// markSeen records a comment as handled, by any server; it reports whether it was already.
-func (e *Ext) markSeen(_ string, id string) bool {
-	return !e.host.Once(Name, id)
-}
 
 type webhook struct {
 	Action         string `json:"action"`
@@ -640,7 +474,7 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	if hook.Type != "Comment" || hook.Action != "create" || hook.Data.IssueID == "" || e.markSeen(inst.Org, hook.Data.ID) {
+	if hook.Type != "Comment" || hook.Action != "create" || hook.Data.IssueID == "" || !e.host.Once(Name, hook.Data.ID) {
 		return
 	}
 	go func() {
@@ -676,7 +510,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 			said = text
 		}
 		if perr := e.host.Deliver(ctx, org, id, said, who+" on Linear"); perr != nil {
-			e.log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)
+			e.host.Log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)
 		}
 	}
 }

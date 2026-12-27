@@ -12,6 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/github"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/orgserver"
@@ -105,7 +106,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 		}
 	}
 	direct := func(c pool.Client) error {
-		return c.Post(ctx, "github/comment", map[string]any{"repo": "octo/docs", "number": 1, "body": "hi"}, nil)
+		return c.Post(ctx, "ext/github/comment", map[string]any{"repo": "octo/docs", "number": 1, "body": "hi"}, nil)
 	}
 	check := func(err error, want string) {
 		t.Helper()
@@ -202,18 +203,15 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := pool.Client{Membership: m}
-	var st struct {
-		Connected bool   `json:"connected"`
-		Detail    string `json:"detail"`
-	}
-	if err := c.Post(context.Background(), "github/status", struct{}{}, &st); err != nil {
+	var st sdk.CommandResponse
+	if err := c.Post(context.Background(), "extensions/github/command", map[string]any{"command": []string{"status"}}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Connected || !strings.Contains(st.Detail, "octocat") {
-		t.Fatalf("status from pre-move state = %+v, want Connected=true Detail containing octocat", st)
+	if !strings.Contains(st.Steps[0].Text, "is connected to GitHub (octocat") {
+		t.Fatalf("status from pre-move state = %+v, want connected as octocat", st)
 	}
 	var res map[string]any
-	if err := c.Post(context.Background(), "github/list", map[string]any{"repo": "octocat/demo"}, &res); err != nil {
+	if err := c.Post(context.Background(), "ext/github/list", map[string]any{"repo": "octocat/demo"}, &res); err != nil {
 		// Even if /repos/octocat/demo returns 404 from our minimal fake, catalog check ran with our PAT.
 		_ = err
 	}

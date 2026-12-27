@@ -89,36 +89,9 @@ type BotsRequest struct {
 	// Agent is machine/session, a session on the calling machine, or a hire by its machine (agent-NAME): a
 	// hire's ID never changes, so its bot never needs restarting.
 	Agent string `json:"agent,omitempty"`
-	// App, with its credentials, is an app the org already has, for create to use instead of making one.
-	App           string `json:"app_id,omitempty"`
-	ClientID      string `json:"client_id,omitempty"`
-	ClientSecret  string `json:"client_secret,omitempty"`
-	SigningSecret string `json:"signing_secret,omitempty"`
+	BroughtApp
 	// DeleteApp has delete remove a brought app from Slack too.
 	DeleteApp bool `json:"delete_app,omitempty"`
-	// oldHire is a hire named the way machines did before `cdrop hire app`. It is refused: taken without it,
-	// the bot would speak for nothing.
-	oldHire string
-}
-
-// UnmarshalJSON keeps a hire named under "hire" or "persistent", as older machines send it, to refuse it by.
-func (b *BotsRequest) UnmarshalJSON(data []byte) error {
-	type plain BotsRequest
-	in := struct {
-		*plain
-		Hire       string `json:"hire"`
-		Persistent string `json:"persistent"`
-	}{plain: (*plain)(b)}
-	if err := json.Unmarshal(data, &in); err != nil {
-		return err
-	}
-	b.oldHire = firstNonEmpty(strings.TrimSpace(in.Hire), strings.TrimSpace(in.Persistent))
-	return nil
-}
-
-// errOldHire tells a machine that named a bot's hire the old way how it is named now.
-func errOldHire(name string) error {
-	return pool.Errorf("bad_request", "a bot's hire is named as its agent now: `--agent agent-%s`, or `cdrop hire app %s` to give the hire its own bot; update cdrop (`cdrop update`)", name, name)
 }
 
 // BotsResult is what an operation returns.
@@ -196,10 +169,10 @@ func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, c
 	if out.Exp == 0 {
 		exp = time.Now().Add(12 * time.Hour).UTC()
 	}
-	if cfg.TokenSealed, err = e.seal(out.Token); err != nil {
+	if cfg.TokenSealed, err = e.host.Seal(out.Token); err != nil {
 		return "", "", cfg, err
 	}
-	if cfg.RefreshSealed, err = e.seal(out.RefreshToken); err != nil {
+	if cfg.RefreshSealed, err = e.host.Seal(out.RefreshToken); err != nil {
 		return "", "", cfg, err
 	}
 	cfg.Expires, cfg.TeamID, cfg.UserID = exp, out.TeamID, out.UserID
@@ -216,6 +189,8 @@ func refused(err error) bool {
 	var se *Error
 	return errors.As(err, &se) && slices.Contains([]string{"token_revoked", "token_expired", "invalid_auth", "not_authed", "invalid_refresh_token"}, se.Code)
 }
+
+var errNoBotConfig = errors.New("agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for")
 
 // configToken is the org's configuration token, renewed first when it has under an hour left.
 func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
@@ -234,12 +209,12 @@ func (e *Ext) token(ctx context.Context, org string, renew bool) (string, error)
 	}
 	c := st.BotConfig
 	if c == nil {
-		return "", errors.New("agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for")
+		return "", errNoBotConfig
 	}
 	if !renew && time.Until(c.Expires) > time.Hour {
-		return e.unseal(c.TokenSealed)
+		return e.host.Unseal(c.TokenSealed)
 	}
-	refresh, err := e.unseal(c.RefreshSealed)
+	refresh, err := e.host.Unseal(c.RefreshSealed)
 	if err != nil {
 		return "", err
 	}
@@ -271,9 +246,9 @@ func (e *Ext) lost(org string, c BotConfig, cause error) (string, error) {
 		return "", err
 	}
 	if now != nil {
-		return e.unseal(now.TokenSealed)
+		return e.host.Unseal(now.TokenSealed)
 	}
-	e.log().Warn("slack configuration token lost", "org", org, "err", cause)
+	e.host.Log().Warn("slack configuration token lost", "org", org, "err", cause)
 	var se *Error
 	code := ""
 	if errors.As(cause, &se) {
@@ -308,55 +283,20 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if !sdk.Decode(w, r, &in) {
 		return
 	}
-	ctx := r.Context()
-	fail := func(err error) {
-		var pe *pool.Error
-		if errors.As(err, &pe) {
-			sdk.Fail(w, pe)
-			return
-		}
-		var se *Error
-		if errors.As(err, &se) {
-			sdk.WriteError(w, http.StatusBadGateway, "slack", err.Error())
-			return
-		}
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-	}
-	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
-	if in.oldHire != "" && (in.Op == "create" || in.Op == "restart") {
-		fail(errOldHire(in.oldHire))
-		return
-	}
-	var err error
 	var views []BotView
-	switch in.Op {
-	case "create":
-		var v BotView
-		err = renewing(func() (err error) { v, err = e.createBot(ctx, c, in); return err })
-		views = []BotView{v}
-	case "install":
-		var v BotView
-		v, err = e.botView(c.Org, in.Name)
-		views = []BotView{v}
-	case "rename":
-		err = renewing(func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
-	case "restart":
-		err = e.restartBot(ctx, c, in)
-	case "archive":
-		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
-	case "delete":
-		err = renewing(func() error { return e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp) })
-	case "list":
-	default:
-		err = fmt.Errorf("unknown op %q", in.Op)
+	if in.Op != "list" {
+		v, err := e.runBots(r.Context(), c, in)
+		if err != nil {
+			sdk.Fail(w, botError(err))
+			return
+		}
+		if in.Op == "create" || in.Op == "install" {
+			views = []BotView{v}
+		}
 	}
+	st, err := e.get(c.Org)
 	if err != nil {
-		fail(err)
-		return
-	}
-	st, gerr := e.get(c.Org)
-	if gerr != nil {
-		fail(gerr)
+		sdk.Fail(w, botError(err))
 		return
 	}
 	out := BotsResult{Enabled: st.BotConfig != nil, Bots: views}
@@ -369,6 +309,42 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		}
 	}
 	sdk.WriteJSON(w, http.StatusOK, out)
+}
+
+// runBots does one operation on the org's bots. create and install return the bot.
+func (e *Ext) runBots(ctx context.Context, c sdk.Caller, in BotsRequest) (v BotView, err error) {
+	switch in.Op {
+	case "create":
+		err = e.renewing(ctx, c.Org, func() (err error) { v, err = e.createBot(ctx, c, in); return err })
+	case "install":
+		var b Bot
+		b, err = e.botNamed(c.Org, in.Name)
+		v = e.view(c.Org, b, true)
+	case "rename":
+		err = e.renewing(ctx, c.Org, func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
+	case "restart":
+		err = e.restartBot(ctx, c, in)
+	case "archive":
+		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
+	case "delete":
+		err = e.renewing(ctx, c.Org, func() error { return e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp) })
+	default:
+		err = fmt.Errorf("unknown op %q", in.Op)
+	}
+	return v, err
+}
+
+// botError is err with the code people's tools know it by.
+func botError(err error) *pool.Error {
+	var pe *pool.Error
+	var se *Error
+	switch {
+	case errors.As(err, &pe):
+		return pe
+	case errors.As(err, &se):
+		return pool.Errorf("slack", "%v", err)
+	}
+	return pool.Errorf("bad_request", "%v", err)
 }
 
 // renewing makes a change to one of the org's apps at Slack, which takes the org's configuration token.
@@ -547,7 +523,7 @@ func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from [
 		if err := e.writeManifest(ctx, org, st.Bots[i], to); err != nil {
 			return err
 		}
-		e.log().Info("slack bot renamed with its agent", "org", org, "app", app, "agent", agent, "name", to)
+		e.host.Log().Info("slack bot renamed with its agent", "org", org, "app", app, "agent", agent, "name", to)
 		return e.update(org, func(st *state) error {
 			for i := range st.Bots {
 				if st.Bots[i].AppID == app {
@@ -603,7 +579,7 @@ func (e *Ext) agentID(ctx context.Context, c sdk.Caller, a string) (string, erro
 	if !strings.Contains(a, "/") && !pool.IsAgentAddress(a) {
 		a = c.Machine + "/" + a
 	}
-	id, perr := e.shost.Address(ctx, c.Org, a)
+	id, perr := e.host.Address(c.Org, a)
 	if perr != nil {
 		return "", perr
 	}
@@ -642,25 +618,26 @@ func (e *Ext) createBot(ctx context.Context, c sdk.Caller, in BotsRequest) (BotV
 	if err != nil {
 		return BotView{}, err
 	}
-	base := strings.TrimRight(e.publicURL(), "/")
-	bring := strings.TrimSpace(in.App)
+	base := e.publicURL()
+	brought := in.BroughtApp.trimmed()
+	bring := brought.App != ""
 	var app App
 	var theirs map[string]any
-	if bring != "" {
-		if in.ClientID == "" || in.ClientSecret == "" || in.SigningSecret == "" {
-			return BotView{}, errors.New("bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
+	if bring {
+		if len(brought.missing()) > 0 {
+			return BotView{}, errMissingCredentials
 		}
-		if theirs, err = ExportApp(ctx, e.API, tok, bring); err != nil {
-			return BotView{}, fmt.Errorf("could not read the app %s (%w); the configuration token must be from someone who can manage it", bring, err)
+		if theirs, err = ExportApp(ctx, e.API, tok, brought.App); err != nil {
+			return BotView{}, fmt.Errorf("could not read the app %s (%w); the configuration token must be from someone who can manage it", brought.App, err)
 		}
-		app = App{ID: bring, ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret), SigningSecret: strings.TrimSpace(in.SigningSecret)}
+		app = brought.app()
 	} else if app, err = CreateApp(ctx, e.API, tok, BotManifest(name, base, "")); err != nil {
 		return BotView{}, err
 	}
-	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC(),
+	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring, CreatedBy: c.Machine, CreatedAt: time.Now().UTC(),
 		Asks: botScopes}
-	if b.ClientSecretSealed, err = e.seal(app.ClientSecret); err == nil {
-		b.SigningSecretSealed, err = e.seal(app.SigningSecret)
+	if b.ClientSecretSealed, err = e.host.Seal(app.ClientSecret); err == nil {
+		b.SigningSecretSealed, err = e.host.Seal(app.SigningSecret)
 	}
 	if err == nil {
 		err = e.host.Claim(appKey, app.ID, c.Org)
@@ -678,13 +655,13 @@ func (e *Ext) createBot(ctx context.Context, c sdk.Caller, in BotsRequest) (BotV
 	}
 	if err != nil {
 		// A bot whose events never arrive is no use: take it back out of Slack (unless it was brought) and the org.
-		if bring == "" {
+		if !bring {
 			_, _ = Client{Token: tok, Base: e.API}.Call(context.WithoutCancel(ctx), "apps.manifest.delete", map[string]any{"app_id": app.ID})
 		}
 		_ = e.forgetBot(c.Org, app.ID)
 		return BotView{}, err
 	}
-	e.log().Info("slack bot created", "org", c.Org, "app", app.ID, "agent", agent)
+	e.host.Log().Info("slack bot created", "org", c.Org, "app", app.ID, "agent", agent)
 	v := e.view(c.Org, b, true)
 	if e.ManagedInstall {
 		if merr := e.managedInstall(ctx, c.Org, tok, app.ID); merr != nil {
@@ -725,7 +702,7 @@ func (e *Ext) view(org string, b Bot, link bool) BotView {
 	v.Outdated = v.Installed && b.outdated()
 	if link || !v.Installed || v.Outdated {
 		if state, err := e.state("bot", org, b.AppID, time.Now().Add(30*time.Minute)); err == nil {
-			v.InstallURL = strings.TrimRight(e.publicURL(), "/") + "/v1/slack/bots/approve?" + url.Values{"state": {state}}.Encode()
+			v.InstallURL = e.publicURL() + "/v1/slack/bots/approve?" + url.Values{"state": {state}}.Encode()
 		}
 	}
 	return v
@@ -749,7 +726,7 @@ func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
 	if lacks(b.Asks) {
 		if err := e.renewing(r.Context(), org, func() error { return e.writeManifest(r.Context(), org, b, b.Name) }); err != nil {
 			// Slack's page then asks for what the manifest has: the bot stays outdated, and the link is offered again.
-			e.log().Warn("slack bot manifest not updated before approving", "org", org, "app", appID, "err", err)
+			e.host.Log().Warn("slack bot manifest not updated before approving", "org", org, "app", appID, "err", err)
 		}
 	}
 	http.Redirect(w, r, botAuthorizeURL(b.ClientID, e.redirect(), state), http.StatusFound)
@@ -823,7 +800,7 @@ func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) e
 	if err != nil {
 		return err
 	}
-	base := strings.TrimRight(e.publicURL(), "/")
+	base := e.publicURL()
 	manifest := BotManifest(to, base, base+"/v1/slack/bots/events/"+url.PathEscape(b.AppID))
 	if b.Brought {
 		theirs, err := ExportApp(ctx, e.API, tok, b.AppID)
@@ -836,15 +813,6 @@ func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) e
 		return err
 	}
 	return e.withBot(org, b.AppID, func(b *Bot) error { b.Asks = botScopes; return nil })
-}
-
-// botView is a bot with the link that installs it, or approves it again (see handleBotApprove).
-func (e *Ext) botView(org, name string) (BotView, error) {
-	b, err := e.botNamed(org, name)
-	if err != nil {
-		return BotView{}, err
-	}
-	return e.view(org, b, true), nil
 }
 
 func (e *Ext) restartBot(ctx context.Context, c sdk.Caller, in BotsRequest) error {
@@ -898,7 +866,7 @@ func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) er
 	if err != nil && !(errors.As(err, &se) && (se.Code == "app_not_found" || se.Code == "invalid_app_id")) {
 		return err
 	}
-	e.log().Info("slack bot deleted", "org", org, "app", b.AppID)
+	e.host.Log().Info("slack bot deleted", "org", org, "app", b.AppID)
 	return e.forgetBot(org, b.AppID)
 }
 
@@ -915,7 +883,7 @@ func (e *Ext) forgetBot(org, appID string) error {
 // ── install ─────────────────────────────────────────────────────────────────
 
 func (e *Ext) saveBotInstall(org, appID string, got Install) error {
-	sealed, err := e.seal(got.Token)
+	sealed, err := e.host.Seal(got.Token)
 	if err != nil {
 		return err
 	}
@@ -935,7 +903,7 @@ func (e *Ext) finishBotInstall(w http.ResponseWriter, r *http.Request, org, appI
 		page(http.StatusNotFound, "Not installed", err.Error())
 		return
 	}
-	secret, err := e.unseal(b.ClientSecretSealed)
+	secret, err := e.host.Unseal(b.ClientSecretSealed)
 	if err != nil {
 		page(http.StatusInternalServerError, "Not installed", err.Error())
 		return
@@ -953,7 +921,7 @@ func (e *Ext) finishBotInstall(w http.ResponseWriter, r *http.Request, org, appI
 		page(http.StatusConflict, "Not installed", err.Error())
 		return
 	}
-	e.log().Info("slack bot installed", "org", org, "app", appID, "team", got.TeamID)
+	e.host.Log().Info("slack bot installed", "org", org, "app", appID, "team", got.TeamID)
 	page(http.StatusOK, "Bot installed", fmt.Sprintf("%s is in %s. Mention it, DM it, or /invite it to a channel. You can close this tab.", b.Name, got.TeamName))
 }
 
@@ -961,34 +929,23 @@ func (e *Ext) finishBotInstall(w http.ResponseWriter, r *http.Request, org, appI
 
 // botFor is the installed, active bot an agent speaks through, with its token.
 func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
-	if agent == "" {
-		return Bot{}, "", false
-	}
-	st, err := e.get(org)
-	if err != nil {
-		return Bot{}, "", false
-	}
-	for _, b := range st.Bots {
-		if b.Agent == agent && !b.Archived && b.TokenSealed != "" {
-			tok, err := e.unseal(b.TokenSealed)
-			return b, tok, err == nil
-		}
-	}
-	return Bot{}, "", false
+	return e.speakingBot(org, func(a string) bool { return a != "" && a == agent })
 }
 
 // botOfMachine is the installed bot of the hire that machine is, with its token.
 func (e *Ext) botOfMachine(org, machine string) (Bot, string, bool) {
-	if machine == "" {
-		return Bot{}, "", false
-	}
-	st, err := e.get(org)
-	if err != nil {
-		return Bot{}, "", false
-	}
+	return e.speakingBot(org, func(a string) bool {
+		m, _, ok := pool.SplitID(a)
+		return ok && m == machine
+	})
+}
+
+// speakingBot is the first installed, active bot whose agent is one speaks for, with its token.
+func (e *Ext) speakingBot(org string, speaksFor func(agent string) bool) (Bot, string, bool) {
+	st, _ := e.get(org)
 	for _, b := range st.Bots {
-		if m, _, ok := pool.SplitID(b.Agent); ok && m == machine && !b.Archived && b.TokenSealed != "" {
-			tok, err := e.unseal(b.TokenSealed)
+		if speaksFor(b.Agent) && !b.Archived && b.TokenSealed != "" {
+			tok, err := e.host.Unseal(b.TokenSealed)
 			return b, tok, err == nil
 		}
 	}
@@ -1016,38 +973,20 @@ func memberOf(ctx context.Context, cl Client, channel string) bool {
 // sendAsBot posts as the agent's own bot: its own name and picture, its own DMs and threads.
 func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
 	cl := Client{Token: tok, Base: e.API}
-	var conv conversation
-	var err error
-	if strings.HasPrefix(strings.TrimSpace(target), "@") {
-		// The bot's DM with a person is its own, not the org app's.
-		var id string
-		if id, _, err = e.findUser(ctx, cl, org, strings.TrimSpace(target)); err == nil {
-			var raw json.RawMessage
-			if raw, err = cl.Call(ctx, "conversations.open", map[string]any{"users": id}); err == nil {
-				var out struct {
-					Channel struct {
-						ID string `json:"id"`
-					} `json:"channel"`
-				}
-				err = json.Unmarshal(raw, &out)
-				conv = conversation{channel: out.Channel.ID, dm: true}
-			}
-		}
-	} else {
-		conv, err = e.resolve(ctx, cl, org, target)
-	}
+	conv, err := e.resolveFor(ctx, cl, org, target, b.AppID)
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
+	conv.user = "" // a hire's bot opens a DM only where the person wrote to it first, whoever they are
 	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := e.reachOf(org, conv, false)
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
-		err := e.shost.MayReach(ctx, org, machine, reach)
+		err := e.host.MayReach(org, machine, reach)
 		if err != nil && !conv.dm && memberOf(ctx, cl, conv.channel) {
 			reach.Member = true
-			err = e.shost.MayReach(ctx, org, machine, reach)
+			err = e.host.MayReach(org, machine, reach)
 		}
 		if err != nil {
 			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
@@ -1057,32 +996,16 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
 	}
-	raw, err := cl.Call(ctx, "chat.postMessage", args)
-	var se *Error
-	if errors.As(err, &se) && se.Code == "not_in_channel" && strings.HasPrefix(conv.channel, "C") {
-		if _, jerr := cl.Call(ctx, "conversations.join", map[string]any{"channel": conv.channel}); jerr == nil {
-			raw, err = cl.Call(ctx, "chat.postMessage", args)
-		}
-	}
+	at, err := post(ctx, cl, args)
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	var posted struct {
-		Channel string `json:"channel"`
-		TS      string `json:"ts"`
+	root := cmp.Or(conv.thread, at.TS)
+	if err := e.botRoute(org, b.AppID, at.Channel, root, agent); err != nil {
+		e.host.Log().Warn("slack bot route", "err", err)
 	}
-	if err := json.Unmarshal(raw, &posted); err != nil {
-		return pool.SendResult{}, pool.Errorf("internal", "%v", err)
-	}
-	root := conv.thread
-	if root == "" {
-		root = posted.TS
-	}
-	if err := e.botRoute(org, b.AppID, posted.Channel, root, agent); err != nil {
-		e.log().Warn("slack bot route", "err", err)
-	}
-	e.echo(ctx, org, posted.Channel, conv.thread, posted.TS, agent, text, "")
-	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
+	e.echo(ctx, org, at.Channel, conv.thread, at.TS, agent, text, "")
+	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
 }
 
 // botRoute remembers a thread a bot is in, so replies there reach its agent.
@@ -1150,7 +1073,7 @@ func (e *Ext) handleBotEvents(w http.ResponseWriter, r *http.Request) {
 		sdk.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
 		return
 	}
-	secret, err := e.unseal(b.SigningSecretSealed)
+	secret, err := e.host.Unseal(b.SigningSecretSealed)
 	if err != nil {
 		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
@@ -1212,7 +1135,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if threaded {
 		e.personSpoke(org, ev.Channel, ev.ThreadTS)
 	}
-	tok, err := e.unseal(b.TokenSealed)
+	tok, err := e.host.Unseal(b.TokenSealed)
 	if err != nil {
 		return
 	}
@@ -1286,7 +1209,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	var msg string
 	var files []pool.Attachment
-	if e.shost.AsApp(ctx, org, b.Agent) {
+	if e.host.AsApp(org, b.Agent) {
 		// A hire answers with its own tools, not a command: it is given what they take, as
 		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
 		// given its images, as the bot, from the bot's own workspace.
@@ -1302,11 +1225,11 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
 			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
 		// A hire has its own instructions for how to write; any other agent is told the org's.
-		msg = pool.WithStyle(msg, e.shost.Style(ctx, org))
+		msg = pool.WithStyle(msg, e.host.Style(org))
 	}
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {
-			e.log().Warn("slack bot route", "err", err)
+			e.host.Log().Warn("slack bot route", "err", err)
 		}
 	}
 	// 📨 says it was handed over; 👀 takes its place when the agent takes it in (see Receipts), which for
@@ -1322,9 +1245,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	// is in only because it overheard the top asks it nothing: it may answer in that thread, as it could
 	// already, and is not given the channel.
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
-		e.shost.Reached(ctx, org, b.Agent, ev.Channel)
+		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.shost.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.host.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

@@ -320,9 +320,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	if len(o.posts()) != 0 {
 		t.Fatalf("it answered %v, want nothing from someone not linked, nor through the org's app", o.posts())
 	}
-	if err := o.c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, o.c, []string{"access", "allow"}, "U0000ALX")
 	event("E3", "U0000ALX", "the deploy is failing, says someone linked", slackTS(3))
 	waitFor(t, "the answer to someone linked", func() bool { return len(o.posts()) == 1 })
 

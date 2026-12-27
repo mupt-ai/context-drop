@@ -209,7 +209,7 @@ func hireName(agent string) string {
 // attachmentToken is the token of the install that took the message a file came with, while it is still the
 // agent's to be reached through, and the person may still reach the agent.
 func (e *Ext) attachmentToken(ctx context.Context, org, agent string, ref fileRef) (string, error) {
-	if !e.shost.AsApp(ctx, org, agent) {
+	if !e.host.AsApp(org, agent) {
 		return "", errNotAllowed
 	}
 	_, linked := e.Member(org, ref.User)
@@ -221,11 +221,11 @@ func (e *Ext) attachmentToken(ctx context.Context, org, agent string, ref fileRe
 		case b.Agent != agent || (b.TeamID != "" && b.TeamID != ref.Team) || (e.restricted(org) && !linked):
 			return "", errNotAllowed
 		}
-		return e.unseal(b.TokenSealed)
+		return e.host.Unseal(b.TokenSealed)
 	}
-	inst, tok, err := e.byTeam(ref.Team)
+	inst, tok, err := e.workspace(org)
 	switch {
-	case err != nil || inst.Org != org:
+	case err != nil || inst.TeamID != ref.Team:
 		return "", errNotInstalled
 	case inst.Restricted && !linked:
 		return "", errNotAllowed

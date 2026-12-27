@@ -2,7 +2,6 @@ package slack_test
 
 import (
 	"context"
-	"encoding/json"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
@@ -38,9 +37,7 @@ type (
 )
 
 var (
-	ada     = orgtest.Ada
-	bob     = orgtest.Bob
-	mallory = orgtest.Mallory
+	ada = orgtest.Ada
 )
 
 const (
@@ -48,6 +45,31 @@ const (
 	evDisconnected = orgserver.EventDisconnected
 	evChanged      = orgserver.EventChanged
 )
+
+// theirApp is an app the org made in Slack itself.
+var theirApp = slack.BroughtApp{App: "A0BROUGHT", ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}
+
+// connect connects an org to the fake Slack workspace, whose app signs its events with "signing".
+func connect(t *testing.T, o *orgtest.Org, ext *slack.Ext, org string) {
+	t.Helper()
+	signing, err := o.Server.Store().Seal("signing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ext.Connect(slack.Workspace{Org: org, TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT", SigningSealed: signing}, "xoxb-secret"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// slackCommand is `cdrop slack args...`, which must succeed; it returns the command's steps.
+func slackCommand(t *testing.T, c pool.Client, args []string, on ...string) []sdk.CommandStep {
+	t.Helper()
+	var out sdk.CommandResponse
+	if err := c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": args, "args": on}, &out); err != nil {
+		t.Fatalf("slack %v %v: %v", args, on, err)
+	}
+	return out.Steps
+}
 
 func newOrg(t *testing.T, exts ...sdk.Extension) *org {
 	return &org{Org: orgtest.NewOrg(t, exts...)}
@@ -90,9 +112,6 @@ func clickConnect(t *testing.T, b *browser, orgName, name string) (int, *url.URL
 func providerReturns(t *testing.T, b *browser, callback string, query url.Values) *url.URL {
 	return orgtest.ProviderReturns(t, b, callback, query)
 }
-func upload(t *testing.T, b *browser, route, contentType string, body []byte) (int, map[string]any) {
-	return orgtest.Upload(t, b, route, contentType, body)
-}
 func consoleAgents(t *testing.T, b *browser) map[string]consoleAgent {
 	return orgtest.ConsoleAgents(t, b)
 }
@@ -108,7 +127,7 @@ func modSend(o *org, can []string, body string) *httptest.ResponseRecorder {
 }
 func slackRead(ctx context.Context, c pool.Client, req slack.ReadRequest) (slack.ReadResult, error) {
 	var out slack.ReadResult
-	return out, c.Post(ctx, "slack/read", req, &out)
+	return out, c.Post(ctx, "ext/slack/read", req, &out)
 }
 
 type staffed struct {
@@ -129,16 +148,14 @@ func newStaffed(t *testing.T, installed bool, exts ...*hires.Ext) *staffed {
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "csecret", SigningSecret: "signing", API: api.URL}
+	ext := &slack.Ext{API: api.URL}
 	ch := newAgents(t, "")
 	if len(exts) > 0 {
 		ch = exts[0]
 	}
 	o := newOrg(t, ext, ch)
 	if installed {
-		if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-			t.Fatal(err)
-		}
+		connect(t, o.Org, ext, "acme")
 	}
 	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
@@ -199,9 +216,4 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 		t.Fatal(err)
 	}
 	return l, ext, fs, laptop, desk
-}
-
-func mustMarshal(v any) []byte {
-	b, _ := json.Marshal(v)
-	return b
 }

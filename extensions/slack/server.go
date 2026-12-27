@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -8,7 +9,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,22 +34,10 @@ func init() {
 
 // Build constructs the in-process Slack extension from environment configuration.
 func Build(_ context.Context, cfg sdk.BuildContext) (sdk.Extension, error) {
-	clientID := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_ID"))
-	clientSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_SECRET"))
-	signingSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_SIGNING_SECRET"))
 	if !cfg.HasTokenKey {
-		if clientID != "" {
-			return nil, errors.New("slack needs CONTEXT_DROP_TOKEN_KEY to store tokens")
-		}
 		return nil, nil
 	}
-	if clientID != "" && (clientSecret == "" || signingSecret == "") {
-		return nil, errors.New("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
-	}
 	return &Ext{
-		ClientID:       clientID,
-		ClientSecret:   clientSecret,
-		SigningSecret:  signingSecret,
 		API:            strings.TrimRight(strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_API_URL")), "/"),
 		Classify:       NewClassifier(cfg.Model),
 		Relevant:       NewRelevance(cfg.Model),
@@ -59,13 +47,8 @@ func Build(_ context.Context, cfg sdk.BuildContext) (sdk.Extension, error) {
 
 // Ext is the server's Slack extension. Each org has a Slack app of its own, which `slack setup` makes
 // from a configuration token: it is the org's, with the name it chose, and each agent's bot is made with
-// the same token. A server may still hold a shared app (ClientID, ClientSecret, SigningSecret) for orgs
-// that installed it before every org had its own: they keep it until they run setup, and no org installs
-// it new.
+// the same token.
 type Ext struct {
-	ClientID      string
-	ClientSecret  string
-	SigningSecret string
 	// API is the Slack Web API base; empty means slack.com.
 	API string
 	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
@@ -83,10 +66,7 @@ type Ext struct {
 	HeardEvery time.Duration
 
 	host  sdk.Host
-	shost SlackHost
 	heard tally
-	// ready is set once Register has loaded the extension's state.
-	ready bool
 
 	cacheMu sync.Mutex
 	names   map[string]string // org|kind|key → value: channel names → IDs, user IDs → names
@@ -113,42 +93,14 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller,
 	switch method {
 	case "read":
 		e.handleRead(w, r, c)
-		return true
 	case "api":
 		e.handleAPI(w, r, c)
-		return true
-	case "status":
-		e.handleStatus(w, r, c)
-		return true
-	case "connect":
-		e.handleConnect(w, r, c)
-		return true
-	case "setup":
-		e.handleSetup(w, r, c)
-		return true
-	case "install":
-		e.handleInstall(w, r, c)
-		return true
-	case "uninstall":
-		e.handleUninstall(w, r, c)
-		return true
-	case "members":
-		e.handleMembers(w, r, c)
-		return true
-	case "restrict":
-		e.handleRestrict(w, r, c)
-		return true
-	case "mode":
-		e.handleMode(w, r, c)
-		return true
-	case "bots":
-		e.handleBots(w, r, c)
-		return true
 	case "message_slack", "read_slack":
 		e.handleHireToolMethod(w, r, c, method)
-		return true
+	default:
+		return false
 	}
-	return false
+	return true
 }
 
 // Owns reports whether a target is a Slack one: "#channel", "@person", or "slack:CHANNEL/TS".
@@ -159,62 +111,19 @@ func IsTarget(t string) bool {
 	return strings.HasPrefix(t, "#") || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "slack:")
 }
 
-func (e *Ext) publicURL() string {
-	if e.shost != nil {
-		return strings.TrimRight(e.shost.PublicURL(), "/")
-	}
-	return ""
-}
+func (e *Ext) publicURL() string { return strings.TrimRight(e.host.PublicURL(), "/") }
 
-func (e *Ext) log() *slog.Logger {
-	if e.shost != nil {
-		if l := e.shost.Log(); l != nil {
-			return l
-		}
-	}
-	return slog.Default()
-}
-
-func (e *Ext) seal(plain string) (string, error) {
-	if e.host == nil {
-		return "", errors.New("no token key is configured")
-	}
-	return e.host.Seal(plain)
-}
-
-func (e *Ext) unseal(sealed string) (string, error) {
-	if e.host == nil {
-		return "", errors.New("no token key is configured")
-	}
-	return e.host.Unseal(sealed)
-}
-
-func (e *Ext) redirect() string {
-	return e.publicURL() + "/v1/slack/oauth"
-}
+func (e *Ext) redirect() string { return e.publicURL() + "/v1/slack/oauth" }
 
 // Register implements sdk.Extension for bundled in-process operation.
 func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	e.host = h
-	e.shost = newInProcessHost(h)
-	if err := e.index(); err != nil {
-		return err
-	}
-	e.ready = true
 	e.Public(mux)
 	// A person's browser opens these, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/slack/oauth", e.handleOAuth)
 	mux.HandleFunc("GET /v1/slack/link", e.handleLink)
-	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(e.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(e.handleSetup))
-	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(e.handleInstall))
-	mux.HandleFunc("POST /v1/{org}/slack/uninstall", h.Authed(e.handleUninstall))
 	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(e.handleStatus))
-	mux.HandleFunc("POST /v1/{org}/slack/members", h.Authed(e.handleMembers))
-	mux.HandleFunc("POST /v1/{org}/slack/restrict", h.Authed(e.handleRestrict))
-	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(e.handleMode))
-	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(e.handleRead))
-	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(e.handleAPI))
 	mux.HandleFunc("POST /v1/{org}/slack/bots", h.Authed(e.handleBots))
 	return nil
 }
@@ -222,10 +131,9 @@ func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 // Public implements sdk.Publisher: Slack's servers deliver events, and fetch the pictures
 // agents post under.
 func (e *Ext) Public(mux *http.ServeMux) {
-	if !e.ready {
+	if e.host == nil {
 		return
 	}
-	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
 	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
 	mux.HandleFunc("POST /v1/slack/bots/events/{app}", e.handleBotEvents)
 	mux.HandleFunc("GET /v1/slack/bots/approve", e.handleBotApprove)
@@ -302,9 +210,6 @@ func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
 // installURL is where a person approves installing the org's app into its workspace.
 func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
 	app, err := e.appFor(org)
-	if err == nil && !app.Own && !e.onShared(org) {
-		err = ErrNoApp
-	}
 	if errors.Is(err, ErrNoApp) {
 		return "", pool.Errorf("not_found", "%v", err)
 	}
@@ -318,24 +223,8 @@ func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
 	return AuthorizeURL(app.ClientID, e.redirect(), state), nil
 }
 
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	link, perr := e.installURL(c.Org, c.Machine)
-	if perr != nil {
-		sdk.Fail(w, perr)
-		return
-	}
-	// The link is what connects a workspace, so an owner approves before the machine gets it.
-	if !e.shost.Approved(w, r, c, Name+".connect", "install") {
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
-}
-
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
-	if e.shost.HandOff(w, r) {
+	if e.host.HandOff(w, r) {
 		return
 	}
 	page := func(status int, title, body string) {
@@ -381,18 +270,15 @@ func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked s
 	if err != nil {
 		return "", "", err
 	}
-	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: by}
-	if app.Own {
-		in.AppID = app.AppID
-		if in.SigningSealed, err = e.seal(app.SigningSecret); err != nil {
-			return "", "", err
-		}
+	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: by, AppID: app.ID}
+	if in.SigningSealed, err = e.host.Seal(app.SigningSecret); err != nil {
+		return "", "", err
 	}
 	if err := e.install(r.Context(), in, got.Token); err != nil {
 		return "", "", err
 	}
-	e.log().Info("slack connected", "org", org, "team", got.TeamID, "by", by)
-	e.shost.Connection(r.Context(), r, org, by, "Slack", got.TeamName, true)
+	e.host.Log().Info("slack connected", "org", org, "team", got.TeamID, "by", by)
+	e.host.Connection(r, org, by, "Slack", got.TeamName, true)
 	if got.InstallerID != "" {
 		name := e.userName(r.Context(), Client{Token: got.Token, Base: e.API}, org, got.InstallerID)
 		if err := e.addMember(Member{Org: org, UserID: got.InstallerID, Name: name, AddedBy: by}); err == nil {
@@ -430,42 +316,7 @@ func (e *Ext) canInstall(org string) bool {
 	return len(st.Installs) == 0 || st.Installs[0].AppID != st.App.AppID
 }
 
-// onShared reports whether the org's workspace has the server's shared app, from before every org had its
-// own: it may install that again, until it runs `slack setup`.
-func (e *Ext) onShared(org string) bool {
-	st, err := e.get(org)
-	return err == nil && e.ClientID != "" && st.App == nil && len(st.Installs) > 0 && st.Installs[0].AppID == ""
-}
-
-func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		App bool `json:"app"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	// Forgetting the org's own app is a different change from disconnecting: an approval for one is not
-	// one for the other.
-	binding := ""
-	if in.App {
-		binding = "app"
-	}
-	if !e.shost.Approved(w, r, c, Name+".disconnect", binding) {
-		return
-	}
-	if err := e.uninstall(c.Org, in.App); err != nil {
-		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
-	e.shost.Connection(r.Context(), r, c.Org, c.Machine, "Slack", "", false)
-	sdk.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// Disconnect takes the org's workspace away, as `slack uninstall` does.
+// Disconnect takes the org's workspace away, as `slack disconnect` does.
 func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 	_, _, err := e.workspace(org)
 	if errors.Is(err, ErrNotInstalled) {
@@ -477,9 +328,8 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 // Status is what `slack status` returns.
 type Status struct {
 	Configured bool `json:"configured"`
-	// AppID and AppName are set when the org has its own app (`slack setup`); otherwise it uses the
-	// server's shared app, if the server has one. InstalledAppID is the own app the workspace has
-	// installed, empty for the shared app; it differs from AppID until a new app is installed.
+	// AppID and AppName are the org's own app (`slack setup`). InstalledAppID is the one its workspace has
+	// installed; it differs from AppID until a new app is installed.
 	AppID          string    `json:"app_id,omitempty"`
 	AppName        string    `json:"app_name,omitempty"`
 	InstalledAppID string    `json:"installed_app_id,omitempty"`
@@ -501,67 +351,34 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 	if !sdk.MachinesOnly(w, c) {
 		return
 	}
-	e.forgetGoneApp(r.Context(), c.Org, false)
-	st, err := e.get(c.Org)
+	out, err := e.statusFor(r.Context(), c.Org, false)
 	if err != nil {
 		sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	out := Status{Configured: st.App != nil || e.onShared(c.Org), BotsReady: st.BotConfig != nil, Members: e.members(c.Org)}
+	sdk.WriteJSON(w, http.StatusOK, out)
+}
+
+// statusFor is how the org is connected to Slack. fresh has Slack asked now whether the org's app is there.
+func (e *Ext) statusFor(ctx context.Context, org string, fresh bool) (Status, error) {
+	e.forgetGoneApp(ctx, org, fresh)
+	st, err := e.get(org)
+	if err != nil {
+		return Status{}, err
+	}
+	out := Status{Configured: st.App != nil, BotsReady: st.BotConfig != nil, Classifier: e.Classify != nil, Members: e.members(org)}
 	if st.App != nil {
 		out.AppID, out.AppName = st.App.AppID, st.App.Name
 	}
 	if in, _, err := e.workspaceIn(st); err == nil {
 		out.Installed, out.Team, out.TeamID, out.BotUserID = true, in.TeamName, in.TeamID, in.BotUserID
 		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
-		out.Restricted = in.Restricted
-		out.Mode = modeOf(in)
+		out.Restricted, out.Mode = in.Restricted, modeOf(in)
 	} else if st.Policy != nil {
 		// The app the install was of is gone; who reaches agents holds until the org installs again.
 		out.Restricted, out.Mode = st.Policy.Restricted, modeOf(Workspace{Mode: st.Policy.Mode})
 	}
-	out.Classifier = e.Classify != nil
-	sdk.WriteJSON(w, http.StatusOK, out)
-}
-
-// handleRestrict turns the linked-members-only rule on or off. Only machines may change who reaches agents.
-func (e *Ext) handleRestrict(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Restricted bool `json:"restricted"`
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	if err := e.setRestricted(c.Org, in.Restricted); err != nil {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]bool{"restricted": in.Restricted})
-}
-
-// handleMode sets what people's messages to agents become. Only machines may change it.
-func (e *Ext) handleMode(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Mode string `json:"mode"`
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	if !ValidMode(in.Mode) {
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mode %q is not send or auto", in.Mode))
-		return
-	}
-	if err := e.setMode(c.Org, in.Mode); err != nil {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]any{"mode": in.Mode, "classifier": e.Classify != nil})
+	return out, nil
 }
 
 func modeOf(in Workspace) string {
@@ -569,57 +386,6 @@ func modeOf(in Workspace) string {
 		return ModeSend
 	}
 	return in.Mode
-}
-
-// handleMembers links and unlinks the Slack users whose DMs and thread replies reach agents. Only
-// machines may change it: who can prompt the org's agents is not a mod's call.
-func (e *Ext) handleMembers(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Op   string `json:"op"` // add, remove, list
-		User string `json:"user"`
-	}
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	if in.Op == "" || in.Op == "list" {
-		sdk.WriteJSON(w, http.StatusOK, e.members(c.Org))
-		return
-	}
-	cl, _, perr := e.client(c.Org)
-	if perr != nil {
-		sdk.Fail(w, perr)
-		return
-	}
-	id, name, err := e.findUser(r.Context(), cl, c.Org, in.User)
-	if err != nil {
-		sdk.Fail(w, asPoolError(err))
-		return
-	}
-	switch in.Op {
-	case "add":
-		m := Member{Org: c.Org, UserID: id, Name: name, AddedBy: c.Machine}
-		if err := e.addMember(m); err != nil {
-			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, m)
-	case "remove":
-		ok, err := e.removeMember(c.Org, id)
-		if err != nil {
-			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		}
-		if !ok {
-			sdk.WriteError(w, http.StatusNotFound, "not_found", name+" is not linked to this org")
-			return
-		}
-		sdk.WriteJSON(w, http.StatusOK, map[string]string{"user_id": id, "name": name})
-	default:
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "op is add, remove, or list")
-	}
 }
 
 // ── finding people and channels ─────────────────────────────────────────────
@@ -792,6 +558,11 @@ type conversation struct {
 // resolve turns a send or read target into a conversation: "#channel", "@person" (their DM with the
 // app), a channel ID, or "slack:CHANNEL[/TS]".
 func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conversation, error) {
+	return e.resolveFor(ctx, cl, org, target, "")
+}
+
+// resolveFor is resolve for the bot app, "" for the org's app: each has a DM of its own with a person.
+func (e *Ext) resolveFor(ctx context.Context, cl Client, org, target, app string) (conversation, error) {
 	target = strings.TrimSpace(target)
 	switch {
 	case strings.HasPrefix(target, "slack:"):
@@ -805,7 +576,7 @@ func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conve
 		if err != nil {
 			return conversation{}, err
 		}
-		if ch, ok := e.cached(org, "dm", id); ok {
+		if ch, ok := e.cached(org, "dm"+app, id); ok {
 			return conversation{channel: ch, dm: true, user: id}, nil
 		}
 		raw, err := cl.Call(ctx, "conversations.open", map[string]any{"users": id})
@@ -820,7 +591,7 @@ func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conve
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return conversation{}, err
 		}
-		e.remember(org, "dm", id, out.Channel.ID)
+		e.remember(org, "dm"+app, id, out.Channel.ID)
 		return conversation{channel: out.Channel.ID, dm: true, user: id}, nil
 	default:
 		ch, err := e.findChannel(ctx, cl, org, target)
@@ -846,7 +617,7 @@ func (e *Ext) agentIcon(ctx context.Context, org, agent string) string {
 	if icon := e.iconURL(agents.KindOf(session)); icon != "" {
 		return icon
 	}
-	return e.shost.MachinePhoto(ctx, org, machine)
+	return e.host.MachinePhoto(org, machine)
 }
 
 // iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
@@ -908,6 +679,28 @@ func postMessage(ctx context.Context, cl Client, args map[string]any) (json.RawM
 	return raw, err
 }
 
+// posted is where Slack put a message.
+type posted struct {
+	Channel string `json:"channel"`
+	TS      string `json:"ts"`
+}
+
+// post posts args as postMessage does, first joining a public channel the app is not in yet.
+func post(ctx context.Context, cl Client, args map[string]any) (at posted, err error) {
+	raw, err := postMessage(ctx, cl, args)
+	channel, _ := args["channel"].(string)
+	var se *Error
+	if errors.As(err, &se) && se.Code == "not_in_channel" && strings.HasPrefix(channel, "C") {
+		if _, jerr := cl.Call(ctx, "conversations.join", map[string]any{"channel": channel}); jerr == nil {
+			raw, err = postMessage(ctx, cl, args)
+		}
+	}
+	if err != nil {
+		return at, err
+	}
+	return at, json.Unmarshal(raw, &at)
+}
+
 func handleIcon(w http.ResponseWriter, r *http.Request) {
 	b, err := icons.ReadFile("icons/" + r.PathValue("name"))
 	if err != nil {
@@ -952,12 +745,12 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	if err := e.shost.MayReach(ctx, c.Org, c.Machine, e.reachOf(c.Org, conv, false)); err != nil {
+	if err := e.host.MayReach(c.Org, c.Machine, e.reachOf(c.Org, conv, false)); err != nil {
 		return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	said := text
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
-	if e.shost.AsApp(ctx, c.Org, replyTo) {
+	if e.host.AsApp(c.Org, replyTo) {
 		// The org's front agent is who people talk to when they message the app, so it posts as the app
 		// itself: under the app's name and picture, with nothing added.
 	} else {
@@ -980,40 +773,23 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
 	}
-	raw, err := postMessage(ctx, cl, args)
-	var se *Error
-	if errors.As(err, &se) && se.Code == "not_in_channel" && strings.HasPrefix(conv.channel, "C") {
-		// A public channel the app is not in yet: join it and try once more.
-		if _, jerr := cl.Call(ctx, "conversations.join", map[string]any{"channel": conv.channel}); jerr == nil {
-			raw, err = postMessage(ctx, cl, args)
-		}
-	}
+	at, err := post(ctx, cl, args)
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	var posted struct {
-		Channel string `json:"channel"`
-		TS      string `json:"ts"`
-	}
-	if err := json.Unmarshal(raw, &posted); err != nil {
-		return pool.SendResult{}, pool.Errorf("internal", "%v", err)
-	}
-	root := conv.thread
-	if root == "" {
-		root = posted.TS
-	}
+	root := cmp.Or(conv.thread, at.TS)
 	if replyTo != "" {
-		if err := e.route(c.Org, posted.Channel, root, replyTo); err != nil {
-			e.log().Warn("slack route", "err", err)
+		if err := e.route(c.Org, at.Channel, root, replyTo); err != nil {
+			e.host.Log().Warn("slack route", "err", err)
 		}
 		if conv.dm {
-			if err := e.route(c.Org, posted.Channel, "", replyTo); err != nil {
-				e.log().Warn("slack route", "err", err)
+			if err := e.route(c.Org, at.Channel, "", replyTo); err != nil {
+				e.host.Log().Warn("slack route", "err", err)
 			}
 		}
-		e.echo(ctx, c.Org, posted.Channel, conv.thread, posted.TS, replyTo, said, "")
+		e.echo(ctx, c.Org, at.Channel, conv.thread, at.TS, replyTo, said, "")
 	}
-	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
+	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
 }
 
 type message struct {
@@ -1061,23 +837,9 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if !sdk.Decode(w, r, &in) {
 		return
 	}
-	cl, inst, perr := e.client(c.Org)
-	// An agent with a bot of its own also reads where the bot was invited, and through the bot alone when
-	// the org has no app installed.
-	var bot *Client
-	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
-		bot = &Client{Token: tok, Base: e.API}
-		if perr != nil {
-			cl, inst, perr = *bot, Workspace{BotUserID: b.BotUserID}, nil
-		}
-	}
+	out, perr := e.readForCaller(r.Context(), c, in)
 	if perr != nil {
 		sdk.Fail(w, perr)
-		return
-	}
-	out, err := e.read(r.Context(), cl, inst, c, in, bot)
-	if err != nil {
-		sdk.Fail(w, asPoolError(err))
 		return
 	}
 	sdk.WriteJSON(w, http.StatusOK, out)
@@ -1101,7 +863,7 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	}
 	reach := e.reachOf(org, conv, true)
 	reach.Member = member
-	if err := e.shost.MayReach(ctx, org, c.Machine, reach); err != nil {
+	if err := e.host.MayReach(org, c.Machine, reach); err != nil {
 		return ReadResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit
@@ -1219,11 +981,6 @@ type event struct {
 	given []string
 }
 
-// handleEvents takes events from the server's shared app, for every org that installed it.
-func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
-	e.events(w, r, "", e.SigningSecret)
-}
-
 // handleOrgEvents takes events from one org's own apps: the newest, which Slack checks the URL of before
 // it is installed, and the one installed in the workspace.
 func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
@@ -1246,7 +1003,7 @@ func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	var secrets []string
 	for _, s := range sealed {
-		secret, err := e.unseal(s)
+		secret, err := e.host.Unseal(s)
 		if err != nil {
 			sdk.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
@@ -1301,8 +1058,7 @@ func (e *Ext) verified(w http.ResponseWriter, r *http.Request, secrets ...string
 	return env, env.Type == "event_callback" && !e.seenEvent(env.EventID)
 }
 
-// events handles a request from Slack's Events API signed with one of an app's signing secrets. org is
-// the org whose own app sent it, or empty for the shared app; an org's app speaks only for that org.
+// events handles a request from Slack's Events API to an org's own app, signed with one of its secrets.
 func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets ...string) {
 	env, ok := e.verified(w, r, secrets...)
 	if !ok {
@@ -1324,21 +1080,15 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 //
 // An org with a front agent (a hire) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
-func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev event) {
+func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
 	}
 	if ev.Subtype != "" && ev.Subtype != "file_share" && ev.Subtype != "thread_broadcast" {
 		return
 	}
-	inst, tok, err := e.byTeam(team)
-	if err != nil || ev.User == inst.BotUserID || (from != "" && inst.Org != from) {
-		return
-	}
-	org := inst.Org
-	if from == "" && inst.AppID != "" {
-		// The shared app may still be in a workspace that has since installed the org's own app; only
-		// the installed app speaks for it, or each message would arrive twice.
+	inst, tok, err := e.workspace(org)
+	if err != nil || inst.TeamID != team || ev.User == inst.BotUserID {
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
@@ -1346,7 +1096,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	dm := ev.ChannelType == "im"
 	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
 	linked, _ := e.Member(org, ev.User)
-	front, hasFront := e.shost.Front(ctx, org, sdk.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
+	front, hasFront := e.host.Front(org, sdk.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
@@ -1413,7 +1163,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
 		member.Name, where, said, replyLine(replyRef, dm && !threaded, ev))
-	style := e.shost.Style(ctx, org)
+	style := e.host.Style(org)
 	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
@@ -1454,7 +1204,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 			// and the images of one said to it.
 			said, asked := text, ask
 			var files []pool.Attachment
-			if e.shost.AsApp(ctx, org, id) {
+			if e.host.AsApp(org, id) {
 				given := ev
 				if dm || mentioned {
 					files = give(&given, team, "", shared)
@@ -1482,13 +1232,13 @@ func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev ev
 			// The agent has ended. Say so once and stop routing here, rather than on every reply.
 			gone = append(gone, id)
 		default:
-			e.log().Info("slack delivery failed", "org", org, "agent", id, "err", perr.Message)
+			e.host.Log().Info("slack delivery failed", "org", org, "agent", id, "err", perr.Message)
 			failed = append(failed, fmt.Sprintf("`%s` (%s)", id, perr.Message))
 		}
 	}
 	if len(gone) > 0 {
 		if _, err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
-			e.log().Warn("slack unroute", "err", err)
+			e.host.Log().Warn("slack unroute", "err", err)
 		}
 		notice(endedNotice(gone, len(gone) == len(agents)))
 	}
@@ -1545,7 +1295,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				s = &speaker{cl: cl}
 			}
 		} else if b, err := e.botNamed(org, app); err == nil && b.TokenSealed != "" {
-			if tok, err := e.unseal(b.TokenSealed); err == nil {
+			if tok, err := e.host.Unseal(b.TokenSealed); err == nil {
 				s = &speaker{cl: Client{Token: tok, Base: e.API}, name: b.Name}
 			}
 		}
@@ -1624,7 +1374,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 			dm := strings.HasPrefix(channel, "D")
 			changed, err := e.unroute(org, channel, thread, dm, []string{r.Agent})
 			if err != nil {
-				e.log().Warn("slack unroute", "err", err)
+				e.host.Log().Warn("slack unroute", "err", err)
 			}
 			if changed {
 				// Who is left to hear a reply, as deliver finds them.
@@ -1682,7 +1432,7 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 	defer cancel()
 	q, err := e.Classify(cctx, text)
 	if err != nil {
-		e.log().Info("slack classify failed, sending", "org", org, "err", err)
+		e.host.Log().Info("slack classify failed, sending", "org", org, "err", err)
 		return false
 	}
 	return q
@@ -1694,20 +1444,20 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch sdk.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
 	if ask {
 		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
-		answer, perr := e.shost.Ask(actx, org, id, question, who)
+		answer, perr := e.host.Ask(actx, org, id, question, who)
 		cancel()
 		if perr == nil {
 			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			err := e.postAnswer(pctx, cl, ev, threaded, org, e.shost.AgentName(pctx, org, id), id, answer)
+			err := e.postAnswer(pctx, cl, ev, threaded, org, e.host.AgentName(org, id), id, answer)
 			cancel()
 			if err == nil {
 				return false, nil
 			}
-			e.log().Info("slack answer not posted, sending", "org", org, "agent", id, "err", err)
+			e.host.Log().Info("slack answer not posted, sending", "org", org, "agent", id, "err", err)
 		} else if perr.Code == "not_found" {
 			return false, perr
 		} else {
-			e.log().Info("slack ask failed, sending", "org", org, "agent", id, "err", perr.Message)
+			e.host.Log().Info("slack ask failed, sending", "org", org, "agent", id, "err", perr.Message)
 		}
 	}
 	// A fresh deadline: a long ask must not leave the message nowhere.
@@ -1716,8 +1466,8 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	handOff(dctx)
 	// It may answer where it was asked. That is so before the message is handed over: a hire
 	// can be answering before the hand-over returns, and its answer must not be refused.
-	e.shost.Reached(dctx, org, id, ev.Channel)
-	return true, e.shost.DeliverWatched(dctx, org, id, text, who, watch, files...)
+	e.host.Reached(org, id, ev.Channel)
+	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch, files...)
 }
 
 // postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
@@ -1733,18 +1483,12 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	if threaded {
 		args["thread_ts"] = ev.ThreadTS
 	}
-	raw, err := postMessage(ctx, cl, args)
-	if err != nil || !threaded {
-		return err
+	at, err := post(ctx, cl, args)
+	if err == nil && threaded {
+		// The other agents in the thread hear the answer, as they hear anything an agent posts there.
+		e.echo(ctx, org, ev.Channel, ev.ThreadTS, at.TS, agent, answer, ev.Text)
 	}
-	// The other agents in the thread hear the answer, as they hear anything an agent posts there.
-	var posted struct {
-		TS string `json:"ts"`
-	}
-	if json.Unmarshal(raw, &posted) == nil {
-		e.echo(ctx, org, ev.Channel, ev.ThreadTS, posted.TS, agent, answer, ev.Text)
-	}
-	return nil
+	return err
 }
 
 // frontText is a person's message as the org's front agent gets it. The front agent answers with its
@@ -1803,18 +1547,12 @@ func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
 		out.Detail = in.TeamName + " · the server can't read its Slack token (was CONTEXT_DROP_TOKEN_KEY changed?)"
 		out.Connect = false
 		return out
-	case werr == nil && in.AppID == "":
+	case werr == nil && st.App == nil:
 		out.Connected = true
-		out.Detail = in.TeamName + " · shared app"
-		app = "Shared App"
+		out.Detail = in.TeamName
 		out.Setup = "cdrop slack setup"
-		out.SetupNote = "The shared app is being retired. Give the org its own Slack app, which also gives each agent a bot of its own."
-		e.setupForm(&out, org)
-		if st.App != nil {
-			out.Form = nil
-			out.Setup = "cdrop slack setup"
-			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
-		}
+		out.SetupNote = "Give the org its own Slack app: until then, replies on Slack don't reach agents."
+		setupForm(&out)
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
@@ -1822,18 +1560,15 @@ func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
 		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
-		out.Detail = in.TeamName
-		if st.App != nil {
-			out.Detail += fmt.Sprintf(" · “%s”", st.App.Name)
-			app = st.App.Name
-		}
+		out.Detail = fmt.Sprintf("%s · “%s”", in.TeamName, st.App.Name)
+		app = st.App.Name
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
 		out.Setup = "cdrop slack setup"
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
 		out.Setup = "cdrop slack setup"
-		e.setupForm(&out, org)
+		setupForm(&out)
 	}
 	if out.Connected {
 		reach := "Anyone in the Workspace"
@@ -1857,7 +1592,7 @@ func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
 		// invited, whatever the mode. Other agents' bots overhear nothing.
 		heard := "Heard by Hires When Relevant"
 		hearingBot := func(b Bot) bool {
-			return b.TokenSealed != "" && !b.Archived && b.Agent != "" && e.shost.AsApp(ctx, org, b.Agent)
+			return b.TokenSealed != "" && !b.Archived && b.Agent != "" && e.host.AsApp(org, b.Agent)
 		}
 		if on, _, off := e.overhearing(in, true, false); !on && e.Relevant != nil && slices.ContainsFunc(st.Bots, hearingBot) {
 			heard = "Heard Where Agents' Bots Are Invited; Not Through the Org's App (" + off + ")"
@@ -1872,13 +1607,9 @@ func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
 
 // setupForm puts on a summary the form an owner fills in to give the org its own app from the dashboard:
 // what `slack setup` asks at a terminal.
-func (e *Ext) setupForm(out *sdk.Summary, org string) {
-	out.Form = []sdk.Field{
-		{Name: "name", Label: "App Name", Value: DefaultAppName},
-		{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true},
-	}
-	out.FormNote = "Slack makes an app only with a token from your workspace. On Slack's apps page, under Your App Configuration Tokens, choose Generate Token, pick your workspace, and copy the Refresh Token. The server keeps it sealed, and makes the org's app and each agent's bot with it."
-	out.FormLink = configTokensPage
+func setupForm(out *sdk.Summary) {
+	connect := ExtensionManifest().Connect
+	out.Form, out.FormNote, out.FormLink = connect.Form, connect.FormNote, connect.FormLink
 }
 
 // notInstalled says the org's own app is made but not in the workspace, or in none yet.

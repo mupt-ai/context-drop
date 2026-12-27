@@ -304,11 +304,9 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "csecret", SigningSecret: "signing", API: api.URL}
+	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
-	if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		t.Fatal(err)
-	}
+	connect(t, o.Org, ext, "acme")
 	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
@@ -317,7 +315,7 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 
 func (o *org) slackEvent(t *testing.T, id string, ev map[string]any) int {
 	t.Helper()
-	return o.slackEventTo(t, "/v1/slack/events", "signing", id, ev)
+	return o.slackEventTo(t, "/v1/slack/events/acme", "signing", id, ev)
 }
 
 // slackEventTo sends an event as the app with this signing secret, to the events path it uses.
@@ -336,21 +334,17 @@ func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]
 	return resp.StatusCode
 }
 
-// restrict limits the org's agents to linked people, as `slack restrict` does.
+// restrict limits the org's agents to linked people, as `slack access restricted` does.
 func restrict(t *testing.T, c pool.Client) {
 	t.Helper()
-	if err := c.Post(context.Background(), "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "restricted"})
 }
 
 func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
 	restrict(t, c)
-	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "allow"}, "@alex")
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
@@ -486,9 +480,7 @@ func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "allow"}, "U0000ALX")
 	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
@@ -513,11 +505,11 @@ func TestUnlinkedPeopleAreToldInsteadOfReachingAgentsWhenRestricted(t *testing.T
 // connectLink starts a person's sign-in from the laptop and returns the state in its link.
 func connectLink(t *testing.T, c pool.Client) string {
 	t.Helper()
-	var start struct{ URL string }
-	if err := c.Post(context.Background(), "slack/connect", struct{}{}, &start); err != nil {
+	// People sign in through the org's own app.
+	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse(start.URL)
+	u, err := url.Parse(slackCommand(t, c, []string{"connect"})[0].URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -578,9 +570,7 @@ func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
 	}
 	// Someone who links another account from their machines is reached at the one linked last.
 	time.Sleep(10 * time.Millisecond)
-	if err := c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000BOB"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"access", "allow"}, "U0000BOB")
 	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
 		t.Fatalf("contacts after a second link = %q, want %q", got, want)
 	}
@@ -638,7 +628,7 @@ func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 
 func TestEventsNeedSlacksSignature(t *testing.T) {
 	o, _, _, _ := slackOrg(t)
-	resp, err := http.Post(o.Srv.URL+"/v1/slack/events", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
+	resp, err := http.Post(o.Srv.URL+"/v1/slack/events/acme", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,21 +827,17 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
-	ext := &slack.Ext{API: api.URL} // the server offers no shared app
+	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
 	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	ctx := context.Background()
 
-	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
+	if err := c.Post(ctx, "extensions/slack/command", map[string]any{"command": []string{"install"}}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
 		t.Fatalf("install with no app: %v, want a pointer to slack setup", err)
 	}
 	var made slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Acme Agents"}, nil); err == nil ||
-		!strings.Contains(err.Error(), "refresh token") {
-		t.Fatalf("setup from an older CLI: %v, want a pointer to the refresh token", err)
-	}
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, &made); err != nil {
 		t.Fatal(err)
 	}
@@ -903,48 +889,9 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	if bytes.Contains(raw, []byte("own-csecret")) || bytes.Contains(raw, []byte("own-signing")) {
 		t.Fatal("the app's secrets are stored in the clear")
 	}
-	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	var again struct{ URL string }
-	if err := c.Post(ctx, "slack/install", struct{}{}, &again); err != nil || !strings.Contains(again.URL, "client_id=own-cid") {
-		t.Fatalf("install after uninstall: %q %v", again.URL, err)
-	}
-}
-
-func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
-	o, _, laptop, c := slackOrg(t)
-	ctx := context.Background()
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
-		t.Fatal(err)
-	}
-	var made slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &made); err != nil {
-		t.Fatal(err)
-	}
-	dm := func(id string) map[string]any {
-		return map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east1", "channel": "D0000ALX", "channel_type": "im", "ts": "17000000" + id + ".000000"}
-	}
-	// Made but not yet installed: the workspace still runs the shared app, so its messages still arrive.
-	o.slackEvent(t, "E1", dm("21"))
-	waitFor(t, "the shared app's DM before the install", func() bool { return laptop.SentCount() == 1 })
-	var st slack.Status
-	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "A0000001" || st.InstalledAppID != "" {
-		t.Fatalf("status %+v %v, want the new app made but not installed", st, err)
-	}
-
-	// Once the org's app is installed, the shared app, still sitting in the workspace, is ignored, or
-	// each message would arrive twice.
-	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install callback %d: %s", code, page)
-	}
-	o.slackEvent(t, "E2", dm("22"))
-	o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E3", dm("23"))
-	waitFor(t, "the own app's DM", func() bool { return laptop.SentCount() == 2 })
-	time.Sleep(200 * time.Millisecond)
-	if n := laptop.SentCount(); n != 2 {
-		t.Fatalf("agent got %d messages, want the shared app's ignored after the install", n)
+	slackCommand(t, c, []string{"disconnect"})
+	if again := slackCommand(t, c, []string{"install"})[0]; !strings.Contains(again.URL, "client_id=own-cid") {
+		t.Fatalf("install after disconnecting: %q", again.URL)
 	}
 }
 
@@ -988,9 +935,7 @@ func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
 // slackMode sets what people's messages to agents become, as `slack mode` does.
 func slackMode(t *testing.T, c pool.Client, mode string) {
 	t.Helper()
-	if err := c.Post(context.Background(), "slack/mode", map[string]string{"mode": mode}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, c, []string{"mode"}, mode)
 }
 
 func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *testing.T) {

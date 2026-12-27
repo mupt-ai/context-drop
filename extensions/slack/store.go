@@ -2,7 +2,6 @@ package slack
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -21,8 +20,7 @@ type Workspace struct {
 	InstalledBy string    `json:"installed_by"`
 	InstalledAt time.Time `json:"installed_at"`
 	// AppID is the org's own app this install is of, and SigningSealed that app's signing secret, so
-	// its events still check out while a newer app waits to be installed. Both are empty for the
-	// server's shared app.
+	// its events still check out while a newer app waits to be installed.
 	AppID         string `json:"app_id,omitempty"`
 	SigningSealed string `json:"signing_secret_sealed,omitempty"`
 	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
@@ -96,46 +94,36 @@ const routeTTL = 30 * 24 * time.Hour
 // ErrNotInstalled means the org has not connected a Slack workspace.
 var ErrNotInstalled = errors.New("this org has not connected Slack; run `cdrop slack setup`")
 
-// ErrNoApp means the org has no Slack app of its own and the server offers none to share.
+// ErrNoApp means the org has no Slack app of its own.
 var ErrNoApp = errors.New("this org has no Slack app yet; run `cdrop slack setup`")
 
-// creds are what the server needs to install a Slack app and check its requests.
-type creds struct {
-	AppID, ClientID, ClientSecret, SigningSecret string
-	// Own is set for the org's own app, rather than the server's shared one.
-	Own bool
-}
-
-// appFor returns the app an org uses: its own, or else the server's shared app.
-func (e *Ext) appFor(org string) (creds, error) {
+// appFor returns the org's own app, with its credentials.
+func (e *Ext) appFor(org string) (App, error) {
 	st, err := e.get(org)
 	if err != nil {
-		return creds{}, err
+		return App{}, err
 	}
-	if a := st.App; a != nil {
-		secret, err := e.unseal(a.ClientSecretSealed)
-		if err != nil {
-			return creds{}, err
-		}
-		signing, err := e.unseal(a.SigningSecretSealed)
-		if err != nil {
-			return creds{}, err
-		}
-		return creds{AppID: a.AppID, ClientID: a.ClientID, ClientSecret: secret, SigningSecret: signing, Own: true}, nil
+	if st.App == nil {
+		return App{}, ErrNoApp
 	}
-	if e.ClientID != "" {
-		return creds{ClientID: e.ClientID, ClientSecret: e.ClientSecret, SigningSecret: e.SigningSecret}, nil
+	secret, err := e.host.Unseal(st.App.ClientSecretSealed)
+	if err != nil {
+		return App{}, err
 	}
-	return creds{}, ErrNoApp
+	signing, err := e.host.Unseal(st.App.SigningSecretSealed)
+	if err != nil {
+		return App{}, err
+	}
+	return App{ID: st.App.AppID, ClientID: st.App.ClientID, ClientSecret: secret, SigningSecret: signing}, nil
 }
 
 // saveApp makes a newly created app the org's own, replacing any earlier one, which it returns.
 func (e *Ext) saveApp(org, machine, name string, app App) (*OrgApp, error) {
-	secret, err := e.seal(app.ClientSecret)
+	secret, err := e.host.Seal(app.ClientSecret)
 	if err != nil {
 		return nil, err
 	}
-	signing, err := e.seal(app.SigningSecret)
+	signing, err := e.host.Seal(app.SigningSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -173,30 +161,6 @@ func (e *Ext) update(org string, fn func(*state) error) error {
 	return e.host.Update(context.Background(), Name, org, &st, func() error { return fn(&st) })
 }
 
-// index makes sure every installed workspace is claimed by its org, for state saved before workspaces
-// were claimed.
-func (e *Ext) index() error {
-	return e.host.Each(Name, func(org string, data json.RawMessage) error {
-		var st state
-		if err := json.Unmarshal(data, &st); err != nil {
-			return err
-		}
-		for _, i := range st.Installs {
-			if err := e.host.Claim(Name, i.TeamID, org); err != nil {
-				e.log().Warn("slack workspace held by two orgs", "team", i.TeamID, "org", org, "err", err)
-			}
-		}
-		for _, b := range st.Bots {
-			if b.AppID != "" {
-				if err := e.host.Claim(appKey, b.AppID, org); err != nil {
-					e.log().Warn("slack bot app held by two orgs", "app", b.AppID, "org", org, "err", err)
-				}
-			}
-		}
-		return nil
-	})
-}
-
 // taken is a workspace another org has connected.
 type taken struct{ team string }
 
@@ -208,10 +172,10 @@ func (taken) Unwrap() error { return sdk.ErrTaken }
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
 func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
-	if !e.shost.HasOrg(ctx, in.Org) {
+	if !e.host.HasOrg(in.Org) {
 		return fmt.Errorf("org %s not found", in.Org)
 	}
-	sealed, err := e.seal(token)
+	sealed, err := e.host.Seal(token)
 	if err != nil {
 		return err
 	}
@@ -249,7 +213,7 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 }
 
 // uninstall forgets an org's workspace, its members, and its routes. It keeps the org's own app, so
-// `slack install` can put it back, unless dropApp is set: then the org goes back to the server's shared app.
+// `slack setup` can put it back, unless dropApp is set.
 func (e *Ext) uninstall(org string, dropApp bool) error {
 	var teams []string
 	err := e.update(org, func(st *state) error {
@@ -298,23 +262,7 @@ func (e *Ext) workspaceIn(st state) (Workspace, string, error) {
 		return Workspace{}, "", ErrNotInstalled
 	}
 	w := st.Installs[0]
-	tok, err := e.unseal(w.TokenSealed)
-	return w, tok, err
-}
-
-// byTeam returns the install for a workspace, for routing its events.
-func (e *Ext) byTeam(team string) (Workspace, string, error) {
-	org, ok, err := e.host.Owner(Name, team)
-	if err != nil {
-		return Workspace{}, "", err
-	}
-	if !ok {
-		return Workspace{}, "", ErrNotInstalled
-	}
-	w, tok, err := e.workspace(org)
-	if err == nil && w.TeamID != team {
-		return Workspace{}, "", ErrNotInstalled
-	}
+	tok, err := e.host.Unseal(w.TokenSealed)
 	return w, tok, err
 }
 

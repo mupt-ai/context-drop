@@ -28,7 +28,7 @@ func TestEachOrgsExtensionStateIsSavedApart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
+	ext := &slack.Ext{}
 	s := orgserver.New(store, "", nil)
 	s.Extensions = append(s.Extensions, ext)
 	s.Register(http.NewServeMux())
@@ -47,7 +47,7 @@ func TestEachOrgsExtensionStateIsSavedApart(t *testing.T) {
 	store.Close()
 	again, _ := orgserver.OpenStore(path)
 	again.SetSealKey("k")
-	ext2 := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
+	ext2 := &slack.Ext{}
 	s2 := orgserver.New(again, "", nil)
 	s2.Extensions = append(s2.Extensions, ext2)
 	s2.Register(http.NewServeMux())

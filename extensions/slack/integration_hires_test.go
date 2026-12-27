@@ -42,13 +42,8 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 			t.Fatal(err)
 		}
 	}
-	ctx := context.Background()
-	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@bob"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	slackCommand(t, o.c, []string{"access", "allow"}, "@alex")
+	slackCommand(t, c, []string{"access", "allow"}, "@bob")
 	waitFor(t, "the desk's agents", func() bool { return len(o.Server.Agents("acme")) == 2 })
 	return desk, c
 }

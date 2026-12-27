@@ -1,10 +1,9 @@
 package linear
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,20 +13,17 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// Version is the semantic version advertised in Linear's extension manifest.
-const Version = "1.0.0"
-
 // Manifest implements sdk.Manifested. It declares Linear's send targets, tools,
 // mod capabilities, declarative CLI commands, webhooks, console descriptors, and host needs.
 func (e *Ext) Manifest() sdk.Manifest {
 	connectKind := "command"
-	if e != nil && e.oauth() {
+	if e.oauth() {
 		connectKind = "oauth"
 	}
 	return sdk.Manifest{
 		Name:        Name,
 		APIVersion:  sdk.ManifestAPIVersion,
-		Version:     Version,
+		Version:     "1.0.0",
 		Title:       "Linear",
 		Description: "Agents comment on issues and hear the replies.",
 		Targets: []sdk.TargetSpec{
@@ -154,229 +150,123 @@ func linearCommandSpecs() []sdk.CommandSpec {
 	}
 }
 
-// CallTool implements sdk.ToolHandler for both agent and hire Linear tools.
+// CallTool implements sdk.ToolHandler.
 func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, toolName string, args json.RawMessage) (string, error) {
 	if !c.May(Name) {
 		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 	}
-	if len(bytes.TrimSpace(args)) == 0 {
-		args = json.RawMessage("{}")
-	}
-	switch toolName {
-	case "message_linear":
-		var in struct {
-			Issue   string `json:"issue"`
-			Text    string `json:"text"`
-			Agent   string `json:"agent,omitempty"`
-			ReplyTo string `json:"reply_to,omitempty"`
-			From    string `json:"from,omitempty"`
-		}
-		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
-		}
-		issue := strings.TrimPrefix(strings.TrimSpace(in.Issue), Prefix)
-		if issue == "" {
-			return "", pool.Errorf("bad_request", "give an issue like ENG-123")
-		}
-		replyTo := firstNonEmpty(in.ReplyTo, in.Agent, c.ReplyTo, c.Machine)
-		from := firstNonEmpty(in.From, replyTo, c.Machine, c.Mod)
-		if in.From == "" && e.host != nil && replyTo != "" {
-			if name := e.host.AgentName(c.Org, replyTo); name != "" {
-				from = name
-			}
-		}
-		res, perr := e.Send(ctx, c, Prefix+issue, in.Text, from, replyTo)
-		if perr != nil {
-			return "", perr
-		}
-		return "sent to " + res.ID, nil
-	default:
+	if toolName != "message_linear" {
 		return "", pool.Errorf("not_found", "linear has no tool %q", toolName)
 	}
+	var in struct {
+		Issue string `json:"issue"`
+		Text  string `json:"text"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
+	}
+	issue := strings.TrimPrefix(strings.TrimSpace(in.Issue), Prefix)
+	if issue == "" {
+		return "", pool.Errorf("bad_request", "give an issue like ENG-123")
+	}
+	agent := cmp.Or(c.ReplyTo, c.Machine)
+	from := cmp.Or(e.host.AgentName(c.Org, agent), agent, c.Mod)
+	res, perr := e.Send(ctx, c, Prefix+issue, in.Text, from, agent)
+	if perr != nil {
+		return "", perr
+	}
+	return "sent to " + res.ID, nil
 }
 
-// HandleCommand implements sdk.CommandHandler for declarative CLI commands
-// (install, uninstall, status).
+// HandleCommand implements sdk.CommandHandler for `cdrop linear install|uninstall|status`.
 func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
-	if len(req.Command) == 0 {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "missing command name")
-	}
-	c := req.Caller
-	if c.Org == "" {
-		c.Org = req.Org
-	}
-	sub := req.Command[0]
-	switch sub {
+	switch sub := strings.Join(req.Command, " "); sub {
 	case "install":
-		return e.commandInstall(ctx, c, req)
+		return e.commandInstall(ctx, req)
 	case "uninstall":
-		return e.commandUninstall(ctx, c)
+		return e.commandUninstall(ctx, req.Caller)
 	case "status":
-		return e.commandStatus(c)
+		in, ok := e.install(req.Org)
+		if !ok {
+			return sdk.TextResponse(fmt.Sprintf("Org %s is not connected to Linear. Run `cdrop linear install`.", req.Org)), nil
+		}
+		return sdk.TextResponse(connected(req.Org, in.Name, in.UserName)), nil
 	default:
 		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
 	}
 }
 
-func (e *Ext) commandInstall(ctx context.Context, c sdk.Caller, req sdk.CommandRequest) (sdk.CommandResponse, error) {
-	if c.Mod != "" {
-		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
-	}
-	// Continuation polling after an open_and_wait OAuth step.
-	if req.Continuation != "" || req.Poll {
-		beforeSince := strings.TrimPrefix(req.Continuation, "oauth:")
-		if in, ok := e.install(c.Org); ok && in.InstalledAt.UTC().Format(time.RFC3339Nano) != beforeSince {
-			return sdk.CommandResponse{
-				Done: true,
-				Steps: []sdk.CommandStep{
-					{
-						Kind: sdk.StepText,
-						Text: fmt.Sprintf("Org %s is connected to Linear workspace %s.", c.Org, in.Name),
-					},
-				},
-			}, nil
-		}
-		return sdk.CommandResponse{
-			Done: false,
-			Steps: []sdk.CommandStep{
-				{
-					Kind:         sdk.StepOpenAndWait,
-					Continuation: req.Continuation,
-					PollSeconds:  2,
-					TimeoutSec:   int(oauthStateTTL.Seconds()),
-					Done:         false,
-				},
-			},
-		}, nil
-	}
+func connected(org, workspace, user string) string {
+	return fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", org, workspace, user)
+}
 
-	key := strings.TrimSpace(flagString(req.Flags, "key"))
-	if key == "" {
-		key = strings.TrimSpace(req.FormValues["key"])
+// commandInstall connects the org with an API key when it is given one, and otherwise through the server's
+// Linear app. Without an app it asks for a key.
+func (e *Ext) commandInstall(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	c := req.Caller
+	if req.Continuation != "" {
+		return e.pollInstall(req), nil
 	}
-
-	// Without a Linear OAuth app and without a key, ask the CLI to prompt via a declarative form step.
+	key := cmp.Or(req.Flag("key"), strings.TrimSpace(req.FormValues["key"]))
 	if key == "" && !e.oauth() {
-		return sdk.CommandResponse{
-			Done: false,
-			Steps: []sdk.CommandStep{
-				{
-					Kind:  sdk.StepForm,
-					Title: "Connect Linear with a personal API key",
-					Note:  "This server has no Linear app. Paste a workspace admin's personal API key (Settings → Security & access → Personal API keys).",
-					Fields: []sdk.Field{
-						{
-							Name:   "key",
-							Label:  "Linear API key",
-							Hint:   "lin_api_...",
-							Secret: true,
-						},
-					},
-				},
-			},
-		}, nil
+		return sdk.CommandResponse{Steps: []sdk.CommandStep{{
+			Kind:   sdk.StepForm,
+			Title:  "Connect Linear with a personal API key",
+			Note:   "This server has no Linear app. Paste a workspace admin's personal API key (Settings → Security & access → Personal API keys).",
+			Fields: []sdk.Field{{Name: "key", Label: "Linear API key", Hint: "lin_api_...", Secret: true}},
+		}}}, nil
 	}
-
-	if err := e.checkApproval(ctx, c, Name+".connect", key); err != nil {
+	if err := sdk.CheckApproval(ctx, e.host, c, Name+".connect", key); err != nil { // with this key, or with the server's app
 		return sdk.CommandResponse{}, err
 	}
-
-	if key == "" {
-		var beforeSince string
-		if prev, ok := e.install(c.Org); ok {
-			beforeSince = prev.InstalledAt.UTC().Format(time.RFC3339Nano)
+	if key != "" {
+		who, err := e.installWithKey(ctx, c, key)
+		if err != nil {
+			return sdk.CommandResponse{}, err
 		}
-		st := e.state(c.Org, c.Machine, time.Now().Add(oauthStateTTL))
-		link := AuthorizeURL(e.ClientID, e.redirect(ctx), st)
-		return sdk.CommandResponse{
-			Done: false,
-			Steps: []sdk.CommandStep{
-				{
-					Kind:         sdk.StepOpenAndWait,
-					URL:          link,
-					Label:        fmt.Sprintf("Approve Context Drop in Linear to connect org %s", c.Org),
-					Open:         true,
-					Continuation: "oauth:" + beforeSince,
-					PollSeconds:  2,
-					TimeoutSec:   int(oauthStateTTL.Seconds()),
-				},
-			},
-		}, nil
+		return sdk.TextResponse(connected(c.Org, who.OrgName, who.UserName)), nil
 	}
-
-	who, err := e.installWithKey(ctx, nil, c, key)
+	state, err := sdk.SealState(e.host, time.Now().Add(oauthStateTTL), c.Org, c.Machine)
 	if err != nil {
 		return sdk.CommandResponse{}, err
 	}
-	return sdk.CommandResponse{
-		Done: true,
-		Steps: []sdk.CommandStep{
-			{
-				Kind: sdk.StepText,
-				Text: fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, who.OrgName, who.UserName),
-			},
-		},
-	}, nil
+	before, _ := e.install(c.Org)
+	return sdk.CommandResponse{Steps: []sdk.CommandStep{{
+		Kind:         sdk.StepOpenAndWait,
+		URL:          AuthorizeURL(e.ClientID, e.redirect(), state),
+		Label:        fmt.Sprintf("Approve Context Drop in Linear to connect org %s", c.Org),
+		Open:         true,
+		Continuation: installedAt(before),
+		PollSeconds:  2,
+		TimeoutSec:   int(oauthStateTTL.Seconds()),
+	}}}, nil
 }
 
-func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandResponse, error) {
-	if c.Mod != "" {
-		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
+// pollInstall answers a CLI that waits for the admin's approval: it is done when the org has another install
+// than the one its continuation names.
+func (e *Ext) pollInstall(req sdk.CommandRequest) sdk.CommandResponse {
+	if in, ok := e.install(req.Org); ok && installedAt(in) != req.Continuation {
+		return sdk.TextResponse(fmt.Sprintf("Org %s is connected to Linear workspace %s.", req.Org, in.Name))
 	}
-	if err := e.checkApproval(ctx, c, Name+".disconnect", ""); err != nil {
+	return sdk.CommandResponse{Steps: []sdk.CommandStep{{
+		Kind:         sdk.StepOpenAndWait,
+		Continuation: req.Continuation,
+		PollSeconds:  2,
+		TimeoutSec:   int(oauthStateTTL.Seconds()),
+	}}}
+}
+
+func installedAt(in Install) string { return in.InstalledAt.UTC().Format(time.RFC3339Nano) }
+
+func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandResponse, error) {
+	if err := sdk.CheckApproval(ctx, e.host, c, Name+".disconnect", ""); err != nil {
 		return sdk.CommandResponse{}, err
 	}
 	if _, err := e.Disconnect(ctx, c.Org); err != nil {
 		return sdk.CommandResponse{}, pool.Errorf("failed", "%v", err)
 	}
-	e.recordConnection(ctx, nil, c.Org, c.Machine, "Linear", "", false)
-	return sdk.CommandResponse{
-		Done: true,
-		Steps: []sdk.CommandStep{
-			{
-				Kind: sdk.StepText,
-				Text: fmt.Sprintf("Org %s is disconnected from Linear. Revoke the API key in Linear too.", c.Org),
-			},
-		},
-	}, nil
-}
-
-func (e *Ext) commandStatus(c sdk.Caller) (sdk.CommandResponse, error) {
-	if c.Mod != "" {
-		return sdk.CommandResponse{}, pool.Errorf("forbidden", "mods cannot use this endpoint")
-	}
-	in, ok := e.install(c.Org)
-	text := fmt.Sprintf("Org %s is not connected to Linear. Run `cdrop linear install`.", c.Org)
-	if ok {
-		text = fmt.Sprintf("Org %s is connected to Linear workspace %s. Agents comment as %s.", c.Org, in.Name, in.UserName)
-	}
-	return sdk.CommandResponse{
-		Done:  true,
-		Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: text}},
-	}, nil
-}
-
-func flagString(flags map[string]any, name string) string {
-	if flags == nil {
-		return ""
-	}
-	v, ok := flags[name]
-	if !ok || v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return fmt.Sprint(v)
-}
-
-func firstNonEmpty(vs ...string) string {
-	for _, v := range vs {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
+	e.host.Connection(nil, c.Org, c.Machine, "Linear", "", false)
+	return sdk.TextResponse(fmt.Sprintf("Org %s is disconnected from Linear. Revoke the API key in Linear too.", c.Org)), nil
 }
 
 // Compile-time checks that Ext satisfies the manifest, tool, command, and background contracts.
@@ -393,8 +283,3 @@ var (
 	_ sdk.Connecter      = (*Ext)(nil)
 	_ sdk.Background     = (*Ext)(nil)
 )
-
-// isTakenError reports whether err is errTaken or sdk.ErrTaken.
-func isTakenError(err error) bool {
-	return errors.Is(err, errTaken) || errors.Is(err, sdk.ErrTaken)
-}

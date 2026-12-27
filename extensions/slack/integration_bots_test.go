@@ -60,7 +60,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	ctx := context.Background()
 
 	// Setup is the one Slack setup: it rotates the pair at once, keeps only sealed copies, and gives the
-	// org (here on the old shared app) its own app, A0000002.
+	// org its own app, A0000001.
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -244,16 +244,8 @@ func TestABotCanSpeakForAHireByName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
 		t.Fatalf("a bot for a hire there is not: %v", err)
 	}
-	// A machine from before `cdrop hire app` names the hire apart from the agent. It is told how it is named
-	// now, and no bot is made that would speak for nothing.
-	for _, old := range []string{"hire", "persistent"} {
-		err := o.c.Post(context.Background(), "slack/bots", map[string]string{"op": "create", "name": "Older", old: "ops"}, nil)
-		if err == nil || !strings.Contains(err.Error(), "--agent agent-ops") {
-			t.Fatalf("a bot made with %q naming its hire: %v", old, err)
-		}
-	}
 	if l := bots(t, o.c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 1 {
-		t.Fatalf("bots after the refused ones: %+v", l.Bots)
+		t.Fatalf("bots after the refused one: %+v", l.Bots)
 	}
 }
 

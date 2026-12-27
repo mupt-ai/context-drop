@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,37 +55,9 @@ func (e *Ext) Register(m *http.ServeMux, h sdk.Host) error {
 	}
 	e.host = h
 	e.tokens = make(map[tokenKey]cachedToken)
-	if e.base == "" {
-		if e.API != "" {
-			e.base = strings.TrimRight(e.API, "/")
-		} else {
-			e.base = apiBase
-		}
-	}
-	if e.login == "" {
-		e.login = "https://github.com"
-	}
+	e.base = cmp.Or(e.base, strings.TrimRight(e.API, "/"), apiBase)
+	e.login = cmp.Or(e.login, "https://github.com")
 	e.Public(m)
-	m.HandleFunc("POST /v1/{org}/github/install", h.Authed(e.handleInstall))
-	m.HandleFunc("POST /v1/{org}/github/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-		if sdk.MachinesOnly(w, c) {
-			sdk.WriteJSON(w, 200, struct {
-				sdk.Summary
-				AppAvailable bool `json:"app_available"`
-			}{e.Summary(r.Context(), c.Org), e.App.Slug != ""})
-		}
-	}))
-	m.HandleFunc("POST /v1/{org}/github/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-		if !sdk.MachinesOnly(w, c) || !h.Approved(w, r, c, "github.disconnect", "") {
-			return
-		}
-		if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
-			fail(w, err)
-			return
-		}
-		h.Connection(r, c.Org, c.Machine, "GitHub", "", false)
-		sdk.WriteJSON(w, 200, map[string]bool{"ok": true})
-	}))
 	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 		i, err := e.load(c.Org)
 		if err != nil {
@@ -104,11 +77,6 @@ func (e *Ext) Register(m *http.ServeMux, h sdk.Host) error {
 		}
 		sdk.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
 	}))
-	for _, tool := range slices.Concat(Reads, Writes) {
-		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-			e.handleTool(w, r, c, tool)
-		}))
-	}
 	return nil
 }
 
@@ -122,49 +90,46 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller,
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller, tool string) {
-	write := slices.Contains(Writes, tool)
-	if write {
-		if !sdk.Allowed(w, c, "github:write") {
-			return
-		}
-	} else if !c.May("github:read") && !c.May("github") {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", c.Mod, "github:read"))
-		return
-	}
 	var in Input
 	if !sdk.Decode(w, r, &in) {
 		return
 	}
-	machine := c.Machine
-	if c.Mod != "" {
-		machine = c.OriginMachine
-	}
-	scope := []string{"*"}
-	if pool.IsAgentMachine(machine) {
-		var err error
-		directTool := ""
-		if c.Mod == "" {
-			directTool = "github_" + tool
-		}
-		if e.AgentScope != nil {
-			scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
-		} else {
-			scope, err = e.host.AgentRepoScope(c.Org, machine, c.OriginHost, directTool)
-		}
-		if err != nil {
-			fail(w, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable"))
-			return
-		}
-	} else if write && c.Mod == "" {
-		fail(w, pool.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod"))
-		return
-	}
-	out, err := e.execute(r.Context(), c.Org, scope, tool, in)
+	out, err := e.call(r.Context(), c, tool, in)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	sdk.WriteJSON(w, 200, out)
+}
+
+// call runs a tool for c, once it has checked that c may use it, and on which repositories.
+func (e *Ext) call(ctx context.Context, c sdk.Caller, tool string, in Input) (any, error) {
+	write := slices.Contains(Writes, tool)
+	if write && !c.May("github:write") {
+		return nil, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:write")
+	}
+	// "github" is what mods deployed before writes were added have for "github:read".
+	if !write && !c.May("github:read") && !c.May("github") {
+		return nil, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:read")
+	}
+	machine, directTool := c.Machine, "github_"+tool
+	if c.Mod != "" {
+		machine, directTool = c.OriginMachine, ""
+	}
+	scope := []string{"*"}
+	if pool.IsAgentMachine(machine) {
+		agentScope := e.host.AgentRepoScope
+		if e.AgentScope != nil {
+			agentScope = e.AgentScope
+		}
+		var err error
+		if scope, err = agentScope(c.Org, machine, c.OriginHost, directTool); err != nil {
+			return nil, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable")
+		}
+	} else if write && c.Mod == "" {
+		return nil, pool.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod")
+	}
+	return e.execute(ctx, c.Org, scope, tool, in)
 }
 func (a App) Validate() error {
 	if a == (App{}) {
@@ -267,38 +232,6 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 		return err
 	}
 	return e.save(ctx, org, install{PAT: sealed, Account: me.Login, By: by, Since: time.Now().UTC()})
-}
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !sdk.MachinesOnly(w, c) {
-		return
-	}
-	var in struct{ Token string }
-	if !sdk.Decode(w, r, &in) {
-		return
-	}
-	if !e.host.Approved(w, r, c, "github.connect", in.Token) {
-		return
-	}
-	if in.Token != "" {
-		if err := e.SetupForm(r.Context(), c.Org, c.Machine, map[string]string{"token": in.Token}); err != nil {
-			fail(w, err)
-			return
-		}
-		e.host.Connection(r, c.Org, c.Machine, "GitHub", "", true)
-		sdk.WriteJSON(w, 200, map[string]bool{"connected": true})
-		return
-	}
-	state, err := sdk.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	link, ok := e.ConnectURL(c.Org, state)
-	if !ok {
-		sdk.WriteError(w, 400, "bad_request", "this server has no GitHub App; use a fine-grained token")
-		return
-	}
-	sdk.WriteJSON(w, 200, map[string]string{"url": link})
 }
 
 // NormalizeRepo implements sdk.RepoProvider.

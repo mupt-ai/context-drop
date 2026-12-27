@@ -108,12 +108,6 @@ func ExtensionManifest() sdk.Manifest {
 		},
 		Webhooks: []sdk.WebhookSpec{
 			{
-				Path:        "/v1/slack/events",
-				Methods:     []string{"POST"},
-				Public:      true,
-				Description: "Shared Slack app Events API webhook (retiring)",
-			},
-			{
 				Path:        "/v1/slack/events/{org}",
 				Methods:     []string{"POST"},
 				Public:      true,
@@ -374,22 +368,7 @@ func declarativeCommands() []sdk.CommandSpec {
 				},
 			},
 		},
-		// Compatibility commands for earlier CLI names.
-		{Name: "install", Hidden: true, Use: "install", Short: "Install the org's Slack app in its workspace"},
-		{Name: "uninstall", Hidden: true, Use: "uninstall", Short: "Disconnect the org from Slack", Flags: []sdk.FlagSpec{{Name: "app", Type: "bool", Description: "also forget the org's own app"}}},
-		{Name: "allow", Hidden: true, Use: "allow @PERSON...", Short: "Let a person's Slack messages reach agents", Args: []sdk.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
-		{Name: "disallow", Hidden: true, Use: "disallow @PERSON...", Short: "Stop a person's Slack messages from reaching agents", Args: []sdk.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
-		{Name: "restrict", Hidden: true, Use: "restrict", Short: "Let only linked people reach agents"},
-		{Name: "unrestrict", Hidden: true, Use: "unrestrict", Short: "Let anyone in the Slack workspace reach agents"},
-		{
-			Name:   "manifest",
-			Hidden: true, // for whoever runs a server
-			Use:    "manifest",
-			Short:  "Print the manifest of a Slack app shared by every org on a server",
-			Flags: []sdk.FlagSpec{
-				{Name: "server", Type: "string", Description: "the server's public URL"},
-				{Name: "name", Type: "string", Default: DefaultAppName, Description: "the app's name in Slack"},
-			},
-		},
+		// Setup covers a first install; this is for the errors that ask for another.
+		{Name: "install", Hidden: true, Use: "install", Short: "Install the org's Slack app in its workspace again"},
 	}
 }
