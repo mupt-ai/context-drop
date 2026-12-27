@@ -3,7 +3,11 @@ package orgserver
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/extensionapi"
 	"contextdrop.dev/context-drop/internal/hires"
@@ -116,5 +120,76 @@ func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
 	}
 	if got, err := l.server.store.LogEntries(journal, "lab", 0); err != nil || len(got) != 1 || got[0] != saved {
 		t.Fatalf("archive altered the parked journal: %+v (%v)", got, err)
+	}
+}
+
+// A console edit builds its draft before validating a new model key. An
+// archive committed during that validation must survive the edit's write.
+func TestHireParkedArchiveSurvivesInFlightSettingsEdit(t *testing.T) {
+	ext := newAgents(t, "")
+	worker := fakeWorkerOf(t, ext)
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var hold atomic.Bool
+	gated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/check" && hold.Swap(false) {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		worker.serve(w, r)
+	}))
+	t.Cleanup(gated.Close)
+	ext.Worker = gated.URL
+	l := newLab(t, ext)
+	defer unblock()
+	if code := l.ada.call("POST", "agents?org=lab", true, hires.Settings{Name: "ops", People: hires.PeopleOrg, Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("create: HTTP %d", code)
+	}
+	id := consoleAgents(t, l.ada)["ops"].Agent
+	const old, scope = "stalled-input", "synthetic-parked-scope"
+	changeAgentsState(t, l, func(st map[string]any) {
+		a := st["agents"].(map[string]any)["ops"].(map[string]any)
+		a["pending"] = []map[string]any{{"id": old, "scope": scope, "parked": true}}
+	})
+	hold.Store(true)
+	edited := make(chan int, 1)
+	go func() {
+		edited <- l.ada.call("PUT", "agents/ops?org=lab", true, hires.Settings{Key: "sk-ant-next"}, nil)
+	}()
+	select {
+	case <-started:
+	case code := <-edited:
+		t.Fatalf("edit did not wait for synthetic key validation: HTTP %d", code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("edit never reached synthetic key validation")
+	}
+	if code := l.ada.call("POST", "agents/ops/parked?org=lab", true, map[string]any{"agent": id, "input": old, "confirm": true}, nil); code != http.StatusNoContent {
+		t.Fatalf("archive during edit: HTTP %d", code)
+	}
+	unblock()
+	select {
+	case code := <-edited:
+		if code != http.StatusOK {
+			t.Fatalf("edit: HTTP %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("edit did not finish after releasing validation")
+	}
+	var persisted struct {
+		Agents map[string]struct {
+			Archive         []struct{ ID string } `json:"archived_parked"`
+			ScopeGeneration map[string]string     `json:"scope_generation"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(agentsState(t, l)), &persisted); err != nil {
+		t.Fatal(err)
+	}
+	a := persisted.Agents["ops"]
+	if len(a.Archive) != 1 || a.Archive[0].ID != old || a.ScopeGeneration[scope] != old {
+		t.Fatalf("settings edit erased the parked archive or rotation: %+v", a)
 	}
 }
