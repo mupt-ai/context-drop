@@ -40,13 +40,13 @@ func newMCPLab(t *testing.T) mcpLab {
 }
 
 // add adds the server in the console, named tracker unless in says.
-func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, pool.AddedServer) {
+func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, pool.MCPServer) {
 	l.T.Helper()
 	body := map[string]any{"url": l.at.Endpoint(), "name": "tracker"}
 	for k, v := range in {
 		body[k] = v
 	}
-	var out pool.AddedServer
+	var out pool.MCPServer
 	return b.Call("POST", "connections?org=lab", true, body, &out), out
 }
 

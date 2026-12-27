@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -24,7 +23,7 @@ func TestPromptFlagsSayWhatToDoWithThePrompt(t *testing.T) {
 		if err := cmd.ParseFlags(args); err != nil {
 			t.Fatal(err)
 		}
-		return f.settings(cmd, pool.Client{}, "ops")
+		return f.settings(cmd, "ops")
 	}
 	if in, err := settings("", "--prompt-file", file); err != nil || in.Prompt == nil || strings.TrimSpace(*in.Prompt) != "From a file." {
 		t.Fatalf("file: %v %v", in.Prompt, err)

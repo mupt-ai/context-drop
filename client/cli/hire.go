@@ -21,9 +21,9 @@ import (
 type hireEnv struct {
 	// org is this machine's org membership, or an error saying how to join one.
 	org func() (pool.Membership, error)
-	// wizard opens the pages a command asks a person several things with, under subtitle. It returns nil
-	// where there is no terminal to draw them on: the command then takes flags.
-	wizard func(cmd *cobra.Command, subtitle string) wizardPages
+	// wizard opens the pages a command asks a person several things with. It returns nil where there is
+	// no terminal to draw them on: the command then takes flags.
+	wizard func(cmd *cobra.Command) wizardPages
 	// The rest read and change who may start agents on this machine, and where: see starters.go.
 	letStart        func(who string, on bool) (changed bool, err error)
 	starters        func() (who []string, installed bool)
@@ -34,7 +34,7 @@ type hireEnv struct {
 }
 
 // machineHireEnv is the hireEnv of the machine cdrop runs on.
-var machineHireEnv = hireEnv{org: orgMembership, wizard: openWizard, letStart: letStart, starters: starters,
+var machineHireEnv = hireEnv{org: orgMembership, wizard: openHireWizard, letStart: letStart, starters: starters,
 	startFolders: startFolders, setStartFolders: setStartFolders, startArgs: startArgs, setStartArgs: setStartArgs}
 
 // client is the org client for a command: a change that needs an owner's approval asks for it.
@@ -92,8 +92,8 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key of its own for its computer, an E2B sandbox, or `saved` for the saved one (default: the saved key, then the server's account)")
 }
 
-// settings turns the flags that were given into Settings, resolving Slack channel names to IDs.
-func (f *hireFlags) settings(cmd *cobra.Command, c pool.Client, name string) (hireapi.Settings, error) {
+// settings turns the flags that were given into Settings.
+func (f *hireFlags) settings(cmd *cobra.Command, name string) (hireapi.Settings, error) {
 	fs := cmd.Flags()
 	in := hireapi.Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
 		Model: hireapi.Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
@@ -161,7 +161,7 @@ func postHire(cmd *cobra.Command, env hireEnv, c pool.Client, path string, in hi
 	if !modelFailed(err) && !needsComputer(err) {
 		return st, err
 	}
-	if w := wizardFor(env, cmd); w != nil {
+	if w := env.wizard(cmd); w != nil {
 		defer w.Close()
 		return sendAsking(w, in, &modelPages{w: w}, func(in hireapi.Settings) (hireapi.Status, error) {
 			return sendHire(w, c, "Setting Up "+in.Name, path, in)
@@ -230,7 +230,7 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 			if len(args) == 1 {
 				name = args[0]
 			}
-			in, err := f.settings(cmd, c, name)
+			in, err := f.settings(cmd, name)
 			if err != nil {
 				return err
 			}
@@ -238,7 +238,7 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 			var st hireapi.Status
 			if name != "" {
 				st, err = postHire(cmd, env, c, "agents/create", in)
-			} else if w := wizardFor(env, cmd); w != nil {
+			} else if w := env.wizard(cmd); w != nil {
 				_, err = createWizard(cmd, env, w, c, in, startHere, noOpen)
 				w.Close()
 				return err
@@ -302,12 +302,12 @@ func hireEditCommand(env hireEnv) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in, err := f.settings(cmd, c, args[0])
+			in, err := f.settings(cmd, args[0])
 			if err != nil {
 				return err
 			}
 			var st hireapi.Status
-			if w := wizardFor(env, cmd); w != nil && cmd.Flags().NFlag() == 0 {
+			if w := env.wizard(cmd); w != nil && cmd.Flags().NFlag() == 0 {
 				st, err = editWizard(cmd, w, c, args[0])
 				w.Close()
 			} else {

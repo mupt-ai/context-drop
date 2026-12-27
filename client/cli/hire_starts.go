@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -84,35 +83,23 @@ func (h startHere) reaches(machines []string, person string) bool {
 	return false
 }
 
-// list is this machine's list of who may start agents on it, and whether it has a daemon installed whose
-// list a command can change.
-func (h startHere) list() (who []string, installed bool) {
-	if h.env.starters == nil || h.env.letStart == nil {
-		return nil, false
-	}
-	return h.env.starters()
-}
-
 // lets reports whether this machine's list lets the agent in: by name, as anyone in the org, or, for a
 // delegated caller, as its owner's, where the machine lets its owner's machines and is that person's.
 func (h startHere) lets(st hireapi.Status, person string) bool {
-	who, _ := h.list()
+	who, _ := h.env.starters()
 	return pool.MayStart(who, "", originOf(st)) || h.letsOwners(person)
 }
 
 // letsOwners reports whether the machine lets its owner's machines start agents and belongs to person,
 // which lets that person's agent in whatever names the list holds.
 func (h startHere) letsOwners(person string) bool {
-	who, _ := h.list()
+	who, _ := h.env.starters()
 	return person != "" && slices.Contains(who, pool.StartMine) && h.owner() == person
 }
 
-// typedFolders are the folders the agent starts agents in here: the ones named for it, or with none named the
+// folders are the folders the agent starts agents in here: the ones named for it, or with none named the
 // ones the machine shares.
 func (h startHere) folders(st hireapi.Status) (named, shared []string) {
-	if h.env.startFolders == nil {
-		return nil, nil
-	}
 	named, shared = h.env.startFolders(starterOf(st))
 	if len(named) == 0 && st.ByName {
 		named, _ = h.env.startFolders(pool.StartMachine(hireapi.Machine(originalName(st))))
@@ -123,7 +110,7 @@ func (h startHere) folders(st hireapi.Status) (named, shared []string) {
 // asks reports whether there is anything to ask about a new agent starting agents on this machine: it
 // has the tool, it reaches the machine, and the machine has a list that does not let it in yet.
 func (h startHere) asks(in hireapi.Settings) bool {
-	_, installed := h.list()
+	_, installed := h.env.starters()
 
 	// A new agent has no ID yet: only the machine's own words for who may start agents let it in.
 	return installed && !h.lets(hireapi.Status{Name: in.Name}, "") && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, "")
@@ -160,16 +147,9 @@ func within(dirs []string) string {
 func typedFolders(typed []string) ([]string, error) {
 	var out []string
 	for _, d := range typed {
-		d = strings.TrimSpace(d)
-		if home, err := os.UserHomeDir(); err == nil && (d == "~" || strings.HasPrefix(d, "~/")) {
-			d = filepath.Join(home, d[1:])
-		}
-		abs, err := filepath.Abs(d)
-		if err != nil {
-			return nil, err
-		}
+		abs := absFolder(strings.TrimSpace(d))
 		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("%s is not a folder on this machine", d)
+			return nil, fmt.Errorf("%s is not a folder on this machine", strings.TrimSpace(d))
 		}
 		if !slices.Contains(out, abs) {
 			out = append(out, abs)
@@ -181,7 +161,7 @@ func typedFolders(typed []string) ([]string, error) {
 // row says, for `list`, whether this machine lets the agent start agents on it and where, or "" where
 // that is not a question: it has no such tool, or does not reach this machine.
 func (h startHere) row(st hireapi.Status) string {
-	if _, installed := h.list(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines, speaksFor(st)) {
+	if _, installed := h.env.starters(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines, speaksFor(st)) {
 		return ""
 	}
 	if !h.lets(st, speaksFor(st)) {
@@ -200,9 +180,6 @@ func (h startHere) row(st hireapi.Status) string {
 // it. dirs nil keeps the folders it has, and with none of those, or shared by the machine, is refused.
 func (h startHere) let(st hireapi.Status, dirs []string) (string, error) {
 	name := st.Name
-	if h.env.letStart == nil || h.env.setStartFolders == nil {
-		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
-	}
 	named, shared := h.folders(st)
 	switch {
 	case dirs != nil:
@@ -239,10 +216,7 @@ func (h startHere) let(st hireapi.Status, dirs []string) (string, error) {
 // under the name, with their folders, and says what came of it: what else the list says may still let it in.
 // person is whom a delegated caller works for.
 func (h startHere) drop(name, person, retiredID string) (string, error) {
-	if h.env.letStart == nil || h.env.setStartFolders == nil {
-		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
-	}
-	listed, _ := h.list()
+	listed, _ := h.env.starters()
 	changed := false
 	targets := []string{pool.StartMachine(hireapi.Machine(name))}
 	for _, w := range listed {
@@ -272,7 +246,7 @@ func (h startHere) drop(name, person, retiredID string) (string, error) {
 		}
 		changed = changed || did
 	}
-	who, _ := h.list()
+	who, _ := h.env.starters()
 	still := ""
 	switch {
 	case slices.Contains(who, pool.StartOrg):
@@ -295,7 +269,7 @@ func (h startHere) drop(name, person, retiredID string) (string, error) {
 // another agent made under the name later is not the one this machine let in. It returns what to say, if
 // anything.
 func (h startHere) forget(name string) string {
-	who, installed := h.list()
+	who, installed := h.env.starters()
 	if !installed || !slices.ContainsFunc(who, func(w string) bool { return namesHire(w, name) }) {
 		return ""
 	}
@@ -309,9 +283,6 @@ func (h startHere) forget(name string) string {
 // and says so.
 func (h startHere) args(st hireapi.Status, on bool) (string, error) {
 	name := st.Name
-	if h.env.setStartArgs == nil {
-		return "", fmt.Errorf("this build cannot change what agents started here are given; update cdrop")
-	}
 	if err := h.env.setStartArgs(starterOf(st), on); err != nil {
 		return "", err
 	}

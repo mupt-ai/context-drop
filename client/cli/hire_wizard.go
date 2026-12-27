@@ -480,14 +480,6 @@ func modelFailed(err error) bool {
 	return errors.As(err, &perr) && (perr.Code == "model" || perr.Code == "key_required")
 }
 
-// wizardFor opens the wizard for a command, or returns nil where there is no terminal for one.
-func wizardFor(env hireEnv, cmd *cobra.Command) wizardPages {
-	if env.wizard == nil {
-		return nil
-	}
-	return env.wizard(cmd, "A hire")
-}
-
 // sendAsking sends in, and asks for what the server says is missing or wrong before sending again: an E2B
 // key for its computer, a model where the server has none, or another model where the one picked was
 // refused. send is what sends it.

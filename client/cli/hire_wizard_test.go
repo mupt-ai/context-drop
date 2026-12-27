@@ -287,7 +287,7 @@ func (a *agentsServer) run(t *testing.T, s *scripted, args ...string) (string, e
 		org: func() (pool.Membership, error) {
 			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
 		},
-		wizard:       func(*cobra.Command, string) wizardPages { return s },
+		wizard:       func(*cobra.Command) wizardPages { return s },
 		letStart:     a.letStart,
 		starters:     func() ([]string, bool) { return a.starters, a.letStart != nil },
 		startFolders: func(who string) ([]string, []string) { return a.folders[who], a.shared },

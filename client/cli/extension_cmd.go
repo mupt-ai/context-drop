@@ -58,7 +58,7 @@ func newExtensionAddCommand() *cobra.Command {
 			}
 			c := orgClient(cmd, m)
 			var res struct {
-				pool.AddedServer
+				pool.MCPServer
 				Version       string     `json:"version,omitempty"`
 				Needs         []sdk.Need `json:"needs,omitempty"`
 				HostToken     string     `json:"host_token,omitempty"`
@@ -76,7 +76,7 @@ func newExtensionAddCommand() *cobra.Command {
 				return err
 			}
 			if res.Kind == "mcp" {
-				return addedServer(cmd, c, res.AddedServer, asJSON)
+				return addedServer(cmd, c, res.MCPServer, asJSON)
 			}
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"name": res.Name, "version": res.Version, "title": res.Title, "url": res.URL,
@@ -117,7 +117,7 @@ const signInWait = 5 * time.Minute
 
 // addedServer finishes adding an MCP server: where people sign in to it, it opens the console for an
 // owner to, and waits.
-func addedServer(cmd *cobra.Command, c pool.Client, at pool.AddedServer, asJSON bool) error {
+func addedServer(cmd *cobra.Command, c pool.Client, at pool.MCPServer, asJSON bool) error {
 	if at.ConnectURL != "" && !at.Connected {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Added %s. An owner of the org connects it here:\n", at.Name)
 		showLink(cmd, at.ConnectURL, true)
@@ -143,7 +143,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at pool.AddedServer, asJSON 
 			if e := list[i]; e.Connected && len(e.Tools) > 0 {
 				at.Connected, at.ConnectURL = true, ""
 				for _, t := range e.Tools {
-					at.Tools = append(at.Tools, pool.AddedTool{Name: t.Name, ReadOnly: t.Safe})
+					at.Tools = append(at.Tools, pool.MCPTool{Name: t.Name, ReadOnly: t.Safe})
 				}
 			}
 		}
@@ -151,7 +151,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at pool.AddedServer, asJSON 
 	return printServer(cmd, "Added", at, asJSON)
 }
 
-func printServer(cmd *cobra.Command, did string, at pool.AddedServer, asJSON bool) error {
+func printServer(cmd *cobra.Command, did string, at pool.MCPServer, asJSON bool) error {
 	w := cmd.OutOrStdout()
 	if asJSON {
 		return writeJSON(w, at)
@@ -182,7 +182,7 @@ func newExtensionRefreshCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res pool.AddedServer
+			var res pool.MCPServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/refresh", map[string]string{"name": args[0]}, &res); err != nil {
 				return err
 			}
@@ -207,7 +207,7 @@ func newExtensionEditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res pool.AddedServer
+			var res pool.MCPServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/edit", map[string]any{"name": args[0], "machines": machines}, &res); err != nil {
 				return err
 			}

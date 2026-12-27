@@ -9,8 +9,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// wizardPages are the pages `cdrop setup` asks its questions with, in the terminal's own scrollback: one
-// question at a time, each left with its answer on the terminal when it closes. A question the person
+// wizardPages are the pages a command asks a person several things with, in the terminal's own scrollback
+// and with the look of `cdrop setup`: one question at a time, each left with its answer on the terminal when it closes. A question the person
 // leaves (esc, or ctrl+c) returns errCancelled, and the command changes nothing.
 type wizardPages interface {
 	// Choose asks for one of options, starting on def, and returns its index.
@@ -41,12 +41,12 @@ var errCancelled = errors.New("cancelled; nothing was changed")
 // wizard is wizardPages on the terminal: the same look and keys as `cdrop setup`.
 type wizard struct{ t *tui }
 
-// openWizard opens them under subtitle: nil without a terminal to draw on.
-func openWizard(cmd *cobra.Command, subtitle string) wizardPages {
+// openHireWizard opens them for a hire command: nil without a terminal to draw on.
+func openHireWizard(cmd *cobra.Command) wizardPages {
 	if !hasTerminal(cmd) {
 		return nil
 	}
-	return wizard{newTUI(cmd, subtitle)}
+	return wizard{newTUI(cmd, "A hire")}
 }
 
 // left turns setup's own word for a person leaving into the one a command's wizard says.

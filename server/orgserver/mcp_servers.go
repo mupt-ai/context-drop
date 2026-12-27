@@ -789,34 +789,34 @@ func mcpTitle(name string) string {
 }
 
 // putMCP adds a server tryMCP made ready, and returns what the CLI and the console are told of it.
-func (s *Server) putMCP(r *http.Request, n newMCP) (pool.AddedServer, error) {
+func (s *Server) putMCP(r *http.Request, n newMCP) (pool.MCPServer, error) {
 	var names []string
 	for _, t := range mcpTools(n.row.Name, n.tools, s.toolsTaken(n.row.Org)) {
 		names = append(names, t.as)
 	}
 	// No hire has them yet, whatever it was given by the same names before.
 	if err := s.dropGrants(r.Context(), n.row.Org, names); err != nil {
-		return pool.AddedServer{}, err
+		return pool.MCPServer{}, err
 	}
 	ok, err := s.store.AddMCP(n.row, n.auth, n.tools)
 	if err != nil {
-		return pool.AddedServer{}, err
+		return pool.MCPServer{}, err
 	}
 	if !ok {
-		return pool.AddedServer{}, pool.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
+		return pool.MCPServer{}, pool.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
 	}
 	s.syncOrgExtensions(n.row.Org)
 	at, ok := s.registry().Server(n.row.Org, n.row.Name)
 	if !ok {
-		return pool.AddedServer{}, errors.New("the server was added but could not be loaded")
+		return pool.MCPServer{}, errors.New("the server was added but could not be loaded")
 	}
 	return s.added(r, at.(*mcpBinding)), nil
 }
 
-func (s *Server) added(r *http.Request, b *mcpBinding) pool.AddedServer {
-	out := pool.AddedServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []pool.AddedTool{}}
+func (s *Server) added(r *http.Request, b *mcpBinding) pool.MCPServer {
+	out := pool.MCPServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []pool.MCPTool{}}
 	for _, t := range b.tools {
-		out.Tools = append(out.Tools, pool.AddedTool{Name: t.as, ReadOnly: t.ReadOnly})
+		out.Tools = append(out.Tools, pool.MCPTool{Name: t.as, ReadOnly: t.ReadOnly})
 	}
 	if b.row.AuthKind == mcpOAuth && !b.row.Connected {
 		out.ConnectURL = s.consoleOrigin(r) + "/?org=" + url.QueryEscape(b.row.Org) + "#connections/" + url.PathEscape(b.id())
