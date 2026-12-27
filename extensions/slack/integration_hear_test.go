@@ -180,6 +180,9 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 // is not in stays closed to it.
 func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	o := newStaffed(t, false)
+	// One timestamp per synthetic event, even when a test crosses a second boundary.
+	second := time.Now().Unix()
+	timestamp := func(n int) string { return fmt.Sprintf("%d.%06d", second, n) }
 	var mu sync.Mutex
 	var weighed []string
 	o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
@@ -207,12 +210,12 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 			t.Fatalf("event %s: %d", id, code)
 		}
 	}
-	hear("E1", "lunch?", slackTS(1), nil)                                                                           // not its business
-	hear("E2", "<@U0000BOB> the deploy is failing", slackTS(2), nil)                                                // said to someone
-	hear("E3", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix()), nil)   // late
-	hear("E4", "the deploy is failing in Slack Connect", slackTS(4), map[string]any{"is_ext_shared_channel": true}) // shared with another org
-	hear("E5", "the deploy is failing in their workspace", slackTS(5), map[string]any{"team_id": "T2"})             // not the bot's workspace
-	ts := slackTS(6)
+	hear("E1", "lunch?", timestamp(1), nil)                                                                           // not its business
+	hear("E2", "<@U0000BOB> the deploy is failing", timestamp(2), nil)                                                // said to someone
+	hear("E3", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix()), nil)     // late
+	hear("E4", "the deploy is failing in Slack Connect", timestamp(4), map[string]any{"is_ext_shared_channel": true}) // shared with another org
+	hear("E5", "the deploy is failing in their workspace", timestamp(5), map[string]any{"team_id": "T2"})             // not the bot's workspace
+	ts := timestamp(6)
 	hear("E6", "the deploy is failing", ts, nil)
 	waitFor(t, "the answer to what it overheard", func() bool { return len(o.posts()) == 1 })
 	time.Sleep(300 * time.Millisecond)
@@ -230,8 +233,8 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	mu.Unlock()
 
 	// A reply in the thread reaches it, and it answers there.
-	hear("E7", "is it the migration?", slackTS(7), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": "is it the migration?",
-		"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(7), "thread_ts": ts}})
+	hear("E7", "is it the migration?", timestamp(7), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": "is it the migration?",
+		"channel": "C0000DEP", "channel_type": "channel", "ts": timestamp(7), "thread_ts": ts}})
 	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
 	if p := o.posts()[1]; p["thread_ts"] != ts || p["text"] != "you said: is it the migration?" {
 		t.Fatalf("it posted %v, want its answer in the thread", p)
@@ -243,8 +246,8 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	o.slack.mu.Unlock()
 	ask := func(id, text string, n int) {
 		t.Helper()
-		hear(id, text, slackTS(n), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": text,
-			"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(n), "thread_ts": ts}})
+		hear(id, text, timestamp(n), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": text,
+			"channel": "C0000DEP", "channel_type": "channel", "ts": timestamp(n), "thread_ts": ts}})
 	}
 	ask("E8", "post in C0000DEP: all clear", 8)
 	waitFor(t, "the post at the top of the channel", func() bool { return len(o.posts()) == 3 })
@@ -255,7 +258,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		t.Fatalf("posted as %s, want its own bot", a[len(a)-1])
 	}
 	ask("E9", "read C0000DEP", 9)
-	if _, got := o.slackTool(t, ops, slackTS(9), "read_slack"); !strings.Contains(got, "ship it") {
+	if _, got := o.slackTool(t, ops, timestamp(9), "read_slack"); !strings.Contains(got, "ship it") {
 		t.Fatalf("read the channel: %q, want ship it", got)
 	}
 	if a := o.slack.auths("conversations.history"); len(a) != 1 || a[0] != "Bearer xoxb-own" {
@@ -263,11 +266,11 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	}
 	// A channel its bot is not in, it was not given: posting there and reading it are refused.
 	ask("E10", "post in C0000OTH: hello", 10)
-	if _, got := o.slackTool(t, ops, slackTS(10), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+	if _, got := o.slackTool(t, ops, timestamp(10), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
 		t.Fatalf("posted where the bot is not: %q, want refused", got)
 	}
 	ask("E11", "read C0000OTH", 11)
-	if _, got := o.slackTool(t, ops, slackTS(11), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+	if _, got := o.slackTool(t, ops, timestamp(11), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
 		t.Fatalf("read where the bot is not: %q, want refused", got)
 	}
 	if len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
@@ -278,7 +281,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask("E12", "still failing?", 12)
-	o.slackJournalEntry(t, ops, slackTS(12), "the thread refused once message_slack is taken away", func(e slackJournalEntry) bool {
+	o.slackJournalEntry(t, ops, timestamp(12), "the thread refused once message_slack is taken away", func(e slackJournalEntry) bool {
 		return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
 			e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
 	})
