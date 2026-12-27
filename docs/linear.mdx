@@ -22,7 +22,7 @@ cdrop send linear:ENG-123 'Fixed in #412. OK to close?'
 - **Off:** `cdrop linear uninstall` deletes the webhook and forgets the key (also revoke it in Linear), or disconnect in the console.
 - **Owners:** once the org has an owner, `install` and `uninstall` need [an owner's approval](/cli#changes-an-owner-approves).
 
-## The rest of Linear
+## The Rest of Linear
 
 An owner adds Linear's [MCP server](https://linear.app/docs/mcp) as [any MCP server](/mcp):
 
@@ -35,7 +35,7 @@ cdrop linear --help                           # the commands they become
 
 It works with or without the connection above; `cdrop linear` has both sets of commands. In the console it is **Linear MCP**. Its actions are done as the owner who approved it, not the app, and its comments bring no replies back: use `send linear:ENG-123` for that.
 
-## Setting up the app (server operators)
+## Setting Up the App (Server Operators)
 
 Linear is in `context-drop-managed` (or a custom build importing `contextdrop.dev/context-drop/extensions/linear`). Create an app at https://linear.app/settings/api/applications:
 

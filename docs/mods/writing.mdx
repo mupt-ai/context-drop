@@ -1,6 +1,6 @@
 ---
-title: "Write a mod"
-sidebarTitle: "Write a mod"
+title: "Write a Mod"
+sidebarTitle: "Write a Mod"
 description: "The fields of a mod, its input schema, and the cd handle it works through."
 icon: "pen"
 ---
@@ -11,7 +11,7 @@ A mod is one TypeScript file whose default export is `mod({...})`. It can import
 
 `mod({...})` takes:
 
-| Field | What it is |
+| Field | What It Is |
 |---|---|
 | `name` | Lowercase letters, digits, dashes. Built-in names win; `claude`, `codex`, `pi`, `opencode`, `agy` are not allowed (they start agents) |
 | `description` | One line, shown in `cdrop mods` and to agents |
@@ -31,7 +31,7 @@ cdrop stuck --machine devbox
 cdrop call stuck --json '{"machine": "devbox"}'
 ```
 
-## The `cd` handle
+## The `cd` Handle
 
 | `cd.` | Does | Capability |
 |---|---|---|
@@ -41,7 +41,7 @@ cdrop call stuck --json '{"machine": "devbox"}'
 | `ext(name).call(method, input)` | Call a connected extension's method. See [Use extensions from a mod](/mods/extensions). | Extension's capability |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
-## The key-value store
+## The Key-Value Store
 
 One store per mod per org, shared by all its callers and unreadable by other mods.
 
@@ -57,7 +57,7 @@ const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key
 - `list`: keys starting with `prefix`, in byte order (`reverse` for last first). `limit` defaults to 100, max 1,000; page by passing the last key as `after`. Pad numbers (`0012`) so they sort.
 - Limits: 1 MB per value, 50 MB per mod, 100 MB per org. Writes past them fail. `cdrop mods` shows usage.
 
-## A longer example
+## A Longer Example
 
 [`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/internal/modsserver/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
 

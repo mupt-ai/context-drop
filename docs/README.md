@@ -1,4 +1,4 @@
-# Context Drop docs
+# Context Drop Docs
 
 A standalone [Mintlify](https://mintlify.com/) site. Needs Node.js 22 or 24 (Mintlify does not support 25 and later).
 
