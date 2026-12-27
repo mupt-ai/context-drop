@@ -20,8 +20,8 @@ async function check(browser,width) {
   page.setDefaultTimeout(5000);
   const state = { ...data.state, drop_policy: 'public' };
   await page.route('**/*', route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-    if (!file.startsWith('api/')) return route.fulfill({ path: path.join(__dirname, '../web', file) });
+    const file = new URL(route.request().url()).pathname.slice(1) || 'console/index.html';
+    if (!file.startsWith('api/')) return route.fulfill({ path: path.join(__dirname, '../../../web', file) });
     const key = file.slice(4);
     if (key === 'org/drop-policy') state.drop_policy = route.request().postDataJSON().policy;
     return route.fulfill({ json: key === 'state' ? state : data[key] || {} });

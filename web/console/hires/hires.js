@@ -1,0 +1,110 @@
+// The Hires page: the org's hires in a list, #hires, and a page for each, #hires/NAME/TAB. The server
+// says what each viewer may do with each one.
+
+import { $, el, icon, show } from "../../shared/dom.js";
+import { button, fail, fillOnce } from "../components/controls.js";
+import { bone, loadingTable } from "../components/loading.js";
+import { routeParts } from "../router.js";
+import { state } from "../session.js";
+import { chip, forgetCards, keyOf } from "./cards.js";
+import { answersAs, modelName, standing } from "./catalog.js";
+import { drawCredentials, loadingCredentials } from "./credentials.js";
+import { readActivity } from "./hire-activity.js";
+import { drawHire, loadingHire } from "./hire.js";
+import { newHire } from "./new-hire.js";
+import { hirePicture } from "./picture.js";
+import { creds, hireHref, hireNamed, hiresChanged, hiresLoaded, loadCredentials, loadRoster, needsCredentials, onCredentials, onHires, roster, rosterError } from "./store.js";
+
+// drawHires draws the page, or Credentials, and reads the list again.
+export function drawHires() {
+  // A hire's heading may need a subscription's model names; the page doesn't wait for them.
+  if (needsCredentials() || routeParts()[0]) loadCredentials();
+  loadRoster();
+  draw();
+}
+
+hiresChanged.on(() => { if (roster) draw(); });
+
+hiresLoaded.on(() => {
+  if (!state?.keeps_agents) return; // the org's own answer comes first
+  draw();
+  readActivity();
+});
+
+// preloadHires starts the list alongside the org's state on a direct link, and watchHires reads it once on
+// any other, for the sidebar's count.
+export const preloadHires = () => { if (onHires()) loadRoster(); };
+export const watchHires = () => { if (state.keeps_agents) loadRoster(); };
+
+function draw() {
+  const here = onHires() || onCredentials();
+  if (here && rosterError) {
+    if (rosterError.status === 404) return void (location.hash = "#agents");
+    fail("Couldn't load the hires: " + rosterError.message);
+    if (!roster) return stopLoading();
+  }
+  if (!roster) return here && loadingHires();
+  $("n-hires").textContent = roster.agents.length || "";
+  forgetCards((name) => !hireNamed(name));
+  if (onCredentials()) return creds ? drawCredentials() : loadingCredentials();
+  if (!onHires()) return;
+  const [name, tab] = routeParts();
+  const hire = name && hireNamed(name);
+  if (name && !hire) {
+    // A hire renamed keeps its old name as an address; one that is gone leaves its page for the list.
+    const now = roster.agents.find((x) => x.names?.includes(name));
+    return now ? location.replace(hireHref(now.name, tab)) : void (location.hash = "#hires");
+  }
+  show("hire-list", !hire);
+  show("hire-detail", !!hire);
+  if (hire) drawHire(hire, tab);
+  else drawList();
+}
+
+export function loadingHires() {
+  if (onCredentials()) return loadingCredentials();
+  const [name, tab] = routeParts();
+  show("hire-list", !name);
+  show("hire-detail", !!name);
+  if (name) return loadingHire(name, tab);
+  loadingTable("hire", "hires");
+  const actions = $("hire-list").querySelector(".page-actions");
+  if (!actions.querySelector(".bone")) actions.append(bone(98, 32));
+}
+
+const dropBone = () => $("hire-list").querySelector(".page-actions .bone")?.remove();
+
+function stopLoading() {
+  show("hire-panel", false);
+  dropBone();
+  $("hire-detail").replaceChildren();
+  $("hire-saved").replaceChildren();
+}
+
+function drawList() {
+  dropBone();
+  show("hire-new", roster.can_make);
+  show("hire-panel", roster.agents.length > 0);
+  show("hire-empty", !roster.agents.length);
+  if (!roster.agents.length) return fillOnce($("hire-empty"), JSON.stringify([roster.off, roster.can_make]), () => (roster.off
+    ? [el("h3", {}, "This Server Runs No Hires"), el("p", {}, "Whoever runs it sets CONTEXT_DROP_AGENTS_WORKER to a worker's address.")]
+    : [el("h3", {}, "No Hires Yet"), el("p", {}, "Create an agent, then grant access to the machines it needs."),
+      roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
+  const body = $("hire-rows");
+  const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.name, hire.running, hire.failed, hire.owner, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireRow));
+  if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
+}
+
+function hireRow(hire) {
+  const href = hireHref(hire.name);
+  return el("tr", { class: "mod-row", onclick: () => { location.hash = href; } },
+    el("td", {}, el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), hire.name)),
+    el("td", {}, standing(hire)),
+    el("td", {}, hire.owner || hire.by || "—"),
+    el("td", { class: "muted" }, modelName(hire)),
+    el("td", {}, el("div", { class: "hire-sources" }, hire.sources.map((source) => el("span", { class: "hire-source" }, icon(source.kind, "conn-logo"), answersAs(source),
+      source.apps[0] && !source.apps[0].installed && chip("Not Installed"))))));
+}
+
+$("hire-new").addEventListener("click", newHire);

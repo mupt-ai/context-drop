@@ -246,7 +246,7 @@ func approvalError(w http.ResponseWriter, err error) {
 
 func (s *Server) registerApprovals(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/approvals/poll", s.authed(s.handleApprovalPoll))
-	mux.HandleFunc("GET /approve", s.console(s.webFile("index.html", "text/html; charset=utf-8")))
+	mux.HandleFunc("GET /approve", s.console(s.handleConsole))
 	mux.HandleFunc("GET /api/approval", s.webAPI(person, s.handleWebApproval))
 	mux.HandleFunc("POST /api/approval", s.webAPI(person, s.handleWebApprovalDecide))
 }

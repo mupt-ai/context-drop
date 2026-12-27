@@ -19,8 +19,8 @@ async function check(browser, width) {
     repos: { repo_base_url: "https://example.invalid/", repos: Array.from({ length: 101 }, (_, i) => `studio/project-${i}`) },
   };
   await page.route("**/*", route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
-    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../web", file) });
+    const file = new URL(route.request().url()).pathname.slice(1) || "console/index.html";
+    if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../../../web", file) });
     if (file === "api/repos" && !data.repos) return route.fulfill({ status: 503, json: { error: { message: "Catalog unavailable" } } });
     return route.fulfill({ json: data[file.slice(4)] || {} });
   });
