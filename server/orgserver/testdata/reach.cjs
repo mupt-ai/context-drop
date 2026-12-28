@@ -1,0 +1,100 @@
+// Run with Node and Playwright (Chromium). No server or account needed.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const user = { id: "u_ada", name: "Ada", email: "ada@example.invalid", added_at: "2025-01-01", role: "owner" };
+const ada = { id: user.id, name: "Ada", kind: "person" }, ben = { id: "u_ben", name: "Ben", kind: "person", email: "ben@example.invalid" };
+const agents = ["desk/cc-00000001", "desk/cc-00000002"].map((id) => ({ id, kind: "claude" }));
+const said = (id, conv, from, to, text) => ({ id: id.padStart(40, "0"), conv, from, to, text, at: 1, kind: "send" });
+
+async function open(browser, server) {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (e) => { throw e; });
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.startsWith("/api/")) return route.fulfill({ path: path.join(__dirname, "../../../web", /^\/(console|shared)\//.test(url.pathname) ? url.pathname : "console/index.html") });
+    return route.fulfill({ json: server(url.pathname.slice(5), url.searchParams, route.request().postDataJSON()) || {} });
+  });
+  return page;
+}
+
+const base = {
+  me: { user, orgs: [{ id: "demo" }] },
+  state: { org: "demo", role: "owner", people: [user, { ...user, ...ben }], groups: [], agents: [], message_days: 30,
+    machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
+};
+
+// Nobody gets into the console from any page while no way to be reached is proven, and proving one lets them in.
+async function cannotBeSkipped(browser) {
+  const unproven = { id: "u", channel: "chat", label: "Ada" };
+  let links = [unproven];
+  const channels = [{ name: "browser", title: "This Browser", off: "no https" }, { name: "chat", title: "Chat", sign_in: true }, { name: "app", title: "My Own App" }];
+  const device = { machine: "desk", requested: "2026-01-01T00:00:00Z" };
+  const page = await open(browser, (path) => ({ ...base, device, links: { links, channels } })[path]);
+  const step = page.locator("#reach");
+  for (const at of ["/", "/?org=demo#messages", "/?org=demo#settings", "/?org=demo#links/chat=cancelled"]) {
+    await page.goto("about:blank");
+    await page.goto("https://console.invalid" + at);
+    await step.waitFor();
+    assert.equal(await page.locator("#reach-without").isVisible(), false);
+    await page.evaluate(() => { location.hash = "agents"; });
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator("#app").isVisible(), false, at);
+  }
+  // Nor does a machine approved in the browser finish without it.
+  await page.goto("https://console.invalid/device?code=ABCD");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await step.waitFor();
+  links = [{ ...unproven, verified: 5 }];
+  await page.getByText("Machine Approved").waitFor();
+  await page.goto("https://console.invalid/");
+  await page.locator("#app:not([inert])").waitFor();
+  assert.equal(await page.locator("#unreached").isVisible(), false);
+  // Where neither a browser nor an account works, they go on, and stay reminded: an app is something to write first.
+  links = [];
+  channels.splice(1, 1);
+  await page.goto("https://console.invalid/");
+  await page.getByRole("button", { name: "Go On Without" }).click();
+  await page.locator("#unreached").waitFor();
+  await page.close();
+}
+
+// Only messages to the person count as unread, and opening their conversation is what reads them.
+async function unreadIsTheirOwn(browser) {
+  const conversations = [
+    { id: "between", a: agents[0], b: agents[1], count: 9, unread: 0, started: 1, last: said("9", "between", agents[0], agents[1], "private to nobody") },
+    { id: "ben", a: ben, b: ada, count: 2, unread: 2, started: 1, last: said("5", "ben", ben, ada, "Ship it?") },
+  ];
+  const opened = [];
+  const page = await open(browser, (path, query) => {
+    const unread = opened.includes("ben") ? 0 : 2;
+    conversations[1].unread = unread;
+    if (path === "conversations") return { seen: String(unread), unread, conversations };
+    if (path !== "messages") return { ...base, links: { links: [{ id: "a", verified: 1 }], channels: [] } }[path];
+    opened.push(query.get("conv"));
+    const conversation = conversations.find((c) => c.id === query.get("conv"));
+    return { conversation, messages: [conversation.last] };
+  });
+  await page.goto("https://console.invalid/?org=demo#messages/between");
+  const badge = page.locator("#n-messages");
+  await badge.getByText("2", { exact: true }).waitFor();
+  assert.equal(await page.locator(".unread-count").count(), 1);
+  assert.equal(await page.locator("#chat-reply").isVisible(), false);
+  assert.ok(!opened.includes("ben"));
+  await page.locator('.chat-row[href="#messages/ben"]').click();
+  await page.locator("#chat-thread").getByText("Ship it?").waitFor();
+  assert.ok(opened.includes("ben") && await page.locator("#chat-reply").isVisible());
+  assert.equal(await badge.textContent(), "");
+  assert.equal(await page.locator(".unread-count").count(), 0);
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    await cannotBeSkipped(browser);
+    await unreadIsTheirOwn(browser);
+  } finally { await browser.close(); }
+})();

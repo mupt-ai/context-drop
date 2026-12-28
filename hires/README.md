@@ -7,6 +7,7 @@ GET  /v1/agent   authenticated WebSocket: input, handoff, receipt
 POST /v1/turn/status  read-only sender receipt recovery
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
+POST /v1/credentials/check  ask a provider whether it takes a key, without a prompt
 POST /v1/forget  drop what this instance holds of a removed hire
 POST /v1/computer/check try a sandbox key before an agent gets a computer with it
 POST /v1/computer/kill  throw a hire's computer away
@@ -14,6 +15,7 @@ POST /v1/subscriptions/providers  the plans a person can sign in to
 POST /v1/subscriptions/authorize  start a sign-in: a link and a code for the person, and a state for the server
 POST /v1/subscriptions/complete   ask whether they approved, and get what the provider gave
 POST /v1/subscriptions/refresh    renew what the provider gave
+POST /v1/subscriptions/usage      how much of the plan is used
 GET  /health
 ```
 
@@ -56,12 +58,12 @@ npm run check                                     # typecheck (tsc); Node runs t
 | `PORT` | `8080` | |
 | `AGENTS_WORKER_CACHE_MB` | `256` | how much of the logs an instance keeps copies of in memory between messages |
 
-A person's own subscription, such as a ChatGPT plan, goes through Dari's SDK (`@mupt-ai/dari-gateway/sdk`), which keeps nothing: the server keeps what the provider gave, sealed, and sends it with each call. A message on one is a turn whose model's provider is `subscription` and whose key is those credentials, as JSON; the SDK serves the model's requests in this process. The SDK is loaded when it is first asked for. A worker without the package installed lists no providers and answers the other three calls `501`.
+A person's own subscription, such as a ChatGPT plan, goes through Dari's SDK (`@mupt-ai/dari-gateway/sdk`), which keeps nothing: the server keeps what the provider gave, sealed, and sends it with each call. A message on one is a turn whose model's provider is `subscription` and whose key is those credentials, as JSON; the SDK serves the model's requests in this process.
 
 ## Where to start
 
-`src/agent.ts` is the loop. Every message uses `input`. The first carries the authorized session; subsequent inputs refer to its ID and scope. There is no separate delivery mode. `src/session.ts` installs the granted tools and binds model calls to the journal.
+`src/agent.ts` is the loop. Every message uses `input`. The first carries the authorized session; subsequent inputs refer to its ID and scope. There is no separate delivery mode. `src/input.ts` fits a message's images to the model, `src/tools.ts` installs the granted tools, and `src/session.ts` binds model calls to the journal.
 
-`src/journal.ts` stores pi’s writes, not a second chat transcript. Each server entry has a sequence, a unique commit ID and ordered pi batches (entries, tasks, submissions and documents). `src/trace.ts` reconstructs receipts from these records. A cold worker replays the journal; a warm worker checks its cursor and reads only the missing pages. A lost write acknowledgment is checked by commit ID. Reads project the same entries without starting a model.
+`src/journal.ts` stores pi’s writes, not a second chat transcript. Each server entry has a sequence, a unique commit ID and ordered pi batches (entries, tasks, submissions and documents). `src/trace.ts` reconstructs receipts from these records. A cold worker replays the journal; a warm worker checks its cursor and reads only the missing pages. A lost write acknowledgment is checked by commit ID. Reads project the same entries (`src/transcript.ts`) without starting a model.
 
 `src/sandbox/types.ts` is the provider contract. The bare worker has no sandbox SDK or host-shell fallback. For the optional managed provider, install dependencies in `../hires-sandbox` and start Node with `--import ../hires-sandbox/register.ts` before `src/server.ts`. Build from the repository root with `docker build -f hires/Dockerfile --target worker .` (bare) or `--target managed`.

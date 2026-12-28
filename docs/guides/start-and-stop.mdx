@@ -7,9 +7,10 @@ icon: "play"
 ## Start
 
 ```bash
-curl https://cdrop.dev/v1/agents \
+curl https://cdrop.dev/v1/members \
   -H "Authorization: Bearer $CDROP_KEY" \
   -d '{
+    "kind": "agent",
     "machine": "mac-mini",
     "harness": "claude",
     "path": "/Users/avyay/code/app",
@@ -34,7 +35,7 @@ You need a key that can **Start**, and the machine's owner has to [let you](/gui
 ## Stop
 
 ```bash
-curl -X DELETE https://cdrop.dev/v1/agents/AGENT_ID -H "Authorization: Bearer $CDROP_KEY"
+curl -X DELETE https://cdrop.dev/v1/members/AGENT -H "Authorization: Bearer $CDROP_KEY"
 ```
 
 The agent ends, its terminal closes if the API or `cdrop start` opened it, and its repository copy is removed. The branch stays, and so do your own folders.

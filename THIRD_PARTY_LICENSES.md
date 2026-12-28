@@ -5,14 +5,14 @@ Context Drop is licensed under the MIT License (see [LICENSE](LICENSE)). The rep
 ## Fonts
 
 ### Geist and Geist Mono
-- Files: `api/orgserver/web/fonts/geist.woff2`, `api/orgserver/web/fonts/geist-mono.woff2`
+- Files: `web/shared/fonts/geist.woff2`, `web/shared/fonts/geist-mono.woff2`
 - Copyright (c) 2023 Vercel, Inc. and basement.studio
-- License: SIL Open Font License 1.1 (full text in [`api/orgserver/web/fonts/geist-OFL.txt`](api/orgserver/web/fonts/geist-OFL.txt))
+- License: SIL Open Font License 1.1 (full text in [`web/shared/fonts/geist-OFL.txt`](web/shared/fonts/geist-OFL.txt))
 
 ## Icons and Brand Marks
 
 ### Lobe Icons (`@lobehub/icons`)
-- Used for: Claude, Codex, and Antigravity marks in `api/orgserver/web/index.html`, `api/orgserver/web/logos/`, and `cli/internal/cli/icons/`
+- Used for: Claude, Codex, and Antigravity marks in `web/console/index.html`, `web/shared/logos/`, and `client/cli/icons/`
 - Copyright (c) LobeHub
 - License: MIT License
 
@@ -41,9 +41,9 @@ SOFTWARE.
 ```
 
 ### Third-Party Trademarks
-Product names, logos, and brand marks bundled in `api/orgserver/web/logos/`, `cli/internal/cli/icons/`, `extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, Rex, Conductor, and T3 Code) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.
+Product names, logos, and brand marks bundled in `web/shared/logos/`, `client/cli/icons/`, `extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, Rex, Conductor, and T3 Code) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.
 
 ## Syntax highlighting
 
-- `api/orgserver/web/mod-highlight.js` bundles the TypeScript lexer and Pierre Dark theme from `@pierre/highlights` 0.7.0, Copyright 2025 Pierre Computer Company.
-- [Apache License 2.0](api/orgserver/highlight/LICENSE.md). The worker entry and rebuild instructions are in `api/orgserver/highlight/worker.mjs`.
+- `web/console/mods/mod-highlight.js` bundles the TypeScript lexer and Pierre Dark theme from `@pierre/highlights` 0.7.0, Copyright 2025 Pierre Computer Company.
+- [Apache License 2.0](web/console/mods/highlight/LICENSE.md). The worker entry and rebuild instructions are in `web/console/mods/highlight/worker.mjs`.

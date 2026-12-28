@@ -1,27 +1,56 @@
 ---
-title: "Message Agents"
-description: "Your words become the agent's next prompt."
+title: "Send Messages"
+description: "One call reaches a person, an agent, a hire, a group or a place."
 icon: "paper-plane"
 ---
 
 ```bash
-curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+curl https://cdrop.dev/v1/messages \
   -H "Authorization: Bearer $CDROP_KEY" \
-  -d '{"text": "Also check the mobile layout"}'
+  -d '{"to": "ben", "text": "Ship it?"}'
 ```
 
-A busy agent takes the message in without dropping what it is doing.
+```json
+{ "results": [{ "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e", "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2", "delivered": true, "via": "slack" }] }
+```
+
+`to` is a member's ID or name, or a place an extension reaches, such as `#deploys`. You need a key that can **Message**. What it sends is [your own words](/concepts#who-counts-as-a-person).
+
+| To | What Happens |
+| --- | --- |
+| A person | It waits in their inbox, and they are [notified](/concepts#how-a-person-is-notified). When they could not be, `delivered` is `false` and `reason` says why; it still waits. |
+| An agent | It becomes the agent's next prompt. A busy agent takes it in without dropping what it is doing. |
+| A hire | It waits its turn, and wakes the hire. |
+| A group | Each member but you gets it. One that fails has an `error` in its result and does not stop the others. |
+
+## Read and Answer
+
+Your inbox is what was sent to you and you have not read, oldest first:
+
+```bash
+curl "https://cdrop.dev/v1/messages?to=me" -H "Authorization: Bearer $CDROP_KEY"
+
+curl https://cdrop.dev/v1/messages/MESSAGE_ID/reply \
+  -H "Authorization: Bearer $CDROP_KEY" \
+  -d '{"text": "Yes, ship it."}'
+```
+
+Pass the last ID you handled as `after`: that marks it and everything before it as read, and gets what is newer. A reply goes to whoever sent the message, and to nobody else in a group.
+
+`?with=ops`, in place of `to=me`, reads your conversation with one member, the newest page, and marks nothing.
 
 ## Send Safely
 
-If you did not get an answer, retry with the same `Idempotency-Key` header. Within a day the message is delivered once, and the retry answers `200` with `"duplicate": true`. The retry does not replay delivery details.
+If the request failed or timed out, retry with the same `Idempotency-Key` header. Within a day the message is delivered once, and the retry answers with `"duplicate": true`. The retry does not replay delivery details.
 
-- `409 unconfirmed`: the first try is still on its way, or its machine never answered. Look at the agent before sending with a new key.
-- `409 conflict`: that key was used for a different message.
+- `409 unconfirmed`: the first try is still on its way, or its machine never answered. Look at the agent before sending with a new `Idempotency-Key`.
+- `409 conflict`: that `Idempotency-Key` was used for a different message.
 
 ## The "Another Session" Note
 
-cdrop adds nothing to your message. Claude Code adds its own note to anything not typed into it, so on your own machine cdrop types your message into an idle Claude Code, and it arrives as if you wrote it there.
+On your own machine cdrop adds nothing to your message. A teammate's agent is told it is from you, a person in its org.
+
+Claude Code adds its own note to anything not typed into it, so cdrop types your message into an idle Claude Code, and it arrives as if you wrote it there.
 
 The note stays when:
 
@@ -32,7 +61,7 @@ The note stays when:
 
 ## See How a Message Was Sent
 
-A `202` response can include `delivery_method`, the transport the daemon actually used. `claude_terminal` means cdrop submitted the message in Claude Code's input box, without peer framing. `claude_peer_socket` means it used Claude Code's peer messaging instead. For a subagent, the method describes how the message reached its parent, not whether the parent forwarded it.
+A result can include `delivery_method`, the transport the daemon actually used. `claude_terminal` means cdrop submitted the message in Claude Code's input box, without peer framing. `claude_peer_socket` means it used Claude Code's peer messaging instead. For a subagent, the method describes how the message reached its parent, not whether the parent forwarded it.
 
 On your own machine, a peer fallback can also include `fallback_reason`:
 
@@ -42,4 +71,4 @@ On your own machine, a peer fallback can also include `fallback_reason`:
 | `claude_text_not_typable` | Pasting would leave no text or the text could run a command. |
 | `claude_input_unavailable` | cdrop could not confirm an accessible, empty input box. It does not say what was on screen. |
 
-Other transports also report the route used, such as `codex_steer` versus `codex_queue`. If the daemon does not report the method (for example, on an older version), these fields are absent. The response still says `"status": "delivered"`; do not assume the message was typed.
+Other transports also report the route used, such as `codex_steer` versus `codex_queue`. If the daemon does not report the method, these fields are absent. The result still says `"delivered": true`; do not assume the message was typed.

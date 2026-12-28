@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
 )
 
 // fakeSlack is the slice of the Web API the server uses, recording every call.
@@ -317,9 +317,9 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "csecret", SigningSecret: "signing", API: api.URL}
+	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
-	require.NoError(t, ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"))
+	connect(t, o.Org, ext, "acme")
 	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
@@ -328,7 +328,7 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 
 func (o *org) slackEvent(t *testing.T, id string, ev map[string]any) int {
 	t.Helper()
-	return o.slackEventTo(t, "/v1/slack/events", "signing", id, ev)
+	return o.slackEventTo(t, "/v1/slack/events/acme", "signing", id, ev)
 }
 
 // slackEventTo sends an event as the app with this signing secret, to the events path it uses.
@@ -340,28 +340,28 @@ func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]
 		req.Header[k] = v
 	}
 	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	resp.Body.Close()
 	return resp.StatusCode
 }
 
-// restrict limits the org's agents to linked people, as `slack restrict` does.
+// restrict limits the org's agents to linked people, as `slack access restricted` does.
 func restrict(t *testing.T, c pool.Client) {
 	t.Helper()
-	require.NoError(t, c.Post(context.Background(), "slack/restrict", map[string]bool{"restricted": true}, nil))
+	slackCommand(t, c, []string{"access", "restricted"})
 }
 
 func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
 	restrict(t, c)
-	require.NoError(t, c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil))
+	link(t, o, "U0000ALX", "u_alex", "Alex")
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	thread := out.Results[0].ID
-	require.That(t, strings.HasPrefix(thread, "slack:C0000DEP/"), "send returned %q, want a thread in #deploys", thread)
+	requiretest.That(t, strings.HasPrefix(thread, "slack:C0000DEP/"), "send returned %q, want a thread in #deploys", thread)
 	posted := fs.called("chat.postMessage")
-	require.That(t, len(posted) == 1 && strings.Contains(posted[0]["text"].(string), "laptop/cc-00000001"), "posted %v, want the message naming the agent", posted)
+	requiretest.That(t, len(posted) == 1 && strings.Contains(posted[0]["text"].(string), "laptop/cc-00000001"), "posted %v, want the message naming the agent", posted)
 	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
 
 	// A top-level channel message is pull-only: no agent hears it.
@@ -378,9 +378,9 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	laptop.Mu.Lock()
 	defer laptop.Mu.Unlock()
-	require.Equal(t, len(laptop.Sent), 1)
+	requiretest.Equal(t, len(laptop.Sent), 1)
 	got := laptop.Sent[0]
-	require.That(t, got.ID == "cc-00000001" && strings.Contains(got.Text, "yes, ship it") && strings.Contains(got.Text, thread) && got.From == "Alex on Slack", "agent got %+v", got)
+	requiretest.That(t, got.ID == "cc-00000001" && strings.Contains(got.Text, "yes, ship it") && strings.Contains(got.Text, thread) && got.From == "Alex on Slack", "agent got %+v", got)
 }
 
 func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
@@ -390,7 +390,7 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	thread := out.Results[0].ID
 	if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
@@ -418,7 +418,7 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "almost done?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000041.000000", "thread_ts": ts})
 	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.SentCount() == 2 })
 	waitFor(t, "both replies to get a reaction", func() bool { return len(fs.called("reactions.add")) == 2 })
-	require.Equal(t, len(notices()), 1)
+	requiretest.Equal(t, len(notices()), 1)
 
 	// The last agent ends: the thread is told once, then goes quiet.
 	laptop.Mu.Lock()
@@ -433,13 +433,13 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	posts := len(fs.called("chat.postMessage"))
 	o.slackEvent(t, "E4", map[string]any{"type": "message", "user": "U0000ALX", "text": "anyone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000043.000000", "thread_ts": ts})
 	time.Sleep(200 * time.Millisecond)
-	require.Equal(t, len(fs.called("chat.postMessage")), posts)
+	requiretest.Equal(t, len(fs.called("chat.postMessage")), posts)
 }
 
 func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	out, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	laptop.Mu.Lock()
 	laptop.AgentList = nil
@@ -465,15 +465,15 @@ func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 		}
 		return false
 	})
-	require.Equal(t, ended(), 1)
+	requiretest.Equal(t, ended(), 1)
 }
 
 func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	require.NoError(t, c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil))
+	link(t, o, "U0000ALX", "u_alex", "Alex")
 	_, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	// A top-level DM reply, not in the thread, still reaches the agent that opened the DM.
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
 	waitFor(t, "the DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
@@ -483,107 +483,135 @@ func TestUnlinkedPeopleAreToldInsteadOfReachingAgentsWhenRestricted(t *testing.T
 	o, fs, laptop, c := slackOrg(t)
 	restrict(t, c)
 	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "hi", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000030.000000"})
 	waitFor(t, "a notice to the unlinked person", func() bool { return len(fs.called("chat.postMessage")) == 2 })
-	require.Equal(t, laptop.SentCount(), 0)
+	requiretest.Equal(t, laptop.SentCount(), 0)
 }
 
-// connectLink starts a person's sign-in from the laptop and returns the state in its link.
-func connectLink(t *testing.T, c pool.Client) string {
-	t.Helper()
-	var start struct{ URL string }
-	require.NoError(t, c.Post(context.Background(), "slack/connect", struct{}{}, &start))
-	u, err := url.Parse(start.URL)
-	require.NoError(t, err)
-	return u.Query().Get("state")
-}
-
-func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-
-	// The link first says which org and machine asked, before anything goes to Slack.
-	code, page := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(state))
-	if code != http.StatusOK || !strings.Contains(page, "acme") || !strings.Contains(page, "laptop") || !strings.Contains(page, "slack.com/openid/connect/authorize") {
-		t.Fatalf("link page %d: %s", code, page)
+// A person links their Slack account from the console: they sign in with Slack, in the org's own workspace, and
+// open the test message Slack brings them. What they then say on Slack is a person's own words, and a message to
+// them reaches them there; what anyone else in the workspace says is nobody's the org knows.
+func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
+	fs := &fakeSlack{}
+	api := httptest.NewServer(fs)
+	t.Cleanup(api.Close)
+	ext := &slack.Ext{API: api.URL}
+	l := newLab(t, ext)
+	connect(t, l.Org, ext, "lab")
+	desk := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}}
+	c := l.Add(l.Invite(l.Ada), desk, pool.AcceptOrg)
+	waitFor(t, "the laptop's agents", func() bool { return len(l.Server.Agents("lab")) == 1 })
+	// People sign in through the org's own app.
+	if err := ext.SetupForm(context.Background(), "lab", "Ada", map[string]string{"refresh_token": "xoxe-refresh-1"}); err != nil {
+		t.Fatal(err)
 	}
-
-	code, page = get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state))
-	require.Equal(t, code, http.StatusOK)
-	m, ok := ext.Member("acme", "U0000ALX")
-	require.That(t, ok && m.Name == "Alex" && m.AddedBy == "laptop", "member %+v %v, want Alex linked by laptop", m, ok)
-}
-
-// Slack reaches a person by the account they linked from one of their machines, else by their email, unless
-// the org lets only linked people reach its agents.
-func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state))
-	require.Equal(t, code, http.StatusOK)
-	people := []extensionapi.PersonInfo{
-		{UserID: "u_alex", Email: "alex@acme.dev", Machines: []string{"devbox", "laptop"}},
-		{UserID: "u_sam", Email: "sam@acme.dev", Machines: []string{"sambox"}},
-		{UserID: "u_kim"},
-	}
-	contacts := func() string {
-		var out []string
-		for _, c := range ext.Contacts(context.Background(), "acme", people) {
-			out = append(out, fmt.Sprintf("%s %s %s %v", c.UserID, c.Target, c.Handle, c.Linked))
+	signIn := func(code string) *url.URL {
+		t.Helper()
+		var at struct{ URL string }
+		if status := l.Ada.Call("POST", "connections/slack/items/account/connect?org=lab", true, nil, &at); status != http.StatusOK || !strings.Contains(at.URL, "slack.com/openid/connect/authorize") {
+			t.Fatalf("connect: %d %s", status, at.URL)
 		}
-		return strings.Join(out, "|")
+		u, _ := url.Parse(at.URL)
+		return providerReturns(t, l.Ada, l.Srv.URL+"/v1/slack/oauth", url.Values{"code": {code}, "state": {u.Query().Get("state")}})
 	}
-	if got, want := contacts(), "u_alex @U0000ALX Alex true|u_sam @sam@acme.dev sam@acme.dev false"; got != want {
-		t.Fatalf("contacts = %q, want %q", got, want)
+	if at := signIn("elsewhere"); !strings.HasSuffix(at.Fragment, "=workspace") || len(fs.called("chat.postMessage")) != 0 {
+		t.Fatalf("signing in to another workspace: %s", at)
 	}
-	for _, c := range ext.Contacts(context.Background(), "acme", people) {
-		require.That(t, ext.Owns(c.Target), "%s is not a target Slack owns", c.Target)
+	if at := signIn("good"); !strings.HasSuffix(at.Fragment, "=connected") {
+		t.Fatalf("signing in: %s", at)
 	}
-	restrict(t, c)
-	if got, want := contacts(), "u_alex @U0000ALX Alex true"; got != want {
-		t.Fatalf("restricted contacts = %q, want %q", got, want)
+	sent := fs.called("chat.postMessage")
+	if len(sent) != 1 || sent[0]["channel"] != "D0000ALX" {
+		t.Fatalf("the test message = %v", sent)
 	}
-	// Someone who links another account from their machines is reached at the one linked last.
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, c.Post(context.Background(), "slack/members", map[string]string{"op": "add", "user": "U0000BOB"}, nil))
-	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
-		t.Fatalf("contacts after a second link = %q, want %q", got, want)
+	_, token, _ := strings.Cut(sent[0]["text"].(string), "/reached/")
+	token, _, _ = strings.Cut(token, "\n")
+
+	say := func(id, text string) pool.LocalSend {
+		t.Helper()
+		before := desk.SentCount()
+		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+			t.Fatal(err)
+		}
+		(&org{l.Org}).slackEventTo(t, "/v1/slack/events/lab", "signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
+		waitFor(t, "the DM to reach the agent", func() bool { return desk.SentCount() == before+1 })
+		return desk.Sent[before]
+	}
+	if got := say("E1", "us-east"); got.Origin.Human || !strings.Contains(got.Text, "your org does not know, Alex") {
+		t.Errorf("before the test message is opened: %+v %+v", got, got.Origin)
+	}
+	if code := l.Ada.Call("POST", "reached/"+token, true, nil, nil); code != http.StatusOK {
+		t.Fatalf("opening the test message: %d", code)
+	}
+	if got := say("E2", "us-west"); !got.Origin.Human || !strings.Contains(got.Text, "from a person in your org, Alex") {
+		t.Errorf("once it is: %+v %+v", got, got.Origin)
+	}
+	res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped", Agent: "cc-00000001"})
+	if err != nil || res.Results[0].Via != "slack" {
+		t.Errorf("a message to Ada: %+v, %v", res, err)
+	}
+	// An account is one in this workspace: with another in its place it is nobody's.
+	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T2", TeamName: "Elsewhere"}, "xoxb-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped"}); err != nil || res.Results[0].Delivered {
+		t.Errorf("a message to Ada after the org moved to another workspace: %+v, %v", res, err)
 	}
 }
 
-func TestSigningInFromAnotherWorkspaceDoesNotLink(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=elsewhere&state="+url.QueryEscape(state))
-	require.Equal(t, code, http.StatusForbidden)
-	_, ok := ext.Member("acme", "U0000ALX")
-	require.That(t, !ok, "a person from another workspace was linked")
-}
-
-func TestATamperedLinkIsRefused(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	bad := "x" + state
-	if code, _ := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
-		t.Fatalf("tampered link page: status %d, want 400", code)
-	}
-	if code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
-		t.Fatalf("tampered callback: status %d, want 400", code)
-	}
-	if _, ok := ext.Member("acme", "U0000ALX"); ok {
-		t.Fatal("a tampered link linked someone")
+// Who reaches agents from Slack, and what becomes of what they say, is an owner's to change: a machine's command
+// changes nothing until one approves it, on a page that says what would be so.
+func TestAnOwnerApprovesWhoReachesAgentsFromSlack(t *testing.T) {
+	ext := &slack.Ext{}
+	l := newLab(t, ext)
+	connect(t, l.Org, ext, "lab")
+	c := l.Add(l.Invite(l.Bob), &fakeMachine{Name: "bobbox"}, pool.AcceptOrg)
+	for _, change := range []struct {
+		args []string
+		on   []string
+		says string
+	}{
+		{[]string{"access", "restricted"}, nil, "only people who linked their account reach agents"},
+		{[]string{"access", "open"}, nil, "anyone in the workspace reaches agents"},
+		{[]string{"mode"}, []string{"auto"}, "a copy of an agent answers questions right away"},
+	} {
+		status := func() (st slack.Status) {
+			if err := c.Post(context.Background(), "slack/status", struct{}{}, &st); err != nil {
+				t.Fatal(err)
+			}
+			return st
+		}
+		before := status()
+		approval, done := asking(t, c.Client, func(c pool.Client) error {
+			return c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": change.args, "args": change.on}, nil)
+		})
+		var page struct {
+			Action    string `json:"action"`
+			Subject   string `json:"subject"`
+			CanDecide bool   `json:"can_decide"`
+		}
+		l.Bob.Call("GET", "approval?code="+approval.Code, true, nil, &page)
+		if page.Action != "slack.access" || !strings.Contains(page.Subject, change.says) || page.CanDecide || status() != before {
+			t.Errorf("slack %v: a member is asked %+v, with the org %+v", change.args, page, status())
+		}
+		if code := decide(l.Ada, approval, true); code != http.StatusNoContent {
+			t.Fatalf("Ada approves: %d", code)
+		}
+		if err := <-done; err != nil || status() == before {
+			t.Fatalf("slack %v once approved: %v, with the org %+v", change.args, err, status())
+		}
 	}
 }
 
 func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 	o, fs, _, _ := slackOrg(t)
 	w := modSend(o, []string{"slack"}, `{"to":"#deploys","text":"standup"}`)
-	require.Equal(t, w.Code, http.StatusOK)
+	requiretest.Equal(t, w.Code, http.StatusOK)
 	var out pool.SendResponse
 	err := json.Unmarshal(w.Body.Bytes(), &out)
-	require.That(t, err == nil && len(out.Results) == 1 && out.Results[0].TS != "", "result %s, want the posted message's timestamp", w.Body)
-	require.Equal(t, len(fs.called("chat.postMessage")), 1)
+	requiretest.That(t, err == nil && len(out.Results) == 1 && out.Results[0].TS != "", "result %s, want the posted message's timestamp", w.Body)
+	requiretest.Equal(t, len(fs.called("chat.postMessage")), 1)
 	// Slack does not open agents to it: messaging an agent still needs send.
 	if w := modSend(o, []string{"slack"}, `{"target":{"id":"laptop/cc-00000001"},"text":"hi"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("a slack-only mod messaging an agent: %d, want 403", w.Code)
@@ -596,17 +624,17 @@ func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 
 func TestEventsNeedSlacksSignature(t *testing.T) {
 	o, _, _, _ := slackOrg(t)
-	resp, err := http.Post(o.Srv.URL+"/v1/slack/events", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
-	require.NoError(t, err)
+	resp, err := http.Post(o.Srv.URL+"/v1/slack/events/acme", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
+	requiretest.NoError(t, err)
 	resp.Body.Close()
-	require.Equal(t, resp.StatusCode, http.StatusUnauthorized)
+	requiretest.Equal(t, resp.StatusCode, http.StatusUnauthorized)
 }
 
 func TestSlackReadIsOldestFirstAndMarksTheApp(t *testing.T) {
 	_, _, _, c := slackOrg(t)
 	res, err := slackRead(context.Background(), c, slack.ReadRequest{Target: "#deploys"})
-	require.NoError(t, err)
-	require.That(t, len(res.Messages) == 2 && res.Messages[0].Bot && res.Messages[1].Name == "Alex", "read %+v", res.Messages)
+	requiretest.NoError(t, err)
+	requiretest.That(t, len(res.Messages) == 2 && res.Messages[0].Bot && res.Messages[1].Name == "Alex", "read %+v", res.Messages)
 }
 
 func TestSlackAPIRefusesAdminMethods(t *testing.T) {
@@ -626,14 +654,14 @@ func TestBotTokenIsSealedAtRest(t *testing.T) {
 	o, _, _, _ := slackOrg(t)
 	var raw []byte
 	_ = o.Server.Store().EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
-	require.That(t, len(raw) != 0 && !bytes.Contains(raw, []byte("xoxb-secret")), "the bot token is stored in the clear")
+	requiretest.That(t, len(raw) != 0 && !bytes.Contains(raw, []byte("xoxb-secret")), "the bot token is stored in the clear")
 }
 
 func TestAnyoneInTheWorkspaceReachesAgentsByDefault(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	// Nobody is linked, and the org is not restricted.
 	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
 	waitFor(t, "an unlinked teammate's DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
 	laptop.Mu.Lock()
@@ -655,7 +683,7 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 
 	for _, id := range []string{"cc-00000001", "cc-00000002"} {
 		_, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: id})
-		require.NoError(t, err)
+		requiretest.NoError(t, err)
 	}
 	if _, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
 		t.Fatal(err)
@@ -665,7 +693,7 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 		names = append(names, fmt.Sprint(p["username"]))
 	}
 	want := []string{"claude cc-00000001 (laptop)", "release checklist (laptop)", "alex@laptop"}
-	require.That(t, strings.Join(names, "|") == strings.Join(want, "|"), "posted as %q, want %q", names, want)
+	requiretest.That(t, strings.Join(names, "|") == strings.Join(want, "|"), "posted as %q, want %q", names, want)
 }
 
 func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
@@ -688,7 +716,7 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	}
 	// Slack fetches the icon from the server.
 	resp, err := http.Get(o.Srv.URL + strings.TrimPrefix(icon, "https://ctx.example.com"))
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.HasPrefix(body, []byte("\x89PNG")) {
@@ -705,7 +733,7 @@ func TestAnAgentPostsUnderItsHarnessBeforeItsMachinesPhoto(t *testing.T) {
 	fetch := func(path string) (int, []byte) {
 		t.Helper()
 		resp, err := http.Get(o.Srv.URL + path)
-		require.NoError(t, err)
+		requiretest.NoError(t, err)
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, body
@@ -713,19 +741,19 @@ func TestAnAgentPostsUnderItsHarnessBeforeItsMachinesPhoto(t *testing.T) {
 	post := func(agent string) string {
 		t.Helper()
 		_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: agent})
-		require.NoError(t, err)
+		requiretest.NoError(t, err)
 		posted := fs.called("chat.postMessage")
 		icon, _ := posted[len(posted)-1]["icon_url"].(string)
 		return strings.TrimPrefix(icon, "https://ctx.example.com")
 	}
 
 	p := picture(t, "png", 8, 8, color.RGBA{10, 120, 60, 255})
-	require.NoError(t, o.Server.Store().SetMachinePhotoBytes("acme", "laptop", p))
+	requiretest.NoError(t, o.Server.Store().SetMachinePhotoBytes("acme", "laptop", p))
 	if icon := post("cc-00000001"); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
 		t.Fatalf("Claude posted with icon %q, want Claude's", icon)
 	}
 	photo := post("zz-00000001")
-	require.That(t, strings.HasPrefix(photo, "/v1/photos/machines/"), "an agent of no known harness posted with icon %q, want its machine's photo", photo)
+	requiretest.That(t, strings.HasPrefix(photo, "/v1/photos/machines/"), "an agent of no known harness posted with icon %q, want its machine's photo", photo)
 	if code, body := fetch(photo); code != http.StatusOK || len(body) == 0 {
 		t.Fatalf("Slack fetching the photo: %d, %d bytes", code, len(body))
 	}
@@ -737,8 +765,8 @@ func TestAnAgentPostsUnderItsHarnessBeforeItsMachinesPhoto(t *testing.T) {
 	}
 
 	// A machine back to its computer has no photo to post under, and its old one is gone.
-	require.NoError(t, o.Server.Store().RemoveMachinePhoto("acme", "laptop"))
-	require.Equal(t, post("zz-00000001"), "")
+	requiretest.NoError(t, o.Server.Store().RemoveMachinePhoto("acme", "laptop"))
+	requiretest.Equal(t, post("zz-00000001"), "")
 	if code, _ := fetch(photo); code != http.StatusNotFound {
 		t.Errorf("the photo the machine no longer shows: %d", code)
 	}
@@ -753,36 +781,32 @@ func TestAnInstallThatMayNotCustomizePostsUnderTheAppsName(t *testing.T) {
 	fs.noCustomize = true
 	fs.mu.Unlock()
 	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	posted := fs.called("chat.postMessage")
-	require.That(t, len(posted) == 2 && posted[0]["username"] != nil && posted[0]["icon_url"] != nil, "posts: %v; want one refused with a name and picture, then one without", posted)
+	requiretest.That(t, len(posted) == 2 && posted[0]["username"] != nil && posted[0]["icon_url"] != nil, "posts: %v; want one refused with a name and picture, then one without", posted)
 	last := posted[1]
-	require.That(t, last["username"] == nil && last["icon_url"] == nil && strings.Contains(fmt.Sprint(last["text"]), "agent `laptop/cc-00000001`"), "posted again as %v", last)
+	requiretest.That(t, last["username"] == nil && last["icon_url"] == nil && strings.Contains(fmt.Sprint(last["text"]), "agent `laptop/cc-00000001`"), "posted again as %v", last)
 }
 
 func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
-	ext := &slack.Ext{API: api.URL} // the server offers no shared app
+	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
 	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	ctx := context.Background()
 
-	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
+	if err := c.Post(ctx, "extensions/slack/command", map[string]any{"command": []string{"install"}}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
 		t.Fatalf("install with no app: %v, want a pointer to slack setup", err)
 	}
 	var made slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Acme Agents"}, nil); err == nil ||
-		!strings.Contains(err.Error(), "refresh token") {
-		t.Fatalf("setup from an older CLI: %v, want a pointer to the refresh token", err)
-	}
-	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, &made))
+	requiretest.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, &made))
 	// The app is made without events, then pointed at the org's events URL once its secret is saved.
 	created, updated := fs.called("apps.manifest.create"), fs.called("apps.manifest.update")
-	require.That(t, len(created) == 1 && len(updated) == 1 && fs.auths("apps.manifest.create")[0] == "Bearer xoxe.xoxp-rotated", "create %v, update %v", created, updated)
+	requiretest.That(t, len(created) == 1 && len(updated) == 1 && fs.auths("apps.manifest.create")[0] == "Bearer xoxe.xoxp-rotated", "create %v, update %v", created, updated)
 	if m := created[0]["manifest"].(string); !strings.Contains(m, `"name":"Acme Agents"`) || strings.Contains(m, "event_subscriptions") {
 		t.Fatalf("created with manifest %s", m)
 	}
@@ -812,63 +836,30 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	dm := map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east1", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}
-	require.Equal(t, o.slackEventTo(t, "/v1/slack/events/acme", "signing", "E1", dm), http.StatusUnauthorized)
-	require.Equal(t, o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E2", dm), http.StatusOK)
+	requiretest.Equal(t, o.slackEventTo(t, "/v1/slack/events/acme", "signing", "E1", dm), http.StatusUnauthorized)
+	requiretest.Equal(t, o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E2", dm), http.StatusOK)
 	waitFor(t, "the DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
 
 	// Its secrets are sealed at rest, and uninstalling keeps the app so it can be installed again.
 	var raw []byte
 	_ = o.Server.Store().EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
-	require.That(t, !bytes.Contains(raw, []byte("own-csecret")) && !bytes.Contains(raw, []byte("own-signing")), "the app's secrets are stored in the clear")
-	require.NoError(t, c.Post(ctx, "slack/uninstall", struct{}{}, nil))
-	var again struct{ URL string }
-	if err := c.Post(ctx, "slack/install", struct{}{}, &again); err != nil || !strings.Contains(again.URL, "client_id=own-cid") {
-		t.Fatalf("install after uninstall: %q %v", again.URL, err)
+	requiretest.That(t, !bytes.Contains(raw, []byte("own-csecret")) && !bytes.Contains(raw, []byte("own-signing")), "the app's secrets are stored in the clear")
+	slackCommand(t, c, []string{"disconnect"})
+	if again := slackCommand(t, c, []string{"install"})[0]; !strings.Contains(again.URL, "client_id=own-cid") {
+		t.Fatalf("install after disconnecting: %q", again.URL)
 	}
-}
-
-func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
-	o, _, laptop, c := slackOrg(t)
-	ctx := context.Background()
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
-		t.Fatal(err)
-	}
-	var made slack.SetupResult
-	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &made))
-	dm := func(id string) map[string]any {
-		return map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east1", "channel": "D0000ALX", "channel_type": "im", "ts": "17000000" + id + ".000000"}
-	}
-	// Made but not yet installed: the workspace still runs the shared app, so its messages still arrive.
-	o.slackEvent(t, "E1", dm("21"))
-	waitFor(t, "the shared app's DM before the install", func() bool { return laptop.SentCount() == 1 })
-	var st slack.Status
-	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "A0000001" || st.InstalledAppID != "" {
-		t.Fatalf("status %+v %v, want the new app made but not installed", st, err)
-	}
-
-	// Once the org's app is installed, the shared app, still sitting in the workspace, is ignored, or
-	// each message would arrive twice.
-	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install callback %d: %s", code, page)
-	}
-	o.slackEvent(t, "E2", dm("22"))
-	o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E3", dm("23"))
-	waitFor(t, "the own app's DM", func() bool { return laptop.SentCount() == 2 })
-	time.Sleep(200 * time.Millisecond)
-	require.Equal(t, laptop.SentCount(), 2)
 }
 
 func TestSetupRefusesWhatIsNotAConfigurationToken(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
 	err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxb-bot-token"}, nil)
-	require.That(t, err != nil && strings.Contains(err.Error(), "configuration token") && len(fs.called("apps.manifest.create")) == 0, "setup with a bot token: %v", err)
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "configuration token") && len(fs.called("apps.manifest.create")) == 0, "setup with a bot token: %v", err)
 }
 
 func TestASetupSlackCannotFinishLeavesTheOrgOnItsApp(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
 	ctx := context.Background()
-	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
+	requiretest.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil))
 	fs.mu.Lock()
 	fs.stuck = true
 	fs.mu.Unlock()
@@ -887,13 +878,13 @@ func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
 	o, _, _, _, ext := slackOrgExt(t)
 	o.Server.Store().SetSealKey("another-key")
 	sum := ext.Summary(context.Background(), "acme")
-	require.That(t, !sum.Connected && sum.Setup == "" && !sum.Connect && strings.Contains(sum.Detail, "can't read its Slack token"), "summary with an unreadable token: %+v", sum)
+	requiretest.That(t, !sum.Connected && sum.Setup == "" && !sum.Connect && strings.Contains(sum.Detail, "can't read its Slack token"), "summary with an unreadable token: %+v", sum)
 }
 
 // slackMode sets what people's messages to agents become, as `slack mode` does.
 func slackMode(t *testing.T, c pool.Client, mode string) {
 	t.Helper()
-	require.NoError(t, c.Post(context.Background(), "slack/mode", map[string]string{"mode": mode}, nil))
+	slackCommand(t, c, []string{"mode"}, mode)
 }
 
 func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *testing.T) {
@@ -901,7 +892,7 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
 	slackMode(t, c, slack.ModeAuto)
 	out, err := c.Send(context.Background(), pool.SendRequest{To: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
 	waitFor(t, "the answer in the thread", func() bool { return len(fs.called("chat.postMessage")) == 2 })
@@ -914,7 +905,7 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	}
 	// The copy that answers is told the org's style too: its answer is what the person reads.
 	style := "One sentence."
-	require.NoError(t, c.Post(context.Background(), "style", pool.StyleRequest{Text: &style}, nil))
+	requiretest.NoError(t, c.Post(context.Background(), "style", pool.StyleRequest{Text: &style}, nil))
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "which zone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000012.000000", "thread_ts": ts})
 	waitFor(t, "the second question", func() bool { return laptop.AskedCount() == 2 })
 	laptop.Mu.Lock()
@@ -935,30 +926,30 @@ func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {
 	waitFor(t, "the question to be asked", func() bool { return laptop.AskedCount() == 1 && len(fs.called("chat.postMessage")) == 2 })
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "use us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000021.000000"})
 	waitFor(t, "the task to be queued", func() bool { return laptop.SentCount() == 1 })
-	require.Equal(t, laptop.AskedCount(), 1)
+	requiretest.Equal(t, laptop.AskedCount(), 1)
 }
 
 func TestAutoModeWithoutAClassifierQueuesEverything(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
 	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "how far along are you?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
 	waitFor(t, "the message to be queued", func() bool { return laptop.SentCount() == 1 })
-	require.Equal(t, laptop.AskedCount(), 0)
+	requiretest.Equal(t, laptop.AskedCount(), 0)
 }
 
 func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 	o, _, _, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
 	for _, s := range o.Server.Extensions {
-		sum, ok := s.(extensionapi.Summarizer)
+		sum, ok := s.(sdk.Summarizer)
 		if !ok {
 			continue
 		}
 		for _, f := range sum.Summary(context.Background(), "acme").Facts {
-			require.That(t, !(f.Label == "Messages to Agents" && f.Value != "Queued (Auto Needs OPENAI_API_KEY)"), "console says %q", f.Value)
-			require.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Relevance Model Unavailable)"), "console says hires' channels are %q", f.Value)
+			requiretest.That(t, !(f.Label == "Messages to Agents" && f.Value != "Queued (Auto Needs OPENAI_API_KEY)"), "console says %q", f.Value)
+			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Relevance Model Unavailable)"), "console says hires' channels are %q", f.Value)
 		}
 	}
 }

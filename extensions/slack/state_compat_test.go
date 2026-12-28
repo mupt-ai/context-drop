@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 // TestEachOrgsExtensionStateIsSavedApart checks that one org's change writes only its own row, and
@@ -28,7 +28,7 @@ func TestEachOrgsExtensionStateIsSavedApart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
+	ext := &slack.Ext{}
 	s := orgserver.New(store, "", nil)
 	s.Extensions = append(s.Extensions, ext)
 	s.Register(http.NewServeMux())
@@ -47,7 +47,7 @@ func TestEachOrgsExtensionStateIsSavedApart(t *testing.T) {
 	store.Close()
 	again, _ := orgserver.OpenStore(path)
 	again.SetSealKey("k")
-	ext2 := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
+	ext2 := &slack.Ext{}
 	s2 := orgserver.New(again, "", nil)
 	s2.Extensions = append(s2.Extensions, ext2)
 	s2.Register(http.NewServeMux())
@@ -77,7 +77,7 @@ func TestPreMoveBundledSlackStateUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Exact pre-move JSON schema written by internal/extensions/slack into extension_state.
+	// Exact JSON schema extension_state held before the extension moved out of the core.
 	fixtureJSON := map[string]any{
 		"installs": []any{map[string]any{
 			"org":          "acme",

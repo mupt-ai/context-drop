@@ -48,11 +48,11 @@ icon: "rocket"
     <CodeGroup>
 
     ```bash curl
-    curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+    curl "https://cdrop.dev/v1/members?kind=agent" -H "Authorization: Bearer $CDROP_KEY"
 
-    curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+    curl https://cdrop.dev/v1/messages \
       -H "Authorization: Bearer $CDROP_KEY" \
-      -d '{"text": "Say hello"}'
+      -d '{"to": "AGENT", "text": "Say hello"}'
     ```
 
     ```python Python
@@ -61,18 +61,18 @@ icon: "rocket"
     api = "https://cdrop.dev/v1"
     auth = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}"}
 
-    agent = requests.get(f"{api}/agents", headers=auth).json()["agents"][0]
-    requests.post(f"{api}/agents/{agent['id']}/messages", headers=auth,
-                  json={"text": "Say hello"}).raise_for_status()
+    agent = requests.get(f"{api}/members?kind=agent", headers=auth).json()["members"][0]
+    requests.post(f"{api}/messages", headers=auth,
+                  json={"to": agent["id"], "text": "Say hello"}).raise_for_status()
     ```
 
     ```javascript JavaScript
     const api = "https://cdrop.dev/v1";
     const headers = { Authorization: `Bearer ${process.env.CDROP_KEY}` };
 
-    const { agents } = await (await fetch(`${api}/agents`, { headers })).json();
-    await fetch(`${api}/agents/${agents[0].id}/messages`, {
-      method: "POST", headers, body: JSON.stringify({ text: "Say hello" }),
+    const { members } = await (await fetch(`${api}/members?kind=agent`, { headers })).json();
+    await fetch(`${api}/messages`, {
+      method: "POST", headers, body: JSON.stringify({ to: members[0].id, text: "Say hello" }),
     });
     ```
 

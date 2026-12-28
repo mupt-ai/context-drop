@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,19 +9,19 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 var (
-	_ extensionapi.Manifested  = (*Ext)(nil)
-	_ extensionapi.ToolHandler = (*Ext)(nil)
+	_ sdk.Manifested  = (*Ext)(nil)
+	_ sdk.ToolHandler = (*Ext)(nil)
 )
 
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
 // readForCaller executes a Slack read on behalf of c, including hire bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *Client
 	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
@@ -39,14 +40,14 @@ func (e *Ext) readForCaller(ctx context.Context, c extensionapi.Caller, in ReadR
 	return out, nil
 }
 
-// CallTool implements extensionapi.ToolHandler for both agent MCP tools (slack_read) and
-// hire tools (message_slack, read_slack, react_slack).
-func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
+// CallTool implements sdk.ToolHandler for both agent MCP tools (slack_read) and
+// hire tools (read_slack, react_slack).
+func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json.RawMessage) (string, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
 	switch tool {
-	case "slack_read", "read":
+	case "slack_read":
 		if !c.May(Name) {
 			return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 		}
@@ -63,54 +64,6 @@ func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, 
 			return "", err
 		}
 		return string(b), nil
-
-	case "message_slack":
-		var in struct {
-			To      string `json:"to"`
-			Text    string `json:"text"`
-			Thread  string `json:"thread"`
-			Agent   string `json:"agent,omitempty"`
-			ReplyTo string `json:"reply_to,omitempty"`
-			From    string `json:"from,omitempty"`
-		}
-		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid arguments for message_slack: %v", err)
-		}
-		target, err := parseHireSlackTarget(in.To, in.Thread)
-		if err != nil {
-			return "", pool.Errorf("bad_request", "%v", err)
-		}
-		replyTo := c.ReplyTo
-		if replyTo == "" {
-			replyTo = in.ReplyTo
-		}
-		if replyTo == "" && in.Agent != "" {
-			if strings.Contains(in.Agent, "/") {
-				replyTo = in.Agent
-			} else if c.Machine != "" {
-				replyTo = c.Machine + "/" + in.Agent
-			}
-		}
-		if replyTo == "" && pool.IsAgentMachine(c.Machine) {
-			if resolved, perr := e.shost.Address(ctx, c.Org, c.Machine); perr == nil && resolved != "" {
-				replyTo = resolved
-			}
-		}
-		from := in.From
-		if from == "" {
-			if replyTo != "" {
-				from = e.shost.AgentName(ctx, c.Org, replyTo)
-			} else if c.Machine != "" {
-				from = c.Machine
-			} else {
-				from = Name
-			}
-		}
-		res, perr := e.Send(ctx, c, target, in.Text, from, replyTo)
-		if perr != nil {
-			return "", perr
-		}
-		return formatHireSent(res), nil
 
 	case reactSlack:
 		return e.react(ctx, c, args)
@@ -145,20 +98,20 @@ func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, 
 
 // handleHireToolMethod handles hire tools when called via HandleMethod /
 // RemoteBinding.CallTool (POST /call/{method}).
-func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c extensionapi.Caller, tool string) {
+func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, tool string) {
 	var raw json.RawMessage
-	if !extensionapi.Decode(w, r, &raw) {
+	if !sdk.Decode(w, r, &raw) {
 		return
 	}
 	text, err := e.CallTool(r.Context(), c, tool, raw)
 	if err != nil {
-		extensionapi.Fail(w, asPoolError(err))
+		sdk.Fail(w, asPoolError(err))
 		return
 	}
-	extensionapi.WriteJSON(w, http.StatusOK, text)
+	sdk.WriteJSON(w, http.StatusOK, text)
 }
 
-// parseHireSlackTarget mirrors hires.slackTarget for message_slack and read_slack.
+// parseHireSlackTarget is where a hire reads, as it names it.
 func parseHireSlackTarget(to, thread string) (string, error) {
 	to, thread = strings.TrimSpace(to), strings.TrimSpace(thread)
 	switch {
@@ -178,20 +131,6 @@ func parseHireSlackTarget(to, thread string) (string, error) {
 	return "", fmt.Errorf("%s is not a Slack channel ID, user ID, #channel, or @person", to)
 }
 
-// formatHireSent mirrors hires.sent for message_slack results.
-func formatHireSent(r pool.SendResult) string {
-	if m := slackRefPattern.FindStringSubmatch(r.ID); m != nil {
-		if strings.HasPrefix(m[1], "D") && m[2] != "" && m[2] == r.TS {
-			return "sent to channel " + m[1] + ", at the top of the DM"
-		}
-		if m[2] != "" {
-			return "sent to channel " + m[1] + ", thread " + m[2]
-		}
-		return "sent to channel " + m[1]
-	}
-	return "sent to " + r.ID
-}
-
 const hireToolBudget = 24_000
 
 // formatHireSlackLines mirrors hires.slackLines for read_slack results.
@@ -202,15 +141,15 @@ func formatHireSlackLines(res ReadResult) string {
 		b.WriteString("\n(no messages)")
 	}
 	for _, m := range res.Messages {
-		who := firstNonEmpty(m.Name, m.User, "someone")
+		who := cmp.Or(m.Name, m.User, "someone")
 		if m.Bot {
-			who = firstNonEmpty(m.Name, "app") + " (app)"
+			who = cmp.Or(m.Name, "app") + " (app)"
 		} else if m.User != "" {
 			who += " (" + m.User + ")"
 		}
 		replies := ""
 		if m.Replies > 0 {
-			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, firstNonEmpty(m.ThreadTS, m.TS))
+			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, cmp.Or(m.ThreadTS, m.TS))
 		}
 		fmt.Fprintf(&b, "\nts %s · %s%s\n%s\n", m.TS, who, replies, m.Text)
 	}
@@ -219,13 +158,4 @@ func formatHireSlackLines(res ReadResult) string {
 		return "… (earlier part cut)\n" + s[len(s)-hireToolBudget:]
 	}
 	return s
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

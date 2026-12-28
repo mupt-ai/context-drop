@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 type memoryHost struct {
-	extensionapi.Host
+	sdk.Host
 	record install
 	seen   map[string]bool
 }
@@ -130,7 +130,7 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	}))
 	defer server.Close()
 	e := Ext{App: app, host: host, base: server.URL, login: server.URL, tokens: map[tokenKey]cachedToken{}}
-	state, _ := extensionapi.SealState(host, time.Now().Add(time.Minute), "github.install", "acme", "machine")
+	state, _ := sdk.SealState(host, time.Now().Add(time.Minute), "github.install", "acme", "machine")
 	callback := func(state string) int {
 		r := httptest.NewRequest("GET", "/v1/github/oauth?installation_id=42&code=ok&state="+url.QueryEscape(state), nil)
 		w := httptest.NewRecorder()
@@ -144,7 +144,7 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if callback(state) != 400 {
 		t.Fatal("replayed state accepted")
 	}
-	state, _ = extensionapi.SealState(host, time.Now().Add(2*time.Minute), "github.install", "acme", "machine")
+	state, _ = sdk.SealState(host, time.Now().Add(2*time.Minute), "github.install", "acme", "machine")
 	if callback(state) != 200 || host.record.ID != 42 {
 		t.Fatal("verified installation missing")
 	}
@@ -350,7 +350,7 @@ func TestLogRedirectDoesNotForwardCredential(t *testing.T) {
 	}
 }
 
-func (*memoryHost) Approved(http.ResponseWriter, *http.Request, extensionapi.Caller, string, string) bool {
+func (*memoryHost) Approved(http.ResponseWriter, *http.Request, sdk.Caller, string, string) bool {
 	return true
 }
 
@@ -362,7 +362,7 @@ func TestGitHubConnectionChoices(t *testing.T) {
 		"CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET": app.ClientSecret,
 		"CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY":   app.PrivateKey,
 	}
-	cfg := extensionapi.BuildContext{HasTokenKey: true, Getenv: func(k string) string { return env[k] }}
+	cfg := sdk.BuildContext{HasTokenKey: true, Getenv: func(k string) string { return env[k] }}
 	ext, err := Build(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -374,9 +374,9 @@ func TestGitHubConnectionChoices(t *testing.T) {
 	if s.Connected || !s.Connect || s.ConnectLabel != "Connect GitHub" || len(s.Form) != 0 || s.FormLink != "" {
 		t.Fatalf("disconnected card: %+v", s)
 	}
-	req := extensionapi.CommandRequest{Command: []string{"install"}, Caller: extensionapi.Caller{Org: "acme", Machine: "owner"}}
+	req := sdk.CommandRequest{Command: []string{"install"}, Caller: sdk.Caller{Org: "acme", Machine: "owner"}}
 	res, err := e.HandleCommand(t.Context(), req)
-	if err != nil || len(res.Steps) != 1 || res.Steps[0].Kind != extensionapi.StepOpenAndWait || !strings.HasPrefix(res.Steps[0].URL, "https://github.com/apps/cdrop/installations/new?state=") {
+	if err != nil || len(res.Steps) != 1 || res.Steps[0].Kind != sdk.StepOpenAndWait || !strings.HasPrefix(res.Steps[0].URL, "https://github.com/apps/cdrop/installations/new?state=") {
 		t.Fatalf("install: %+v, %v", res, err)
 	}
 	h.record = install{Account: "octo", PAT: "sealed"}
@@ -402,7 +402,7 @@ func TestGitHubConnectionChoices(t *testing.T) {
 	}
 	req.Flags = map[string]any{"token": true}
 	res, err = e.HandleCommand(t.Context(), req)
-	if err != nil || len(res.Steps) != 1 || res.Steps[0].Kind != extensionapi.StepForm || !res.Steps[0].Fields[0].Secret {
+	if err != nil || len(res.Steps) != 1 || res.Steps[0].Kind != sdk.StepForm || !res.Steps[0].Fields[0].Secret {
 		t.Fatalf("explicit --token: %+v, %v", res, err)
 	}
 }

@@ -1,0 +1,158 @@
+package hires
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
+)
+
+// Name is the immutable machine and storage key. Only user input goes through
+// lookup: runners, grants, logs and full IDs must never follow a short alias.
+func (p hire) preferred() string {
+	if len(p.Names) > 0 {
+		return p.Names[0]
+	}
+	return p.Name
+}
+
+func (st orgState) named(name string) *hire {
+	if p := st.Agents[name]; p != nil {
+		return p
+	}
+	for _, p := range st.Agents {
+		if slices.Contains(p.Names, name) {
+			return p
+		}
+	}
+	return nil
+}
+
+func (e *Ext) lookup(org, name string) (hire, error) {
+	st, err := e.all(org)
+	if err != nil {
+		return hire{}, err
+	}
+	if p := st.named(name); p != nil {
+		return *p, nil
+	}
+	return hire{}, errNoAgent
+}
+
+// hireNamed is lookup for a request: one with no such hire is told so.
+func (e *Ext) hireNamed(org, name string) (hire, error) {
+	c, err := e.lookup(org, name)
+	if errors.Is(err, errNoAgent) {
+		err = refusal{http.StatusNotFound, "not_found", fmt.Sprintf("the org has no hire named %s (`cdrop hire list`)", name)}
+	}
+	return c, err
+}
+
+var (
+	errTaken = refusal{http.StatusConflict, "exists", "that name already belongs to another hire"}
+	errMoved = refusal{http.StatusConflict, "changed", "the agent changed; refresh and try again"}
+)
+
+func (e *Ext) handleRename(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	var in hireapi.RenameRequest
+	if !sdk.MachinesOnly(w, c) || !sdk.Decode(w, r, &in) {
+		return
+	}
+	cur, err := e.hireNamed(c.Org, in.Name)
+	if !succeeded(w, err) {
+		return
+	}
+	e.rename(w, r, c.Org, c.Machine, cur, in, func(next string) bool {
+		return e.allowChange(w, r, c, cur, "rename", cur.id(c.Org)+" "+cur.preferred()+" "+next)
+	})
+}
+
+func (e *Ext) handleWebRename(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	var in hireapi.RenameRequest
+	if !ok || !webMine(w, c, cur) || !sdk.Decode(w, r, &in) {
+		return
+	}
+	in.Name = r.PathValue("name")
+	e.rename(w, r, c.Org, c.Name, cur, in, func(string) bool { return true })
+}
+
+func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur hire, in hireapi.RenameRequest, allowed func(string) bool) {
+	next := strings.TrimSpace(in.NewName)
+	if !hireapi.ValidName(next) {
+		bad(w, "use up to 41 lowercase letters, digits and dashes, starting with a letter or digit")
+		return
+	}
+	if in.Name != cur.preferred() || in.Agent != "" && in.Agent != cur.id(org) {
+		succeeded(w, errMoved)
+		return
+	}
+	if next == in.Name {
+		bad(w, "choose a different name")
+		return
+	}
+	if !succeeded(w, e.nameFree(org, next)) || !allowed(next) {
+		return
+	}
+	err := e.change(org, func(st *orgState) error {
+		p := st.Agents[cur.Name]
+		if p == nil || p.Session != cur.Session || p.preferred() != in.Name {
+			return errMoved
+		}
+		if other := st.named(next); other != nil && other != p {
+			return errTaken
+		}
+		delete(st.Retired, next)
+		if len(p.Names) == 0 {
+			p.Names = []string{p.Name}
+		}
+		p.Names = append([]string{next}, slices.DeleteFunc(p.Names, func(n string) bool { return n == next })...)
+		return nil
+	})
+	if !succeeded(w, err) {
+		return
+	}
+	e.forget(org)
+	e.host.Changed(r, org, by, "hire "+in.Name+" renamed to "+next)
+	out := map[string]string{"name": next, "agent": cur.id(org)}
+	if apps := e.renameApps(r.Context(), org, cur); apps != nil {
+		out["apps"] = oneLine(apps.Error(), 500)
+	}
+	sdk.WriteJSON(w, http.StatusOK, out)
+}
+
+// renameAppsWait is the longest a rename waits on the agent's apps at its sources.
+const renameAppsWait = 30 * time.Second
+
+// renameApps gives the agent's own apps named for it, such as its Slack bot, the name it has now. The agent
+// is renamed whatever comes of it: the error says which apps keep their old name, and why. Renames take
+// turns, and each reads the agent's names again in its turn, so the last leaves its apps on its latest
+// name whichever rename got there first.
+func (e *Ext) renameApps(ctx context.Context, org string, cur hire) error {
+	renamingApps.Lock()
+	defer renamingApps.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renameAppsWait)
+	defer cancel()
+	now, err := e.get(org, cur.Name)
+	if errors.Is(err, errNoAgent) || err == nil && (now.Session != cur.Session || instance(now) != instance(cur)) {
+		return nil // removed, its apps with it
+	}
+	if err != nil {
+		return err
+	}
+	to := now.preferred()
+	from := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(append([]string{now.Name}, now.Names...)))), func(n string) bool { return n == to })
+	if err = e.host.RenameApps(ctx, org, now.id(org), from, to); err != nil {
+		e.host.Log().Warn("hire: its apps were not renamed", "org", org, "agent", now.Name, "to", to, "err", err)
+	}
+	return err
+}
+
+var renamingApps sync.Mutex

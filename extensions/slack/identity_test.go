@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Every harness has a picture its agents post under, and it is one Slack takes: a PNG, square.
 func TestEveryHarnessHasASlackIcon(t *testing.T) {
-	for _, kind := range agents.Kinds {
+	for _, kind := range pool.Kinds {
 		raw, err := icons.ReadFile("icons/" + kind + ".png")
 		if err != nil {
 			t.Errorf("%s: %v", kind, err)

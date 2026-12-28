@@ -39,7 +39,7 @@ cdrop call stuck --json '{"machine": "devbox"}'
 | `call(name, input)` | Call another mod (up to 4 deep) | `call` |
 | `kv.get(key)`, `kv.set(key, value, options)`, `kv.cas(key, expected, value, options)`, `kv.list(prefix, options)` | The mod's own [key-value store](#the-key-value-store) | `kv` |
 | `ext(name).call(method, input)` | Call a connected extension's method. See [Use extensions from a mod](/mods/extensions). | Extension's capability |
-| `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
+| `caller` | Who called: `{kind: "agent", agent}`, `{kind: "person", person}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
 ## The Key-Value Store
 
@@ -59,7 +59,7 @@ const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key
 
 ## A Longer Example
 
-[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/internal/modsserver/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
+[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/mods/service/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
 
 ```bash
 cdrop lock --path src/parser --note "rewriting the tokenizer"

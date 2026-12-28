@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
@@ -27,7 +27,7 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 		return release
 	}
 	react := func(ch, ts, as string) (string, error) {
-		call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turn.Token}}
+		call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
 		var out struct{ Text string }
 		err := call.Post(t.Context(), "agents/tool", map[string]any{"tool": "react_slack", "turn": turn.ID, "scope": turn.Scope,
 			"args": map[string]string{"channel": ch, "ts": ts, "emoji": ":thumbsup:", "as": as}}, &out)
@@ -42,12 +42,12 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 	release()
 	o.waitSettled(t)
 
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"react_slack"}}, nil)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Allow: []string{"react_slack"}}, nil)
 	if _, err := react(dm, first, ""); err == nil || !strings.Contains(err.Error(), "no longer owns") {
 		t.Fatalf("policy change did not invalidate stale turn: %v", err)
 	}
 	release = active("reaction-granted")
-	require.That(t, turn.Scope != stale.Scope, "policy change shared old scope")
+	requiretest.That(t, turn.Scope != stale.Scope, "policy change shared old scope")
 	if _, err := react("C0000NOPE", first, ""); err == nil {
 		t.Fatal("reaction to unauthorized channel succeeded")
 	}
@@ -70,7 +70,7 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 	release()
 	o.waitSettled(t)
 
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Channels: []string{channel}}, nil)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{channel}}, nil)
 	defer active("reaction-org-channel")()
 	if got, err := react(channel, reply, "org"); err != nil || got != "reaction added" {
 		t.Fatalf("explicit org reaction: %q %v", got, err)
@@ -89,8 +89,8 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 	ext := newAgents(t, "")
 	o, w := newOrg(t, ext), fakeWorkerOf(t, ext)
 	c, ctx := o.Join(&fakeMachine{Name: "laptop"}), t.Context()
-	var hire hires.Status
-	require.NoError(t, c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-fake"}, &hire))
+	var hire hireapi.Status
+	requiretest.NoError(t, c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-fake"}, &hire))
 	waitFor(t, "hire online", func() bool {
 		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == hire.Agent && a.Status != pool.StatusOffline })
 	})
@@ -99,9 +99,9 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn := turnOf(t, w, "fixture")
-	call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hires.Machine("ops"), Credential: turn.Token}}
-	for _, tool := range []string{"react_slack", "message_slack", "read_slack"} {
+	call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
+	for _, tool := range []string{"react_slack", "send_to_slack", "read_slack"} {
 		err := call.Post(ctx, "agents/tool", map[string]string{"tool": tool, "turn": turn.ID, "scope": turn.Scope}, nil)
-		require.That(t, err != nil && strings.Contains(err.Error(), "not given "+tool), "tool %s with Slack disabled: %v", tool, err)
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "not given "+tool), "tool %s with Slack disabled: %v", tool, err)
 	}
 }

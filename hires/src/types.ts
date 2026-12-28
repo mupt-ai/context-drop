@@ -1,4 +1,4 @@
-// Worker protocol types shared with internal/hires/worker.go.
+// Worker protocol types shared with server/hires/worker.go.
 import type { Schema } from "@earendil-works/pi-schema";
 
 export interface Model {
@@ -66,6 +66,7 @@ export interface CheckRequest {
 	key: string;
 }
 
+/** A line of a transcript, as `cdrop read` shows it. */
 export interface Line {
 	role: "user" | "assistant" | "tool" | "error" | "compacted";
 	text?: string;

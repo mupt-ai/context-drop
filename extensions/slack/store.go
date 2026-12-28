@@ -2,13 +2,12 @@ package slack
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Workspace is an org's connection to one Slack workspace. The bot token is stored sealed.
@@ -21,23 +20,14 @@ type Workspace struct {
 	InstalledBy string    `json:"installed_by"`
 	InstalledAt time.Time `json:"installed_at"`
 	// AppID is the org's own app this install is of, and SigningSealed that app's signing secret, so
-	// its events still check out while a newer app waits to be installed. Both are empty for the
-	// server's shared app.
+	// its events still check out while a newer app waits to be installed.
 	AppID         string `json:"app_id,omitempty"`
 	SigningSealed string `json:"signing_secret_sealed,omitempty"`
-	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
+	// Restricted limits agents to people who linked their account. Off by default: anyone in the workspace can
+	// reach agents.
 	Restricted bool `json:"restricted,omitempty"`
 	// Mode says what a person's message to an agent becomes: ModeSend (empty) or ModeAuto.
 	Mode string `json:"mode,omitempty"`
-}
-
-// Member is a Slack user linked to an org. Only members' DMs and thread replies reach agents.
-type Member struct {
-	Org     string    `json:"org"`
-	UserID  string    `json:"user_id"`
-	Name    string    `json:"name"`
-	AddedBy string    `json:"added_by"`
-	AddedAt time.Time `json:"added_at"`
 }
 
 // Route sends a Slack conversation's replies to agents: a thread (Channel, TS) to every agent that
@@ -68,11 +58,10 @@ type OrgApp struct {
 	CreatedAt           time.Time `json:"created_at"`
 }
 
-// state is what the extension saves, under the keys app, installs, members, and routes.
+// state is what the extension saves for an org.
 type state struct {
 	App      *OrgApp     `json:"app,omitempty"`
 	Installs []Workspace `json:"installs,omitempty"`
-	Members  []Member    `json:"members,omitempty"`
 	Routes   []Route     `json:"routes,omitempty"`
 	// Relays count agents' messages in a row in a thread, since a person last spoke there (see hear.go).
 	Relays []Relay `json:"relays,omitempty"`
@@ -96,46 +85,36 @@ const routeTTL = 30 * 24 * time.Hour
 // ErrNotInstalled means the org has not connected a Slack workspace.
 var ErrNotInstalled = errors.New("this org has not connected Slack; run `cdrop slack setup`")
 
-// ErrNoApp means the org has no Slack app of its own and the server offers none to share.
+// ErrNoApp means the org has no Slack app of its own.
 var ErrNoApp = errors.New("this org has no Slack app yet; run `cdrop slack setup`")
 
-// creds are what the server needs to install a Slack app and check its requests.
-type creds struct {
-	AppID, ClientID, ClientSecret, SigningSecret string
-	// Own is set for the org's own app, rather than the server's shared one.
-	Own bool
-}
-
-// appFor returns the app an org uses: its own, or else the server's shared app.
-func (e *Ext) appFor(org string) (creds, error) {
+// appFor returns the org's own app, with its credentials.
+func (e *Ext) appFor(org string) (App, error) {
 	st, err := e.get(org)
 	if err != nil {
-		return creds{}, err
+		return App{}, err
 	}
-	if a := st.App; a != nil {
-		secret, err := e.unseal(a.ClientSecretSealed)
-		if err != nil {
-			return creds{}, err
-		}
-		signing, err := e.unseal(a.SigningSecretSealed)
-		if err != nil {
-			return creds{}, err
-		}
-		return creds{AppID: a.AppID, ClientID: a.ClientID, ClientSecret: secret, SigningSecret: signing, Own: true}, nil
+	if st.App == nil {
+		return App{}, ErrNoApp
 	}
-	if e.ClientID != "" {
-		return creds{ClientID: e.ClientID, ClientSecret: e.ClientSecret, SigningSecret: e.SigningSecret}, nil
+	secret, err := e.host.Unseal(st.App.ClientSecretSealed)
+	if err != nil {
+		return App{}, err
 	}
-	return creds{}, ErrNoApp
+	signing, err := e.host.Unseal(st.App.SigningSecretSealed)
+	if err != nil {
+		return App{}, err
+	}
+	return App{ID: st.App.AppID, ClientID: st.App.ClientID, ClientSecret: secret, SigningSecret: signing}, nil
 }
 
 // saveApp makes a newly created app the org's own, replacing any earlier one, which it returns.
 func (e *Ext) saveApp(org, machine, name string, app App) (*OrgApp, error) {
-	secret, err := e.seal(app.ClientSecret)
+	secret, err := e.host.Seal(app.ClientSecret)
 	if err != nil {
 		return nil, err
 	}
-	signing, err := e.seal(app.SigningSecret)
+	signing, err := e.host.Seal(app.SigningSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -173,49 +152,25 @@ func (e *Ext) update(org string, fn func(*state) error) error {
 	return e.host.Update(context.Background(), Name, org, &st, func() error { return fn(&st) })
 }
 
-// index makes sure every installed workspace is claimed by its org, for state saved before workspaces
-// were claimed.
-func (e *Ext) index() error {
-	return e.host.Each(Name, func(org string, data json.RawMessage) error {
-		var st state
-		if err := json.Unmarshal(data, &st); err != nil {
-			return err
-		}
-		for _, i := range st.Installs {
-			if err := e.host.Claim(Name, i.TeamID, org); err != nil {
-				e.log().Warn("slack workspace held by two orgs", "team", i.TeamID, "org", org, "err", err)
-			}
-		}
-		for _, b := range st.Bots {
-			if b.AppID != "" {
-				if err := e.host.Claim(appKey, b.AppID, org); err != nil {
-					e.log().Warn("slack bot app held by two orgs", "app", b.AppID, "org", org, "err", err)
-				}
-			}
-		}
-		return nil
-	})
-}
-
 // taken is a workspace another org has connected.
 type taken struct{ team string }
 
 func (t taken) Error() string {
 	return "Slack workspace " + t.team + " is already connected to another org"
 }
-func (taken) Unwrap() error { return extensionapi.ErrTaken }
+func (taken) Unwrap() error { return sdk.ErrTaken }
 
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
 func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
-	if !e.shost.HasOrg(ctx, in.Org) {
+	if !e.host.HasOrg(in.Org) {
 		return fmt.Errorf("org %s not found", in.Org)
 	}
-	sealed, err := e.seal(token)
+	sealed, err := e.host.Seal(token)
 	if err != nil {
 		return err
 	}
-	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensionapi.ErrTaken) {
+	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, sdk.ErrTaken) {
 		return taken{in.TeamName}
 	} else if err != nil {
 		return err
@@ -244,12 +199,13 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	}
 	if old != "" && old != in.TeamID {
 		_ = e.host.Release(Name, old, in.Org)
+		return e.host.UnlinkAccounts(in.Org)
 	}
 	return nil
 }
 
-// uninstall forgets an org's workspace, its members, and its routes. It keeps the org's own app, so
-// `slack install` can put it back, unless dropApp is set: then the org goes back to the server's shared app.
+// uninstall forgets an org's workspace, its people's accounts there, and its routes. It keeps the org's own app, so
+// `slack setup` can put it back, unless dropApp is set.
 func (e *Ext) uninstall(org string, dropApp bool) error {
 	var teams []string
 	err := e.update(org, func(st *state) error {
@@ -268,7 +224,7 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 	for _, t := range teams {
 		_ = e.host.Release(Name, t, org)
 	}
-	return nil
+	return e.host.UnlinkAccounts(org)
 }
 
 // restricted says only linked people may reach the org's agents: by its install, or by the policy kept from
@@ -298,94 +254,12 @@ func (e *Ext) workspaceIn(st state) (Workspace, string, error) {
 		return Workspace{}, "", ErrNotInstalled
 	}
 	w := st.Installs[0]
-	tok, err := e.unseal(w.TokenSealed)
+	tok, err := e.host.Unseal(w.TokenSealed)
 	return w, tok, err
-}
-
-// byTeam returns the install for a workspace, for routing its events.
-func (e *Ext) byTeam(team string) (Workspace, string, error) {
-	org, ok, err := e.host.Owner(Name, team)
-	if err != nil {
-		return Workspace{}, "", err
-	}
-	if !ok {
-		return Workspace{}, "", ErrNotInstalled
-	}
-	w, tok, err := e.workspace(org)
-	if err == nil && w.TeamID != team {
-		return Workspace{}, "", ErrNotInstalled
-	}
-	return w, tok, err
-}
-
-// addMember links a Slack user to an org.
-func (e *Ext) addMember(m Member) error {
-	m.AddedAt = time.Now().UTC()
-	return e.update(m.Org, func(st *state) error {
-		st.Members = append(slices.DeleteFunc(st.Members, func(x Member) bool { return x.UserID == m.UserID }), m)
-		return nil
-	})
 }
 
 // errNoChange makes update write nothing.
 var errNoChange = errors.New("no change")
-
-// removeMember unlinks a Slack user; it reports whether one was linked.
-func (e *Ext) removeMember(org, user string) (bool, error) {
-	err := e.update(org, func(st *state) error {
-		n := len(st.Members)
-		st.Members = slices.DeleteFunc(st.Members, func(x Member) bool { return x.UserID == user })
-		if len(st.Members) == n {
-			return errNoChange
-		}
-		return nil
-	})
-	if errors.Is(err, errNoChange) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// members lists an org's linked Slack users.
-func (e *Ext) members(org string) []Member {
-	st, _ := e.get(org)
-	if st.Members == nil {
-		return []Member{}
-	}
-	return st.Members
-}
-
-// asPerson says in ctx who sent a Slack message, for what is delivered for them: the person who owns the
-// machine their Slack account was linked from. Someone nobody linked is nobody the org knows. It also says
-// which message it is, so one message handed to several agents, or heard by several apps, is one message.
-func (e *Ext) asPerson(ctx context.Context, org, team string, ev event) context.Context {
-	ctx = extensionapi.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
-	if workspace, user := firstNonEmpty(ev.UserTeam, team), ev.User; workspace != "" && user != "" && ev.Channel != "" {
-		// A DM's top-level messages share one context. A thread has its
-		// own context, and public/channel replies use the root timestamp.
-		root := ev.ThreadTS
-		if root == "" && ev.ChannelType != "im" {
-			root = ev.TS
-		}
-		ctx = extensionapi.WithSender(ctx, workspace+"/"+user+"/"+ev.Channel+"/"+root)
-	}
-	m, ok := e.Member(org, ev.User)
-	if !ok || m.AddedBy == "" {
-		return ctx
-	}
-	id, _ := e.host.Person(org, m.AddedBy)
-	return extensionapi.WithRequester(ctx, id)
-}
-
-// Member returns the linked member with this Slack user ID.
-func (e *Ext) Member(org, user string) (Member, bool) {
-	for _, m := range e.members(org) {
-		if m.UserID == user {
-			return m, true
-		}
-	}
-	return Member{}, false
-}
 
 // route sends replies in a conversation to an agent. For a thread (ts set), the agent joins everyone
 // already in it; for a DM (ts empty), it replaces the agent that opened the DM before.
@@ -454,7 +328,7 @@ func (e *Ext) Connect(w Workspace, token string) error {
 	return e.install(context.Background(), w, token)
 }
 
-// setRestricted turns the linked-members-only rule on or off for an org's workspace.
+// setRestricted turns the linked-people-only rule on or off for an org's workspace.
 func (e *Ext) setRestricted(org string, on bool) error {
 	return e.update(org, func(st *state) error {
 		if len(st.Installs) == 0 {

@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/api/orgserver/logintest"
-	"contextdrop.dev/context-drop/api/orgserver/orgtest"
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/linear"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/hires"
+	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/server/orgserver/orgtest"
 )
 
 // fakeLinear is the slice of Linear's GraphQL API the extension uses.
@@ -86,18 +87,26 @@ func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
 	return &linear.Ext{ClientID: "lin-cid", ClientSecret: "lin-cs", WebhookSecret: "app-hook", API: api.URL, TokenURL: api.URL + "/oauth/token"}, fl
 }
 
-func linearOrg(t *testing.T, more ...extensionapi.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
+// run is `cdrop linear command`, which must succeed; it returns the command's one step.
+func run(t *testing.T, c pool.Client, command string, flags map[string]any) sdk.CommandStep {
+	t.Helper()
+	var out sdk.CommandResponse
+	if err := c.Post(context.Background(), "extensions/linear/command", map[string]any{"command": []string{command}, "flags": flags}, &out); err != nil {
+		t.Fatalf("linear %s: %v", command, err)
+	}
+	return out.Steps[0]
+}
+
+func linearOrg(t *testing.T, more ...sdk.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
 	api := httptest.NewServer(fl)
 	t.Cleanup(api.Close)
-	o := orgtest.NewOrg(t, append([]extensionapi.Extension{&linear.Ext{API: api.URL}}, more...)...)
+	o := orgtest.NewOrg(t, append([]sdk.Extension{&linear.Ext{API: api.URL}}, more...)...)
 	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
-	if err := c.Post(context.Background(), "linear/install", map[string]string{"key": "lin_api_x"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	run(t, c, "install", map[string]any{"key": "lin_api_x"})
 	return o, fl, laptop, c
 }
 
@@ -141,10 +150,10 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 }
 
 func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
-	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
+	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, ""))
 	ctx := context.Background()
-	var st hires.Status
-	if err := c.Post(ctx, "agents/create", hires.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
+	var st hireapi.Status
+	if err := c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"send_to_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
@@ -154,7 +163,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	if _, err := c.Send(ctx, pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call message_linear {"issue":"ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call send {"to":"linear:ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "the hire's comment", func() bool {
@@ -246,10 +255,7 @@ func TestAnAdminConnectsLinearByApprovingTheApp(t *testing.T) {
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 
-	var start struct{ URL string }
-	if err := c.Post(context.Background(), "linear/install", map[string]string{}, &start); err != nil {
-		t.Fatal(err)
-	}
+	start := run(t, c, "install", nil)
 	u, _ := url.Parse(start.URL)
 	if u.Host != "linear.app" || u.Query().Get("actor") != "app" {
 		t.Fatalf("install link %s, want Linear's approval page acting as the app", start.URL)
@@ -343,7 +349,7 @@ func TestAnOwnerConnectsLinearFromTheConsoleInOneClick(t *testing.T) {
 	if !i.Connected || i.Detail != "Acme · as Ops Bot" || i.Connect {
 		t.Fatalf("Linear after: %+v", i)
 	}
-	if want := []extensionapi.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
+	if want := []sdk.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
 		t.Fatalf("Linear's facts: %+v by %q since %v, want %+v by Ada", i.Facts, i.By, i.Since, want)
 	}
 	if got := orgtest.Logged(t, a, "lab", orgserver.EventConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Linear | Acme" {
@@ -471,12 +477,8 @@ func TestPreMoveBundledLinearStateUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := pool.Client{Membership: m}
-	var st linear.Status
-	if err := c.Post(context.Background(), "linear/status", struct{}{}, &st); err != nil {
-		t.Fatal(err)
-	}
-	if !st.Installed || st.Workspace != "Acme PreMove" {
-		t.Fatalf("status from pre-move state = %+v, want Installed=true Workspace=Acme PreMove", st)
+	if st := run(t, c, "status", nil); !strings.Contains(st.Text, "Acme PreMove") {
+		t.Fatalf("status from pre-move state = %q, want the workspace Acme PreMove", st.Text)
 	}
 	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "hello from moved ext"}); err != nil {
 		t.Fatal(err)

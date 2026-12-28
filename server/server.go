@@ -16,10 +16,10 @@
 //	}
 package server
 
-import "contextdrop.dev/context-drop/api/servermain"
+import "contextdrop.dev/context-drop/server/boot"
 
 // Main runs the Context Drop HTTP server CLI entrypoint.
 // Extensions compiled into the binary register themselves via init() before Main runs.
 func Main() {
-	servermain.Main()
+	boot.Main()
 }

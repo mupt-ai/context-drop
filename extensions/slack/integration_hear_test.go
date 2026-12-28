@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
@@ -26,12 +26,12 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	laptop.Mu.Unlock()
 	waitFor(t, "second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	thread, ts := out.Results[0].ID, strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
 	post := func(a, text string) {
 		_, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: a})
-		require.NoError(t, err)
+		requiretest.NoError(t, err)
 	}
 
 	// Three consecutive agent posts relay; the fourth stops until a person speaks.
@@ -45,13 +45,13 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	}
 	post("cc-00000001", "relay 4")
 	time.Sleep(300 * time.Millisecond)
-	require.Equal(t, len(laptop.Heard("cc-00000002", "relay 4")), 0)
+	requiretest.Equal(t, len(laptop.Heard("cc-00000002", "relay 4")), 0)
 
 	// Person mentioning someone else reaches both agents marked "not to you" and resets the relay cap.
 	o.slackEvent(t, "E1", threadEvent("U0000ALX", "C0000DEP", ts, "<@U0000BOB> can you approve?", "1700000050.000000"))
 	for _, a := range []string{"cc-00000001", "cc-00000002"} {
 		waitFor(t, a+" hears person", func() bool { return len(laptop.Heard(a, "can you approve?")) == 1 })
-		require.Contains(t, laptop.Heard(a, "can you approve?")[0].Text, "not to you")
+		requiretest.Contains(t, laptop.Heard(a, "can you approve?")[0].Text, "not to you")
 	}
 	post("cc-00000002", "relay 5")
 	waitFor(t, "relay resumed", func() bool { return len(laptop.Heard("cc-00000001", "relay 5")) == 1 })
@@ -62,7 +62,7 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	o.slackEvent(t, "E2", threadEvent("U0000ALX", "C0000DEP", ts, "which region?", "1700000060.000000"))
 	for a, them := range other {
 		waitFor(t, a+" hears copy", func() bool { return len(laptop.Heard(a, "a copy of "+them+" says: ")) == 1 })
-		require.Contains(t, laptop.Heard(a, "a copy of "+them+" says: ")[0].Text, `answered a person's question in the thread, "which region?"`)
+		requiretest.Contains(t, laptop.Heard(a, "a copy of "+them+" says: ")[0].Text, `answered a person's question in the thread, "which region?"`)
 	}
 	for i, a := range []string{"cc-00000001", "cc-00000002", "cc-00000001"} {
 		text := "after " + string(rune('1'+i))
@@ -75,16 +75,16 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 	t.Run("org_app_own_bot_and_read_fallback", func(t *testing.T) {
 		o := staffedOrg(t)
 		var mu sync.Mutex
-		weighed := map[string][]extensionapi.Listener{}
-		o.ext.Relevant = func(_ context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+		weighed := map[string][]sdk.Listener{}
+		o.ext.Relevant = func(_ context.Context, l sdk.Listener, text string) (bool, string, error) {
 			mu.Lock()
 			weighed[text] = append(weighed[text], l)
 			mu.Unlock()
 			return strings.Contains(text, "deploy"), "", nil
 		}
 		prompt := "You watch deploys."
-		ops := o.create(t, o.c, hires.Settings{Name: "ops", Channels: []string{hires.All}, Prompt: &prompt})
-		o.create(t, o.c, hires.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+		ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Channels: []string{hireapi.All}, Prompt: &prompt})
+		o.create(t, o.c, hireapi.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 		bot := o.ownBotNamed(t, "Deploy Watcher", "agent-ops")
 
 		for _, f := range o.ext.Summary(t.Context(), "acme").Facts {
@@ -95,7 +95,7 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		// Send mode ignores channel chatter; auto mode ignores ungranted channels, skips hires with own bots, and passes prompt without handle.
 		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(1)))
 		time.Sleep(300 * time.Millisecond)
-		require.Equal(t, len(o.posts()), 0)
+		requiretest.Equal(t, len(o.posts()), 0)
 		slackMode(t, o.c, slack.ModeAuto)
 		o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000OTH", "the deploy is failing", slackTS(2)))
 		ts := slackTS(3)
@@ -110,8 +110,8 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		mu.Lock()
 		orgL, botL := weighed["the deploy is failing again"], weighed["deploy watcher, is the deploy done"]
 		mu.Unlock()
-		require.That(t, len(orgL) == 1 && orgL[0].Name == "watch" && orgL[0].Prompt == prompt && orgL[0].Handle == "", "org app weighed %+v", orgL)
-		require.That(t, len(botL) == 1 && botL[0].Name == "ops" && botL[0].Handle == "Deploy Watcher", "own bot weighed %+v", botL)
+		requiretest.That(t, len(orgL) == 1 && orgL[0].Name == "watch" && orgL[0].Prompt == prompt && orgL[0].Handle == "", "org app weighed %+v", orgL)
+		requiretest.That(t, len(botL) == 1 && botL[0].Name == "ops" && botL[0].Handle == "Deploy Watcher", "own bot weighed %+v", botL)
 
 		// Invited channels (including private by name) read via own bot; uninvited falls back to org app.
 		o.setInvited("C0000DEP", "G0000WAR")
@@ -135,16 +135,16 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 
 	t.Run("own_bot_without_org_app_and_permissions", func(t *testing.T) {
 		o := newStaffed(t, false)
-		o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
+		o.ext.Relevant = func(_ context.Context, _ sdk.Listener, text string) (bool, string, error) {
 			return strings.Contains(text, "deploy"), "", nil
 		}
 		prompt := "You watch deploys."
-		ops := o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+		ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
 		app := o.ownBot(t, "ops")
 
 		var st slack.Status
 		o.post(t, "slack/status", struct{}{}, &st)
-		require.That(t, !st.Installed && st.Mode != slack.ModeAuto, "status %+v, want org app uninstalled and auto mode off", st)
+		requiretest.That(t, !st.Installed && st.Mode != slack.ModeAuto, "status %+v, want org app uninstalled and auto mode off", st)
 		ts := slackTS(1)
 		o.botEvent(t, app, "own-signing", "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", ts))
 		waitFor(t, "own bot overhear", func() bool { return len(o.posts()) == 1 })
@@ -171,27 +171,27 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		if _, got := o.slackTool(t, ops, ask("E4", "read C0000DEP", 4), "read_slack"); !strings.Contains(got, "ship it") || !slices.Equal(o.slack.auths("conversations.history"), []string{"Bearer xoxb-own"}) {
 			t.Fatalf("invited read: %q", got)
 		}
-		if _, got := o.slackTool(t, ops, ask("E5", "post in C0000OTH: hello", 5), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+		if _, got := o.slackTool(t, ops, ask("E5", "post in C0000OTH: hello", 5), "send"); !strings.Contains(got, "was not given channel C0000OTH") {
 			t.Fatalf("uninvited post: %q", got)
 		}
 		if _, got := o.slackTool(t, ops, ask("E6", "read C0000OTH", 6), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") || len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
 			t.Fatalf("uninvited read: %q", got)
 		}
-		o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil)
-		o.slackJournalEntry(t, ops, ask("E7", "still failing?", 7), "message_slack denied", func(e slackJournalEntry) bool {
-			return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
-				e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
+		o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_slack", "send_to_agents", "send_to_people"}}, nil)
+		o.slackJournalEntry(t, ops, ask("E7", "still failing?", 7), "send denied", func(e slackJournalEntry) bool {
+			return e.Role == "tool" && e.Name == "send" && strings.Contains(e.Result, "were not given send") ||
+				e.Role == "assistant" && e.Text == "tool send: no such tool"
 		})
-		require.Equal(t, len(o.posts()), 3)
+		requiretest.Equal(t, len(o.posts()), 3)
 	})
 
 	t.Run("session_bot_does_not_overhear", func(t *testing.T) {
 		o, _, _, c, ext := slackOrgExt(t)
-		ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
-		require.NoError(t, c.Post(t.Context(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
+		ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return true, "", nil }
+		requiretest.NoError(t, c.Post(t.Context(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
 		o.installOAuth(t, bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0].InstallURL)
 		for _, f := range ext.Summary(t.Context(), "acme").Facts {
-			require.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Auto Mode Off)"), "session bot console fact = %q", f.Value)
+			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Auto Mode Off)"), "session bot console fact = %q", f.Value)
 		}
 	})
 }
@@ -230,7 +230,7 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(was) })
 
 	o := staffedOrg(t)
-	o.ext.Relevant = func(_ context.Context, _ extensionapi.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ sdk.Listener, text string) (bool, string, error) {
 		switch {
 		case text == "quiet":
 			return false, "", nil
@@ -242,7 +242,7 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 		return true, "", nil
 	}
 	prompt := "You watch deploys."
-	o.create(t, o.c, hires.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
 	ev := func(text string, n int) map[string]any { return msgEvent("U0000ALX", "C0000DEP", text, slackTS(n)) }
 
@@ -253,7 +253,7 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 	waitFor(t, "first count logged", func() bool { log.mu.Lock(); defer log.mu.Unlock(); return len(log.seen) == 1 })
 	time.Sleep(300 * time.Millisecond)
 	log.mu.Lock()
-	require.That(t, len(log.lines) == 1 && strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1"), "rate-limited log: %q", log.lines)
+	requiretest.That(t, len(log.lines) == 1 && strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1"), "rate-limited log: %q", log.lines)
 	log.mu.Unlock()
 
 	// Unthrottled, every drop/hear gate logs its reason alone with no message, ID, or agent leaks.
@@ -265,7 +265,7 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 		for k, v := range env {
 			full[k] = v
 		}
-		require.Equal(t, o.botEventFrom(t, app, "own-signing", full), http.StatusOK)
+		requiretest.Equal(t, o.botEventFrom(t, app, "own-signing", full), http.StatusOK)
 		want = append(want, "bot."+reason)
 		slices.Sort(want)
 		waitFor(t, "reason "+reason, func() bool { log.mu.Lock(); defer log.mu.Unlock(); return slices.Equal(log.seen, want) })
@@ -292,12 +292,12 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 	}
 	waitFor(t, "heard answer", func() bool { return len(o.posts()) == 1 })
 
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"read_slack"}}, nil)
 	check("E11", "no_listener", ev("the deploy is failing", 20), nil)
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Allow: []string{"read_slack"}}, nil)
 	restrict(t, o.c)
 	check("E12", "sender_not_linked", msgEvent("U0000EVE", "C0000DEP", "the deploy is failing", slackTS(21)), nil)
-	o.post(t, "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil)
+	link(t, &org{o.Org}, "U0000ALX", "u_alex", "Alex")
 	bots(t, o.c, slack.BotsRequest{Op: "archive", Name: "Ops"})
 	check("E13", "bot_archived", ev("the deploy is failing", 22), nil)
 	if len(o.posts()) != 1 || len(o.slack.called("reactions.add"))+len(o.slack.called("reactions.remove")) != 0 {
@@ -308,7 +308,7 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 	defer log.mu.Unlock()
 	for _, l := range log.lines {
 		for _, leak := range []string{"deploy", "lunch", "quiet", "U0000", "C0000", app, "ops", "Ops", "You watch", "agent="} {
-			require.That(t, !strings.Contains(l, leak), "logged %q containing %q", l, leak)
+			requiretest.That(t, !strings.Contains(l, leak), "logged %q containing %q", l, leak)
 		}
 	}
 }

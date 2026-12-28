@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 func TestManifestValidatesAndMatchesContract(t *testing.T) {
@@ -12,7 +12,7 @@ func TestManifestValidatesAndMatchesContract(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatalf("Manifest.Validate(): %v", err)
 	}
-	if m.Name != "slack" || m.APIVersion != extensionapi.ManifestAPIVersion {
+	if m.Name != "slack" || m.APIVersion != sdk.ManifestAPIVersion {
 		t.Fatalf("unexpected header: name=%q api=%q", m.Name, m.APIVersion)
 	}
 	for _, target := range []string{"#deploys", "@alex", "slack:C0123ABCD/1700000000.000100"} {
@@ -24,38 +24,38 @@ func TestManifestValidatesAndMatchesContract(t *testing.T) {
 		t.Errorf("manifest matched non-Slack target")
 	}
 
-	for _, f := range []extensionapi.Feature{
-		extensionapi.FeatureSend, extensionapi.FeatureTools, extensionapi.FeatureCapabilities,
-		extensionapi.FeatureConnect, extensionapi.FeatureWebhooks, extensionapi.FeatureSource,
-		extensionapi.FeatureOverhear, extensionapi.FeatureAttachments, extensionapi.FeatureIcons,
-		extensionapi.FeatureCommands,
+	for _, f := range []sdk.Feature{
+		sdk.FeatureSend, sdk.FeatureTools, sdk.FeatureCapabilities,
+		sdk.FeatureConnect, sdk.FeatureWebhooks, sdk.FeatureSource,
+		sdk.FeatureOverhear, sdk.FeatureAttachments, sdk.FeatureIcons,
+		sdk.FeatureCommands,
 	} {
 		if !m.HasFeature(f) {
 			t.Errorf("manifest missing feature %q", f)
 		}
 	}
-	toolAudiences := map[string]extensionapi.ToolAudience{}
+	toolAudiences := map[string]sdk.ToolAudience{}
 	for _, ts := range m.Tools {
 		if len(ts.Audience) > 0 {
 			toolAudiences[ts.Name] = ts.Audience[0]
 		}
 	}
-	if toolAudiences["slack_read"] != extensionapi.AudienceAgents ||
-		toolAudiences["message_slack"] != extensionapi.AudienceHires ||
-		toolAudiences["read_slack"] != extensionapi.AudienceHires {
+	if toolAudiences["slack_read"] != sdk.AudienceAgents ||
+		toolAudiences["send_to_slack"] != sdk.AudienceHires ||
+		toolAudiences["read_slack"] != sdk.AudienceHires {
 		t.Fatalf("unexpected tools/audiences: %+v", toolAudiences)
 	}
 
 	// Verify LocalBinding registers cleanly into MemoryRegistry.
-	reg := extensionapi.NewRegistry()
-	if err := reg.Register("", extensionapi.NewLocalBinding(&Ext{}, nil)); err != nil {
+	reg := sdk.NewRegistry()
+	if err := reg.Register("", sdk.NewLocalBinding(&Ext{}, nil)); err != nil {
 		t.Fatalf("registry.Register(LocalBinding): %v", err)
 	}
-	if _, ok := reg.FindTool("acme", "slack_read", extensionapi.AudienceAgents); !ok {
+	if _, ok := reg.FindTool("acme", "slack_read", sdk.AudienceAgents); !ok {
 		t.Fatalf("slack_read not discoverable for agents")
 	}
-	if _, ok := reg.FindTool("acme", "message_slack", extensionapi.AudienceHires); !ok {
-		t.Fatalf("message_slack not discoverable for hires")
+	if _, ok := reg.FindTool("acme", "send_to_slack", sdk.AudienceHires); !ok {
+		t.Fatalf("send_to_slack not discoverable for hires")
 	}
 	pub := reg.PublicWebhooks()
 	var pubPaths []string

@@ -1,11 +1,8 @@
 package linear
 
 import (
+	"cmp"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,64 +10,22 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-const (
-	defaultRefreshInterval = time.Hour
-	defaultRefreshWindow   = 2 * time.Hour
-)
-
-func (e *Ext) redirect(ctx context.Context) string {
-	return e.publicURL(ctx) + "/v1/linear/oauth"
-}
-
-// state signs which org and machine started an install, and when the request expires.
-func (e *Ext) state(org, machine string, exp time.Time) string {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(org + "\n" + machine + "\n" + strconv.FormatInt(exp.Unix(), 10)))
-	mac := hmac.New(sha256.New, []byte(e.ClientSecret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil))
-}
-
-func (e *Ext) checkState(state string) (org, machine string, ok bool) {
-	payload, sig, found := strings.Cut(state, ".")
-	if !found {
-		return "", "", false
-	}
-	mac := hmac.New(sha256.New, []byte(e.ClientSecret))
-	mac.Write([]byte(payload))
-	if !hmac.Equal([]byte(sig), []byte(hex.EncodeToString(mac.Sum(nil)))) {
-		return "", "", false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return "", "", false
-	}
-	parts := strings.Split(string(raw), "\n")
-	if len(parts) != 3 {
-		return "", "", false
-	}
-	exp, err := strconv.ParseInt(parts[2], 10, 64)
-	if err != nil || time.Now().After(time.Unix(exp, 0)) {
-		return "", "", false
-	}
-	return parts[0], parts[1], true
-}
+func (e *Ext) redirect() string { return e.publicURL() + "/v1/linear/oauth" }
 
 // handleOAuth finishes an install: Linear sends the admin back with a code, which becomes the app's
 // token for that workspace. An install an owner started in the dashboard goes on to the dashboard,
 // which finishes it there (FinishConnect).
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
-	if e.host != nil && e.host.HandOff(w, r) {
+	if e.host.HandOff(w, r) {
 		return
 	}
 	fail := func(status int, msg string) {
-		extensionapi.Page(w, status, "Linear not connected", "<p>"+html.EscapeString(msg)+"</p>")
+		sdk.Page(w, status, "Linear not connected", "<p>"+html.EscapeString(msg)+"</p>")
 	}
 	if !e.oauth() {
 		fail(http.StatusNotImplemented, "This server has no Linear app.")
@@ -80,13 +35,14 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Linear said: "+msg)
 		return
 	}
-	org, machine, ok := e.checkState(r.URL.Query().Get("state"))
+	asked, ok := sdk.OpenState(e.host, r.URL.Query().Get("state"), 2)
 	if !ok {
 		fail(http.StatusBadRequest, "The link expired. Run `cdrop linear install` again.")
 		return
 	}
+	org, machine := asked[0], asked[1]
 	who, err := e.connect(r, org, machine, r.URL.Query().Get("code"))
-	if isTakenError(err) {
+	if errors.Is(err, sdk.ErrTaken) {
 		fail(http.StatusConflict, "Linear workspace "+who.OrgName+" is already connected to another org.")
 		return
 	}
@@ -94,44 +50,34 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, err.Error())
 		return
 	}
-	extensionapi.Page(w, http.StatusOK, "Linear connected", fmt.Sprintf("<p>Linear workspace <b>%s</b> is connected to org <b>%s</b>. Agents can comment on issues now, and replies come back to them.</p><p>You can close this tab.</p>",
+	sdk.Page(w, http.StatusOK, "Linear connected", fmt.Sprintf("<p>Linear workspace <b>%s</b> is connected to org <b>%s</b>. Agents can comment on issues now, and replies come back to them.</p><p>You can close this tab.</p>",
 		html.EscapeString(who.OrgName), html.EscapeString(org)))
 }
 
-// ConnectURL implements extensionapi.Connecter: with the server's Linear app, an owner approves it in
+// ConnectURL implements sdk.Connecter: with the server's Linear app, an owner approves it in
 // Linear. Without one, the org connects with an API key from the CLI.
 func (e *Ext) ConnectURL(_, state string) (string, bool) {
-	return e.connectURL(context.Background(), state)
-}
-
-func (e *Ext) connectURL(ctx context.Context, state string) (string, bool) {
 	if !e.oauth() {
 		return "", false
 	}
-	return AuthorizeURL(e.ClientID, e.redirect(ctx), state), true
+	return AuthorizeURL(e.ClientID, e.redirect(), state), true
 }
 
-// FinishConnect implements extensionapi.Connecter.
+// FinishConnect implements sdk.Connecter.
 func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	if !e.oauth() {
 		return errors.New("this server has no Linear app")
 	}
 	_, err := e.connect(r, org, by, code)
-	if isTakenError(err) {
-		return fmt.Errorf("%w: %w", extensionapi.ErrTaken, err)
-	}
 	return err
 }
 
 // connect trades an approval's code for the app's token in the workspace it was approved for, and
 // connects the org to that workspace, as by: a machine, or a person in the dashboard.
 func (e *Ext) connect(r *http.Request, org, by, code string) (Workspace, error) {
-	ctx := context.Background()
-	if r != nil {
-		ctx = r.Context()
-	}
+	ctx := r.Context()
 	tok, err := Exchange(ctx, e.TokenURL, url.Values{"grant_type": {"authorization_code"}, "code": {code},
-		"redirect_uri": {e.redirect(ctx)}, "client_id": {e.ClientID}, "client_secret": {e.ClientSecret}})
+		"redirect_uri": {e.redirect()}, "client_id": {e.ClientID}, "client_secret": {e.ClientSecret}})
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -151,94 +97,51 @@ func (e *Ext) connect(r *http.Request, org, by, code string) (Workspace, error) 
 	if hadOld {
 		e.deleteWebhook(ctx, old) // an earlier API key install's webhook would deliver twice
 	}
-	e.log().Info("linear connected", "org", org, "workspace", who.OrgID, "by", by)
-	e.recordConnection(ctx, r, org, by, "Linear", who.OrgName, true)
+	e.host.Log().Info("linear connected", "org", org, "workspace", who.OrgID, "by", by)
+	e.host.Connection(r, org, by, "Linear", who.OrgName, true)
 	return who, nil
 }
 
-// Run implements extensionapi.Background: proactively refreshes expiring OAuth access tokens (which
-// last a day) and prunes expired 30-day routes and webhook dedupe entries until ctx ends.
+// Run implements sdk.Background: until ctx ends, it keeps OAuth access tokens (which last a day) fresh and
+// drops routes past routeTTL.
 func (e *Ext) Run(ctx context.Context) {
-	interval := e.RefreshInterval
-	if interval <= 0 {
-		interval = defaultRefreshInterval
-	}
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(cmp.Or(e.RefreshInterval, time.Hour))
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := e.Maintenance(ctx); err != nil {
-				e.log().Warn("linear background maintenance", "err", err)
-			}
-		}
-	}
-}
-
-// Maintenance performs one pass of proactive OAuth token refresh and expired-route / dedupe cleanup.
-func (e *Ext) Maintenance(ctx context.Context) error {
-	window := e.RefreshWindow
-	if window <= 0 {
-		window = defaultRefreshWindow
-	}
-	seen := map[string]bool{}
-	var errs []error
-
-	handleOrg := func(org string, st state) {
-		if seen[org] {
-			return
-		}
-		seen[org] = true
-		if e.oauth() && len(st.Installs) > 0 {
-			in := st.Installs[0]
-			if in.TokenSealed != "" && in.RefreshSealed != "" && time.Until(in.Expires) <= window {
-				if _, err := e.refreshTokenWithin(ctx, org, window); err != nil {
-					e.log().Warn("linear token refresh failed", "org", org, "err", err)
-					errs = append(errs, fmt.Errorf("refresh %s: %w", org, err))
-				}
-			}
-		}
-		now := time.Now().UTC()
-		hasExpired := false
-		for _, r := range st.Routes {
-			if now.Sub(r.At) > routeTTL {
-				hasExpired = true
-				break
-			}
-		}
-		if hasExpired {
-			if err := e.update(ctx, org, func(cur *state) error {
-				cur.Routes = slices.DeleteFunc(cur.Routes, func(r Route) bool { return now.Sub(r.At) > routeTTL })
+			err := e.host.Each(Name, func(org string, raw json.RawMessage) error {
+				e.maintain(ctx, org, raw)
 				return nil
-			}); err != nil {
-				errs = append(errs, fmt.Errorf("prune routes %s: %w", org, err))
+			})
+			if err != nil {
+				e.host.Log().Warn("linear background maintenance", "err", err)
 			}
 		}
 	}
-
-	if e.host != nil {
-		if err := e.host.Each(Name, func(org string, raw json.RawMessage) error {
-			var st state
-			if err := json.Unmarshal(raw, &st); err != nil {
-				return err
-			}
-			handleOrg(org, st)
-			return nil
-		}); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
 }
 
-// ExpireTokenForTest marks an org's OAuth token as expired, so the next call refreshes it.
-func (e *Ext) ExpireTokenForTest(org string) {
-	_ = e.update(context.Background(), org, func(st *state) error {
-		for i := range st.Installs {
-			st.Installs[i].Expires = time.Now().Add(-time.Minute)
+// maintain refreshes one org's OAuth token when it expires within RefreshWindow, and drops its old routes.
+func (e *Ext) maintain(ctx context.Context, org string, raw json.RawMessage) {
+	var st state
+	if err := json.Unmarshal(raw, &st); err != nil {
+		e.host.Log().Warn("linear state unreadable", "org", org, "err", err)
+		return
+	}
+	window := cmp.Or(e.RefreshWindow, 2*time.Hour)
+	if e.oauth() && len(st.Installs) > 0 && st.Installs[0].RefreshSealed != "" && time.Until(st.Installs[0].Expires) <= window {
+		if _, err := e.refreshTokenWithin(ctx, org, window); err != nil {
+			e.host.Log().Warn("linear token refresh failed", "org", org, "err", err)
 		}
-		return nil
-	})
+	}
+	old := func(r Route) bool { return time.Since(r.At) > routeTTL }
+	if !slices.ContainsFunc(st.Routes, old) {
+		return
+	}
+	err := e.update(ctx, org, func(st *state) error { st.Routes = slices.DeleteFunc(st.Routes, old); return nil })
+	if err != nil {
+		e.host.Log().Warn("linear routes not pruned", "org", org, "err", err)
+	}
 }

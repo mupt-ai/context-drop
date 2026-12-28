@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
 )
 
 func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
@@ -30,7 +30,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	laptop.Confirms = true
 	laptop.Mu.Unlock()
 
-	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
+	requiretest.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
 	if got := fs.called("tooling.tokens.rotate"); len(got) != 1 || got[0]["refresh_token"] != "xoxe-refresh-1" {
 		t.Fatalf("rotate %v", got)
 	}
@@ -48,7 +48,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	var raw []byte
 	_ = o.Server.Store().EachExtension("slack", func(_ string, d json.RawMessage) error { raw = append(raw, d...); return nil })
 	for _, secret := range []string{"xoxb-own", "own-signing", "xoxe.xoxp-rotated", "xoxe-refresh-2"} {
-		require.That(t, !bytes.Contains(raw, []byte(secret)), "%s stored in the clear", secret)
+		requiretest.That(t, !bytes.Contains(raw, []byte(secret)), "%s stored in the clear", secret)
 	}
 
 	// Agent posts via own bot token with no borrowed username.
@@ -63,7 +63,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	ev := func(id string, e map[string]any) int { return o.botEvent(t, "A0000002", "own-signing", id, e) }
 	const dmTS = "1700000020.000000"
 	dm := msgEvent("U0000ALX", "D0000ALX", "yes", dmTS)
-	require.Equal(t, o.botEvent(t, "A0000002", "signing", "E1", dm), http.StatusUnauthorized)
+	requiretest.Equal(t, o.botEvent(t, "A0000002", "signing", "E1", dm), http.StatusUnauthorized)
 	ev("E2", dm)
 	waitFor(t, "DM delivered", func() bool { return laptop.SentCount() == 1 })
 	time.Sleep(100 * time.Millisecond)
@@ -119,7 +119,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		}
 	}
 	slices.Sort(channels)
-	require.Slice(t, channels, []string{"C0000DEP", "D0000ALX"})
+	requiretest.Slice(t, channels, []string{"C0000DEP", "D0000ALX"})
 	laptop.Mu.Lock()
 	laptop.AgentList = saved
 	laptop.Mu.Unlock()
@@ -142,8 +142,8 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
-	app := func(remove bool) []hires.HireApp {
-		var out struct{ Apps []hires.HireApp }
+	app := func(remove bool) []hireapi.HireApp {
+		var out struct{ Apps []hireapi.HireApp }
 		o.post(t, "agents/app", map[string]any{"name": "ops", "remove": remove}, &out)
 		return out.Apps
 	}
@@ -156,11 +156,7 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 	if err := o.c.Post(t.Context(), "slack/bots", slack.BotsRequest{Op: "create", Name: "Ghost", Agent: "agent-ghost"}, nil); err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
 		t.Fatalf("ghost hire bot: %v", err)
 	}
-	for _, old := range []string{"hire", "persistent"} {
-		err := o.c.Post(t.Context(), "slack/bots", map[string]string{"op": "create", "name": "Older", old: "ops"}, nil)
-		require.That(t, err != nil && strings.Contains(err.Error(), "--agent agent-ops"), "legacy key %q: %v", old, err)
-	}
-	require.Equal(t, len(mine()), 0)
+	requiretest.Equal(t, len(mine()), 0)
 
 	if made := app(false); len(made) != 1 || !made[0].Made || made[0].Name != "ops" || made[0].Title != "Slack" || made[0].InstallURL == "" {
 		t.Fatalf("made: %+v", made)
@@ -169,7 +165,7 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 		t.Fatalf("bots: %+v", all)
 	}
 	again := app(false)
-	require.That(t, len(again) == 1 && !again[0].Made && again[0].InstallURL != "" && len(mine()) == 1, "asked again: %+v", again)
+	requiretest.That(t, len(again) == 1 && !again[0].Made && again[0].InstallURL != "" && len(mine()) == 1, "asked again: %+v", again)
 	o.installOAuth(t, again[0].InstallURL)
 	if got := app(false); len(got) != 1 || got[0].Made || got[0].InstallURL != "" {
 		t.Fatalf("after install: %+v", got)
@@ -190,7 +186,7 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 	if got := answer("hi"); got["channel"] != "D0000ALX" || got["thread_ts"] != nil || o.slack.auths("chat.postMessage")[0] != "Bearer xoxb-own" {
 		t.Fatalf("top-level DM: %v", got)
 	}
-	if _, got := o.slackTool(t, ops, "1700000070.000000", "message_slack"); !strings.Contains(got, "sent to channel D0000ALX, at the top of the DM") {
+	if _, got := o.slackTool(t, ops, "1700000070.000000", "send"); !strings.Contains(got, "Posted at the top of slack:D0000ALX.") {
 		t.Fatalf("tool result = %q", got)
 	}
 	o.botEvent(t, appID, "own-signing", "E2", threadEvent("U0000ALX", "D0000ALX", "1700000070.000000", "in a thread", "1700000071.000000"))
@@ -214,7 +210,7 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
 	ctx := t.Context()
-	require.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
+	requiretest.NoError(t, c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
 	revoke := func(token string, spent bool) {
 		fs.mu.Lock()
 		fs.revoked, fs.spent = token, spent
@@ -259,7 +255,7 @@ func makePNG(t *testing.T, w, h int, noisy bool) []byte {
 		}
 	}
 	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, img))
+	requiretest.NoError(t, png.Encode(&buf, img))
 	return buf.Bytes()
 }
 
@@ -291,7 +287,7 @@ func (o *staffed) upload(id, channel, mimetype string, size int, d fakeDownload,
 func toldNoSecrets(t *testing.T, given string) {
 	t.Helper()
 	for _, leak := range []string{"files.slack.com", "files-pri", "url_private", "xoxb-", "Bearer", "127.0.0.1"} {
-		require.That(t, !strings.Contains(given, leak), "agent input %q leaked %s", given, leak)
+		requiretest.That(t, !strings.Contains(given, leak), "agent input %q leaked %s", given, leak)
 	}
 }
 
@@ -398,7 +394,7 @@ func TestHireBotAttachmentsAndFilesReadReapproval(t *testing.T) {
 		t.Fatalf("re-approved bot: %+v", b)
 	}
 	approve(bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0].InstallURL)
-	require.Equal(t, len(o.slack.called("apps.manifest.update")), updates+1)
+	requiretest.Equal(t, len(o.slack.called("apps.manifest.update")), updates+1)
 	o.botEvent(t, made.AppID, "own-signing", "E5", fileEvent("fixed", "1700000110.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG))))
 	if got = settled("1700000110.000000", 3); len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(shotPNG) {
 		t.Fatalf("after re-approval: images=%d", len(got.Images))
@@ -449,12 +445,12 @@ func TestOrgAppAttachmentValidationAndLimits(t *testing.T) {
 		o.slackEvent(t, fmt.Sprintf("E%d", i), fileEvent("look", ts, shot(id, c.name, "image/png", len(shotPNG))))
 		got := turnOf(t, w, "ts: "+ts)
 		toldNoSecrets(t, got.Text)
-		require.That(t, !(c.want == "" && (len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(c.d.Body))), "%s: got %d images", c.name, len(got.Images))
+		requiretest.That(t, !(c.want == "" && (len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(c.d.Body))), "%s: got %d images", c.name, len(got.Images))
 		if c.want != "" && (len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: "+c.name+" ("+c.want+")")) {
 			t.Fatalf("%s: text=%q images=%d, want %q", c.name, got.Text, len(got.Images), c.want)
 		}
 		scope, saved := o.slackJournalEntry(t, ops, ts, "journal for "+ts, func(e slackJournalEntry) bool { return e.Role == "user" })
-		require.That(t, scope == got.Scope && saved.Text == got.Text && slices.Equal(saved.Images, got.Images), "%s: journal mismatch", c.name)
+		requiretest.That(t, scope == got.Scope && saved.Text == got.Text && slices.Equal(saved.Images, got.Images), "%s: journal mismatch", c.name)
 	}
 	if elsewhere.Load() != 0 || slices.ContainsFunc(o.fetched(), func(a string) bool { return a != "Bearer xoxb-secret" }) {
 		t.Fatalf("off-host=%d fetched=%v", elsewhere.Load(), o.fetched())
@@ -469,7 +465,7 @@ func TestScreenshotNotFetchedAfterBotUninstalled(t *testing.T) {
 	o.botEvent(t, app, "own-signing", "E2", fileEvent("this", "1700000101.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG))))
 	waitFor(t, "screenshot queued", func() bool {
 		var n int
-		return o.Server.Store().DB().QueryRow(`SELECT count(*) FROM receipts WHERE message LIKE ?`, "%/1700000101.000000/%").Scan(&n) == nil && n == 1
+		return o.Server.Store().DB().QueryRow(`SELECT count(*) FROM message_receipts WHERE ext_message LIKE ?`, "%/1700000101.000000/%").Scan(&n) == nil && n == 1
 	})
 	o.botEvent(t, app, "own-signing", "E3", map[string]any{"type": "app_uninstalled"})
 	waitFor(t, "bot uninstalled", func() bool { return !bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0].Installed })

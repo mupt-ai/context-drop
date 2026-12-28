@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // fakeLinearAPI simulates Linear's GraphQL and OAuth token endpoints for unit tests.
@@ -92,7 +92,7 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type memHost struct {
-	extensionapi.Host
+	sdk.Host
 	mu     sync.Mutex
 	states map[string]json.RawMessage
 	keys   map[string]string
@@ -108,12 +108,12 @@ func newMemHost() *memHost {
 	}
 }
 
-func (m *memHost) Authed(fn func(http.ResponseWriter, *http.Request, extensionapi.Caller)) http.HandlerFunc {
+func (m *memHost) Authed(fn func(http.ResponseWriter, *http.Request, sdk.Caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		fn(w, r, extensionapi.NewCaller(r.PathValue("org"), "laptop", "", nil))
+		fn(w, r, sdk.NewCaller(r.PathValue("org"), "laptop", "", nil))
 	}
 }
-func (m *memHost) Approved(http.ResponseWriter, *http.Request, extensionapi.Caller, string, string) bool {
+func (m *memHost) Approved(http.ResponseWriter, *http.Request, sdk.Caller, string, string) bool {
 	return true
 }
 func (m *memHost) Each(_ string, fn func(string, json.RawMessage) error) error {
@@ -161,7 +161,7 @@ func (m *memHost) Claim(_, key, org string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if prev, ok := m.keys[key]; ok && prev != org {
-		return extensionapi.ErrTaken
+		return sdk.ErrTaken
 	}
 	m.keys[key] = org
 	return nil
@@ -233,15 +233,15 @@ func TestManifestValidatesAndCommandsWorkInProcess(t *testing.T) {
 		t.Fatalf("Manifest.Validate: %v", err)
 	}
 
-	caller := extensionapi.NewCaller("acme", "laptop", "", nil)
+	caller := sdk.NewCaller("acme", "laptop", "", nil)
 	ctx := context.Background()
 
 	// API-key fallback mode (no ClientID): install returns StepForm, then FormValues["key"] connects.
-	formRes, err := ext.HandleCommand(ctx, extensionapi.CommandRequest{Org: "acme", Caller: caller, Command: []string{"install"}})
-	if err != nil || formRes.Done || len(formRes.Steps) != 1 || formRes.Steps[0].Kind != extensionapi.StepForm {
+	formRes, err := ext.HandleCommand(ctx, sdk.CommandRequest{Org: "acme", Caller: caller, Command: []string{"install"}})
+	if err != nil || formRes.Done || len(formRes.Steps) != 1 || formRes.Steps[0].Kind != sdk.StepForm {
 		t.Fatalf("api-key fallback form = %+v, %v", formRes, err)
 	}
-	doneRes, err := ext.HandleCommand(ctx, extensionapi.CommandRequest{
+	doneRes, err := ext.HandleCommand(ctx, sdk.CommandRequest{
 		Org:        "acme",
 		Caller:     caller,
 		Command:    []string{"install"},
@@ -252,11 +252,11 @@ func TestManifestValidatesAndCommandsWorkInProcess(t *testing.T) {
 	}
 
 	// Status and uninstall via HandleCommand.
-	statusRes, err := ext.HandleCommand(ctx, extensionapi.CommandRequest{Org: "acme", Caller: caller, Command: []string{"status"}})
+	statusRes, err := ext.HandleCommand(ctx, sdk.CommandRequest{Org: "acme", Caller: caller, Command: []string{"status"}})
 	if err != nil || !strings.Contains(statusRes.Steps[0].Text, "Acme") {
 		t.Fatalf("status command = %+v, %v", statusRes, err)
 	}
-	if _, err := ext.HandleCommand(ctx, extensionapi.CommandRequest{Org: "acme", Caller: caller, Command: []string{"uninstall"}}); err != nil {
+	if _, err := ext.HandleCommand(ctx, sdk.CommandRequest{Org: "acme", Caller: caller, Command: []string{"uninstall"}}); err != nil {
 		t.Fatalf("api-key uninstall: %v", err)
 	}
 	fl.mu.Lock()
@@ -312,7 +312,7 @@ func TestBackgroundDailyTokenRefreshAndRoutePruning(t *testing.T) {
 	cancel()
 	<-done
 
-	if _, perr := ext.Send(ctx, extensionapi.NewCaller("acme", "laptop", "", nil), "linear:ENG-1", "hi", "laptop", ""); perr != nil {
+	if _, perr := ext.Send(ctx, sdk.NewCaller("acme", "laptop", "", nil), "linear:ENG-1", "hi", "laptop", ""); perr != nil {
 		t.Fatalf("Send after background refresh: %v", perr)
 	}
 	fl.mu.Lock()
@@ -327,4 +327,14 @@ func TestBackgroundDailyTokenRefreshAndRoutePruning(t *testing.T) {
 	if _, ok := ext.routed("acme", "issue-new"); !ok {
 		t.Fatal("active route was lost")
 	}
+}
+
+// ExpireTokenForTest marks an org's OAuth token as expired, so the next call refreshes it.
+func (e *Ext) ExpireTokenForTest(org string) {
+	_ = e.update(context.Background(), org, func(st *state) error {
+		for i := range st.Installs {
+			st.Installs[i].Expires = time.Now().Add(-time.Minute)
+		}
+		return nil
+	})
 }

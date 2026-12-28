@@ -6,27 +6,24 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 func (o *staffed) people(t *testing.T) pool.Client {
 	t.Helper()
 	desk := &fakeMachine{Name: "desk", AgentList: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(desk)
-	db, ts := o.Server.Store().DB(), time.Now().UTC().Format(time.RFC3339)
+	db := o.Server.Store().DB()
 	exec := func(q string, args ...any) {
 		_, err := db.Exec(q, args...)
-		require.NoError(t, err)
+		requiretest.NoError(t, err)
 	}
-	for _, p := range [][3]string{{"u_ada", "Ada", "laptop"}, {"u_bob", "Bob", "desk"}} {
-		exec(`INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)`, p[0], p[0]+"@example.com", p[1], ts)
+	for _, p := range [][4]string{{"u_ada", "Ada", "laptop", "U0000ALX"}, {"u_bob", "Bob", "desk", "U0000BOB"}} {
+		link(t, &org{o.Org}, p[3], p[0], p[1])
 		exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, p[2], p[0])
-		exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', ?, 'member', ?)`, p[0], ts)
 	}
-	o.post(t, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil)
-	require.NoError(t, c.Post(t.Context(), "slack/members", map[string]string{"op": "add", "user": "@bob"}, nil))
 	waitFor(t, "desk's agents", func() bool { return len(o.Server.Agents("acme")) == 2 })
 	return c
 }
@@ -71,7 +68,7 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 
 	// An agent's DM thread stays its own while a top-level DM goes to the front hire with the waiting-agent hint.
 	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	o.slackEvent(t, "E5", threadEvent("U0000ALX", "D0000ALX", ts, "us-east", "1700000041.000000"))
 	waitFor(t, "thread reply to laptop agent", func() bool { return o.laptop.SentCount() == 1 })
@@ -86,38 +83,38 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 	o.slackEvent(t, "E7", threadEvent("U0000ALX", "C0000DEP", "1700000031.000000", "still on the old thread?", "1700000033.000000"))
 	time.Sleep(300 * time.Millisecond)
 	res, err := o.c.Read(ctx, fresh, pool.ReadOptions{})
-	require.NoError(t, err)
-	require.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "still on the old thread?") }), "recreated hire inherited old thread")
+	requiretest.NoError(t, err)
+	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "still on the old thread?") }), "recreated hire inherited old thread")
 }
 
 func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	agents := newAgents(t, "")
 	o := staffedOrg(t, agents)
 	w, desk, ops := fakeWorkerOf(t, agents), o.people(t), o.ops(t)
-	mine := o.create(t, o.c, hires.Settings{Name: "ada", Machines: []string{"laptop"}})
+	mine := o.create(t, o.c, hireapi.Settings{Name: "ada", Machines: []string{"laptop"}})
 	ctx := t.Context()
 
 	// Channel traffic does not grant posting; only an explicit channel grant does.
 	o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000030.000000"))
 	o.sendTo(t, ops, "post in C0000DEP: the deploy is out")
-	if got := said(t, o.c, ops, "tool message_slack:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given channel C0000DEP") || len(o.posts()) != 0 {
+	if got := said(t, o.c, ops, "tool send:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given channel C0000DEP") || len(o.posts()) != 0 {
 		t.Fatalf("ungranted channel post: %q posts=%v", got, o.posts())
 	}
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
 	o.sendTo(t, ops, "post in C0000DEP: now it is out")
 	waitFor(t, "granted channel post", func() bool { return len(o.posts()) == 1 })
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["text"] != "now it is out" {
 		t.Fatalf("posted %v", got)
 	}
 
-	// Denying message_agent prevents messaging machine agents while still answering Slack.
-	o.post(t, "agents/edit", hires.Settings{Name: "ops", Deny: []string{"message_agent"}}, nil)
+	// Denying send_to_agents prevents messaging machine agents while still answering Slack.
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_agents"}}, nil)
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.dm(t, "E2", "still there?", "1700000060.000000")
-	waitFor(t, "DM answer without message_agent", func() bool { return len(o.posts()) == 2 })
-	require.Equal(t, o.laptop.SentCount(), 0)
+	waitFor(t, "DM answer without send_to_agents", func() bool { return len(o.posts()) == 2 })
+	requiretest.Equal(t, o.laptop.SentCount(), 0)
 
 	// Linked Slack accounts attribute turns to their machine owner in separate private journals.
 	o.slackEvent(t, "E3", msgEvent("U0000ALX", "D0000ALX", "call list_machines {}", "1700000950.000000"))
@@ -133,11 +130,11 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 
 	// Personal hire reaches only granted machines/people and rejects other members' machines.
 	o.sendTo(t, mine, "list agents")
-	if got := said(t, o.c, mine, "tool list_agents:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
-		t.Fatalf("Ada hire list_agents: %q", got)
+	if got := said(t, o.c, mine, "tool members:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
+		t.Fatalf("Ada hire members: %q", got)
 	}
 	o.sendTo(t, mine, "post in @bob: hello")
-	require.Contains(t, said(t, o.c, mine, "tool message_slack:"), "messages only Ada directly")
+	requiretest.Contains(t, said(t, o.c, mine, "tool send:"), "messages only Ada directly")
 	before := len(o.posts())
 	o.sendTo(t, mine, "post in @alex: hello")
 	waitFor(t, "DM to Ada", func() bool { return len(o.posts()) == before+1 })

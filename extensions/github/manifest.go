@@ -1,27 +1,24 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 func init() {
-	extensionapi.Register(Name, Build)
+	sdk.Register(Name, Build)
 }
 
 // Build constructs the in-process GitHub extension from environment configuration.
-func Build(_ context.Context, cfg extensionapi.BuildContext) (extensionapi.Extension, error) {
+func Build(_ context.Context, cfg sdk.BuildContext) (sdk.Extension, error) {
 	app := App{
 		Slug:         strings.TrimSpace(cfg.Env("CONTEXT_DROP_GITHUB_APP_SLUG")),
 		ClientID:     strings.TrimSpace(cfg.Env("CONTEXT_DROP_GITHUB_APP_CLIENT_ID")),
@@ -58,23 +55,16 @@ const ModTypes = `export interface GitHubClient {
 }
 `
 
-func mustSchema(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
-}
-
 func schemaObj(required []string, props map[string]any) json.RawMessage {
 	m := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
 		m["required"] = required
 	}
-	return mustSchema(m)
+	raw, _ := json.Marshal(m)
+	return raw
 }
 
 func schemaStr(desc string) map[string]any {
-	if desc == "" {
-		return map[string]any{"type": "string"}
-	}
 	return map[string]any{"type": "string", "description": desc}
 }
 
@@ -82,38 +72,38 @@ func schemaNum(desc string) map[string]any {
 	return map[string]any{"type": "number", "description": desc}
 }
 
-// Manifest implements extensionapi.Manifested.
-func (e *Ext) Manifest() extensionapi.Manifest {
-	return extensionapi.Manifest{
+// Manifest implements sdk.Manifested.
+func (e *Ext) Manifest() sdk.Manifest {
+	return sdk.Manifest{
 		Name:        Name,
-		APIVersion:  extensionapi.ManifestAPIVersion,
+		APIVersion:  sdk.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",
 		Description: "Repository-scoped GitHub read and bounded write access for hires and mods.",
-		Features: []extensionapi.Feature{
-			extensionapi.FeatureTools,
-			extensionapi.FeatureBackground,
-			extensionapi.FeatureCapabilities,
-			extensionapi.FeatureConnect,
-			extensionapi.FeatureForm,
-			extensionapi.FeatureSummary,
-			extensionapi.FeatureDisconnect,
-			extensionapi.FeatureWebhooks,
-			extensionapi.FeatureCommands,
+		Features: []sdk.Feature{
+			sdk.FeatureTools,
+			sdk.FeatureBackground,
+			sdk.FeatureCapabilities,
+			sdk.FeatureConnect,
+			sdk.FeatureForm,
+			sdk.FeatureSummary,
+			sdk.FeatureDisconnect,
+			sdk.FeatureWebhooks,
+			sdk.FeatureCommands,
 		},
-		Capabilities: []extensionapi.CapabilitySpec{
+		Capabilities: []sdk.CapabilitySpec{
 			{Name: "github:read", Description: "Read attached GitHub repositories", Methods: Reads},
 			{Name: "github:write", Description: "Bounded write operations on attached GitHub repositories", Methods: Writes, RequiresOwner: true},
 		},
-		Webhooks: []extensionapi.WebhookSpec{
+		Webhooks: []sdk.WebhookSpec{
 			{Path: "/v1/github/oauth", Methods: []string{"GET"}, Public: true, Description: "GitHub App installation OAuth callback"},
 		},
-		Commands: []extensionapi.CommandSpec{
+		Commands: []sdk.CommandSpec{
 			{
 				Name:  "install",
 				Use:   "install",
 				Short: "Install the GitHub App or connect with a fine-grained token",
-				Flags: []extensionapi.FlagSpec{
+				Flags: []sdk.FlagSpec{
 					{Name: "token", Type: "bool", Description: "use a fine-grained personal access token instead of the GitHub App"},
 				},
 			},
@@ -121,7 +111,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Name:  "status",
 				Use:   "status",
 				Short: "Show the org's GitHub connection",
-				Flags: []extensionapi.FlagSpec{
+				Flags: []sdk.FlagSpec{
 					{Name: "json", Type: "bool", Description: "print JSON"},
 				},
 			},
@@ -131,7 +121,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 				Short: "Disconnect the org from GitHub",
 			},
 		},
-		Tools: []extensionapi.ToolSpec{
+		Tools: []sdk.ToolSpec{
 			{
 				HireDefault: true,
 				Name:        "github_list", Label: "List", Description: "List PRs, issues, commits or branches in an attached repository.",
@@ -146,7 +136,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"prefix": schemaStr("Branch prefix"),
 					"limit":  schemaNum("1 to 100"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				HireDefault: true,
@@ -157,13 +147,13 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"view":   schemaStr("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
 					"cursor": schemaStr("Cursor from the previous page of this view"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				HireDefault: true,
 				Name:        watchTool, FollowUpRead: "github_read_pr", Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a merge, CI failure, conflict or behind-base status. Best effort, survives restart but ends on grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
-				Audience:    []extensionapi.ToolAudience{extensionapi.AudienceHires}, RequiresRepos: true,
+				Audience:    []sdk.ToolAudience{sdk.AudienceHires}, RequiresRepos: true,
 			},
 			{
 				HireDefault: true,
@@ -172,7 +162,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":  schemaStr("owner/repo"),
 					"issue": schemaNum("Issue number"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_file", Label: "Read Files", Description: "Read a file or list a directory.",
@@ -181,7 +171,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"path": schemaStr("Repository-relative path, empty for root"),
 					"ref":  schemaStr("Branch, tag or commit"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				HireDefault: true,
@@ -192,7 +182,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"run_id":       schemaNum("One run ID"),
 					"include_jobs": map[string]any{"type": "boolean"},
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_job_log", Label: "Read Job Logs", Description: "Read the end of an Actions job log.",
@@ -201,7 +191,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"job_id": schemaNum("Actions job ID"),
 					"tail":   schemaNum("Last 1 to 2000 lines (default 100)"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_issue", Label: "Manage Issues", Description: "Create, update or close an issue.",
@@ -212,7 +202,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"title":  schemaStr("Issue title"),
 					"body":   schemaStr("Issue body"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_comment", Label: "Comment", Description: "Comment on an issue or PR.",
@@ -221,7 +211,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"number": schemaNum("Issue or PR number"),
 					"body":   schemaStr("Comment text"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_close_pr", Label: "Close PRs", Description: "Close an open PR.",
@@ -229,7 +219,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo": schemaStr("owner/repo"),
 					"pr":   schemaNum("PR number"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_delete_branch", Label: "Delete Branches", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
@@ -237,7 +227,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"branch": schemaStr("Branch name"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rebase_pr", Label: "Rebase PRs", Description: "Request a rebase of the PR head onto its base.",
@@ -246,7 +236,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"pr":       schemaNum("PR number"),
 					"head_sha": schemaStr("Expected full PR head SHA"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rerun_failed_ci", Label: "Rerun Failed CI", Description: "Rerun failed jobs of one Actions run.",
@@ -254,7 +244,7 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"repo":   schemaStr("owner/repo"),
 					"run_id": schemaNum("Workflow run ID"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_squash_merge_pr", Label: "Squash-Merge PRs", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
@@ -265,19 +255,19 @@ func (e *Ext) Manifest() extensionapi.Manifest {
 					"subject":  schemaStr("Squash commit title"),
 					"body":     schemaStr("Squash commit message"),
 				}),
-				Audience: []extensionapi.ToolAudience{extensionapi.AudienceHires}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []sdk.ToolAudience{sdk.AudienceHires}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 		},
-		Summary:  &extensionapi.SummaryDescriptor{Title: "GitHub", Icon: "github", Setup: "cdrop github install"},
-		Connect:  &extensionapi.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
+		Summary:  &sdk.SummaryDescriptor{Title: "GitHub", Icon: "github", Setup: "cdrop github install"},
+		Connect:  &sdk.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
 		ModTypes: ModTypes,
 	}
 }
 
 const toolBudget = 24_000
 
-// CallTool implements extensionapi.ToolHandler.
-func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, args json.RawMessage) (string, error) {
+// CallTool implements sdk.ToolHandler.
+func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json.RawMessage) (string, error) {
 	if tool == watchTool {
 		return e.subscribe(ctx, c, args)
 	}
@@ -285,192 +275,117 @@ func (e *Ext) CallTool(ctx context.Context, c extensionapi.Caller, tool string, 
 	if !ok || (!slices.Contains(Reads, method) && !slices.Contains(Writes, method)) {
 		return "", fmt.Errorf("github: unknown tool %q", tool)
 	}
-	if len(bytes.TrimSpace(args)) == 0 {
-		args = json.RawMessage("{}")
+	var in Input
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/"+c.Org+"/github/"+method, bytes.NewReader(args))
+	result, err := e.call(ctx, c, method, in)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	e.handleTool(rec, req, c, method)
-	if rec.Code >= 300 {
-		var fail struct {
-			Error *pool.Error `json:"error"`
-		}
-		if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
-			return "", errors.New(fail.Error.Message)
-		}
-		return "", fmt.Errorf("github/%s failed (%d): %s", method, rec.Code, strings.TrimSpace(rec.Body.String()))
+	raw, err := json.MarshalIndent(result, "", " ")
+	if err != nil {
+		return "", err
 	}
-	var pretty bytes.Buffer
-	raw := rec.Body.Bytes()
 	out := string(raw)
-	if json.Indent(&pretty, raw, "", " ") == nil {
-		out = pretty.String()
-	}
 	if len(out) > toolBudget {
 		out = "… (earlier part cut)\n" + out[len(out)-toolBudget:]
 	}
 	return out, nil
 }
 
-// HandleCommand implements extensionapi.CommandHandler for `cdrop github install|status|uninstall`.
-func (e *Ext) HandleCommand(ctx context.Context, req extensionapi.CommandRequest) (extensionapi.CommandResponse, error) {
-	org := req.Org
-	if org == "" {
-		org = req.Caller.Org
-	}
-	sub := ""
-	if len(req.Command) > 0 {
-		sub = req.Command[0]
-	}
-	switch sub {
+// HandleCommand implements sdk.CommandHandler for `cdrop github install|status|uninstall`.
+func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	switch sub := strings.Join(req.Command, " "); sub {
 	case "status":
-		sum := e.Summary(ctx, org)
-		if b, _ := req.Flags["json"].(bool); b {
-			raw, _ := json.Marshal(struct {
-				extensionapi.Summary
-				AppAvailable bool `json:"app_available"`
-			}{sum, e.App.Slug != ""})
-			return extensionapi.CommandResponse{
-				Done:  true,
-				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepJSON, JSON: raw}},
-			}, nil
-		}
-		if !sum.Connected {
-			if !sum.Connect {
-				return extensionapi.CommandResponse{Done: true, Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: sum.Detail}}}, nil
-			}
-			return extensionapi.CommandResponse{
-				Done:  true,
-				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", org)}},
-			}, nil
-		}
-		return extensionapi.CommandResponse{
-			Done:  true,
-			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is connected to GitHub (%s).", org, sum.Detail)}},
-		}, nil
-
+		return e.commandStatus(ctx, req), nil
 	case "uninstall":
-		if perr := e.checkApproval(ctx, req.Caller, "github.disconnect", ""); perr != nil {
-			return extensionapi.CommandResponse{}, perr
-		}
-		if _, err := e.Disconnect(ctx, org); err != nil {
-			return extensionapi.CommandResponse{}, err
-		}
-		e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", false)
-		return extensionapi.CommandResponse{
-			Done:  true,
-			Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: fmt.Sprintf("Org %s is disconnected from GitHub.", org)}},
-		}, nil
-
+		return e.commandUninstall(ctx, req.Caller)
 	case "install":
-		usePAT, _ := req.Flags["token"].(bool)
-		pat := strings.TrimSpace(req.FormValues["token"])
-		if pat != "" && !usePAT {
-			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "token setup requires --token")
+		if usePAT, _ := req.Flags["token"].(bool); usePAT {
+			return e.commandInstallToken(ctx, req)
 		}
-		if pat != "" {
-			if perr := e.checkApproval(ctx, req.Caller, "github.connect", pat); perr != nil {
-				return extensionapi.CommandResponse{}, perr
-			}
-			if err := e.SetupForm(ctx, org, req.Caller.Machine, map[string]string{"token": pat}); err != nil {
-				return extensionapi.CommandResponse{}, err
-			}
-			e.host.Connection(nil, org, req.Caller.Machine, "GitHub", "", true)
-			return extensionapi.CommandResponse{
-				Done:  true,
-				Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "GitHub connected."}},
-			}, nil
-		}
-		if usePAT {
-			return extensionapi.CommandResponse{
-				Steps: []extensionapi.CommandStep{{
-					Kind:  extensionapi.StepForm,
-					Title: "Connect GitHub",
-					Note:  "Give a fine-grained GitHub personal access token with read access to the repositories agents may use.",
-					Fields: []extensionapi.Field{{
-						Name:   "token",
-						Label:  "Fine-Grained Token",
-						Hint:   "github_pat_...",
-						Secret: true,
-					}},
-				}},
-			}, nil
-		}
-		if e.App.Slug == "" {
-			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
-		}
-		if req.Poll && req.Continuation != "" {
-			var prev time.Time
-			if raw, err := e.host.Unseal(req.Continuation); err == nil {
-				_ = prev.UnmarshalText([]byte(raw))
-			}
-			sum := e.Summary(ctx, org)
-			if sum.Connected && !sum.Since.Equal(prev) {
-				return extensionapi.CommandResponse{
-					Done:  true,
-					Steps: []extensionapi.CommandStep{{Kind: extensionapi.StepText, Text: "GitHub connected."}},
-				}, nil
-			}
-			return extensionapi.CommandResponse{
-				Steps: []extensionapi.CommandStep{{
-					Kind:         extensionapi.StepOpenAndWait,
-					Continuation: req.Continuation,
-					PollSeconds:  2,
-					TimeoutSec:   600,
-				}},
-			}, nil
-		}
-		if perr := e.checkApproval(ctx, req.Caller, "github.connect", ""); perr != nil {
-			return extensionapi.CommandResponse{}, perr
-		}
-		before := e.Summary(ctx, org)
-		sinceRaw, _ := before.Since.MarshalText()
-		cont, err := e.host.Seal(string(sinceRaw))
-		if err != nil {
-			return extensionapi.CommandResponse{}, err
-		}
-		state, err := extensionapi.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", org, req.Caller.Machine)
-		if err != nil {
-			return extensionapi.CommandResponse{}, err
-		}
-		link, ok := e.ConnectURL(org, state)
-		if !ok {
-			return extensionapi.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; use --token")
-		}
-		return extensionapi.CommandResponse{
-			Steps: []extensionapi.CommandStep{{
-				Kind:         extensionapi.StepOpenAndWait,
-				Label:        "Complete the GitHub App installation in your browser.",
-				URL:          link,
-				Open:         true,
-				Continuation: cont,
-				PollSeconds:  2,
-				TimeoutSec:   600,
-			}},
-		}, nil
+		return e.commandInstallApp(ctx, req)
+	default:
+		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
 	}
-	return extensionapi.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
 }
 
-func (e *Ext) checkApproval(ctx context.Context, c extensionapi.Caller, action, what string) *pool.Error {
-	approvalHdr := extensionapi.ApprovalHeader(ctx)
-	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/github", nil).WithContext(ctx)
-	if approvalHdr != "" {
-		req.Header.Set(pool.ApprovalHeader, approvalHdr)
+func (e *Ext) commandStatus(ctx context.Context, req sdk.CommandRequest) sdk.CommandResponse {
+	sum := e.Summary(ctx, req.Caller.Org)
+	if asJSON, _ := req.Flags["json"].(bool); asJSON {
+		raw, _ := json.Marshal(struct {
+			sdk.Summary
+			AppAvailable bool `json:"app_available"`
+		}{sum, e.App.Slug != ""})
+		return sdk.StepResponse(sdk.CommandStep{Kind: sdk.StepJSON, JSON: raw})
 	}
-	rec := httptest.NewRecorder()
-	if e.host.Approved(rec, req, c, action, what) {
-		return nil
+	switch {
+	case sum.Connected:
+		return sdk.TextResponse(fmt.Sprintf("Org %s is connected to GitHub (%s).", req.Caller.Org, sum.Detail))
+	case sum.Connect:
+		return sdk.TextResponse(fmt.Sprintf("Org %s is not connected to GitHub. Run `cdrop github install`.", req.Caller.Org))
 	}
-	var fail struct {
-		Error *pool.Error `json:"error"`
+	return sdk.TextResponse(sum.Detail)
+}
+
+func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandResponse, error) {
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.disconnect", ""); err != nil {
+		return sdk.CommandResponse{}, err
 	}
-	if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil {
-		return fail.Error
+	if _, err := e.Disconnect(ctx, c.Org); err != nil {
+		return sdk.CommandResponse{}, err
 	}
-	return pool.Errorf("approval_required", "owner approval required for %s", action)
+	e.host.Connection(nil, c.Org, c.Machine, "GitHub", "", false)
+	return sdk.TextResponse(fmt.Sprintf("Org %s is disconnected from GitHub.", c.Org)), nil
+}
+
+// commandInstallToken connects the org with a fine-grained personal access token, which it asks for first.
+func (e *Ext) commandInstallToken(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	c, pat := req.Caller, strings.TrimSpace(req.FormValues["token"])
+	if pat == "" {
+		return sdk.CommandResponse{Steps: []sdk.CommandStep{{
+			Kind:   sdk.StepForm,
+			Title:  "Connect GitHub",
+			Note:   "Give a fine-grained GitHub personal access token with read access to the repositories agents may use.",
+			Fields: []sdk.Field{{Name: "token", Label: "Fine-Grained Token", Hint: "github_pat_...", Secret: true}},
+		}}}, nil
+	}
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.connect", pat); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	if err := e.SetupForm(ctx, c.Org, c.Machine, map[string]string{"token": pat}); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	e.host.Connection(nil, c.Org, c.Machine, "GitHub", "", true)
+	return sdk.TextResponse("GitHub connected."), nil
+}
+
+// commandInstallApp has the person install the server's GitHub App in their browser, and waits. The
+// continuation is when the org was connected before, so a poll can tell a new connection from that one.
+func (e *Ext) commandInstallApp(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+	c := req.Caller
+	if e.App.Slug == "" {
+		return sdk.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
+	}
+	sum := e.Summary(ctx, c.Org)
+	since := sum.Since.Format(time.RFC3339Nano)
+	wait := sdk.CommandStep{Kind: sdk.StepOpenAndWait, Continuation: since, PollSeconds: 2, TimeoutSec: 600}
+	if req.Continuation != "" {
+		if sum.Connected && since != req.Continuation {
+			return sdk.TextResponse("GitHub connected."), nil
+		}
+		wait.Continuation = req.Continuation
+		return sdk.CommandResponse{Steps: []sdk.CommandStep{wait}}, nil
+	}
+	if err := sdk.CheckApproval(ctx, e.host, c, "github.connect", ""); err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	state, err := sdk.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
+	if err != nil {
+		return sdk.CommandResponse{}, err
+	}
+	wait.URL, _ = e.ConnectURL(c.Org, state)
+	wait.Label, wait.Open = "Complete the GitHub App installation in your browser.", true
+	return sdk.CommandResponse{Steps: []sdk.CommandStep{wait}}, nil
 }

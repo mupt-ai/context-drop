@@ -35,13 +35,13 @@ test("turn lifecycle: empty read, tools, idempotency, warm open, cold status/rec
 	w.forget("acme", "ops");
 	org.opens.length = 0;
 	const read = await w.post("/v1/read", readReq);
-	assert.ok(read.status === 200 && org.opens.length > 2 && org.opens.every((o) => o.page === true));
+	assert.ok(read.status === 200 && org.opens.length > 2);
 	assert.ok(read.body.entries.some((e: Body) => e.role === "user" && e.text.includes("who is working?")));
 	assert.ok(read.body.entries.some((e: Body) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")));
 	assert.deepEqual(read.body.entries.filter((e: Body) => e.role === "assistant" && e.text).map((e: Body) => e.text), ["first answer", "second answer", "third answer"]);
 });
 
-test("auth refusal, denied org tool, 409 log conflict, turn limit, and /v1/check validation", async (t) => {
+test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and key checks", async (t) => {
 	assert.equal((await w.post("/v1/check", {}, "wrong")).status, 401);
 	const org = await orgServer(t, { list_agents: () => "working" });
 	const deniedModel = await scriptedModel(t, [{ call: ["message_agent", { id: "x/y", text: "hi" }] }, (b) => ({ say: `told: ${JSON.stringify(b.messages.at(-1)).slice(0, 200)}` })]);
@@ -60,15 +60,16 @@ test("auth refusal, denied org tool, 409 log conflict, turn limit, and /v1/check
 	assert.deepEqual([(await w.post("/v1/check", { model: { provider: "custom", model: "fake", base_url: model.url }, key: "k" })).body, (await w.post("/v1/check", { model: { provider: "dari", model: "dari/routing", base_url: model.url }, key: "dari_k" })).body], [{ failed: "" }, { failed: "" }]);
 	assert.ok(model.seen[1].model === "dari/routing" && model.headers[1].authorization === "Bearer dari_k" && !!model.headers[1]["x-session-affinity"]);
 	const endpoint = await listen((req, res) => {
-		if (req.url === "/v1/models") { assert.equal(req.method, "GET"); if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401; return res.end(JSON.stringify({ data: [{ id: "one" }] })); }
-		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
 		if (req.url === "/unexpected") assert.fail("followed a redirect");
-		res.end("not JSON");
+		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
+		else if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
+		res.end(JSON.stringify({ data: [{ id: "one" }] }));
 	}, t);
-	const keyCheck = (path: string, key = "synthetic") => w.post("/v1/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key });
-	assert.equal((await keyCheck("v1")).body.failed, "");
-	assert.match((await keyCheck("v1", "wrong")).body.failed, /401/);
-	for (const path of ["redirect", "bad-json"]) assert.ok((await keyCheck(path)).status === 200 && /Could not verify/.test((await keyCheck(path)).body.failed));
+	const keyCheck = async (path: string, key: string) =>
+		(await w.post("/v1/credentials/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key })).body;
+	assert.deepEqual(await keyCheck("v1", "synthetic"), { checked: true });
+	assert.match((await keyCheck("v1", "wrong")).failed, /did not accept/);
+	assert.deepEqual(await keyCheck("redirect", "synthetic"), { checked: false });
 });
 
 test("Dari compaction, image filtering/limits, computer billing, and models.json catalog", async (t) => {
@@ -110,7 +111,7 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	assert.deepEqual([await pc("acme-bill", "b1", metered), await pc("acme-bill", "b2", metered), await pc("acme-down", "d1", metered), await pc("acme-own", "o1", { key: "fake_theirs" })], [1, 0, 0, undefined]);
 	assert.deepEqual(events, ["open acme-bill", "pause acme-bill", "open acme-down", "pause acme-down", "open acme-own"]);
 
-	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../internal/hires/models.json", import.meta.url), "utf8"));
+	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../core/hireapi/models.json", import.meta.url), "utf8"));
 	assert.ok(catalog.providers.some((p) => p.models.length > 0));
 	assert.deepEqual(catalog.providers.flatMap((p) => p.models.filter(({ id }) => !openModels({ provider: p.id, model: id }, "key").getModel(p.id, id)).map(({ id }) => `${p.id}/${id}`)), []);
 });

@@ -9,7 +9,7 @@ A Go package that runs inside the org server, sharing its database. It requires 
 
 ## Register a Package
 
-Register a factory in `init()` using `contextdrop.dev/context-drop/extensionapi`. A complete example is [`extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/extensions/example/example.go):
+Register a factory in `init()` using `contextdrop.dev/context-drop/extensions/sdk`. A complete example is [`extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/extensions/example/example.go):
 
 ```go
 package example
@@ -19,45 +19,45 @@ import (
 	"net/http"
 	"strings"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 func init() {
-	extensionapi.Register("example", func(_ context.Context, _ extensionapi.BuildContext) (extensionapi.Extension, error) {
+	sdk.Register("example", func(_ context.Context, _ sdk.BuildContext) (sdk.Extension, error) {
 		return &Ext{}, nil
 	})
 }
 
-type Ext struct{ host extensionapi.Host }
+type Ext struct{ host sdk.Host }
 
 func (e *Ext) Name() string            { return "example" }
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
-func (e *Ext) Register(_ *http.ServeMux, h extensionapi.Host) error {
+func (e *Ext) Register(_ *http.ServeMux, h sdk.Host) error {
 	e.host = h
 	return nil
 }
 
-func (e *Ext) Manifest() extensionapi.Manifest {
-	return extensionapi.Manifest{
+func (e *Ext) Manifest() sdk.Manifest {
+	return sdk.Manifest{
 		Name:    "example",
 		Version: "1.0.0",
 		Title:   "Example",
-		Targets: []extensionapi.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
+		Targets: []sdk.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
 	}
 }
 
-func (e *Ext) Send(ctx context.Context, c extensionapi.Caller, target, text, _, _ string) (extensionapi.SendResult, *extensionapi.Error) {
+func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, _, _ string) (sdk.SendResult, *sdk.Error) {
 	if !c.May("example") {
-		return extensionapi.SendResult{}, extensionapi.Errorf("forbidden", "mod lacks capability example")
+		return sdk.SendResult{}, sdk.Errorf("forbidden", "mod lacks capability example")
 	}
 	var last struct{ Target, Text string }
 	if err := e.host.Update(ctx, e.Name(), c.Org, &last, func() error {
 		last.Target, last.Text = target, text
 		return nil
 	}); err != nil {
-		return extensionapi.SendResult{}, extensionapi.Errorf("failed", "%v", err)
+		return sdk.SendResult{}, sdk.Errorf("failed", "%v", err)
 	}
-	return extensionapi.SendResult{ID: target}, nil
+	return sdk.SendResult{ID: target}, nil
 }
 ```
 
@@ -81,7 +81,7 @@ func main() {
 
 ## Feature to Go Interface Mapping
 
-Each optional interface in `extensionapi` maps to a manifest `Feature`:
+Each optional interface in `sdk` maps to a manifest `Feature`:
 
 | Feature | Go Interface | Purpose |
 | --- | --- | --- |

@@ -13,23 +13,23 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/hires"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
 )
 
 func setupLabSlack(t *testing.T, l lab) {
 	t.Helper()
 	values := map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}
-	require.Equal(t, l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": values}, nil), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": values}, nil), http.StatusOK)
 }
 
 func madeAt(t *testing.T, b *browser, name string) string {
 	t.Helper()
 	a, ok := consoleAgents(t, b)[name]
-	require.That(t, ok && !a.At.IsZero(), "%s: %+v, want an agent with the time it was made", name, a)
+	requiretest.That(t, ok && !a.At.IsZero(), "%s: %+v, want an agent with the time it was made", name, a)
 	return a.At.UTC().Format(time.RFC3339Nano)
 }
 
@@ -38,10 +38,10 @@ func slackWithBots(t *testing.T, l lab, agents ...string) string {
 	setupLabSlack(t, l)
 	for _, name := range agents {
 		who := l.Ada
-		if name == "bob" {
+		if name == "robbie" {
 			who = l.Bob
 		}
-		require.Equal(t, who.Call("POST", "agents/"+name+"/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+		requiretest.Equal(t, who.Call("POST", "agents/"+name+"/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 		u, _ := url.Parse(consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].InstallURL)
 		if code, page := get(t, l.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 			t.Fatalf("installing %s's bot: %d %s", name, code, page)
@@ -62,21 +62,21 @@ func TestAnOwnerSetsSlackUpFromTheConsole(t *testing.T) {
 	o, p := newAccounts(t, &slack.Ext{API: api})
 	laptop := o.Join(&fakeMachine{Name: "laptop"})
 	link, err := laptop.WebLogin(context.Background())
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	a, _ := signInAs(t, o, p, ada)
-	require.Equal(t, a.Call("POST", "join/"+path.Base(link), true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, a.Call("POST", "join/"+path.Base(link), true, nil, nil), http.StatusOK)
 	i := integration(t, a, "acme", "slack")
 	if i.Connected || i.Connect || len(i.Form) != 2 || i.Form[0].Value != "Drop" || !i.Form[1].Secret || i.FormLink == "" || i.Setup != "cdrop slack setup" {
 		t.Fatalf("Slack before: %+v, want a form to fill in, and the command", i)
 	}
-	require.That(t, i.Link == "" && i.LinkText == "" && i.IconApp == "", "unexpected app links before setup")
+	requiretest.That(t, i.Link == "" && i.LinkText == "" && i.IconApp == "", "unexpected app links before setup")
 	setUp := func(values map[string]string) int {
 		return a.Call("POST", "connections/slack/setup?org=acme", true, map[string]any{"values": values}, nil)
 	}
 	if code := setUp(map[string]string{"name": "Lab Agents", "refresh_token": "xoxe.xoxp-access"}); code != http.StatusBadRequest || len(fs.called("apps.manifest.create")) != 0 {
 		t.Fatalf("an access token for the refresh token: %d, want it refused", code)
 	}
-	require.Equal(t, setUp(map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}), http.StatusOK)
+	requiretest.Equal(t, setUp(map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}), http.StatusOK)
 	if i = integration(t, a, "acme", "slack"); i.Connected || !i.Connect || i.Detail != "“Lab Agents” not installed yet" || len(i.Form) != 0 {
 		t.Fatalf("Slack once set up: %+v, want the org's app to install with a click", i)
 	}
@@ -92,11 +92,11 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	o, p := newAccounts(t, &slack.Ext{API: api})
 	ctx := context.Background()
 	laptop := o.Join(&fakeMachine{Name: "laptop"})
-	require.NoError(t, laptop.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Lab Agents"}, nil))
+	requiretest.NoError(t, laptop.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Lab Agents"}, nil))
 	link, err := laptop.WebLogin(ctx)
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	a, _ := signInAs(t, o, p, ada)
-	require.Equal(t, a.Call("POST", "join/"+path.Base(link), true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, a.Call("POST", "join/"+path.Base(link), true, nil, nil), http.StatusOK)
 	if i := integration(t, a, "acme", "slack"); i.Connected || !i.Connect || i.Detail != "“Lab Agents” not installed yet" || i.SetupNote != "“Lab Agents” isn't installed in a workspace yet." || len(i.Facts) != 0 {
 		t.Fatalf("Slack before: %+v", i)
 	}
@@ -105,13 +105,13 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 		t.Fatalf("Connect: %d %s, want Slack's install page for the org's own app", code, at)
 	}
 	end := providerReturns(t, a, o.Srv.URL+"/v1/slack/oauth", url.Values{"code": {"c"}, "state": {at.Query().Get("state")}})
-	require.Equal(t, end.Fragment, "connections/slack=connected")
+	requiretest.Equal(t, end.Fragment, "connections/slack=connected")
 	i := integration(t, a, "acme", "slack")
-	require.That(t, i.Connected && !i.Connect && strings.HasPrefix(i.Detail, "Acme · “Lab Agents”"), "Slack after: %+v", i)
+	requiretest.That(t, i.Connected && !i.Connect && strings.HasPrefix(i.Detail, "Acme · “Lab Agents”"), "Slack after: %+v", i)
 	if i.LinkText != "Edit App" || i.Link != "https://api.slack.com/apps/A0000001/general" || i.IconApp != "A0000001" {
 		t.Fatalf("app link and icon: %q %q %q", i.LinkText, i.Link, i.IconApp)
 	}
-	if want := []extensionapi.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
+	if want := []sdk.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
 	}
 	if got := logged(t, a, "acme", evConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Slack | Acme" {
@@ -131,7 +131,7 @@ func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 		t.Fatal("a machine set a style that is too long")
 	}
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	reply := func(id, text, at string) pool.LocalSend {
 		t.Helper()
@@ -160,7 +160,7 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	ops := o.ops(t)
 	ctx := context.Background()
 	style := "Two sentences. No headers."
-	require.NoError(t, o.c.Post(ctx, "style", pool.StyleRequest{Text: &style}, nil))
+	requiretest.NoError(t, o.c.Post(ctx, "style", pool.StyleRequest{Text: &style}, nil))
 	own := o.ownBot(t, "ops")
 	deployer := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	o.installOAuth(t, deployer.InstallURL)
@@ -176,9 +176,9 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	o.botEvent(t, own, "own-signing", "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "through its bot", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000081.000000"})
 	answered("through its bot")
 	res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	for _, e := range res.Entries {
-		require.That(t, !strings.Contains(e.Text, pool.StyleNote(style)), "the hire was told the org's style: %q", e.Text)
+		requiretest.That(t, !strings.Contains(e.Text, pool.StyleNote(style)), "the hire was told the org's style: %q", e.Text)
 	}
 
 	o.botEvent(t, deployer.AppID, "own-signing", "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "to the deployer", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000082.000000"})
@@ -192,11 +192,11 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 
 func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	l, _, fs, laptop, _ := staffedLab(t)
-	orgApp := slackWithBots(t, l, "ops", "bob")
+	orgApp := slackWithBots(t, l, "ops", "robbie")
 	made := len(fs.called("apps.icon.set"))
 	at := func(b *browser, name string) string { return "?org=lab&at=" + url.QueryEscape(madeAt(t, b, name)) }
 	botOf := func(name string) string { return consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].ID }
-	opsBot, bobBot := botOf("ops"), botOf("bob")
+	opsBot, bobBot := botOf("ops"), botOf("robbie")
 	give := func(b *browser, agent, app string) (int, string) {
 		t.Helper()
 		return b.Send("POST", "agents/"+agent+"/photo/slack/"+app+at(b, agent), nil)
@@ -208,7 +208,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	if code, body := l.Ada.Send("PUT", "agents/ops/photo"+at(l.Ada, "ops"), picture(t, "png", 300, 200, color.RGBA{G: 200, A: 255})); code != http.StatusOK {
 		t.Fatalf("ops's picture: %d %s", code, body)
 	}
-	if code, body := l.Bob.Send("PUT", "agents/bob/photo"+at(l.Bob, "bob"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.Bob.Send("PUT", "agents/robbie/photo"+at(l.Bob, "robbie"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("bob's picture: %d %s", code, body)
 	}
 
@@ -218,7 +218,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		agent, app string
 		code       int
 	}{
-		{"a member, his own agent's bot", l.Bob, "bob", bobBot, http.StatusForbidden},
+		{"a member, his own agent's bot", l.Bob, "robbie", bobBot, http.StatusForbidden},
 		{"another agent's bot", l.Ada, "ops", bobBot, http.StatusNotFound},
 		{"the org's own app", l.Ada, "ops", orgApp, http.StatusNotFound},
 		{"an app the org does not have", l.Ada, "ops", "A9999999", http.StatusNotFound},
@@ -230,7 +230,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	if code, body := l.Ada.Send("POST", "agents/ops/photo/slack/"+opsBot+"?org=lab&at=2001-01-01T00:00:00Z", nil); code != http.StatusConflict {
 		t.Fatalf("a page drawn before ops was made again: %d %s", code, body)
 	}
-	require.Equal(t, len(fs.called("apps.icon.set"))-made, 0)
+	requiretest.Equal(t, len(fs.called("apps.icon.set"))-made, 0)
 
 	fs.mu.Lock()
 	fs.iconError = "ratelimited"
@@ -245,18 +245,18 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		t.Fatalf("asking again: %d %s", code, body)
 	}
 	calls := fs.called("apps.icon.set")[made:]
-	require.Equal(t, len(calls), 2)
+	requiretest.Equal(t, len(calls), 2)
 	f, _ := calls[1]["file"].(fakeFile)
 	img, format, err := image.DecodeConfig(bytes.NewReader(f.Data))
 	if calls[1]["app_id"] != opsBot || err != nil || format != "png" || img.Width != 512 || img.Height != 512 || f.Type != "image/png" {
 		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
 	}
 
-	require.NoError(t, laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-bob"}, nil))
+	approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-robbie"})
 	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
 		t.Fatalf("a bot given to another agent: %d %s, want it refused", code, body)
 	}
-	require.Equal(t, len(fs.called("apps.icon.set"))-made, 2)
+	requiretest.Equal(t, len(fs.called("apps.icon.set"))-made, 2)
 }
 
 // In an org with an owner, a machine making the org's hire a bot waits for an owner, as any change to the hire
@@ -266,92 +266,92 @@ func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
 	setupLabSlack(t, l)
-	app := func(c pool.Client, name string) ([]hires.HireApp, error) {
-		var out struct{ Apps []hires.HireApp }
+	app := func(c pool.Client, name string) ([]hireapi.HireApp, error) {
+		var out struct{ Apps []hireapi.HireApp }
 		return out.Apps, c.Post(ctx, "agents/app", map[string]string{"name": name}, &out)
 	}
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error { _, err := app(c, "ops"); return err })
-	require.Equal(t, decide(l.Ada, ask, true), http.StatusNoContent)
-	require.NoError(t, finished(t, "making ops a bot", done))
+	requiretest.Equal(t, decide(l.Ada, ask, true), http.StatusNoContent)
+	requiretest.NoError(t, finished(t, "making ops a bot", done))
 	if s := consoleAgents(t, l.Ada)["ops"].Sources; len(s) != 1 || len(s[0].Apps) != 1 || s[0].Apps[0].Name != "ops" {
 		t.Fatalf("ops's bot once approved: %+v", s)
 	}
 	if got, err := app(laptop.Client, "ops"); err != nil || len(got) != 1 || got[0].Made || got[0].InstallURL == "" {
 		t.Fatalf("the link for the bot it has: %+v %v, want it with no owner asked", got, err)
 	}
-	if _, err := app(laptop.Client, "bob"); poolCode(err) != "forbidden" {
+	if _, err := app(laptop.Client, "robbie"); poolCode(err) != "forbidden" {
 		t.Fatalf("Ada's machine making Bob's own hire a bot: %v, want it refused", err)
 	}
 }
 
 func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	l, _, fs, laptop, _ := staffedLab(t)
-	slackOf := func(a consoleAgent) extensionapi.AgentSource {
+	slackOf := func(a consoleAgent) sdk.AgentSource {
 		t.Helper()
-		require.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "%s's sources: %+v, want Slack", a.Name, a.Sources)
+		requiretest.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "%s's sources: %+v, want Slack", a.Name, a.Sources)
 		return a.Sources[0]
 	}
 	if s := slackOf(consoleAgents(t, l.Ada)["ops"]); s.Ready || s.Setup != "cdrop slack setup" || len(s.Apps) != 0 {
 		t.Fatalf("before the org has an app of its own: %+v, want the command that gives it one", s)
 	}
-	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusBadRequest)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusBadRequest)
 	setupLabSlack(t, l)
-	require.Equal(t, l.Bob.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusForbidden)
+	requiretest.Equal(t, l.Bob.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusForbidden)
 	made := len(fs.called("apps.manifest.create"))
-	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	s := slackOf(consoleAgents(t, l.Ada)["ops"])
 	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || approvalOf(t, s.Apps[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("ops's bot: %+v, want one named for it, waiting to be approved in Slack", s)
 	}
-	require.Equal(t, len(fs.called("apps.manifest.create")), made+1)
-	if s := slackOf(consoleAgents(t, l.Ada)["bob"]); len(s.Apps) != 0 {
+	requiretest.Equal(t, len(fs.called("apps.manifest.create")), made+1)
+	if s := slackOf(consoleAgents(t, l.Ada)["robbie"]); len(s.Apps) != 0 {
 		t.Fatalf("bob has ops's bot: %+v", s)
 	}
 	ctx := context.Background()
-	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
-		require.NoError(t, laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent}, nil))
+	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "robbie"} {
+		approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent})
 	}
-	require.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil), http.StatusNotFound)
-	require.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/ops?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil), http.StatusNotFound)
+	requiretest.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/ops?org=lab", true, nil, nil), http.StatusOK)
 	if s := slackOf(consoleAgents(t, l.Ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
 		t.Fatalf("after removing the bot ops, the agent has %+v, want Deployer left", s.Apps)
 	}
-	require.Equal(t, len(fs.called("apps.manifest.delete")), 1)
+	requiretest.Equal(t, len(fs.called("apps.manifest.delete")), 1)
 	var botsRes slack.BotsResult
-	require.NoError(t, laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "list"}, &botsRes))
+	requiretest.NoError(t, laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "list"}, &botsRes))
 	deployer := botsRes.Bots[slices.IndexFunc(botsRes.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	require.NoError(t, laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Agent: "agent-ops"}, nil))
-	require.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil), http.StatusOK)
+	approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Agent: "agent-ops"})
+	requiretest.Equal(t, l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil), http.StatusOK)
 	if s := slackOf(consoleAgents(t, l.Ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
 		t.Fatalf("after removing the bot named %s, the agent has %+v, want Deployer left", deployer, s.Apps)
 	}
-	require.Equal(t, l.Ada.Call("DELETE", "agents/ops?org=lab", true, nil, nil), http.StatusOK)
-	require.Equal(t, len(fs.called("apps.manifest.delete")), 3)
-	if s := slackOf(consoleAgents(t, l.Ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
+	requiretest.Equal(t, l.Ada.Call("DELETE", "agents/ops?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, len(fs.called("apps.manifest.delete")), 3)
+	if s := slackOf(consoleAgents(t, l.Ada)["robbie"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
 		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)
 	}
 }
 
 func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	l, ext, _, laptop, _ := staffedLab(t)
-	slackOf := func() extensionapi.AgentSource {
+	slackOf := func() sdk.AgentSource {
 		t.Helper()
 		a := consoleAgents(t, l.Bob)["ops"]
-		require.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "ops's sources: %+v, want Slack", a.Sources)
+		requiretest.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "ops's sources: %+v, want Slack", a.Sources)
 		return a.Sources[0]
 	}
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" || s.OverhearSetup != "" {
 		t.Fatalf("before Slack is connected: %+v, want it said that nobody reaches the agent there", s)
 	}
-	require.NoError(t, ext.Connect(slack.Workspace{Org: "lab", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"))
+	connect(t, l.Org, ext, "lab")
 	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
 		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
 	}
-	slackMode(t, laptop.Client, slack.ModeAuto)
+	approved(t, l.Ada, laptop.Client, "extensions/slack/command", map[string]any{"command": []string{"mode"}, "args": []string{slack.ModeAuto}})
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}
-	ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
+	ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
 	}
@@ -360,13 +360,13 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T) {
 	l, ext, _, _, _ := staffedLab(t)
 	setupLabSlack(t, l)
-	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
-	slackOf := func() extensionapi.AgentSource {
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+	slackOf := func() sdk.AgentSource {
 		t.Helper()
 		return consoleAgents(t, l.Ada)["ops"].Sources[0]
 	}
 	s := slackOf()
-	require.That(t, !s.Connected && !s.Overhears && s.OverhearOff == "Slack Not Connected", "with its bot not installed yet: %+v, want it heard by nothing", s)
+	requiretest.That(t, !s.Connected && !s.Overhears && s.OverhearOff == "Slack Not Connected", "with its bot not installed yet: %+v, want it heard by nothing", s)
 	u, _ := url.Parse(s.Apps[0].InstallURL)
 	if code, page := get(t, l.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -374,7 +374,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
 	}
-	ext.Relevant = func(context.Context, extensionapi.Listener, string) (bool, string, error) { return true, "", nil }
+	ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
 		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
 	}
@@ -383,13 +383,13 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	l, _, fs, _, _ := staffedLab(t)
 	setupLabSlack(t, l)
-	apps := func(name string) []extensionapi.App {
+	apps := func(name string) []sdk.App {
 		t.Helper()
 		a := consoleAgents(t, l.Ada)[name]
-		require.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "%s's sources: %+v, want Slack", name, a.Sources)
+		requiretest.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "%s's sources: %+v, want Slack", name, a.Sources)
 		return a.Sources[0].Apps
 	}
-	require.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "triage", Key: "sk-ant-right"}, nil), http.StatusCreated)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "triage", Key: "sk-ant-right"}, nil), http.StatusCreated)
 	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
 	}
@@ -397,6 +397,6 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	fs.mu.Lock()
 	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
 	fs.mu.Unlock()
-	require.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hires.Settings{Name: "scout", Key: "sk-ant-right"}, nil), http.StatusCreated)
-	require.Equal(t, len(apps("scout")), 0)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, nil), http.StatusCreated)
+	requiretest.Equal(t, len(apps("scout")), 0)
 }

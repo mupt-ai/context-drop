@@ -7,10 +7,11 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
+// reactSlack is the hire tool that adds a reaction. Nothing else has a hire react.
 const reactSlack = "react_slack"
 
 var (
@@ -18,7 +19,7 @@ var (
 	emojiName  = regexp.MustCompile(`^[a-z0-9_+\-]{1,100}(::skin-tone-[2-6])?$`)
 )
 
-func (e *Ext) react(ctx context.Context, c extensionapi.Caller, args json.RawMessage) (string, error) {
+func (e *Ext) react(ctx context.Context, c sdk.Caller, args json.RawMessage) (string, error) {
 	if !pool.IsAgentMachine(c.Machine) || c.Mod != "" {
 		return "", pool.Errorf("forbidden", "only a hire may use this Slack tool")
 	}
@@ -30,18 +31,18 @@ func (e *Ext) react(ctx context.Context, c extensionapi.Caller, args json.RawMes
 	if !channelID.MatchString(in.Channel) || !reactionTS.MatchString(in.TS) || !emojiName.MatchString(in.Emoji) {
 		return "", pool.Errorf("bad_request", "give a channel ID, exact Slack message timestamp, and emoji name")
 	}
-	cl, own, perr := e.reactionClient(ctx, c, in.As)
+	cl, own, perr := e.reactionClient(c, in.As)
 	if perr != nil {
 		return "", perr
 	}
-	reach := extensionapi.Reach{Kind: Name, Tool: reactSlack, Channel: in.Channel}
-	if err := e.shost.MayReach(ctx, c.Org, c.Machine, reach); err != nil {
+	reach := sdk.Reach{Kind: Name, Tool: reactSlack, Channel: in.Channel}
+	if err := e.host.MayReach(c.Org, c.Machine, reach); err != nil {
 		// The hire's own bot can use channels it was invited to. Never open a DM or join a channel.
 		if !own || !memberOf(ctx, cl, in.Channel) {
 			return "", pool.Errorf("forbidden", "%v", err)
 		}
 		reach.Member = true
-		if err := e.shost.MayReach(ctx, c.Org, c.Machine, reach); err != nil {
+		if err := e.host.MayReach(c.Org, c.Machine, reach); err != nil {
 			return "", pool.Errorf("forbidden", "%v", err)
 		}
 	}
@@ -58,18 +59,18 @@ func (e *Ext) react(ctx context.Context, c extensionapi.Caller, args json.RawMes
 
 // reactionClient honors the exact app on the incoming message, without letting
 // the hire act as another agent's bot. With no explicit app it uses the usual bot.
-func (e *Ext) reactionClient(ctx context.Context, c extensionapi.Caller, as string) (Client, bool, *pool.Error) {
+func (e *Ext) reactionClient(c sdk.Caller, as string) (Client, bool, *pool.Error) {
 	if as != "org" {
 		id := c.ReplyTo
 		if id == "" {
-			id, _ = e.shost.Address(ctx, c.Org, c.Machine)
+			id, _ = e.host.Address(c.Org, c.Machine)
 		}
 		if as == "" || as == "own" {
 			if _, token, ok := e.botFor(c.Org, id); ok {
 				return Client{Token: token, Base: e.API}, true, nil
 			}
 		} else if b, err := e.botNamed(c.Org, as); err == nil && b.AppID == as && b.Agent == id && id != "" && !b.Archived && b.TokenSealed != "" {
-			if token, err := e.unseal(b.TokenSealed); err == nil {
+			if token, err := e.host.Unseal(b.TokenSealed); err == nil {
 				return Client{Token: token, Base: e.API}, true, nil
 			}
 		}

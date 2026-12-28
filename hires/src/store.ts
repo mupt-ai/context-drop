@@ -31,7 +31,8 @@ export function logClient(req: Server & { scope?: string; reader?: string; reade
 		return raw ? (JSON.parse(raw) as Opened) : {};
 	}
 	return {
-		open: (seq: number, id: string) => call("open", { seq, id, page: true, scope: req.scope, turn: turn || undefined, reader: req.reader, reader_since: req.reader_since, reader_source: req.reader_source }),
+		// The server answers with a page, and says there is more while the log goes on after it.
+		open: (seq: number, id: string) => call("open", { seq, id, scope: req.scope, turn: turn || undefined, reader: req.reader, reader_since: req.reader_since, reader_source: req.reader_source }),
 		commit: (entry: Entry) => call("commit", turn ? { ...entry, turn, scope: req.scope } : entry).then(() => {}),
 	};
 }

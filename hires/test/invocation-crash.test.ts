@@ -12,7 +12,7 @@ async function startWorker(t: TestContext, opaqueUpstream?: string) {
 	const child = spawn(process.execPath, ["--input-type=module", "--eval", `
 		const { useSdk } = await import(${JSON.stringify(new URL("../src/subscriptions.ts", import.meta.url).href)});
 		const upstream = ${JSON.stringify(opaqueUpstream ?? "")};
-		useSdk(upstream ? { async handle(req) { process.send({ sdk: true }); return fetch(upstream + "/chat/completions", { method: "POST", body: await req.text(), signal: req.signal }); } } : undefined);
+		useSdk(upstream ? { async handle(req) { process.send({ sdk: true }); return fetch(upstream + "/chat/completions", { method: "POST", body: await req.text(), signal: req.signal }); } } : {});
 		const { server } = await import(${JSON.stringify(new URL("../src/server.ts", import.meta.url).href)});
 		server.listen(0, "127.0.0.1", () => process.send({ port: server.address().port }));
 	`], { env: { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, AGENTS_WORKER_TOKEN: token }, stdio: ["ignore", "ignore", "inherit", "ipc"] });

@@ -36,21 +36,22 @@ cdrop share   # pick which agents your org can see
 Make a key in the [console](https://app.cdrop.dev) under **API Keys**, then:
 
 ```sh
-curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+curl https://cdrop.dev/v1/members -H "Authorization: Bearer $CDROP_KEY"
 
-curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+curl https://cdrop.dev/v1/messages \
   -H "Authorization: Bearer $CDROP_KEY" \
-  -d '{"text": "Also check the mobile layout"}'
+  -d '{"to": "ben", "text": "Ship it?"}'
 ```
 
 ## From a terminal
 
-The same agents, from a shell or from inside another agent:
+The same, from a shell or from inside another agent:
 
 ```sh
-cdrop list                                        # who is running
+cdrop list                                        # who is here: people, agents, hires and groups
 cdrop read cc-6a79295a                            # what it is doing
 cdrop send cc-6a79295a 'Also update the docs' --wait
+cdrop send ben 'Ready to ship?'                   # a person
 cdrop start claude --in tmux --prompt 'Fix the failing tests'
 ```
 
@@ -67,11 +68,9 @@ No account is needed on a single machine: `cdrop setup --local`.
 ## Development
 
 ```sh
-cd cli
-make build          # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
-make build-managed  # builds only the managed server (with Slack, Linear, GitHub compiled in)
-make test           # go test ./...
-make race           # with the race detector
+make build  # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
+make test   # go test ./...
+make race   # with the race detector
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full test and contribution guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.

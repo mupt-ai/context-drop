@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/require"
 )
 
 // An owner gives the org's own Slack app, and an agent's bot, a new icon from the console: the picture goes
@@ -33,7 +33,7 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 		t.Fatalf("an icon before the org has its own app: %d %s, want not found", code, body)
 	}
 	setupLabSlack(t, l)
-	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	// Setup gave the app it made the Dari mark; what follows is the owner's own.
 	made := len(fs.called("apps.icon.set"))
 	var orgApp string
@@ -49,10 +49,10 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 
 	for _, app := range []string{orgApp, bot.ID} {
 		code, _ := upload(l.Ada, app, icon)
-		require.Equal(t, code, http.StatusNoContent)
+		requiretest.Equal(t, code, http.StatusNoContent)
 	}
 	calls, auths := fs.called("apps.icon.set")[made:], fs.auths("apps.icon.set")[made:]
-	require.Equal(t, len(calls), 2)
+	requiretest.Equal(t, len(calls), 2)
 	for i, app := range []string{orgApp, bot.ID} {
 		f, _ := calls[i]["file"].(fakeFile)
 		if _, link := calls[i]["url"]; link || calls[i]["app_id"] != app || !bytes.Equal(f.Data, icon) || f.Type != "image/png" || auths[i] != "Bearer xoxe.xoxp-rotated" {
@@ -79,7 +79,7 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", c.what, code, body, c.code)
 		}
 	}
-	require.Equal(t, len(fs.called("apps.icon.set"))-made, 2)
+	requiretest.Equal(t, len(fs.called("apps.icon.set"))-made, 2)
 
 	// Slack does not take an icon from the server's token: the console says so, to change it in Slack.
 	fs.mu.Lock()
@@ -103,13 +103,13 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	l, _, fs, _, _ := staffedLab(t)
 	setupLabSlack(t, l)
-	require.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 	// The console is given the picture itself, which its pages may show: they load pictures from the
 	// server alone.
 	shown := func(name string) string {
 		return "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png "+name))
 	}
-	bot := func() extensionapi.App {
+	bot := func() sdk.App {
 		t.Helper()
 		return consoleAgents(t, l.Ada)["ops"].Sources[0].Apps[0]
 	}
@@ -128,14 +128,14 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	fs.mu.Unlock()
 	// The roster must return the installed bot even while its decorative picture
 	// is still held at the provider. Subsequent reads should pick up the image.
-	list := make(chan extensionapi.App, 1)
+	list := make(chan sdk.App, 1)
 	go func() {
 		defer close(list)
 		list <- bot()
 	}()
 	select {
 	case b := <-list:
-		require.That(t, b.Installed && b.Icon == "", "the installed bot while its picture is held: %+v", b)
+		requiretest.That(t, b.Installed && b.Icon == "", "the installed bot while its picture is held: %+v", b)
 	case <-time.After(3 * time.Second):
 		release()
 		<-list
@@ -159,5 +159,5 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 		t.Fatalf("a new icon: %d %s", code, body)
 	}
 	waitFor(t, "the replacement picture to appear", func() bool { return bot().Icon == shown("bot-2_72.png") })
-	require.Equal(t, len(asked()), 2)
+	requiretest.Equal(t, len(asked()), 2)
 }

@@ -102,17 +102,27 @@
             ]
           },
           {
-            "group": "Agents",
+            "group": "Members",
             "openapi": "openapi.json",
             "pages": [
-              "GET /v1/agents",
-              "POST /v1/agents",
-              "GET /v1/agents/{id}/events",
-              "POST /v1/agents/{id}/messages",
-              "DELETE /v1/agents/{id}",
-              "POST /v1/agents/{id}/ask",
-              "GET /v1/agents/{id}/screen",
-              "GET /v1/conversations"
+              "GET /v1/members",
+              "POST /v1/members",
+              "GET /v1/members/{id}",
+              "PATCH /v1/members/{id}",
+              "DELETE /v1/members/{id}",
+              "POST /v1/members/{id}/ask",
+              "GET /v1/members/{id}/events",
+              "GET /v1/members/{id}/screen"
+            ]
+          },
+          {
+            "group": "Messages",
+            "openapi": "openapi.json",
+            "pages": [
+              "GET /v1/messages",
+              "POST /v1/messages",
+              "POST /v1/messages/{id}/reply",
+              "GET /v1/messages/graph"
             ]
           },
           {
@@ -124,17 +134,23 @@
             ]
           },
           {
-            "group": "Machines",
+            "group": "Notifications",
             "openapi": "openapi.json",
             "pages": [
-              "GET /v1/machines"
+              "GET /v1/members/{id}/links",
+              "POST /v1/members/{id}/links",
+              "DELETE /v1/members/{id}/links/{link}",
+              "POST /v1/members/{id}/links/{link}/test",
+              "PUT /v1/members/{id}/links/{link}/prefer"
             ]
           },
           {
-            "group": "People",
+            "group": "Org",
             "openapi": "openapi.json",
             "pages": [
-              "GET /v1/people"
+              "GET /v1/machines",
+              "POST /v1/invites",
+              "POST /v1/mods/{name}/call"
             ]
           },
           {

@@ -1,5 +1,5 @@
 // Package db opens billing's own database: Postgres, or a SQLite file for tests. Queries are written
-// once, with ? placeholders, and rewritten for Postgres. (A copy of Context Drop's cli/internal/db, which
+// once, with ? placeholders, and rewritten for Postgres. (A copy of Context Drop's server/db, which
 // this module may not import.)
 package db
 

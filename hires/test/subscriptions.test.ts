@@ -19,13 +19,14 @@ function fakeSdk(upstream = "", listModels?: Sdk["listModels"]) {
 	const sdk: Sdk = {
 		providers: [{ id: "openai_codex", name: "ChatGPT", authorization: "device_code" }, { id: "vercel_token_pass", name: "Vercel Token Pass", authorization: "api_key" }],
 		authorize: async (p) => { if (p !== "openai_codex") throw new DariError("unsupported_provider"); return { authorization: { type: "device_code", url: "https://auth.example/device", code: "ABCD-1234", interval: 5, expiresAt: soon() }, state: "private-state" }; },
-		complete: async (state, input) => {
-			if ((state !== "private-state" && state !== "slower-state") || input) throw new DariError("invalid_authorization");
+		complete: async (state) => {
+			if (state !== "private-state" && state !== "slower-state") throw new DariError("invalid_authorization");
 			if (state === "slower-state") return { status: "connected", credentials: ada() };
 			return ++polls === 1 ? { status: "pending", retryAfter: 5 } : { status: "pending", retryAfter: 10, state: "slower-state" };
 		},
 		refresh: async (c) => { if (c.refreshToken !== "rt-1") throw new DariError("reauthorization_required"); return { ...c, accessToken: "at-2", refreshToken: "rt-2" }; },
 		listModels: listModels ?? (async (c) => (c.provider === "openai_codex" ? ["openai/gpt-sol", "openai/gpt-luna"] : [])),
+		readUsage: async () => { throw new Error("not asked for"); },
 		handle: async (request, options) => {
 			const body = await request.json();
 			asked.push({ routes: [...options.routes], path: new URL(request.url).pathname, body });
@@ -35,7 +36,7 @@ function fakeSdk(upstream = "", listModels?: Sdk["listModels"]) {
 	return { sdk, asked };
 }
 
-test("installed Dari SDK contract, subscription auth routes, error mapping, and missing SDK", async () => {
+test("installed Dari SDK contract, subscription auth routes, and error mapping", async () => {
 	const { providers } = (await import("@mupt-ai/dari-gateway/sdk")) as { providers: readonly { id: string; authorization: string }[] };
 	for (const plan of ["openai_codex", "xai_grok", "opencode_go"]) assert.equal(providers.find((p) => p.id === plan)?.authorization, "device_code", plan);
 
@@ -60,9 +61,6 @@ test("installed Dari SDK contract, subscription auth routes, error mapping, and 
 	const renewed = await sub("refresh", { credentials: ada() }), completed = await sub("complete", { state: "slower-state" });
 	assert.deepEqual([renewed.status, renewed.body.credentials.refreshToken, "models" in renewed.body], [200, "rt-2", false]);
 	assert.deepEqual([completed.body.status, completed.body.credentials.accessToken, "models" in completed.body], ["connected", "at-1", false]);
-
-	useSdk(undefined);
-	assert.deepEqual([(await sub("providers")).body, (await sub("authorize", { provider: "openai_codex" })).status, (await sub("authorize", { provider: "openai_codex" })).body.code], [{ providers: [] }, 501, "unavailable"]);
 });
 
 test("shared hire credential isolation, error redaction, vision filtering, and Grok 200k compaction", async (t) => {

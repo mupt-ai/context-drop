@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"contextdrop.dev/context-drop/extensionapi"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Modes say what a person's Slack message to an agent becomes.
@@ -30,7 +30,7 @@ const askAbove = 0.7
 
 // NewClassifier returns a function that reports whether a message is only a question, using OpenAI's
 // Decisions API. With no model it returns nil: auto mode then queues every message.
-func NewClassifier(m extensionapi.Model) func(ctx context.Context, text string) (bool, error) {
+func NewClassifier(m sdk.Model) func(ctx context.Context, text string) (bool, error) {
 	if m == nil {
 		return nil
 	}
@@ -65,7 +65,7 @@ const (
 )
 
 // relevanceQuestions are what the model is asked about a message for an agent that may hear it.
-func relevanceQuestions(l extensionapi.Listener) []extensionapi.ModelQuestion {
+func relevanceQuestions(l sdk.Listener) []sdk.ModelQuestion {
 	prompt := []rune(l.Prompt)
 	if len(prompt) > promptShown {
 		prompt = prompt[:promptShown]
@@ -74,7 +74,7 @@ func relevanceQuestions(l extensionapi.Listener) []extensionapi.ModelQuestion {
 	if l.Handle != "" {
 		name += fmt.Sprintf(" (also called %q)", l.Handle)
 	}
-	return []extensionapi.ModelQuestion{
+	return []sdk.ModelQuestion{
 		{Name: qAsk, Instructions: "The message asks a question or makes a request of whoever reads it."},
 		{Name: qOther, Instructions: "The message is addressed to a specific named person or bot other than " + name + "."},
 		{Name: qQuote, Instructions: "The message quotes or retells what someone else said, instead of saying something itself."},
@@ -108,11 +108,11 @@ func heardFrom(p map[string]float64) (bool, string) {
 // NewRelevance returns a function that reports whether a message nobody tagged is for an agent that may
 // hear it, and if not, why not, using OpenAI's Decisions API. With no model it returns nil: agents then
 // hear a channel only when someone addresses them.
-func NewRelevance(m extensionapi.Model) func(ctx context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+func NewRelevance(m sdk.Model) func(ctx context.Context, l sdk.Listener, text string) (bool, string, error) {
 	if m == nil {
 		return nil
 	}
-	return func(ctx context.Context, l extensionapi.Listener, text string) (bool, string, error) {
+	return func(ctx context.Context, l sdk.Listener, text string) (bool, string, error) {
 		p, err := m.DecideAll(ctx, text, relevanceQuestions(l))
 		if err != nil {
 			return false, "", err

@@ -53,7 +53,7 @@ func TestSetupGivesTheAppItMakesTheDariMark(t *testing.T) {
 
 	_, fs, _, c := slackOrg(t)
 	var brought slack.SetupResult
-	req := slack.SetupRequest{Refresh: "xoxe-refresh-1", App: "A0BROUGHT", ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}
+	req := slack.SetupRequest{Refresh: "xoxe-refresh-1", BroughtApp: theirApp}
 	if err := c.Post(context.Background(), "slack/setup", req, &brought); err != nil {
 		t.Fatal(err)
 	}

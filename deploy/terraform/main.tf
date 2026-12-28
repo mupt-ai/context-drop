@@ -42,11 +42,6 @@ locals {
     worker = { CONTEXT_DROP_AGENTS_WORKER_TOKEN = local.worker_token_secret }
     # The secret the server calls the mods service with, and the mods service takes calls with.
     mods = { CONTEXT_DROP_MODS_SECRET = local.mods_secret }
-    slack = {
-      CONTEXT_DROP_SLACK_CLIENT_ID      = "context-drop-slack-client-id"
-      CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
-      CONTEXT_DROP_SLACK_SIGNING_SECRET = "context-drop-slack-signing-secret"
-    }
     linear = {
       CONTEXT_DROP_LINEAR_CLIENT_ID      = "context-drop-linear-client-id"
       CONTEXT_DROP_LINEAR_CLIENT_SECRET  = "context-drop-linear-client-secret"
@@ -92,8 +87,6 @@ locals {
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
     },
     var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {},
-    var.old_console_url != "" ? { CONTEXT_DROP_OLD_CONSOLE_URL = var.old_console_url } : {},
-    var.retire_legacy_hosts ? { CONTEXT_DROP_RETIRE_LEGACY_HOSTS = "true" } : {},
     var.callback_url != "" ? { CONTEXT_DROP_CALLBACK_URL = var.callback_url } : {},
   )
 }

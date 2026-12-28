@@ -23,7 +23,7 @@ Its tools and `send` targets appear to agents (`cdrop mcp`) and hires **only whi
 
 The service serves a [manifest](/extensions/manifest) and answers the [HTTP protocol](/extensions/protocol). The Go SDK handles both.
 
-## Go SDK (`contextdrop.dev/context-drop/extensionapi/remote`)
+## Go SDK (`contextdrop.dev/context-drop/extensions/sdk/remote`)
 
 ```go
 package main
@@ -34,36 +34,36 @@ import (
 	"net/http"
 	"os"
 
-	"contextdrop.dev/context-drop/extensionapi"
-	"contextdrop.dev/context-drop/extensionapi/remote"
+	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/extensions/sdk/remote"
 )
 
 func main() {
-	ext, err := remote.New(extensionapi.Manifest{
+	ext, err := remote.New(sdk.Manifest{
 		Name:       "pagerduty",
-		APIVersion: extensionapi.ManifestAPIVersion,
+		APIVersion: sdk.ManifestAPIVersion,
 		Version:    "1.0.0",
 		Title:      "PagerDuty",
-		Targets:    []extensionapi.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
-		Features:   []extensionapi.Feature{extensionapi.FeatureSend, extensionapi.FeatureTools, extensionapi.FeatureSummary, extensionapi.FeatureWebhooks},
-		Tools:      []extensionapi.ToolSpec{{Name: "pd_incidents", Description: "List open incidents", Method: "incidents", Safe: true}},
-		Webhooks:   []extensionapi.WebhookSpec{{Path: "/events", Public: true}},
-		Needs:      []extensionapi.Need{extensionapi.NeedDeliver, extensionapi.NeedState},
+		Targets:    []sdk.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
+		Features:   []sdk.Feature{sdk.FeatureSend, sdk.FeatureTools, sdk.FeatureSummary, sdk.FeatureWebhooks},
+		Tools:      []sdk.ToolSpec{{Name: "pd_incidents", Description: "List open incidents", Method: "incidents", Safe: true}},
+		Webhooks:   []sdk.WebhookSpec{{Path: "/events", Public: true}},
+		Needs:      []sdk.Need{sdk.NeedDeliver, sdk.NeedState},
 	}, remote.WithSecret(os.Getenv("EXT_SECRET")))
 
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	ext.OnSummary(func(ctx *remote.Context, org string) (extensionapi.Summary, error) {
-		return extensionapi.Summary{Title: "PagerDuty", Connected: true}, nil
-	}).OnSend(func(ctx *remote.Context, req extensionapi.RemoteSendRequest) (extensionapi.SendResult, *extensionapi.Error) {
-		return extensionapi.SendResult{ID: req.Target, Via: "pagerduty"}, nil
-	}).OnCall("incidents", func(ctx *remote.Context, c extensionapi.Caller, in json.RawMessage) (any, error) {
+	ext.OnSummary(func(ctx *remote.Context, org string) (sdk.Summary, error) {
+		return sdk.Summary{Title: "PagerDuty", Connected: true}, nil
+	}).OnSend(func(ctx *remote.Context, req sdk.RemoteSendRequest) (sdk.SendResult, *sdk.Error) {
+		return sdk.SendResult{ID: req.Target, Via: "pagerduty"}, nil
+	}).OnCall("incidents", func(ctx *remote.Context, c sdk.Caller, in json.RawMessage) (any, error) {
 		return []map[string]string{{"id": "INC-1", "title": "Elevated latency"}}, nil
-	}).OnWebhook("/events", func(ctx *remote.Context, req extensionapi.RemoteWebhookRequest) (extensionapi.RemoteWebhookResponse, error) {
+	}).OnWebhook("/events", func(ctx *remote.Context, req sdk.RemoteWebhookRequest) (sdk.RemoteWebhookResponse, error) {
 		_ = ctx.Host.Deliver(ctx, req.Org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
-		return extensionapi.RemoteWebhookResponse{Status: http.StatusOK}, nil
+		return sdk.RemoteWebhookResponse{Status: http.StatusOK}, nil
 	})
 
 	log.Fatal(http.ListenAndServe(":9090", ext))

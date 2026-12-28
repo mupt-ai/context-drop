@@ -66,7 +66,7 @@ Every extension has a `Manifest`. Remote extensions serve it at `GET /manifest`:
 - **`targets`**: send targets, by `prefix` or `regex`.
 - **`send_wording`**: added to the MCP `send` tool description while connected.
 - **`features`**: surfaces the extension implements.
-- **`tools`**: `audience` is `"agents"` and/or `"hires"` (`"persistent"` is the older name). `safe: true` marks read-only or idempotent tools hires may retry. `default_denied: true` requires a per-agent opt-in.
+- **`tools`**: `audience` is `"agents"` and/or `"hires"` (`"persistent"` is the older name). `safe: true` marks read-only or idempotent tools hires may retry. `default_denied: true` requires a per-agent opt-in. One for hires called `send_to_<name>` is not a tool of its own: it lets a hire's `send` reach the extension's `targets`, and its `description` tells the hire how.
 - **`capabilities`**: [mod capabilities](/mods/extensions). `requires_owner: true` requires an org owner to deploy a mod using it.
 - **`commands`**: CLI command trees: subcommands, positional `args`, typed `flags` (`string`, `int`, `bool`, `string_slice`).
 - **`webhooks`**: inbound paths. With Tailscale Funnel, **only `"public": true` webhooks are exposed**; others stay on the tailnet/main listener.
@@ -82,7 +82,7 @@ Lets an extension notify the hire that asked, later.
 
 1. Set `follow_up_read` on a hire tool to a `safe` hire read tool of the same extension. Both must agree on `requires_repos`. The scope is the normalized `repo` argument for repository tools, else a concrete `resource` string. Remote extensions request the `follow_up` need.
 2. On an authenticated hire call, save `Caller.FollowUpRef` (HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials.
-3. Later, use `host.(extensionapi.FollowUps)` (checked type assertion), `remote.HostClient.FollowUp`, or POST to `/v1/ext-host/follow-up` ([Host API](/extensions/protocol#extension-to-core-host-api), install token):
+3. Later, use `host.(sdk.FollowUps)` (checked type assertion), `remote.HostClient.FollowUp`, or POST to `/v1/ext-host/follow-up` ([Host API](/extensions/protocol#extension-to-core-host-api), install token):
 
 ```json
 {"org":"acme","ref":"…","action":"demo_read","resource":"item/1"}

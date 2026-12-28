@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/api/orgserver"
-	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/require"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 func (f *fakeSlack) reactions(method, ts string) (out []string) {
@@ -36,7 +36,7 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	threadID := out.Results[0].ID
 	if _, err := c.Send(ctx, pool.SendRequest{To: threadID, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	waitFor(t, "slow messages seen", func() bool {
 		return len(fs.reactions("remove", "1700000020.000000")) > 0 && len(fs.reactions("remove", "1700000021.000000")) > 0 && len(fs.reactions("remove", "1700000022.000000")) > 0
 	})
-	require.Equal(t, len(fs.posted("will see your message")), 1)
+	requiretest.Equal(t, len(fs.posted("will see your message")), 1)
 
 	// Ended agent is reported once; replies keep reaching the remaining live agent.
 	before := laptop.SentCount()
@@ -109,7 +109,7 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	reply("E32", "still there?", "1700000032.000000")
 	waitFor(t, "reply reaches live agent", func() bool { return laptop.SentCount() == before+5 })
 	time.Sleep(100 * time.Millisecond)
-	require.Equal(t, len(fs.posted("ended")), 1)
+	requiretest.Equal(t, len(fs.posted("ended")), 1)
 }
 
 func TestAMachineThatCannotTellLeavesAMessageDelivered(t *testing.T) {
@@ -118,7 +118,7 @@ func TestAMachineThatCannotTellLeavesAMessageDelivered(t *testing.T) {
 	laptop.AgentList[0].Status = "working"
 	laptop.Mu.Unlock()
 	_, err := c.Send(t.Context(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	require.NoError(t, err)
+	requiretest.NoError(t, err)
 	const ts = "1700000041.000000"
 	o.slackEvent(t, "E2", msgEvent("U0000ALX", "D0000ALX", "us-east", ts))
 	waitFor(t, "reply reaches agent", func() bool { return laptop.SentCount() == 1 })

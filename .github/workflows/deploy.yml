@@ -46,8 +46,8 @@ jobs:
         run: |
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
-          docker build -f api/Dockerfile --target server -t "$repo/server:${GITHUB_SHA::7}" .
-          docker build -f api/Dockerfile.mods -t "$repo/mods:${GITHUB_SHA::7}" .
+          docker build -f server/Dockerfile --target server -t "$repo/server:${GITHUB_SHA::7}" .
+          docker build -f mods/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
           docker build -f hires/Dockerfile --target managed -t "$repo/agents-worker:${GITHUB_SHA::7}" .
           docker build -t "$repo/billing:${GITHUB_SHA::7}" billing
           docker push "$repo/server:${GITHUB_SHA::7}"
@@ -69,8 +69,6 @@ jobs:
             -var "bucket=${{ vars.GCS_BUCKET || 'context-drop-prod' }}" \
             -var "base_url=${{ vars.BASE_URL || 'https://contextdrop.dev' }}" \
             -var "console_url=${{ vars.CONSOLE_URL || 'https://console.contextdrop.dev' }}" \
-            -var "old_console_url=${{ vars.OLD_CONSOLE_URL }}" \
-            -var "retire_legacy_hosts=${{ vars.RETIRE_LEGACY_HOSTS || 'false' }}" \
             -var "callback_url=${{ vars.CALLBACK_URL }}" \
             -var "image=$IMAGE" \
             -var "mods_image=$MODS_IMAGE" \
