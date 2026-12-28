@@ -36,21 +36,22 @@ cdrop share   # pick which agents your org can see
 Make a key in the [console](https://app.cdrop.dev) under **API Keys**, then:
 
 ```sh
-curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+curl https://cdrop.dev/v1/members -H "Authorization: Bearer $CDROP_KEY"
 
-curl https://cdrop.dev/v1/agents/AGENT_ID/messages \
+curl https://cdrop.dev/v1/messages \
   -H "Authorization: Bearer $CDROP_KEY" \
-  -d '{"text": "Also check the mobile layout"}'
+  -d '{"to": "ben", "text": "Ship it?"}'
 ```
 
 ## From a terminal
 
-The same agents, from a shell or from inside another agent:
+The same, from a shell or from inside another agent:
 
 ```sh
-cdrop list                                        # who is running
+cdrop list                                        # who is here: people, agents, hires and groups
 cdrop read cc-6a79295a                            # what it is doing
 cdrop send cc-6a79295a 'Also update the docs' --wait
+cdrop send ben 'Ready to ship?'                   # a person
 cdrop start claude --in tmux --prompt 'Fix the failing tests'
 ```
 

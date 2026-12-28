@@ -367,12 +367,18 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		}
 		_ = json.Unmarshal(args, &in)
 		// A session on this machine is read here, as the CLI reads it, whether or not the org can.
+		id, who, err := agentCalled(ctx, in.ID)
+		if err != nil {
+			return "", err
+		}
+		if who != nil {
+			return "", fmt.Errorf("%s is a %s, and read is for agents: what is sent to you arrives as your next prompt", in.ID, who.Kind)
+		}
 		var res pool.ReadResult
-		var err error
-		if session, ok := onThisMachine(s.client.Membership, in.ID); ok {
+		if session, ok := onThisMachine(s.client.Membership, id); ok {
 			res, err = orgRead(ctx, s.client.Membership, s.client.Machine, session, in.ReadOptions)
 		} else {
-			res, err = s.client.Read(ctx, in.ID, in.ReadOptions)
+			res, err = s.client.Read(ctx, id, in.ReadOptions)
 		}
 		if err != nil {
 			return "", err
@@ -455,7 +461,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		var res struct {
 			Output json.RawMessage `json:"output"`
 		}
-		if err := s.client.Post(ctx, "mods/"+name+"/call", map[string]any{"input": args, "agent": callerAgent(ctx)}, &res); err != nil {
+		if err := s.client.Post(ctx, "mods/"+url.PathEscape(name)+"/call", map[string]any{"input": args, "agent": callerAgent(ctx)}, &res); err != nil {
 			return "", err
 		}
 		var str string

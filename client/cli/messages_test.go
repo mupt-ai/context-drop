@@ -70,13 +70,15 @@ func TestANameIsAMembersBeforeASessionsHere(t *testing.T) {
 	_, _, err = executeRoot(t, "send", session, "hi")
 	requiretest.That(t, err == nil && len(calls()) == sent && strings.Contains(f.commands(), "tmux send-keys"), "to a session's ID: %v, called %q", err, last())
 
-	for args, why := range map[string]string{"ask ben why": "ask is for agents", "ask devs why": "ask is for agents", "read devs": "is a group", "send ben hi --wait": "takes a message only"} {
+	for args, why := range map[string]string{"ask ben why": "ask is for agents", "ask devs why": "ask is for agents", "read devs": "is a group", "read ben --follow": "is a person", "send ben hi --wait": "takes a message only"} {
 		if _, _, err := executeRoot(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v, want %q", args, err, why)
 		}
 	}
-	if _, _, err := executeRoot(t, "send", "nobody", "hi"); err == nil || len(calls()) != sent {
-		t.Errorf("to nobody's name: %v, called %q", err, last())
+	for _, args := range []string{"send nobody hi", "send --local ben hi"} {
+		if _, _, err := executeRoot(t, strings.Fields(args)...); err == nil || len(calls()) != sent {
+			t.Errorf("%s: %v, called %q", args, err, last())
+		}
 	}
 }
 

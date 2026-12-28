@@ -36,6 +36,9 @@ func (c Caller) requester() string {
 	return cmp.Or(c.Requester, c.UserID)
 }
 
+// onlyMessages reports whether the hire is on a message that came with an API key that may do no more than message.
+func (c Caller) onlyMessages() bool { return c.Keyed && c.Requester == "" }
+
 // hire is the machine of the hire.
 func (c Caller) hire() string {
 	machine, _, _ := pool.SplitID(c.ReplyTo)
@@ -126,7 +129,7 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 // the hire's person, and whether they added that machine, or else the hire's own machine.
 func (s *Server) originOf(c Caller, machine string) *pool.Origin {
 	o := &pool.Origin{Machine: c.Machine}
-	if c.UserID != "" {
+	if c.UserID != "" && !(c.onlyMessages() && pool.IsAgentMachine(machine)) { // or another hire would work for them
 		o = &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
 	}
 	if pool.IsAgentMachine(machine) {
@@ -149,6 +152,15 @@ func (s *Server) mayControl(c Caller, machine string, given func(string) bool) e
 		return fmt.Errorf("%s's scoped hire policy on %s does not authorize control of existing terminals", c.Name, machine)
 	}
 	return nil
+}
+
+// mayHandle is mayControl for an agent that is running, to stop it or press its keys, which can answer what it asks. A
+// start by a key that may only message is its machine's owner's to approve; nobody is asked about these.
+func (s *Server) mayHandle(c Caller, machine string) error {
+	if c.onlyMessages() {
+		return fmt.Errorf("this message came with an API key that may only message, so nothing is stopped or pressed for it")
+	}
+	return s.mayControl(c, machine, s.given(c))
 }
 
 // startOrigin is who machine is told asks to start or stop an agent on it: the hire's own machine, and for
@@ -413,6 +425,9 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	var said, refused []string
 	may := ids[:0:0]
 	for _, id := range ids {
+		if len(ids) > 1 && id == c.ReplyTo {
+			continue // a group it is in itself
+		}
 		if err := s.maySendTo(c, id, len(in.Text)); err != nil {
 			refused = append(refused, err.Error())
 		} else {
@@ -486,7 +501,7 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 	if err != nil {
 		return "", err
 	}
-	if err := s.mayControl(c, machine, s.given(c)); err != nil {
+	if err := s.mayHandle(c, machine); err != nil {
 		return "", err
 	}
 	perr := s.press(ctx, c.Org, machine, session, in.Key, s.startOrigin(c, machine))
@@ -558,7 +573,7 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	if err := s.mayControl(c, machine, s.given(c)); err != nil {
+	if err := s.mayHandle(c, machine); err != nil {
 		return "", err
 	}
 	id, machine, session, err := s.resolveAgent(c.Org, in.ID)

@@ -749,17 +749,17 @@ func orgMember(ctx context.Context, name string) (*pool.Listed, error) {
 	return &page.Members[0], nil
 }
 
-// agentCalled is what names an agent for ask, or for a read: a hire's full ID in place of its name, and any other
-// target as it is. A person or a group is no agent, and is returned as who.
+// agentCalled is what names an agent for ask, or for a read: its full ID in place of a hire's name or the ID the API
+// gives it, and any other target as it is. A person or a group is no agent, and is returned as who.
 func agentCalled(ctx context.Context, target string) (id string, who *pool.Listed, err error) {
 	who, err = orgMember(ctx, target)
 	if err != nil || who == nil {
 		return target, nil, err
 	}
-	if who.Kind == pool.KindHire {
-		return who.ID, nil, nil
+	if who.Kind == pool.KindPerson || who.Kind == pool.KindGroup {
+		return target, who, nil
 	}
-	return target, who, nil
+	return who.ID, nil, nil
 }
 
 // errNotAsked refuses a question for a person or a group.

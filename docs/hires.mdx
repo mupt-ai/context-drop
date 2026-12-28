@@ -16,7 +16,7 @@ cdrop hire create sam --machines laptop
 - With [saved credentials](#saved-credentials) or a server model, a name is enough.
 - Model keys are tested first, then stored sealed.
 
-**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs and mentions of the org's own app go to the person's own hire, else the org's.
+**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs to the org's own app go to the person's own hire if they have one, else to the org's, as mentions do.
 
 ```text
 you    @ops who is on the login bug?
@@ -31,7 +31,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 - Creators manage their own credentials and the hires using them. Org credentials, app routing and sender-funded setup need owner control. Owners can remove any hire without seeing its private history or credentials.
 
 ```sh
-cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
+cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny send_to_agents
 cdrop hire edit sam --people org          # accept messages from all org agents and DM anyone in the org
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
@@ -141,20 +141,19 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 
 | Tool | What It Does |
 | --- | --- |
-| `message_slack(to, text, thread)` | Posts as the Slack app: channel ID, user ID, `@person`, `#channel` ([extension](/extensions)) |
+| `send(to, text)` | Messages a member, by name or ID, or a place an [extension](/extensions) reaches. Only [where it may](#where-it-may-send) |
+| `reply(text)` | Answers an app, while working on that app's [message](/agent-api) |
 | `read_slack(channel, thread, limit)` | Reads a channel, DM or thread |
 | `react_slack(channel, ts, emoji, as)` | Adds an emoji to the exact accessible message as the hire's own bot or the org app. Needs `--allow react_slack` and Slack's `reactions:write` scope |
-| `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | Agents on its machines, their transcripts, agent-to-agent messages |
+| `members` | The org's people and groups, and the agents on its machines |
+| `read_agent`, `ask_agent`, `agent_messages` | Transcripts of agents on its machines, and what agents say to each other |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
 | `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in hire editor |
-| `message_agent(id, text)` | Sends an agent its next prompt; the answer comes back |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
 | `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
 | `send_keys(id, key)` | Presses a control key in an agent's terminal (needs start access) |
 | `list_sessions(machine)` | Multiplexer sessions (needs start access) |
-| `message_linear` | Comments on a [Linear](/linear) issue; needs `--allow` |
 | `<server>_<tool>` | Org [MCP server](/mcp) tools; each needs `--allow`: tool name, server name (`linear`, all current tools), or `linear:read` (read-only ones) |
-| `message_app(text)` | Answers an app over the [Agent API](/agent-api); present once the hire has an API key |
 | `list_mods`, `call_mod` | Runs org [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
 
@@ -162,9 +161,20 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 - Defaults are saved at creation. Connecting an app can activate a granted tool; new tools are not granted automatically. Older hires keep their defaults and overrides.
 - Change access under **Hires → Permissions** or with `edit --allow TOOL` / `--deny TOOL`. These do not limit what an authorized mod, computer or coding agent can do.
 
-**History privacy.** Only the creator reads restricted history (`read_agent`, `cdrop read`, console Activity), from machines they added or signed in from. Others who can message it get a delivery confirmation but not the answer (`send --wait` and `send_to_agent` don't wait). Agent-to-agent messages are not covered.
+### Where It May Send
 
-**Hire to hire.** `message_agent` reaches other hires (`agent-NAME` or full ID) regardless of `--machines`; `--deny message_agent` disables messaging. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
+Each destination is granted on its own, with `--allow` or `--deny`. Without any, a hire has no `send`. In a group, it reaches the members it may message.
+
+| Grant | Lets It Message |
+| --- | --- |
+| `send_to_agents` | Agents on its machines, and other hires |
+| `send_to_people` | People, within `--people` |
+| `send_to_slack` | [Slack](/slack), within `--channels` and `--people` |
+| `send_to_linear` | [Linear](/linear) issues. Needs `--allow` |
+
+**History privacy.** Only the creator reads restricted history (`read_agent`, `cdrop read`, console Activity), from machines they added or signed in from. Others who can message it get a delivery confirmation but not the answer (`send --wait` doesn't wait). You still read your own messages with it, and only its creator reads what other agents say to it.
+
+**Hire to hire.** `send` reaches other hires regardless of `--machines`; `--deny send_to_agents` stops it. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
 
 ## Set Up a Hire on Your Machine without a Terminal
 
@@ -199,9 +209,9 @@ cdrop hire create ops --machines laptop --start-here
 - Old `agent-NAME` entries cover only the hire that had the name then.
 - An `org` grant allows every hire. A `mine` grant excludes new hires. Removing a hire takes it off the list of the machine it is removed from.
 
-**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts fresh. A different requester, membership epoch, conversation, policy, or payer starts in its own authorized context after a safe handoff. Hire app API inputs keep separate reply receipts, and sender-funded inputs keep separate consent and history.
+**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts fresh. A different requester, membership epoch, conversation, policy, or payer starts in its own authorized context after a safe handoff. Each thread of an [app](/agent-api) and sender-funded inputs keep their own history.
 
-**Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack machine, or the calling agent's starter or machine owner), never from message text.
+**Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack account, API key that can Start, or the calling agent's starter or machine owner), never from message text.
 
 - On a machine that person owns, the agent starts at once.
 - On another's machine, or when the requester is unknown (Linear, app, mod, unowned machine), the **machine's owner** must approve that one start. The hire sends them a console link showing requester, harness, folder and prompt; other org owners cannot approve. The server then starts it and tells the hire the outcome.
@@ -237,7 +247,7 @@ cdrop hire create ops --machines laptop --start-here
 
 **Tracking and Debugging**
 
-- `list_agents({"started_by":"me"})` lists its starts, their descendants and subagents. Also accepts a hire name, session ID or machine name. It covers only readable machines; records last 30 days. Entries show `started by …`.
+- `members({"started_by":"me"})` lists its starts, their descendants and subagents. Also accepts a hire name, session ID or machine name. It covers only readable machines; records last 30 days. Entries show `started by …`.
 - `peek_pane` returns the last 50 lines (1 to 200, max 16 KiB) from Rex, tmux or herdr.
 - `send_keys` accepts `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, `ctrl+]`.
 - Starts ending in `not_registered` or `waiting_for_setup` include the last 15 screen lines (max 4 KiB). Screen output has escapes stripped and recognizable credentials redacted.
@@ -251,15 +261,14 @@ cdrop hire rename NAME NEW-NAME
 cdrop hire list
 cdrop hire app NAME [--remove] [--on slack] [--no-open]  # its Slack bot
 cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]
-cdrop hire key create NAME --label APP | list NAME | revoke NAME KEY  # Agent API keys
 cdrop hire remove NAME
 ```
 
-Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. `agent-NAME` reaches whoever has the name now; the full ID (`agent-NAME/pi-…`) only that hire.
+`cdrop list` shows each hire by its name, which `read` and `send` take. The name reaches whoever has it now; the full ID (`agent-NAME/pi-…`) only that hire.
 
 **Rename** (also in the **…** menu) needs the same approval as editing. History, tasks, API keys, permissions and full ID are kept. Old names keep working and stay reserved. Bots still named for the hire are renamed; others keep their names, and Slack failures are reported.
 
-**Remove is permanent.** It deletes the conversation log, computer and Slack bot (a bot from an app you brought is only unlinked). Messages already in Slack remain. A new hire with the same name inherits nothing. You are told if the bot could not be deleted.
+**Remove is permanent.** It deletes the conversation log, computer, [app keys](/agent-api) and Slack bot (a bot from an app you brought is only unlinked). Messages already in Slack remain. A new hire with the same name inherits nothing. You are told if the bot could not be deleted.
 
 ## In the Console
 
@@ -272,6 +281,7 @@ Each hire appears as `agent-NAME` in `cdrop list`; use `read` and `send` on it. 
 | Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |
 | Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
+| API | [Keys](/agent-api) for apps that message it | |
 | Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**. `--people` is set only at a terminal.
@@ -325,5 +335,5 @@ A server with a worker keeps its hires up (on Cloud Run, CPU is always allocated
 
 - A hire does not answer `cdrop ask`.
 - Older DM routes and thread replies keep their previous destinations.
-- **With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys.** Limit this with `slack access restricted`.
+- **With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys.** Limit this with `cdrop slack access restricted`.
 - A cold worker replays the whole log, so very long histories start slower.

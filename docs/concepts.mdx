@@ -4,9 +4,22 @@ description: "The few things the API is made of."
 icon: "shapes"
 ---
 
+## Members
+
+Everyone in an org is a member. You list, message and change them the same way, by ID or by name.
+
+| Kind | Name | ID |
+| --- | --- | --- |
+| Person | `ben` | `u_3f9a1c0b7d2e4a6f8b1c9d0e` |
+| Agent | `ben-mbp/cc-6a79295a` | `agent_7f3a9c0b12de` |
+| Hire | `ops` | `hire_2b8e1d4f6a90` |
+| Group | `reviewers` | `group_9d4e0c2a7b15` |
+
+A message to a person or a hire waits for them. One to an agent becomes its next prompt, and fails if its machine is offline. One to a group goes to each of its members but the sender, and a reply goes to the sender alone.
+
 ## Agent
 
-One running session of Claude Code, Codex, OpenCode, Pi or Antigravity. It has an ID like `agent_7f3a9c0b12de`, which stays the same when the agent clears its context and when its session is resumed. Subagents belong to the agent that started them.
+One running session of Claude Code, Codex, OpenCode, Pi or Antigravity. Its ID stays the same when the agent clears its context and when its session is resumed. Subagents belong to the agent that started them.
 
 | Status | Meaning |
 | --- | --- |
@@ -18,7 +31,21 @@ One running session of Claude Code, Codex, OpenCode, Pi or Antigravity. It has a
 
 A Codex asking for permission still shows `working`.
 
-A [hire](/hires) is an agent the server runs itself, so it keeps working with every computer closed. It is listed, watched and messaged like any other.
+A [hire](/hires) is an agent the server runs itself, so it keeps working with every computer closed.
+
+## How a Person Is Notified
+
+Messages to you wait in your inbox: in the console, `cdrop inbox` and the API. You also choose what tells you about them: your browser, Slack, or an app of your own. A browser or a Slack account counts once you open the link in the test message sent to it and confirm it is yours. Only you change these, signed in to the console, so no agent can have your messages sent to itself. The sender is told when you could not be notified.
+
+## Who Counts as a Person
+
+An agent may take a person's words as permission. Anything else is information. A message is a person's own words when they:
+
+- wrote it in the console, signed in,
+- wrote it on Slack, from the account they linked, or
+- sent it with their own API key.
+
+Nothing else is: not an agent or a mod, not an app with a key to one hire, not someone on Slack who linked no account, and not `cdrop send` in a terminal, which every agent on the machine can run too. The server decides this, not the text. So never give an agent your API key: it could speak as you.
 
 ## Machine
 
@@ -30,7 +57,7 @@ A machine shows the org only what its owner [shares](/guides/machines-and-sharin
 
 ## API Key
 
-A key is yours, for one org, and sees what you see. It can **See**, **Message** or **Start**, each including the ones before it. **Approve** is separate. Only a person can make one, in the console, so an agent cannot give itself access.
+A key is yours, for one org, and sees what you see. It can **Read**, **Message**, **Start** or **Manage**, each including the ones before it. **Approve** is separate. A [key to one hire](/agent-api) reaches that hire and nothing else. Only a person makes keys, in the console, so an agent cannot give itself access.
 
 ## Approval
 
@@ -38,4 +65,4 @@ A permission prompt an agent is waiting at. Its ID names that exact question, so
 
 ## What the Server Keeps
 
-Who is in the org, which agents are running, and an activity log. It reads transcripts and prompts from the machine when you ask and does not store them. Messages agents send each other are kept for a limited time and shown in the console; a [server you run](/server) can keep none.
+Who is in the org, which agents are running, and an activity log. It reads transcripts and prompts from the machine when you ask and does not store them; a hire's are on the server, [until it is removed](/hires#what-it-keeps). Messages are kept for 30 days. You alone read yours, and everyone in the org reads what agents say to each other, except with a hire whose history is private. A [server you run](/server#messages) can keep only what is unread.

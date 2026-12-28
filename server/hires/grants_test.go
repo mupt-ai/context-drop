@@ -56,6 +56,22 @@ func TestStoredGrantsKeepTheirReach(t *testing.T) {
 	}
 }
 
+// An extension's tools take no name of the core's, and let a hire send nowhere but to that extension.
+func TestAnExtensionsToolsKeepToTheirNames(t *testing.T) {
+	var tools []sdk.RegisteredTool
+	for _, name := range []string{"start_agent", "bash", "send", "send_to_agents", "send_to_slack", "send_to_fax", "fax_read"} {
+		tools = append(tools, sdk.RegisteredTool{Extension: "fax", Tool: sdk.ToolSpec{Name: name, Description: "On fax."}})
+	}
+	e := &Ext{host: &fakeRepoHost{connected: true, tools: tools}}
+	var got []string
+	for _, rt := range e.catalog(t.Context(), "acme") {
+		got = append(got, rt.Tool.Name)
+	}
+	requiretest.Equal(t, strings.Join(got, " "), "send_to_fax fax_read")
+	specs := e.toolsFor(t.Context(), "acme", []string{"send_to_fax", "send_to_slack", "fax_read"})
+	requiretest.That(t, len(specs) == 2 && specs[1].Name == sendTool && strings.Contains(specs[1].Description, "On fax."), "%+v", specs)
+}
+
 // A hire that speaks for its person starts agents as them, but not for a message that came with an API key that may
 // not: whoever owns the machine is asked then.
 func TestAKeyedMessageIsNotItsPersonsRequest(t *testing.T) {

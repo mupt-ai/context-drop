@@ -17,29 +17,38 @@ import (
 
 // message is one message as the API tells it.
 type message struct {
+	ID      string `json:"id"`
+	At      int64  `json:"at"`
+	From    party  `json:"from"`
+	To      party  `json:"to"`
+	Text    string `json:"text"`
+	Human   bool   `json:"human,omitempty"`
+	ReplyTo string `json:"reply_to,omitempty"`
+}
+
+type party struct {
 	ID   string `json:"id"`
-	At   int64  `json:"at"`
-	From struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"from"`
-	Text string `json:"text"`
+	Name string `json:"name,omitempty"`
+	Kind string `json:"kind,omitempty"`
 }
 
 // maxMessages is how many messages one call returns.
 const maxMessages = 60
 
 // readMessages prints the person's messages that query picks, with their IDs, and returns the last one's.
-func readMessages(cmd *cobra.Command, query url.Values, asJSON bool) (last string, err error) {
+func readMessages(cmd *cobra.Command, call personCall, query url.Values, asJSON bool) (last string, err error) {
 	var page struct {
 		Messages []message `json:"messages"`
 		More     bool      `json:"more"`
 	}
-	if err := asPerson(cmd, "Read", "GET", "/v1/messages?"+query.Encode(), nil, &page); err != nil {
+	if err := call("GET", "/v1/messages?"+query.Encode(), nil, &page); err != nil {
 		return "", err
 	}
 	if n := len(page.Messages); n > 0 {
 		last = page.Messages[n-1].ID
+	}
+	if page.More {
+		defer fmt.Fprintln(cmd.ErrOrStderr(), "There are more.")
 	}
 	if asJSON {
 		return last, writeJSONList(cmd.OutOrStdout(), page.Messages)
@@ -50,15 +59,15 @@ func readMessages(cmd *cobra.Command, query url.Values, asJSON bool) (last strin
 	for _, m := range page.Messages {
 		printMessage(cmd.OutOrStdout(), m)
 	}
-	if page.More {
-		fmt.Fprintln(cmd.ErrOrStderr(), "There are more.")
-	}
 	return last, nil
 }
 
 func printMessage(w io.Writer, m message) {
-	p := paintFor(w)
-	fmt.Fprintf(w, "%s\n%s\n%s\n\n", p.entryHead(cmp.Or(m.From.Name, m.From.ID), " · "+time.UnixMilli(m.At).Local().Format("Jan 2 15:04")), m.Text, p.dim(m.ID))
+	p, about := paintFor(w), time.UnixMilli(m.At).Local().Format("Jan 2 15:04")
+	if m.From.Kind != pool.KindPerson { // which anyone may name like a person
+		about = m.From.Kind + ", " + about
+	}
+	fmt.Fprintf(w, "%s %s\n%s\n%s\n\n", p.bold(cmp.Or(m.From.Name, m.From.ID)), p.dim("("+about+")"), m.Text, p.dim(m.ID))
 }
 
 func newInboxCommand() *cobra.Command {
@@ -72,11 +81,15 @@ func newInboxCommand() *cobra.Command {
 			"set " + apiKeyEnv + ", or type it when asked.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			last, err := readMessages(cmd, url.Values{"to": {"me"}}, asJSON)
+			call, err := asPerson(cmd, "Read")
+			if err != nil {
+				return err
+			}
+			last, err := readMessages(cmd, call, url.Values{"to": {"me"}}, asJSON)
 			if err != nil || last == "" || !done {
 				return err
 			}
-			return asPerson(cmd, "Read", "GET", "/v1/messages?to=me&limit=1&after="+last, nil, &struct{}{})
+			return call("GET", "/v1/messages?to=me&limit=1&after="+last, nil, &struct{}{})
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -96,8 +109,12 @@ func newReplyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			call, err := asPerson(cmd, "Message")
+			if err != nil {
+				return err
+			}
 			var sent pool.SendResponse
-			if err := asPerson(cmd, "Message", "POST", "/v1/messages/"+url.PathEscape(args[0])+"/reply", map[string]string{"text": text}, &sent); err != nil {
+			if err := call("POST", "/v1/messages/"+url.PathEscape(args[0])+"/reply", map[string]string{"text": text}, &sent); err != nil {
 				return err
 			}
 			return saySent(cmd, "whoever sent it", sent)
@@ -187,6 +204,10 @@ func yourMessagesWith(cmd *cobra.Command, name string, count int, asJSON bool) e
 	if count < 1 || count > maxMessages {
 		count = maxMessages
 	}
-	_, err := readMessages(cmd, url.Values{"with": {name}, "limit": {strconv.Itoa(count)}}, asJSON)
+	call, err := asPerson(cmd, "Read")
+	if err != nil {
+		return err
+	}
+	_, err = readMessages(cmd, call, url.Values{"with": {name}, "limit": {strconv.Itoa(count)}}, asJSON)
 	return err
 }

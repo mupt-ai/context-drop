@@ -124,7 +124,12 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		}
 		q.Owner = ids[0]
 	}
-	one, sel := strings.ToLower(q.Selector.ID), q.Selector
+	one, err := s.store.typed(c.org, strings.ToLower(q.Selector.ID))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	sel := q.Selector
 	sel.ID = ""
 	kept = slices.DeleteFunc(kept, func(m pool.Listed) bool {
 		return f.members != nil || len(q.Statuses) > 0 || !sel.Matches(m.Agent)
@@ -138,7 +143,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 	}
 	if one != "" {
 		q.View.All = true
-		kept = slices.DeleteFunc(kept, func(m pool.Listed) bool { return m.TypedAs() != one && !(one == "me" && m.You) })
+		kept = slices.DeleteFunc(kept, func(m pool.Listed) bool { return m.TypedAs() != one && m.ID != one && !(one == "me" && m.You) })
 	}
 	writeJSON(w, http.StatusOK, q.Page(kept))
 }

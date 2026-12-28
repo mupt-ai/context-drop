@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -174,6 +175,20 @@ func (s *Server) handles(org string, people []Person) (map[string]string, error)
 	return have, nil
 }
 
+// typed is what people type for the member whose ID the API gives, and anything else as it is.
+func (s *Store) typed(org, id string) (string, error) {
+	ids, err := s.sessions(org, []string{id})
+	if err != nil {
+		return "", err
+	}
+	name := ids[0]
+	err = s.db.QueryRow(`SELECT name FROM names WHERE org = ? AND member = ?`, org, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return name, err
+}
+
 func (s *Store) handles(org string) (map[string]string, error) {
 	rows, err := s.db.Query(`SELECT member, name FROM names WHERE org = ? AND member LIKE 'u%'`, org)
 	if err != nil {
@@ -340,7 +355,11 @@ func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 			return members, nil
 		}
 	case isAgent(id):
-		return []string{id}, nil
+		at, err := s.store.sessions(org, []string{id})
+		if err != nil {
+			return nil, pool.AsError(err)
+		}
+		return at, nil
 	}
 	if hire, perr := s.hireNamed(org, name); hire != "" || perr != nil {
 		return []string{hire}, perr

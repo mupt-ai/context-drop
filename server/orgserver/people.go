@@ -31,11 +31,13 @@ func (s *Store) MachineOwners(org string) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// keeper is the extension that keeps the org's hires, or nil on a server without one.
+// keeper is the extension that keeps the org's hires, or nil on a server where none is on.
 func (s *Server) keeper() sdk.Keeper {
 	for _, e := range s.Extensions {
 		if k, ok := e.(sdk.Keeper); ok {
-			return k
+			if _, on := s.registry().Get("", e.Name()); on {
+				return k
+			}
 		}
 	}
 	return nil

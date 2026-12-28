@@ -4,12 +4,12 @@ description: "Stream what an agent says and does, or read back through it."
 icon: "wave-pulse"
 ---
 
-Add `Accept: text/event-stream` to stream events as they happen. The shape is the same for every harness, and it works on agents you opened yourself.
+Add `Accept: text/event-stream` to stream events as they happen. The shape is the same for every harness, and it works on agents you opened yourself. `AGENT` is its ID or its name.
 
 <CodeGroup>
 
 ```bash curl
-curl -N https://cdrop.dev/v1/agents/AGENT_ID/events \
+curl -N https://cdrop.dev/v1/members/AGENT/events \
   -H "Authorization: Bearer $CDROP_KEY" \
   -H "Accept: text/event-stream"
 ```
@@ -18,7 +18,7 @@ curl -N https://cdrop.dev/v1/agents/AGENT_ID/events \
 import os, json, requests
 
 headers = {"Authorization": f"Bearer {os.environ['CDROP_KEY']}", "Accept": "text/event-stream"}
-url = "https://cdrop.dev/v1/agents/AGENT_ID/events"
+url = "https://cdrop.dev/v1/members/AGENT/events"
 
 with requests.get(url, headers=headers, stream=True) as res:
     kind = None

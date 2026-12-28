@@ -146,7 +146,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_DATABASE_URL` | unset (SQLite) | Postgres URL or DSN. Servers sharing it act as one. |
 | `CONTEXT_DROP_ORG_STATE` | `<data dir>/orgs.db` | SQLite database of orgs, machines (credentials hashed) and extension state. With GCS, copied to `state/` every 5 minutes if changed, and restored when the disk has none |
 | `CONTEXT_DROP_TOKEN_KEY` | `token.key` beside SQLite | Seals [extension](/extensions) apps and tokens. **Changing it disconnects every org.** Back it up with the database. Required with Postgres or GCS backups, or extensions that store secrets are off |
-| `CONTEXT_DROP_MESSAGE_DAYS` | `30` | Days to keep the [Messages page](#the-messages-page); `0` keeps none |
+| `CONTEXT_DROP_MESSAGE_DAYS` | `30` | Days to keep [messages](#messages); `0` keeps only what is unread |
 
 ### Uploads
 
@@ -238,14 +238,13 @@ cdrop machines invite    # prints the join command for the next machine
 - Remove machines from the console (owners any, members their own) or with [`cdrop machines rm`](/cli#cdrop-machines-rm). Removal revokes the credential, its sessions and its unused invites, and disconnects the daemon (within 10 to 20 seconds across servers).
 - The **Activity** page logs membership, invites, approvals, sign-ins, Slack/Linear connections and every agent message (time, sender, recipient, kind, refused or not, never content), with source addresses. Kept 90 days.
 
-### The Messages Page
+### Messages
 
-A read-only chat view of what agents said to each other, visible to anyone who can open the console.
+Everything members send each other is kept, with every `ask` and its answer, and with the reason when one was not delivered.
 
-- **Included:** every `send` between agents and every `ask` with its answer, including refused or undelivered ones with the reason.
-- **Excluded:** messages from people, mods, Slack or Linear, and anything agents sent to people.
+- What agents say to each other is read by anyone in the org. A message with a person at either end is read only by that person, and one with an app's key only by that key. One with a hire whose history is private is read only by its owner.
 - Same-machine messages are reported by the CLI (`POST /v1/{org}/messages`), only when both agents are shared with the org.
-- Messages are stored as sent for `CONTEXT_DROP_MESSAGE_DAYS` (default 30) and deleted with the org. `0` keeps none; Activity still lists who messaged whom.
+- Messages are stored as sent for `CONTEXT_DROP_MESSAGE_DAYS` (default 30) and deleted with the org. `0` keeps only what a person or an app has yet to read; Activity still lists who messaged whom.
 
 ### Sign-In
 
@@ -337,7 +336,7 @@ The policy file can set org membership with an [app capability](https://tailscal
 
 ### What a Tailnet Does Not Change
 
-- The server still reads every message it relays (no end-to-end encryption), and keeps [Messages](#the-messages-page).
+- The server still reads every message it relays (no end-to-end encryption), and keeps [Messages](#messages).
 - `--accept` and owner approvals matter as much as before.
 - One server only: no Cloud Run or load balancer.
 - Tailscale uploads its own connection logs (no Context Drop content) unless `TS_NO_LOGS_NO_SUPPORT=true`.
@@ -378,7 +377,7 @@ On the hosted console it carries `deployment=hosted` and a random single-use ID,
 
 - A sender is `human` only when known: console sign-in, own API key, or a linked Slack account. Then `distinct_id` is the person's hash; otherwise it is the org's and creates no person.
 - A multi-recipient send or post counts once.
-- Not counted: undelivered messages, `ask`, keys sent to a pane, requests with GPC or DNT, same-machine messages involving unshared agents, app or console exchanges with a hire over the [agent API](/agent-api), Slack auto-mode answers by an agent copy, and posts by an added extension's own tools.
+- Not counted: undelivered messages, `ask`, keys sent to a pane, requests with GPC or DNT, same-machine messages involving unshared agents, an app's exchanges with a [hire](/agent-api), Slack auto-mode answers by an agent copy, and posts by an added extension's own tools.
 - Events are dropped, not retried, if PostHog is unreachable or 256 are queued.
 
 ## Deploying on Google Cloud

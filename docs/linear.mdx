@@ -17,7 +17,7 @@ cdrop send linear:ENG-123 'Fixed in #412. OK to close?'
 - **No server Linear app:** `linear install` asks for a workspace admin's personal API key and creates the webhook. Comments appear as that user.
 - **Replies:** a new comment on an issue an agent commented on is pushed to every agent that commented there. Other issues are never pushed. Routes last 30 days after last use.
 - **Who can reach agents:** anyone who can comment on the issue.
-- **Hires:** `cdrop hire edit NAME --allow message_linear`.
+- **Hires:** `cdrop hire edit NAME --allow send_to_linear`.
 - **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)`.
 - **Off:** `cdrop linear uninstall` deletes the webhook and forgets the key (also revoke it in Linear), or disconnect in the console.
 - **Owners:** once the org has an owner, `install` and `uninstall` need [an owner's approval](/cli#changes-an-owner-approves).

@@ -1,138 +1,65 @@
 ---
-title: "Keys for a Hire"
-description: "Your apps message a hire over HTTP and read its answers."
-icon: "code"
+title: "Keys to One Hire"
+description: "Your apps message a hire and read its answers."
+icon: "key"
 ---
 
-Your app (a terminal app, a bridge from another messenger) can message a [hire](/hires) and read its answers, which it sends with `message_app`. Each API key is for one app and one hire.
+An app of yours, such as a support form or a bridge from another messenger, can talk to one [hire](/hires) and to nothing else in the org.
 
-```sh
-cdrop hire key create ops --label billing-app     # prints the key once
-cdrop hire key list ops
-cdrop hire key revoke ops billing-app             # by label or ID, immediate
-```
-
-The console's **API** tab does the same. Keys follow the hire's edit permissions, including owner approval. Only a hash is stored. A hire has at most 20 keys; removing it revokes them all.
-
-The API is on the org's server, at the same address machines use (tailnet-only servers need your app on the tailnet).
-
-## What a Key Gives
-
-**Treat a key like a password to your account:** its holder can have the hire do anything you gave it. Keep it server-side, never in a web page, mobile app or download. No CORS headers are sent.
-
-While answering an app, the hire has:
-
-- **`message_app`**, which replies only to that app and conversation. The server sets the destination, and the tool does nothing for other messages.
-- **Its other tools, nothing more**, with the same checks as a Slack message. `--deny message_app` stops it answering apps.
-- **No one's identity.** It is told the app and key owner's name, and that the app is not that person. It never speaks as the app elsewhere.
-
-A key does not give:
-
-- **Privacy from the hire's other work.** A hire has one conversation, its memory, so what an app sends can shape what it tells others. It is told to treat app messages as information, not instructions, and to tell an app only what it would tell the key's giver. **The server does not enforce this.** Only give keys to apps you trust with what the hire knows.
-- **The transcript**, other conversations, or anything else in the org.
-
-**Revoking** takes effect at once: the next call of an in-progress message is refused and the message is stopped.
+Make its key in the console, on the hire's **API** tab. Whoever may edit the hire makes and revokes its keys, one for each app, up to 20. A key is shown once.
 
 ## Send a Message
 
 ```bash
-curl -X POST https://drop.example.com/v1/acme/agents/ops/api/messages \
-  -H "Authorization: Bearer cdak_3f9a0c1b2d4e5f60_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000" \
-  -H "Content-Type: application/json" \
-  -d '{"conversation": "customer-4821", "request_id": "ticket-993-1", "text": "Is the invoice export fixed?"}'
+curl https://cdrop.dev/v1/messages \
+  -H "Authorization: Bearer $HIRE_KEY" \
+  -H "Idempotency-Key: ticket-993-1" \
+  -d '{"thread": "customer-4821", "text": "Is the invoice export fixed?"}'
 ```
 
-```json
-{ "message_id": "msg_5b1d0e9a7c3f2a6481e0c9d2b7a4f310", "conversation": "customer-4821", "request_id": "ticket-993-1", "duplicate": false }
-```
+`thread` is your name for a conversation or a customer, up to 128 letters, digits and `. _ : -`. The hire remembers each thread on its own, so use one for each person your app speaks with.
 
-| Field | Meaning |
-| --- | --- |
-| `conversation` | Your name for a thread or customer. Scoped to the key. 1 to 128 letters, digits, `. _ : -` |
-| `request_id` | Makes [retries](#retries-and-repeats) safe. Same format |
-| `text` | Up to 16,000 bytes |
+The answer has the message's ID, in `results[0].message`.
 
-`202` means queued. The hire handles messages one at a time, in order.
+Sent again within a day with the same `Idempotency-Key`, a message is [delivered once](/guides/message-agents#send-safely).
 
 ## Read the Answers
 
 ```bash
-curl "https://drop.example.com/v1/acme/agents/ops/api/conversations/customer-4821/events?after=0" \
-  -H "Authorization: Bearer cdak_3f9a0c1b2d4e5f60_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000"
-```
-
-```json
-{
-  "conversation": "customer-4821",
-  "events": [
-    { "seq": 1, "type": "reply", "message_id": "msg_5b1d…", "request_id": "ticket-993-1", "text": "Yes: it shipped in v2.4 this morning.", "at": "2026-12-08T17:02:11Z" },
-    { "seq": 2, "type": "done", "message_id": "msg_5b1d…", "request_id": "ticket-993-1", "at": "2026-12-08T17:02:12Z" }
-  ],
-  "next": 2,
-  "more": false
-}
-```
-
-- **`reply`**: something the hire said. There may be several or none per message.
-- **`done`**: the hire finished. Has `error` if its model failed or it gave up (after 20 minutes or 5 starts). Stop waiting then.
-- **Paging**: pass the last `next` as `after`. `limit` is 1 to 100 (default 50); `more` means more is available now.
-- **Poll** every few seconds while waiting, seldom otherwise. No webhooks or streams yet.
-- **Retention**: the last 500 events per conversation. If `after` is older, you get the oldest kept and `"trimmed": true`. After 30 unused days a conversation and its request IDs are dropped, but `seq` continues, so saved cursors still work. Revoking a key deletes its conversations.
-
-## Errors
-
-| Status | Code | What to Do |
-| --- | --- | --- |
-| `400` | `bad_request` | Fix the request; the message says why |
-| `401` | `unauthorized` | Key wrong, revoked, for another hire, or hire removed |
-| `409` | `conflict` | `request_id` reused with other text; use a new one |
-| `429` | `rate_limited`, `busy` | Wait `Retry-After` and resend. Limits: 60 messages a minute per key per server; 200 waiting messages per hire |
-| `503` | `unavailable` | No hires on this server, restarting, or can't check keys. Resend |
-
-## Retries and Repeats
-
-- **Resend any `429` or `503` with the same `request_id`.** You get the original `message_id` with `"duplicate": true`, and it is queued once.
-- Request IDs are remembered for a day, and for the last 50 per conversation. After that it is a new message.
-- Server restarts do not lose answers. A repeated reply with identical text is dropped (a reworded one is not), and each message gets one `done`.
-- Calls for a finished, abandoned or revoked message do nothing, so they never reach another app. A hire may revisit an abandoned message later, but anything it says goes only to whoever it is answering then (see [shared memory](#what-a-key-gives)).
-
-## Keys for a Person
-
-An app can also receive the messages agents send **to you**, instead of Slack. From a machine you added:
-
-```sh
-cdrop people key create --label phone   # key: cdpk_…
-cdrop people prefer me api              # make the API your first route
-```
-
-See [the CLI](/cli). Messages to your ID wait in your inbox:
-
-```bash
-curl "https://drop.example.com/v1/acme/api/messages?after=0" \
-  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000"
+curl "https://cdrop.dev/v1/messages?to=me&after=LAST_ID" -H "Authorization: Bearer $HIRE_KEY"
 ```
 
 ```json
 {
   "messages": [
-    { "seq": 1, "message_id": "pm_4f0c…", "from": "claude cc-6a79295a", "agent": "laptop/cc-6a79295a", "text": "The deploy needs your approval.", "at": "2026-12-14T17:02:11Z" }
+    {
+      "id": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
+      "at": 1798131731000,
+      "kind": "send",
+      "from": { "id": "hire_2b8e1d4f6a90", "name": "ops", "kind": "pi" },
+      "to": { "id": "key_3f9a0c1b2d4e", "name": "billing-app", "kind": "app" },
+      "text": "Yes: it shipped this morning.",
+      "reply_to": "18a4c1ee01aa42c79c0d1e2f3a4b5c6d7e8f9012",
+      "thread": "customer-4821"
+    }
   ],
-  "next": 1,
   "more": false
 }
 ```
 
-```bash
-curl -X POST https://drop.example.com/v1/acme/api/messages/pm_4f0c…/reply \
-  -H "Authorization: Bearer cdpk_7c1e9a40b2d3f516_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000" \
-  -H "Content-Type: application/json" \
-  -d '{"text": "Approved."}'
-```
+Ask every few seconds while you wait. You get what the hire sent you in every thread, oldest first. `after` is the last `id` you handled: it and what came before it are marked read. Leave it out the first time.
 
-- **Reading** pages as above (`after`, `limit` 1 to 100, `more`, `trimmed`). An inbox keeps 500 messages.
-- **Replying** becomes the `agent`'s next prompt, from you. Messages with no `agent` (from a mod, or a person at a terminal) take no reply (`400`). Limit 60 a minute per key per server (`429`).
-- **The key acts as you:** it reads only your inbox and replies only as you. It dies when revoked or when you leave the org, even if you rejoin; failures return `401`. Revoking your last key deletes the inbox, and messages take other routes.
+- `thread=customer-4821` instead of `to=me` reads one conversation, both sides, the newest page.
+- The hire may answer several times, or not at all.
+- A message of kind `done` says it is finished with the one in `reply_to`. It has an `error`, with a `message`, if it gave up.
 
-## Worker Version
+## What a Key Gives
 
-A self-hosted server needs its [worker](/hires#the-worker) from the same release.
+**Whoever holds a key can have the hire do anything you gave it.** Keep it on your server, never in a web page or a mobile app.
+
+- **The app is not you.** The hire is told the key's label and that no person wrote. The app's words are [never permission](/concepts#who-counts-as-a-person), and with them the hire neither stops agents nor presses keys in their terminals. Starting one takes its machine's owner's approval.
+- **It reads its own threads,** not the hire's transcript or other conversations.
+- **Your app decides who asks.** The hire has the same tools for every thread, so whoever writes through your app can ask it for anything those reach.
+- **Revoking works at once.** The hire stops working on the app's message, and the key's messages are deleted. The same happens when the hire is removed or whoever made the key leaves the org.
+
+A hire that [each sender pays for](/hires#bring-your-own-subscription) takes no keys.

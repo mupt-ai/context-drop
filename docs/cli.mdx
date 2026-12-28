@@ -131,7 +131,7 @@ Take agents off the org's network. They stay off until you share them again.
 cdrop web [--print]
 ```
 
-Open the org's [console](/server#the-messages-page): machines, agents, messages, people, and connections. `--print` prints the link instead.
+Open the org's [console](/server#messages): machines, agents, messages, people, and connections. `--print` prints the link instead.
 
 | Server | The Link |
 | --- | --- |
@@ -156,7 +156,7 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 | `--accept` | Takes Messages From |
 | --- | --- |
 | `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear. |
-| `mine` | This machine, and machines added by the person who added it. A machine nobody added takes only its own. Slack, Linear, and mods are refused. |
+| `mine` | This machine, and machines added by the person who added it. A machine nobody added takes only its own. From Slack, only that person's own account, once linked. Linear and mods are refused. |
 | `none` | Nobody. The org can still list and read shared agents. |
 
 The choice also governs `ask`. It is enforced on this machine, so nobody else in the org can change it.
@@ -235,7 +235,7 @@ Take other machines out of the org. It asks first. `--yes` skips the question, a
 
 Once an org has an owner, these changes from a machine need an owner's approval:
 
-- Connecting or disconnecting Slack or Linear.
+- Connecting or disconnecting Slack or Linear, or changing who reaches agents from Slack.
 - Adding or removing an extension or MCP server, or opening an MCP server to machines.
 - Making, editing, or removing hires that use the org's resources.
 - Saving or removing the org's credentials for hires. Your own need no approval.
@@ -281,11 +281,11 @@ Run a mod. `cdrop NAME ...` does the same when `NAME` is not a built-in command,
 
 #### Tools for Agents
 
-`setup --mcp` gives agents these commands as MCP tools: `list`, `people`, `read`, `send`, `ask`, `start`, `stop`, `machines`, `mods`, `upload`, and `slack_read` (while Slack is connected). They also get every mod, and the tools of the org's [MCP servers](/mcp) that are open to machines. New mods reach running agents without a restart.
+`setup --mcp` gives agents these commands as MCP tools: `members` (what `list` shows), `read`, `send`, `ask`, `start`, `stop`, `machines`, `mods`, `upload`, and `slack_read` (while Slack is connected). They also get every mod, and the tools of the org's [MCP servers](/mcp) that are open to machines. New mods reach running agents without a restart.
 
 Differences from the commands:
 
-- `start` takes `harness`, `cwd`, `prompt`, `machine`, `command`, and `session`.
+- `start` takes `harness`, `name`, `cwd`, `prompt`, `machine`, `command`, and `session`.
 - `stop` takes an `id` and `force`. An `id` of `me` is the agent itself, if another agent started it.
 - `machines` with `machine` lists its multiplexer sessions.
 - `upload` takes `path`, `ttl`, and `visibility`, and never touches the clipboard.
@@ -322,24 +322,22 @@ Hires are agents the org's server keeps running. See the [hire guide](/hires) fo
 | `cdrop hire list`, `remove NAME` | List hires, or delete one and its Slack bot. |
 | `cdrop hire app NAME` | Make its Slack bot, or open the install link again. |
 | `cdrop hire credentials [set, remove KIND, connect]` | [Save credentials](/hires#saved-credentials) hires use, yours or the org's (`--org`). |
-| `cdrop hire key create NAME --label APP`, `key list NAME`, `key revoke NAME KEY` | Keys for your apps to message a hire over the [Agent API](/agent-api). |
 
 ### Slack
 
 See the [Slack guide](/slack).
 
 - `cdrop slack setup` makes the org's Slack app and installs it. `--name` sets its name.
-- `install` installs it again, and `uninstall` disconnects Slack.
-- `connect` links your own Slack account. `status` shows the workspace and linked people.
-- `allow @PERSON...` and `disallow @PERSON...` choose whose messages reach agents.
-- `restrict` lets only linked people reach agents. `unrestrict` lets anyone in the workspace.
+- `status` shows the workspace and who reaches agents. `disconnect` takes the org off Slack.
+- `access restricted` lets only [linked people](/slack#linking-yourself) reach agents. `access open` lets anyone in the workspace.
 - `mode send` queues every message for agents. `mode auto` has a copy answer questions right away.
 - `read TARGET` reads a channel, DM, or thread.
-- `manifest` prints the manifest of a Slack app shared by every org on a server.
+- `bots` gives agents [bots of their own](/slack#agent-bots).
 
 ### Across the Org
 
-- An org ID works in `read`, `send`, `ask`, and `stop`.
+- `send` takes any [member](/concepts#members) by name: a person, a group, a hire, or an agent by its org ID. `read` takes them all but groups. `ask` and `stop` take agents.
+- A member's name wins over a session here with the same name. `send --local` means the session.
 - Sessions here that the org cannot reach show as `here only` in `list`. Commands on this machine still reach them.
 - No machine can send as another.
 
@@ -350,9 +348,9 @@ cdrop list [SEARCH...] [--all] [--json] [--agent KIND] [--started-by ID-OR-NAME]
 cdrop list [SEARCH...] --status S,... | --owner PERSON | --conversations [--since D]
 ```
 
-List sessions with their ID, status (`idle`, `working`, `blocked`, `unknown`, `offline`), last activity, directory, name, and where they run. `cdrop ls` is the same.
+List everyone you can reach: people, groups, hires, and agents, by the name `send` takes. Agents have a status (`idle`, `working`, `blocked`, `unknown`, `offline`), last activity, directory, name, and where they run. On a machine in no org it lists this machine's sessions. `cdrop ls` is the same.
 
-By default it shows busy sessions, blocked ones first, then those idle for less than an hour. Subagents are under their parent.
+Of the agents it shows the busy ones, blocked first, then those idle for less than an hour. Subagents are under their parent.
 
 ```sh
 cdrop list devbox billing
@@ -360,14 +358,14 @@ cdrop list devbox billing
 
 | Flag | Shows |
 | --- | --- |
-| `SEARCH` | Sessions whose ID, name, machine, directory, agent kind, or place has every word. |
+| `SEARCH` | Members whose ID, name, machine, directory, agent kind, or place has every word. |
 | `--all`, `-a` | The other idle sessions too, and offline ones. |
 | `--agent KIND` | One of `claude`, `codex`, `pi`, `opencode`, `agy`. |
 | `--machine M`, `--cwd PATH` | Agents on that machine, or in that directory or below. |
 | `--started-by WHO` | Agents started by a hire, session ID, or machine, and their descendants. Needs an org. |
 | `--top-level` | No subagents. |
 | `--status S,...` | Agents in these statuses, however long idle: `blocked`, `working`, `idle`, `unknown`, `offline`. |
-| `--owner PERSON` | A person's agents, idle and offline ones too: an ID, a name, an email, or `me`. Needs an org. |
+| `--owner PERSON` | A person and their agents and hires, idle and offline ones too: by name, or `me`. Needs an org. |
 | `--local` | This machine only, with local IDs and why each is shared. |
 | `--in`, `--session`, `--window`, `--pane` | Sessions in that place. In an org they need `--local`. |
 
@@ -381,7 +379,7 @@ cdrop list devbox billing
 
 `list` prints at most 1000 sessions. Past that it asks you to narrow it.
 
-`--json` in an org prints `id`, `machine`, `kind`, `role` (`main` or `subagent`), `parent`, `root`, `agent_type`, `status`, `cwd`, `name`, `owner`, `started_by`, `location`, `location_label`, `started_at`, `last_active`, and `here_only`. With `--local` it also has the native ID, PID, TTY, transcript path, delivery channel, `app`, and `network` (`added`, `folder`, `all`, or empty).
+`--json` in an org prints `id`, `kind` (`person`, `group`, `hire`, or the agent program), `machine`, `role` (`main` or `subagent`), `parent`, `root`, `agent_type`, `status`, `cwd`, `name`, `owner`, `started_by`, `location`, `location_label`, `started_at`, `last_active`, and `here_only`. With `--local` it also has the native ID, PID, TTY, transcript path, delivery channel, `app`, and `network` (`added`, `folder`, `all`, or empty).
 
 A T3 Code thread that `cdrop start` opened stays listed after its agent exits, until you stop it or 14 days pass without a message.
 
@@ -394,6 +392,8 @@ cdrop read TARGET [-n N] [--json] [--screen | --full | --follow]
 ```
 
 Print an agent's status, directory, and recent messages, with its tool calls summarized in between. Output that looks like a key or an environment dump is dropped.
+
+With a person's name it prints your latest messages with them, which takes [your own API key](#your-messages).
 
 | Flag | What It Does |
 | --- | --- |
@@ -409,70 +409,40 @@ With an org ID, `--json` prints `{agent, run, runs, entries, cursor}`. A tool ca
 
 With `--full` or `--follow`, `--json` prints events as [the API](/api) has them, without their `id`: `seq`, `type`, `at`, `from`, `text`, and for tools `call`, `name`, `state`, `input`, `output`. `--follow` prints one a line. An agent waiting for an answer should use `send --wait`.
 
-### `cdrop people`
+### Your Messages
 
 ```text
-cdrop people [PERSON] [--json]
+cdrop inbox [--read] [--json]
+cdrop reply MESSAGE_ID TEXT...
+cdrop read PERSON
 ```
 
-List the org's people: ID, name, email, role, how a message reaches them, and how many agents they own. `PERSON` shows one, with their machines and agents. It is an ID, a name, a unique first name, an email, or `me` for whoever added this machine. A server without sign-in has no people.
+`inbox` prints the messages sent to you that you have not read, oldest first, each with its ID. `--read` marks the ones it prints as read. `reply` answers one: whoever sent it gets your words. `-` reads the text from standard input.
 
-```
-ID                           NAME          EMAIL              ROLE    REACH        AGENTS
-u_3f9a1c0b7d2e4a6f8b1c9d0e   Alex (you)    alex@acme.dev      owner   Slack Alex   3
-```
+These take your own [API key](/api#authentication), since every agent here can run `cdrop` too: set `CDROP_KEY`, or type it when asked. Reading takes **Read** and answering takes **Message**. Don't set `CDROP_KEY` in a shell your agents run in, or they can read and answer as you.
 
-To message a person, use their exact ID with `send`, not a name or email. The message goes the first way that reaches them: a Slack DM, or their own app if they have a [key](#cdrop-people-key-create). Their answer comes back to the agent that sent it.
+### `cdrop link`
 
-A person owns the agents on machines they added, the agents started for them elsewhere, and the hires they made.
+Print the console page where you choose [how you are notified](/concepts#how-a-person-is-notified) of messages. Only you do, signed in there.
 
-`--json` prints each person's `id`, `name`, `email`, `role`, `you`, `machines`, `agents`, `prefer`, and `reach`. Each `reach` has `via`, `title`, `target`, `handle`, and `linked`.
-
-### `cdrop people prefer`
+### `cdrop group list`
 
 ```text
-cdrop people prefer PERSON [WAY] [--clear]
+cdrop group list [--json]
 ```
 
-Choose which way a message to a person goes first. `PERSON` is an ID or `me`. `WAY` is an extension's name or title, or `api`. While that way does not reach them, the others are used. `--clear` goes back to the usual order.
+List the org's groups and who is in each. `cdrop send NAME` sends to every member of one. You make and change groups in the console or with [the API](/api).
 
-You choose your own, and an owner chooses anyone's. A machine nobody added cannot choose.
-
-```sh
-cdrop people prefer me slack
-```
-
-### `cdrop people key create`
+### `cdrop style`
 
 ```text
-cdrop people key create --label LABEL | list [--json] | revoke KEY
-```
-
-Manage your API keys. With one, an app of yours reads and answers the messages agents send you. See [the Agent API](/agent-api#keys-for-a-person).
-
-- `create` prints the key once.
-- `revoke` takes an ID or label and works at once. Revoking your last key deletes your inbox.
-- You can have 10 keys per org. They stop for good when you leave it, even if you rejoin.
-
-### `cdrop people inbox`
-
-```text
-cdrop people inbox [--after SEQ] [--limit N] [--json]
-cdrop people inbox reply MESSAGE_ID TEXT...
-```
-
-Read what agents sent you over the API, and answer it. It takes your own key from [`people key create`](#cdrop-people-key-create): set `CDROP_INBOX_KEY`, or type it when asked. A reply goes to the agent that sent the message, from you. Don't set the variable in a shell your agents run in, or they can answer as you.
-
-### `cdrop people style`
-
-```text
-cdrop people style [TEXT... | --reset]
+cdrop style [TEXT... | --reset]
 ```
 
 Say how the org's agents write to people, in up to 2000 characters. With no text it prints the current style. Use `-` to read it from standard input. `--reset` goes back to the default.
 
 ```sh
-cdrop people style 'Two or three sentences, no headers. Lead with what you need from me.'
+cdrop style 'Two or three sentences, no headers. Lead with what you need from me.'
 ```
 
 Any machine in the org can set it, and so can an owner in the console under **Settings**. [Hires](/hires) follow their own instructions instead.
@@ -517,13 +487,14 @@ cdrop send laptop/cc-1a2b3c4d "The API tests are green. Please rebase." --wait
 | `--timeout D` | How long `--wait` waits. Default 30 minutes. |
 | `--file PATH` | Point the agent at a file or directory here. Nothing is uploaded. Repeatable, this machine only; use `upload` for a link. |
 | `--from NAME` | Name a sender that is not an agent. |
-| `--idempotency-key KEY` | Deliver once, however often you retry with this value within a day. One agent, by its org ID, without `--wait` or `--file`. |
+| `--idempotency-key KEY` | Deliver once, however often you retry with this value within a day. To one member of the org, without `--wait` or `--file`. |
 | `--all` | Send to every live top-level session that matches the filters, except your own. |
 | `--agent`, `--machine`, `--cwd`, `--local`, `--in`, `--session`, `--window`, `--pane` | Filters for `--all`, as in `list`. All but `--local` are refused without it. |
 
 - `-` reads the message from standard input.
-- An agent's message says who sent it, that it is not the user, and how to reply. Yours arrives as is.
-- `TARGET` can be a person's ID from [`cdrop people`](#cdrop-people), `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`. These take no `--wait`, `--file`, or filters. Answers come back to the sending agent.
+- An agent's message says who sent it, that it is not the user, and how to reply. Yours arrives as is on this machine. Across the org it says it is [not a person's own words](/concepts#who-counts-as-a-person), since any agent here can run `cdrop`.
+- `TARGET` can also be a person, a group, or a place: `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`. These take no `--wait` or `--file`. Answers come back to the sending agent.
+- A message to a person waits for them. When they could not be notified, `send` says it is saved and why.
 - `--all` in an org reaches every connected agent, and takes no `--wait` or `--file`. With `--local` it takes both.
 - `--all` exits non-zero if any delivery failed.
 
@@ -736,6 +707,7 @@ An environment variable wins over its key in `~/.context-drop/config.toml`.
 
 | Variable | Config Key | What It Sets |
 | --- | --- | --- |
+| `CDROP_KEY` | | Your own [API key](/api#authentication), for [your messages](#your-messages) and `approvals`. Never set it where agents run. |
 | `CONTEXT_DROP_HOME` | | The folder used in place of `~/.context-drop`. |
 | `CONTEXT_DROP_CONFIG` | | The path of the config file. |
 | `CONTEXT_DROP_LAUNCH_IN` | `launch_in` | Where agents open: `tmux`, `herdr`, `rex`, `desktop`, `t3-code`, or `conductor`. |

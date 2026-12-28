@@ -75,11 +75,15 @@ func (e *Ext) sendsTo(ctx context.Context, org string, c hire) []string {
 // snapshot for a response, never shared across requests or authorization checks.
 type toolCatalog []sdk.RegisteredTool
 
+// An extension's tool takes no name of the core's, and one that lets a hire send does so to that extension alone.
 func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
 	if e == nil || e.host == nil {
 		return nil
 	}
-	return e.host.ExtensionTools(ctx, org, sdk.AudienceHires)
+	return slices.DeleteFunc(e.host.ExtensionTools(ctx, org, sdk.AudienceHires), func(rt sdk.RegisteredTool) bool {
+		to, sends := strings.CutPrefix(rt.Tool.Name, hireapi.SendsTo)
+		return sends && to != rt.Extension || rt.Tool.Name == sendTool || slices.Contains(hireapi.Tools, rt.Tool.Name)
+	})
 }
 
 func (tools toolCatalog) names() []string {
@@ -112,10 +116,7 @@ func agentToolsWithSources(c hire, extTools []sdk.RegisteredTool, sources func()
 			return s.Kind == rt.Extension && slices.ContainsFunc(s.Apps, func(a sdk.App) bool { return a.Installed })
 		})
 	}
-	extension := func(name string) bool {
-		return slices.ContainsFunc(extTools, func(rt sdk.RegisteredTool) bool { return rt.Tool.Name == name })
-	}
-	out := slices.DeleteFunc(c.tools(), extension)
+	out := c.tools()
 	for _, rt := range extTools {
 		if !slices.Contains(out, rt.Tool.Name) && c.permitsExtension(rt.Tool) && active(rt) {
 			out = append(out, rt.Tool.Name)

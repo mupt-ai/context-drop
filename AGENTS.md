@@ -51,6 +51,22 @@ client against a real server. `cdrop` is built with nothing of the server's, and
 `client/agents` to read Antigravity CLI's files. `folders_test.go` at the root holds all of it, and
 `mayUse` there is the list to change when a folder is added.
 
+## Everyone is a member
+
+People, agents, hires and groups are listed, named and messaged the same way: in the console, in `cdrop`, in
+`/v1/members` and `/v1/messages`, and in agents' tools. A new thing to do with one of them is a call on
+members or messages, not a route or command of its own.
+
+Whatever the console or `cdrop` does, the API does: as a call on members or messages, through `consoleRoutes`
+in `server/orgserver/api.go`, or with a reason why not in `api_parity_test.go` beside it. Keys, links,
+and who may reach agents are only for a person signed in to the console. `docs/openapi.json` or
+`docs/api.mdx` says what each call is.
+
+What a person's words may allow rests on `Human`, which only the server sets: for a person signed in to the
+console, an account they linked, or their own API key. A machine's credential is every agent's on it, and a key
+to one hire is a program's, so neither counts. Every query of `messages` goes through `readable`, which
+keeps a person's messages theirs.
+
 ## Core is extension-free
 
 The core (`client/...`, `core/...`, `mods/...`, `server/...`, `cmd/cdrop`, `cmd/context-drop-server`,

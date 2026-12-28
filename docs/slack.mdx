@@ -41,7 +41,7 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | Mention of the app with no agent waiting | The person is told no agent is waiting |
 | Anything else in a channel | Not pushed, except to a hire that [overhears](#what-hires-overhear) it. Agents pull it with `slack read` or the `slack_read` tool |
 
-- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It can answer through the Slack messaging tool.
+- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It answers with `send`.
 - For agents on a shared machine, pushed messages name the person and include the `cdrop send` command to reply; the app marks delivery. Hires receive the channel, exact message timestamp and thread as tool inputs. Delivery to a hire never posts an automatic reaction or reply. Delivery failures are still reported.
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
@@ -86,7 +86,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 
 ## Writing to People
 
-`cdrop people style '...'` (or console **Settings**) tells every agent in the org how to write to people. [Hires](/hires) follow their own prompt instead. See [`people style`](/cli#cdrop-people-style).
+`cdrop style '...'` (or console **Settings**) tells every agent in the org how to write to people. [Hires](/hires) follow their own prompt instead. See [`cdrop style`](/cli#cdrop-style).
 
 ## Targets
 
@@ -165,7 +165,7 @@ You link your own account in the console: sign in with Slack, then open the mess
 - Slack is in `context-drop-managed` (or a custom build importing `contextdrop.dev/context-drop/extensions/slack`), not `context-drop-server`.
 - The server must be reachable over HTTPS at `CONTEXT_DROP_BASE_URL`. Events go to `<base>/v1/slack/events/<org>` and `<base>/v1/slack/bots/events/<app>`; installs and sign-ins return to `<base>/v1/slack/oauth`.
 - App secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (see [the server guide](/server)).
-- [On a tailnet](/server#on-a-tailnet), Funnel opens only `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/bots/approve`, `/v1/slack/icons/…` and `/v1/photos/machines/…`. Finish installs and `slack connect` on a device on the tailnet.
+- [On a tailnet](/server#on-a-tailnet), Funnel opens only `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/bots/approve`, `/v1/slack/icons/…` and `/v1/photos/machines/…`. Finish installs and [linking](#linking-yourself) on a device on the tailnet.
 
 ### Bringing Your Own App
 

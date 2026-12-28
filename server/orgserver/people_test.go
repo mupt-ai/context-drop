@@ -50,6 +50,14 @@ func TestAListShowsEveryone(t *testing.T) {
 	} {
 		requiretest.Equal(t, list(tc.q), strings.Join(tc.want, "\n"))
 	}
+	// The API's IDs name them too.
+	_, ids, err := l.server.store.APIAgents("lab")
+	requiretest.NoError(t, err)
+	groups, err := l.server.store.Groups("lab")
+	requiretest.NoError(t, err)
+	for id, want := range map[string]string{l.bob.me().User.ID: bob, groups[0].ID: devs, ids["bobbox/cx-00000002"]: his} {
+		requiretest.Equal(t, list(pool.ListQuery{Selector: pool.Selector{ID: id}}), want)
+	}
 	_, err = laptop.ListView(ctx, pool.ListQuery{Owner: "carol"})
 	requiretest.Equal(t, code(err), "bad_request")
 

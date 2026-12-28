@@ -54,4 +54,24 @@ func TestAHireSendsOnlyWhereItMay(t *testing.T) {
 		}
 	}
 	requiretest.Equal(t, desk.sentCount(), 2)
+
+	// The API's ID for an agent is no way around the machines the hire was given.
+	_, ids, err := l.server.store.APIAgents("lab")
+	requiretest.NoError(t, err)
+	ops := sdk.ToolCaller{Name: "ops", Machine: "agent-ops", ReplyTo: "agent-ops/pi-00000001", Sends: []string{agents}, Machines: []string{"laptop"}, Starts: true}
+	call := func(c sdk.ToolCaller, tool, args string) error {
+		_, err := l.server.CallTool(t.Context(), Caller{"lab", c}, tool, json.RawMessage(args))
+		return err
+	}
+	err = call(ops, "send", `{"to":"`+ids["desk/cc-00000001"]+`","text":"hi"}`)
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given machine desk"), "by the API's ID: %v", err)
+
+	// Nor does a key that may only message have the hire stop an agent, or press what answers its prompt.
+	ops.Machines, ops.Keyed = nil, true
+	for tool, args := range map[string]string{"stop_agent": `{"id":"desk/cc-00000001"}`, "send_keys": `{"id":"desk/cc-00000001","key":"enter"}`} {
+		err := call(ops, tool, args)
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "may only message"), "%s for such a key: %v", tool, err)
+	}
+	ops.UserID, ops.Machine = ada, ""
+	requiretest.Equal(t, l.server.originOf(Caller{"lab", ops}, "agent-hers").Owner, "")
 }

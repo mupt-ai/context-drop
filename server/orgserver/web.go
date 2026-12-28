@@ -810,19 +810,6 @@ type webState struct {
 	KeepsAgents bool `json:"keeps_agents,omitempty"`
 }
 
-// keepsAgents reports whether one of the server's extensions that keeps agents of its own is on.
-func (s *Server) keepsAgents() bool {
-	for _, e := range s.Extensions {
-		if _, ok := e.(sdk.Keeper); !ok {
-			continue
-		}
-		if _, on := s.registry().Get("", e.Name()); on {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, role, ok := s.webOrg(w, r, c)
 	if !ok {
@@ -849,7 +836,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
+		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
 	if role == roleOwner {
 		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
 			storeError(w, err)

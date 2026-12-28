@@ -241,6 +241,8 @@ func newReadCommand() *cobra.Command {
 			switch {
 			case err != nil:
 				return err
+			case who != nil && who.Kind == pool.KindPerson && (screen || full || follow || allRuns || after != ""):
+				return fmt.Errorf("%s is a person: read shows your latest messages with them, and takes only -n and --json", args[0])
 			case who != nil && who.Kind == pool.KindPerson:
 				return yourMessagesWith(cmd, args[0], count, asJSON)
 			case who != nil:
@@ -380,7 +382,7 @@ func newSendCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !all {
+			if !all && !org.local {
 				id, who, err := agentCalled(cmd.Context(), args[0])
 				if err != nil {
 					return err
@@ -404,7 +406,7 @@ func newSendCommand() *cobra.Command {
 					return orgSend(cmd, m, pool.SendRequest{To: id, Text: text, From: from, IdempotencyKey: key})
 				}
 			} else if key != "" {
-				return fmt.Errorf("--idempotency-key takes one TARGET, not --all")
+				return fmt.Errorf("--idempotency-key takes one member of the org, not --all or --local")
 			}
 			if !all || !org.local {
 				// An org target, or --all across a joined org, goes through the server.

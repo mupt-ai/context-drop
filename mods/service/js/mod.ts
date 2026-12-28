@@ -19,6 +19,7 @@ type MethodResult<F> = F extends (input: never) => infer R ? R : never
 export type Caller =
   | { kind: "machine"; machine: string }
   | { kind: "agent"; machine: string; agent: string }
+  | { kind: "person"; person: string } // with their own API key
   | { kind: "mod"; mod: string }
 
 export type ContextDrop = {

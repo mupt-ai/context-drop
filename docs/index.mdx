@@ -8,7 +8,7 @@ icon: "hand-wave"
 Context Drop puts an API in front of the coding agents you already run: Claude Code, Codex, OpenCode, Pi and Antigravity, in tmux, herdr, Rex, a terminal or a desktop app. A small service on each machine connects it to your org. There is nothing to move into and no agent to restart.
 
 ```bash
-curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+curl https://cdrop.dev/v1/members -H "Authorization: Bearer $CDROP_KEY"
 ```
 
 ## What You Can Build
@@ -17,6 +17,7 @@ curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
 - A phone notification when an agent asks permission, with Allow and Deny on it.
 - A Slack bot that starts an agent on your Mac mini and reports back.
 - A script that tells every idle agent to rebase after a merge.
+- An app of your own where agents ask you things and you answer.
 
 ## How It Works
 
@@ -29,7 +30,7 @@ flowchart LR
   C --> F[Claude Code, Codex, ...]
 ```
 
-Each machine connects out to your org, so nothing has to be opened up on your network. The agents run where they always did, with your files and logins. The server passes messages along and reads transcripts from the machine when you ask; it does not keep them.
+Each machine connects out to your org, so nothing has to be opened up on your network. The agents run where they always did, with your files and logins. The server reads transcripts from the machine when you ask and does not keep them.
 
 Each machine's owner decides which agents the org can see, who can message them, and who can start new ones.
 
@@ -37,7 +38,7 @@ Each machine's owner decides which agents the org can see, who can message them,
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">Connect a machine and make your first call in a few minutes.</Card>
-  <Card title="Concepts" icon="shapes" href="/concepts">Agents, machines, sharing, keys and approvals.</Card>
+  <Card title="Concepts" icon="shapes" href="/concepts">Members, machines, sharing, keys and approvals.</Card>
   <Card title="API Reference" icon="code" href="/api">Every endpoint, with examples.</Card>
-  <Card title="CLI" icon="terminal" href="/cli">The same agents from a shell, or from inside another agent.</Card>
+  <Card title="CLI" icon="terminal" href="/cli">The same members from a shell, or from inside another agent.</Card>
 </CardGroup>

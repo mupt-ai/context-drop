@@ -34,8 +34,12 @@ func newApprovalsCommand() *cobra.Command {
 					Message string `json:"message"`
 				} `json:"unavailable"`
 			}
+			call, err := asPerson(cmd, "Approve")
+			if err != nil {
+				return err
+			}
 			var raw json.RawMessage
-			if err := asPerson(cmd, "Approve", "GET", "/v1/approvals", nil, &raw); err != nil {
+			if err := call("GET", "/v1/approvals", nil, &raw); err != nil {
 				return err
 			}
 			if asJSON {
@@ -67,7 +71,11 @@ func newApprovalsCommand() *cobra.Command {
 		if reason != "" {
 			in["reason"] = reason
 		}
-		if err := asPerson(cmd, "Approve", "POST", "/v1/approvals/"+url.PathEscape(id)+"/answer", in, &res); err != nil {
+		call, err := asPerson(cmd, "Approve")
+		if err != nil {
+			return err
+		}
+		if err := call("POST", "/v1/approvals/"+url.PathEscape(id)+"/answer", in, &res); err != nil {
 			return err
 		}
 		sayDone(cmd.OutOrStdout(), "%s %s", res.Status, id)

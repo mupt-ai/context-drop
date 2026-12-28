@@ -36,18 +36,23 @@ func userKey(cmd *cobra.Command, env, what string) (string, error) {
 	return "", fmt.Errorf("this takes %s: set %s, or run it in a terminal and type it. Don't set it where your agents run, or they can use it too", what, env)
 }
 
-// asPerson calls the API of the server this machine's org is on with the person's own key, which goes there and never
-// to a server guessed at. can is what the key was made to do.
-func asPerson(cmd *cobra.Command, can, method, path string, in, out any) error {
+// personCall calls the API as a person.
+type personCall func(method, path string, in, out any) error
+
+// asPerson takes the person's own key once, and returns how to call the API of the server this machine's org is on
+// with it: the key goes there and never to a server guessed at. can is what the key was made to do.
+func asPerson(cmd *cobra.Command, can string) (personCall, error) {
 	m, err := orgMembership()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	key, err := userKey(cmd, apiKeyEnv, "your API key that can "+can+" (console, under API Keys)")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return userDo(cmd.Context(), method, strings.TrimRight(m.Server, "/")+path, key, in, out)
+	return func(method, path string, in, out any) error {
+		return userDo(cmd.Context(), method, strings.TrimRight(m.Server, "/")+path, key, in, out)
+	}, nil
 }
 
 // userDo calls the server with a person's key.
