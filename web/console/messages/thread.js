@@ -3,21 +3,26 @@
 import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
 import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
-import { state } from "../session.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
-import { ALL, chat, conversation, doingNow, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { ALL, chat, conversation, doingNow, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
 import { dayName, sameDay } from "./time.js";
 
 // Messages one agent sends another within a few minutes are drawn under one name.
 const RUN = 5 * 60e3;
 
+// sideOf is where a member's messages go: the person looking on the right, or between others, whoever spoke first on
+// the left. In the feed of every conversation, everyone is on the left.
+function sideOf(member) {
+  const opened = conversation();
+  if (!opened) return "left";
+  return member.id === (isMine(opened.a) ? opened.a : opened.b).id ? "right" : "left";
+}
+
 // threadItems lays the open conversation out: a line for each day, the line above what is new, each
 // message, and each question's answer after it. An item says its kind, and has a key of its own.
 function threadItems() {
   const items = [];
-  const all = chat.openID === ALL, opened = conversation();
-  // Whoever spoke first is on the left. In the feed of every conversation, everyone is.
-  const sideOf = (agent) => (all || !opened || agent.id === opened.a.id ? "left" : "right");
+  const all = chat.openID === ALL;
   const batches = new Map(); // a message sent to several agents → its item
   let before = null;
   for (const m of chat.messages) {
@@ -75,7 +80,7 @@ function itemRow(item, query) {
 function startNote() {
   if (chat.hasOlder) return "Loading earlier messages…";
   if (!chat.messages.length) return "No messages here.";
-  return (chat.openID === ALL ? "The first message between agents in " + state.org : "The start of this conversation")
+  return (chat.openID === ALL ? "The first message" : "The start of this conversation")
     + (kept() && ". Messages are " + kept()) + ".";
 }
 
@@ -105,7 +110,7 @@ const live = el("div", { class: "msg live", hidden: "" });
 export function drawLive() {
   if (!chat.onScreen) return;
   const opened = conversation(), last = lastMessage();
-  const side = opened && last?.to.id === opened.a.id ? "left" : "right";
+  const side = last ? sideOf(last.to) : "left";
   let sig = "";
   // After a message is delivered it is the other agent's turn: show it working, or stuck.
   if (opened && last && chat.loadedID === chat.openID && !chat.hasNewer && !last.error && last.kind !== "ask" && Date.now() - last.at < 3600e3) {

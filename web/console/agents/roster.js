@@ -10,9 +10,13 @@ export const agentsChanged = signal(); // the page is arranged or filtered anoth
 export const agentMachine = (agent) => agent.machine || agent.id.split("/")[0];
 
 // A hire runs on a machine of the server's own, agent-NAME. It has a page of its own under Hires, so the
-// Agents page, which is the machines people added, leaves it out. hireOf is that hire's name, or "" for
+// Agents page, which is the machines people added, leaves it out. hireOf is the name that hire has now, or "" for
 // an agent on someone's machine.
-export const hireOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
+export function hireOf(id) {
+  if (!id.startsWith("agent-")) return "";
+  const address = state.agents.find((agent) => agent.id === id)?.preferred || id.split("/")[0];
+  return address.slice("agent-".length);
+}
 const machineAgents = () => state.agents.filter((agent) => !hireOf(agent.id));
 
 // startedFrom is the agent (an org ID) or the machine (a bare name) that started this one with

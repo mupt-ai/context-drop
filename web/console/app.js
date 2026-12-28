@@ -18,11 +18,13 @@ import { drawBadge } from "./messages/list.js";
 import { drawMessages, leaveMessages, loadingMessages, watchMessages } from "./messages/messages.js";
 import { drawMods, loadMods } from "./mods/mods.js";
 import { drawPeople } from "./people.js";
+import { reachable, readLinks } from "./reach/links.js";
 import { page, PAGES } from "./router.js";
 import { accessReviewScreen } from "./screens/access-review.js";
 import { approveScreen } from "./screens/approve.js";
 import { deviceScreen } from "./screens/device.js";
 import { createScreen, joinScreen } from "./screens/join.js";
+import { openPushed, reachedScreen, reachFirst } from "./screens/reach.js";
 import { finishSignIn, signInScreen } from "./screens/sign-in.js";
 import { message, unreachable } from "./screens/solo.js";
 import { grantsOnly, inOrg, isMe, me, onRefresh, org, orgURL, refresh, setMe, setOrg, setState, state } from "./session.js";
@@ -79,6 +81,7 @@ function render() {
   endLoading();
   show("solo", false);
   show("app", true);
+  show("unreached", !reachable());
   drawShell();
   showPage();
 }
@@ -88,6 +91,7 @@ function render() {
 onRefresh(async () => {
   try {
     setState(await api("GET", inOrg("state")));
+    if (!reachable()) await readLinks();
   } catch (e) {
     if (e.status === 401) return location.reload(); // the session ended: the page starts again at sign-in
     if (e.status === 403 && me.user) return location.replace("/"); // out of the org: the front page picks another
@@ -124,6 +128,9 @@ function oneOff(params) {
   }
   if (!user) return null;
   if (invite) return grantsOnly() ? () => message("Join Through Your Tailnet", policy, "Open the Console", orgs.length && "/") : () => joinScreen(invite);
+  const [, test] = /^\/reached\/([^/]+)$/.exec(path) || [];
+  if (test) return () => reachedScreen(test);
+  if (params.has("message")) return () => openPushed(params.get("message"));
   if (path === "/device") return () => deviceScreen(code);
   if (path === "/approve") return () => approveScreen(code);
   if (grantsOnly()) return orgs.length ? null : () => message("You're in No Org Yet", policy);
@@ -152,6 +159,11 @@ async function start() {
   if (screen) return screen();
   const refused = connectReturned();
   pickOrg(params);
+  try {
+    await reachFirst();
+  } catch (e) {
+    return unreachable(e);
+  }
   loadLayout();
   loadReader();
   preloadHires();

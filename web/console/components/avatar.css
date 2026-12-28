@@ -19,9 +19,7 @@
 
 /* The photo dialogs. */
 .photo-now { display: flex; align-items: center; gap: 16px; min-width: 0; }
-.photo-now-text { display: grid; gap: 4px; min-width: 0; }
-.photo-now-text strong { font-weight: 550; }
-.photo-now-text .dialog-text { text-wrap: pretty; }
+.photo-now-text { margin-right: auto; font-weight: 550; }
 #dialog-body > .photo-error { margin-top: 16px; }
 
 /* A machine's photo: a grid of pictures to pick from, the way a Mac offers user pictures. Each picture

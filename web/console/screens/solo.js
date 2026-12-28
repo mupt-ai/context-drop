@@ -6,7 +6,7 @@ import { endLoading } from "../components/loading.js";
 import { me, onTailnet } from "../session.js";
 import { trackView } from "../telemetry.js";
 
-const SCREENS = ["signin", "create", "join", "device", "approve", "machine-access-review", "message"];
+const SCREENS = ["signin", "create", "join", "reach", "device", "approve", "machine-access-review", "message"];
 
 export function solo(id, title) {
   document.title = title + " · context-drop";

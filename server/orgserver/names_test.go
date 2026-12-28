@@ -129,7 +129,7 @@ func TestAGroupIsSentToMemberByMember(t *testing.T) {
 
 	// Someone who leaves the org is in no group of it, goes by no name, and is notified nowhere.
 	bob := l.bob.me().User.ID
-	if _, err := l.server.store.addLink("lab", bob, channelApp, "", "phone"); err != nil {
+	if _, err := l.server.store.addLink("lab", bob, channelApp, "", "", "phone"); err != nil {
 		t.Fatal(err)
 	}
 	key := l.makeKey(l.bob, "phone").Key

@@ -5,8 +5,9 @@ import { api } from "../api.js";
 import { slug, working } from "../components/controls.js";
 import { pageSelect } from "../components/select.js";
 import { sentence, since } from "../format.js";
-import { me, orgURL } from "../session.js";
+import { me, orgURL, setOrg } from "../session.js";
 import { readStored } from "../storage.js";
+import { reachFirst } from "./reach.js";
 import { failed, message, problem, solo } from "./solo.js";
 
 const NEW_ORG = "+"; // the choice of a new org; no org's name starts with it
@@ -67,6 +68,8 @@ export async function deviceScreen(code) {
         drawPick(to);
       }
       await api("POST", "device", { code, org: to, approve: true });
+      setOrg(to);
+      await reachFirst();
       message("Machine Approved", machine + " is joining " + to + ". Finish setting it up in your terminal.", "Open " + to, orgURL(to));
     });
   });

@@ -24,7 +24,8 @@ async function open(browser, options, server) {
     const file = url.pathname.slice("/api".length);
     if (file === "/me") return route.fulfill({ json: { user, logins: [], orgs: [{ id: "studio" }] } });
     if (file === "/state") return route.fulfill({ json: { ...state, integrations: server.integrations } });
-    if (/^\/(chat|read|repos)/.test(file)) return route.fulfill({ json: { conversations: [], entries: [], repos: ["team/demo"] } });
+    if (file === "/links") return route.fulfill({ json: { links: [{ id: "app", verified: 1 }], channels: [] } });
+    if (/^\/(conversations|read|repos)/.test(file)) return route.fulfill({ json: { conversations: [], entries: [], repos: ["team/demo"] } });
     const body = method === "GET" ? undefined : route.request().postDataJSON() ?? undefined;
     if (method !== "GET") server.writes.push({ method, path: file, body, org: url.searchParams.get("org"), hire: url.searchParams.get("agent") });
     const answer = await server.answer(method, file, body);

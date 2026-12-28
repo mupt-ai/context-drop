@@ -86,7 +86,7 @@ func (sub subscription) parse() (key *ecdh.PublicKey, auth []byte, err error) {
 	return key, auth, nil
 }
 
-// sealSubscription is a browser's subscription as a link's address keeps it.
+// sealSubscription is a browser's subscription as a link keeps it.
 func (s *Server) sealSubscription(sub subscription) (string, error) {
 	if _, err := s.pushKey(); err != nil {
 		return "", err
@@ -210,7 +210,7 @@ func encryptPush(text []byte, browser *ecdh.PublicKey, auth []byte, ours *ecdh.P
 // push notifies a browser. It carries who sent the message, its start, and its ID, nothing else. A browser that
 // has unsubscribed loses its link.
 func (s *Server) push(ctx context.Context, l Link, n notice) error {
-	raw, err := s.store.Unseal(l.address)
+	raw, err := s.store.Unseal(l.sealed)
 	if err != nil {
 		return err
 	}

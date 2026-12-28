@@ -1,7 +1,5 @@
 /* Personal Settings, and the org's Settings. */
-.settings-nav { display: flex; border-bottom: 1px solid hsl(var(--border)); }
-.settings-nav a { padding: 8px 12px; border-bottom: 2px solid hsl(var(--foreground)); color: inherit; text-decoration: none; }
-/* A settings page's boxes: Personal Settings' profile, and the org's photo and deletion. */
+/* A settings page's boxes. */
 .settings-card { display: grid; gap: 16px; max-width: 560px; margin-top: 16px; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
 .settings-card > .heading { margin: 0; }
 .settings-card h2 { font-size: 15px; font-weight: 600; }
@@ -10,8 +8,8 @@
    facts, and a red-edged Danger Zone. */
 .settings-stack { display: grid; gap: 24px; max-width: 720px; margin: 0 auto; }
 .settings-stack > .settings-card { margin-top: 0; max-width: none; }
-/* The org Settings page keeps its heading over the same column the cards fill. */
-#v-org-settings .page-head { max-width: 720px; margin-left: auto; margin-right: auto; }
+/* A Settings page keeps its heading over the same column the cards fill. */
+#v-org-settings .page-head, #v-settings .page-head { max-width: 720px; margin-left: auto; margin-right: auto; }
 .org-card { gap: 0; padding: 0; overflow: hidden; }
 .org-card-top { display: flex; align-items: center; gap: 14px; padding: 20px; }
 .org-photo-btn { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
@@ -32,6 +30,13 @@
 .org-facts dd { min-width: 0; color: hsl(var(--foreground)); }
 .org-facts code { font-family: var(--mono); }
 .org-photo-acts { display: flex; gap: 14px; }
+.settings-handle { display: flex; gap: 8px; margin-top: 6px; }
+.settings-card label { font-size: 13px; font-weight: 550; }
+.settings-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#settings-links li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; border-top: 1px solid hsl(var(--border)); }
+#settings-links:empty { display: none; }
+#settings-links .icon { color: hsl(var(--faint)); }
+.settings-link-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--faint)); text-underline-offset: 3px; }
 .link-btn:hover { text-decoration-color: currentColor; }
 .style-form { display: grid; gap: 12px; }
@@ -42,12 +47,11 @@
 .btn.danger-outline { border-color: hsl(var(--destructive) / 0.6); background: transparent; color: hsl(var(--destructive)); }
 .btn.danger-outline:hover { background: hsl(var(--destructive) / 0.1); }
 @media (max-width: 640px) { .org-facts > div { grid-template-columns: minmax(0, 1fr); } }
-.settings-profile { display: grid; gap: 16px; max-width: 560px; margin-top: 24px; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
-.settings-profile h2 { font-size: 15px; font-weight: 600; }
-.settings-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .drop-options { border: 1px solid hsl(var(--border)); border-radius: 8px; }
 .drop-options label { display: flex; align-items: baseline; gap: 10px; padding: 12px; cursor: pointer; font-size: 13px; font-weight: 500; }
 .drop-options label + label { border-top: 1px solid hsl(var(--border)); }
 .drop-options label:hover { background: hsl(var(--muted) / .4); }
 .drop-options small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.drop-options input { accent-color: hsl(var(--brand)); }
+.drop-options label:has(:disabled) { color: hsl(var(--faint)); cursor: default; }

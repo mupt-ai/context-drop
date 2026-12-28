@@ -1,16 +1,16 @@
-// The Messages page: what the org's agents said to each other, as conversations between two agents.
-// It only shows; nobody types here. Messages between agents and people stay in their connected extensions.
+// The Messages page: the person's own conversations, and what the org's agents said to each other. It is where
+// someone writes to a member, and what they fall back on when nothing else reached them.
 // The address is #messages, #messages/CONVERSATION, or #messages/CONVERSATION/MESSAGE.
 
 import { $, el, show } from "../../shared/dom.js";
 import { fillOnce } from "../components/controls.js";
-import { copyRow, copyRows } from "../components/copy-row.js";
 import { dialogOpen, openDialog } from "../components/dialog.js";
 import { bone, pending } from "../components/loading.js";
 import { routeParts } from "../router.js";
-import { state } from "../session.js";
+import { me, state } from "../session.js";
 import { drawerOpen } from "../shell.js";
-import { ALL, chat, chatFail, chatHref, kept, listed, phone, readChat, roomy, startReading } from "./chat.js";
+import { ALL, chat, chatFail, chatHref, listed, phone, readChat, roomy, sent } from "./chat.js";
+import { drawReply } from "./compose.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
 import { drawHead, drawSide, peek, toggleSide } from "./details.js";
 import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
@@ -31,8 +31,9 @@ export function drawMessages() {
   drawOpen();
 }
 
-// drawOpen keeps what the open conversation's agents are doing now up to date.
+// drawOpen keeps what is around the open conversation up to date.
 function drawOpen() {
+  drawReply();
   drawLive();
   drawHead();
   drawSide();
@@ -53,15 +54,12 @@ export function loadingMessages() {
 // drawFrame chooses between the page and what it says when there is nothing to show.
 function drawFrame() {
   const none = !chat.conversations.length;
-  $("messages-sub").textContent = "What the org's agents said to each other" + (kept() && ", " + kept()) + ".";
   $("v-messages").classList.toggle("none", none);
   show("chat-none", none);
-  if (none) fillOnce($("chat-empty"), "none", () => (state.message_days
-    ? [el("h3", {}, "No Messages Yet"),
-      el("p", {}, "When one agent messages or asks another, their conversation shows here as it happens. To see one, give an agent this prompt:"),
-      copyRows(copyRow("Use cdrop to find another agent in the org and ask it what it is working on."))]
-    : [el("h3", {}, "This Server Keeps No Messages"),
-      el("p", {}, "Agents still message each other, and Activity lists who messaged whom. To read what they said here, set CONTEXT_DROP_MESSAGE_DAYS on the server to the number of days to keep it.")]));
+  for (const id of ["chat-new", "chat-new-first"]) show(id, !!me.user);
+  if (none) fillOnce($("chat-empty"), "none", () => [el("h3", {}, "No Messages Yet"),
+    // What agents say to each other is not kept here, so waiting for it would show nothing.
+    !state.message_days && el("p", {}, "To read what agents say to each other here, set CONTEXT_DROP_MESSAGE_DAYS on the server.")]);
 }
 
 // ———— Reading ————
@@ -74,11 +72,11 @@ async function poll() {
   try {
     const answer = await readChat("conversations", { since: chat.version });
     chat.statuses = answer.status || {};
+    chat.inbox = answer.unread || 0;
     if (!answer.unchanged) {
       chat.version = answer.seen;
       chat.conversations = answer.conversations || [];
       chat.unlisted = listed(chat.openID) || chat.unlisted; // as the list last had it, should it leave the list
-      startReading(answer.latest);
     }
     drawBadge();
     if (!chat.onScreen) return;
@@ -105,6 +103,8 @@ async function poll() {
     reading = false;
   }
 }
+
+sent.on(poll);
 
 // watchMessages keeps asking, on every page.
 export function watchMessages() {
@@ -157,7 +157,7 @@ function leaveSearch() {
 }
 
 function shortcuts() {
-  const keys = [["Search agents and messages", "/"], ["Next and previous conversation", "J", "K"], ["All messages", "A"],
+  const keys = [["Search messages", "/"], ["Next and previous conversation", "J", "K"], ["All messages", "A"],
     ["Show or hide details", "I"], ["Jump to the latest message", "End"], ["Show these shortcuts", "?"]];
   openDialog("Keyboard Shortcuts", "", el("div", { class: "rows info" }, keys.map(([does, ...pressed]) =>
     el("div", { class: "row" }, el("span", { class: "faint" }, does), el("strong", { class: "keys" }, pressed.map((key) => el("kbd", {}, key)))))));

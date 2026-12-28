@@ -13,7 +13,7 @@ const data = {
     agents: [{ name: "luka", agent: "agent-luka", can_edit: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
   "agent-credentials": { mine: [], org: [], can_org: true },
-  chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
+  links: { links: [{ id: "app", verified: 1 }], channels: [] }, conversations: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
 async function check(browser,width) {
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });

@@ -27,4 +27,4 @@
 .float-none { padding: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); }
 .float-option > .avatar { flex: none; }
 .float-option > .avatar.blank { background: none; border-color: transparent; color: hsl(var(--faint)); }
-.select .float-option > .avatar .icon { position: static; }
+.select .float-option > .icon:first-child, .select .float-option > .avatar .icon { position: static; }

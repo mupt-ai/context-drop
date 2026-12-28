@@ -7,12 +7,12 @@ const user = { id: "ada", name: "Ada", email: "ada@example.invalid", added_at: "
 const models = ["Pro", "Mini", "Lite"].map(name => ({ id: name, name, in: "$1", out: "$2" }));
 const data = {
   me: { user, orgs: [{ id: "demo" }], logins: [] },
-  state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
+  state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], groups: [], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
     agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, org_keys: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
-  chat: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
+  links: { links: [{ id: "app", verified: 1 }], channels: [] }, conversations: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };
 
 async function check(browser, width) {
@@ -57,7 +57,7 @@ async function check(browser, width) {
   assert.equal(await page.locator(".bone").first().evaluate(n => getComputedStyle(n).animationName), "none");
   assert.ok(await fits());
   me();
-  for (const hash of ["agents", "messages/one", "machines", "people", "connections", "settings/profile", "org-settings",
+  for (const hash of ["agents", "messages/one", "machines", "people", "connections", "settings", "org-settings",
     "activity", "billing", "mods", "mods/tool", "credentials", "hires", "hires/luka", "hires/luka/api",
     "hires/luka/messaging", "hires/luka/permissions", "hires/luka/tools", "hires/luka/prompt", model]) {
     await go(hash);
@@ -170,7 +170,7 @@ async function check(browser, width) {
   await page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
   await saved.getByLabel("Actions for Nova").waitFor({ state: "hidden" });
   assert.ok(await saved.getByLabel("Actions for ChatGPT").isVisible());
-  failure = "chat";
+  failure = "conversations";
   await page.goto("about:blank");
   await cold("messages");
   await page.locator("#chat-empty [role=alert]").waitFor();

@@ -81,7 +81,8 @@ async function check(browser, mobile) {
     if (url.pathname === "/api/me") return route.fulfill({ json: { user, logins: [], orgs: [{ id: "workshop", name: "Workshop" }] } });
     if (url.pathname === "/api/state") return route.fulfill({ json: { org: "workshop", keeps_agents: true, role: "owner", people: [user], agents: [],
       machines: [{ name: "desk", online: true, joined_at: user.added_at }] } });
-    if (url.pathname.startsWith("/api/chat")) return route.fulfill({ json: { conversations: [] } });
+    if (url.pathname === "/api/links") return route.fulfill({ json: { links: [{ id: "app", verified: 1 }], channels: [] } });
+    if (url.pathname === "/api/conversations") return route.fulfill({ json: { conversations: [] } });
     try {
       return await route.fulfill({ json: await answer(method, url, method === "GET" ? undefined : route.request().postDataJSON()) });
     } catch (e) {

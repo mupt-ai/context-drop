@@ -3,7 +3,7 @@
 import { $, el, flash } from "../../shared/dom.js";
 import { page, replaceAddress, routeParts } from "../router.js";
 import { openWhole } from "./bubbles.js";
-import { ALL, chat, chatHref, lastMessage, lastSeen, markRead, phone, readChat } from "./chat.js";
+import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, phone, readChat } from "./chat.js";
 import { drawHead, drawSide, peekSoon, resetSideSearch } from "./details.js";
 import { drawList } from "./list.js";
 import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, searchedFor, toBottom } from "./thread.js";
@@ -67,7 +67,14 @@ export async function openAt() {
     drawSide();
   }
   Object.assign(chat, { loadedID: at, messages: read.messages, hasOlder: read.older, hasNewer: read.newer });
-  const unseen = at === ALL || target ? null : chat.messages.find((m) => m.id > lastSeen(at));
+  const unseen = at === ALL || target ? null : chat.messages.find((m) => isMine(m.to) && !m.read_at);
+  // Reading up to the newest is what marked them read.
+  const row = listed(at);
+  if (row?.unread && !read.newer) {
+    chat.inbox -= row.unread;
+    row.unread = 0;
+    listChanged.send();
+  }
   // The line goes above the first unread message, unless every message here is unread.
   chat.firstNew = unseen && unseen !== chat.messages[0] ? unseen.id : "";
   const searched = target && searchedFor();
@@ -90,11 +97,10 @@ function showTarget() {
   flash(node);
 }
 
-// readToEnd counts the conversation as read while its newest message is on screen.
+// readToEnd counts what arrived below as seen while the newest message is on screen.
 export function readToEnd() {
   if (!chat.openID || chat.loadedID !== chat.openID || chat.hasNewer || !chat.messages.length || !atBottom()) return;
   chat.unseen = 0;
-  markRead(chat.openID, lastMessage().id);
 }
 
 // justBefore is a place a little before a message, to read on from: servers' clocks differ by a
@@ -123,7 +129,7 @@ export async function catchUp() {
   // A reader back among old messages gets only the answers: scrolling down reads on from there.
   const following = !chat.hasNewer;
   let from = chat.messages.length ? justBefore(lastMessage().id) : "";
-  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "waiting") && (!following || m.id < from)).slice(-8);
+  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
   const answers = Promise.all(waiting.map((m) => readChat("messages/" + m.id).catch(() => null)));
   // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
   // so can the moment that is read again.
@@ -148,10 +154,7 @@ export async function catchUp() {
   for (const m of added) chat.arrived.add(m.id);
   drawThread();
   if (!added.length) return wasAtEnd && toBottom(false); // an answer made the last row taller
-  if (wasAtEnd && !document.hidden) {
-    toBottom(true);
-    return markRead(chat.openID, lastMessage().id);
-  }
+  if (wasAtEnd && !document.hidden) return toBottom(true);
   chat.unseen += added.length;
   drawJump();
 }

@@ -1,4 +1,4 @@
-// The details pane beside a conversation: a search in it, and what each of its two agents is doing.
+// The details pane beside a conversation: a search in it, and who is in it, with what each agent is doing.
 
 import { copyText } from "../../shared/copy.js";
 import { $, el, icon, show } from "../../shared/dom.js";
@@ -8,8 +8,8 @@ import { button, fillOnce } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
 import { toolText } from "../components/transcript.js";
 import { age, dayTime, millis, shortPath } from "../format.js";
-import { inOrg } from "../session.js";
-import { agentPicture, chat, chatHref, conversation, doingNow, doingWord, faces, flipSide, known, machineOf, plainName, readChat, sideOn, threadChanged } from "./chat.js";
+import { inOrg, state } from "../session.js";
+import { chat, chatHref, conversation, doingNow, doingWord, faces, flipSide, isAgent, isMine, known, machineOf, memberPicture, plainName, readChat, sideOn, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 
 export function drawHead() {
@@ -101,20 +101,24 @@ export function drawSide() {
   show("chat-side", on);
   $("v-messages").classList.toggle("with-side", on);
   if (!on) return;
-  const agents = [opened.a, opened.b];
+  const members = [opened.a, opened.b].filter((member) => !isMine(member));
   // An agent's facts stay open, and the one in use keeps the focus, while the same conversation is drawn again.
   const unfolded = side.dataset.conv === opened.id ? [...side.querySelectorAll("details[open]")].map((d) => d.dataset.agent) : [];
   const focused = document.activeElement?.closest("summary")?.parentElement.dataset.agent;
   side.dataset.conv = opened.id;
-  fillOnce(side, JSON.stringify([opened, agents.map(({ id }) => [doingNow(id), known(id), chat.peeks.get(id)]), faces()]), () => [
+  fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id), chat.peeks.get(id)]), faces()]), () => [
     el("section", { class: "side-part" },
       el("dl", { class: "facts" },
         fact("Messages", opened.count.toLocaleString()),
         fact("Started", dayTime(opened.started)),
         fact("Latest", dayTime(opened.last.at)))),
-    ...agents.map((agent) => agentDetails(agent, unfolded.includes(agent.id)))]);
+    ...members.map((member) => (isAgent(member) ? agentDetails(member, unfolded.includes(member.id)) : personDetails(member)))]);
   if (focused && !side.contains(document.activeElement)) [...side.querySelectorAll("details")].find((d) => d.dataset.agent === focused)?.querySelector("summary").focus({ preventScroll: true });
 }
+
+const personDetails = (person) => el("div", { class: "side-agent side-agent-summary" }, memberPicture(person),
+  el("span", { class: "side-agent-text" }, el("span", { class: "side-agent-name" }, plainName(person)),
+    el("span", { class: "side-agent-doing" }, state.people.find((p) => p.id === person.id)?.email)));
 
 // agentDetails are one agent's facts, folded under its name.
 function agentDetails(agent, open) {
@@ -127,7 +131,7 @@ function agentDetails(agent, open) {
     copy.classList.toggle("copied", done);
   }) }, id, svg);
   return el("details", { class: "side-agent", "data-agent": agent.id, open: open ? "" : undefined },
-    el("summary", { class: "side-agent-summary" }, agentPicture(agent),
+    el("summary", { class: "side-agent-summary" }, memberPicture(agent),
       el("span", { class: "side-agent-text" },
         el("span", { class: "side-agent-name" }, plainName(agent)),
         el("span", { class: "side-agent-doing" + (doing === "blocked" ? " warn" : "") }, doingWord(agent.id))),

@@ -6,7 +6,7 @@ import { iconButton } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
 import { closeDialog, openDialog } from "../components/dialog.js";
 import { clock, joined, plural } from "../format.js";
-import { agentLabel, agentPicture, chat, chatFail, chatHref, kindAndID, nameOf, plainName, readChat, threadChanged, whatIs } from "./chat.js";
+import { agentLabel, chat, chatFail, chatHref, isAgent, isMine, kindAndID, memberPicture, nameOf, plainName, readChat, threadChanged, whatIs } from "./chat.js";
 import { highlight, prose } from "./markdown.js";
 import { duration, exactTime, isoTime, minute } from "./time.js";
 
@@ -14,7 +14,7 @@ import { duration, exactTime, isoTime, minute } from "./time.js";
 // who is speaking, and what a picture would show is kept in words, for a screen reader and on hover.
 const speaker = (agent) => [agentLabel(agent), el("span", { class: "sr-only" }, " (" + whatIs(agent) + ")")];
 const sentTime = (t) => el("time", { datetime: isoTime(t), title: exactTime(t) }, clock(t));
-const otherAgents = (m) => plural(m.batch_size - 1, "other agent");
+const otherMembers = (m) => plural(m.batch_size - 1, "other member");
 
 // messageRow draws one message: under its sender's name when it starts a run, with what became of it.
 export function messageRow({ m, side, first, wait, all, others }, query, newest) {
@@ -25,15 +25,15 @@ export function messageRow({ m, side, first, wait, all, others }, query, newest)
   const head = first && el("div", { class: "msg-head" },
     all
       ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
-        others.length ? el("span", { class: "clip" }, sent.length + " agents") : agentLabel(m.to))
+        others.length ? el("span", { class: "clip" }, sent.length + " members") : agentLabel(m.to))
       : el("span", { class: "msg-who", title: kindAndID(m.from) }, speaker(m.from)),
     sentTime(m.at),
     wait > 1500 && el("span", { class: "msg-took", title: "How long after the message before it" }, "after " + duration(wait)));
-  // A message under another from the same agent has no heading; its time shows beside it on hover.
+  // A message under another from the same member has no heading; its time shows beside it on hover.
   const beside = !first && el("time", { class: "msg-at", datetime: isoTime(m.at), title: exactTime(m.at) }, minute(m.at));
   const foot = [
     others.length ? recipients(sent)
-      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherAgents(m)),
+      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherMembers(m)),
     // Like the newest message in any chat: the last one says it arrived.
     failed ? failure(m.error) : newest && !ask && !all && arrival(m),
   ].filter(Boolean);
@@ -64,14 +64,17 @@ export function answerRow({ m, side }, query) {
 export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i"));
 
 // arrival says what became of a delivered message. Delivered is only handed to the other agent, which
-// reads it at its next tool call or when its turn ends; read is when it was in its context.
+// reads it at its next tool call or when its turn ends; read is when it was in its context. A person has it to
+// read here even when nothing told them of it.
 function arrival(m) {
-  const by = m.via ? " by " + m.via : "";
+  const by = m.via ? " by " + m.via : "", person = m.to.kind === "person";
+  if (person && isMine(m.to)) return null;
   if (m.receipt === "read") {
     const after = m.read_at - m.at;
-    return el("span", { class: "msg-state", title: "Delivered" + by + ". In " + plainName(m.to) + "'s context since " + exactTime(m.read_at) },
+    return el("span", { class: "msg-state", title: person ? exactTime(m.read_at) : "Delivered" + by + ". In " + plainName(m.to) + "'s context since " + exactTime(m.read_at) },
       icon("eye"), "Read " + clock(m.read_at) + (after >= 60e3 ? ", " + duration(after) + " after it was sent" : ""));
   }
+  if (person && !m.via) return el("span", { class: "msg-state warn" }, icon("alert"), "Saved, but " + plainName(m.to) + " was not notified");
   if (m.receipt === "ended") return el("span", { class: "msg-state warn" }, icon("alert"), "Delivered" + by + ", but " + plainName(m.to) + " ended before reading it");
   if (m.receipt === "waiting") {
     return el("span", { class: "msg-state", title: plainName(m.to) + " reads it at its next tool call, or when its turn ends" },
@@ -177,20 +180,20 @@ function messageTools(m, textIs) {
 
 function messageInfo(m) {
   const row = (name, value) => el("div", { class: "row" }, el("span", { class: "faint" }, name), el("strong", {}, value));
-  const agent = (agent) => el("span", { class: "info-agent" }, nameOf(agent) && el("span", {}, nameOf(agent)), el("span", { class: "id" }, agent.id));
+  const member = (it) => el("span", { class: "info-agent" }, nameOf(it) && el("span", {}, nameOf(it)), isAgent(it) && el("span", { class: "id" }, it.id));
   const ask = m.kind === "ask";
   openDialog(ask ? "Question" : "Message", ask
     ? "A copy of the other agent answers a question. The agent itself is not interrupted and never sees the question."
-    : "A message arrives as the other agent's next prompt, naming who sent it.",
+    : isAgent(m.to) ? "It arrives as the agent's next prompt, naming who sent it." : "",
     el("div", { class: "rows info" },
-      row("From", agent(m.from)),
-      row("To", agent(m.to)),
+      row("From", member(m.from)),
+      row("To", member(m.to)),
       row(ask ? "Asked" : "Sent", exactTime(m.at)),
       ask && m.answer_at && !m.error ? row("Answered", exactTime(m.answer_at)) : null,
       m.error ? row(m.error.code === "forbidden" ? "Refused" : ask ? "Not Answered" : "Not Delivered", m.error.message) : null,
       !m.error && !ask ? row("Delivered By", m.via || "–") : null,
       !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exactTime(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not yet") : null,
-      m.batch_size > 1 ? row("Also Sent To", el("button", { type: "button", class: "text-btn", onclick: () => batchInfo(m) }, otherAgents(m))) : null));
+      m.batch_size > 1 ? row("Also Sent To", el("button", { type: "button", class: "text-btn", onclick: () => batchInfo(m) }, otherMembers(m))) : null));
 }
 
 async function batchInfo(m) {
@@ -200,11 +203,11 @@ async function batchInfo(m) {
   } catch (e) {
     return chatFail("Couldn't load who it went to: " + e.message);
   }
-  openDialog("Sent to " + sent.length + " Agents", "One message, delivered to each agent as its next prompt.",
+  openDialog("Sent to " + sent.length + " Members", "",
     el("div", { class: "batch" }, sent.map((x) =>
       el("a", { class: "batch-row", href: chatHref(x.conv, x.id), onclick: closeDialog },
-        agentPicture(x.to, true),
-        el("span", { class: "who-text" }, el("span", { class: "who-name" }, agentLabel(x.to)), el("span", { class: "who-sub faint id" }, x.to.id)),
+        memberPicture(x.to, true),
+        el("span", { class: "who-text" }, el("span", { class: "who-name" }, agentLabel(x.to)), isAgent(x.to) && el("span", { class: "who-sub faint id" }, x.to.id)),
         x.error
           ? el("span", { class: "msg-state " + (x.error.code === "forbidden" ? "warn" : "bad"), title: x.error.message }, icon("alert"), x.error.code === "forbidden" ? "Refused" : "Not Delivered")
           : arrival({ ...x, via: "" })))));

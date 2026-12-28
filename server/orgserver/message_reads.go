@@ -35,6 +35,7 @@ type Conversation struct {
 	A       Member  `json:"a"`
 	B       Member  `json:"b"`
 	Count   int     `json:"count"`
+	Unread  int     `json:"unread"` // messages to the reader they have yet to read
 	Started int64   `json:"started"`
 	Last    Message `json:"last"`
 }
@@ -118,13 +119,14 @@ func (s *Store) Conversation(org, reader, conv string) (*Conversation, error) {
 // conversations returns the newest conversations, or only the one named.
 func (s *Store) conversations(org, reader, conv string) ([]Conversation, error) {
 	cond, may := readable(org, reader)
-	args := append(cutTo(textPreview), may...)
+	args := append(append(cutTo(textPreview), reader), may...)
 	if conv != "" {
 		cond += ` AND conv = ?`
 		args = append(args, conv)
 	}
-	rows, err := s.db.Query(`SELECT c.n, f.at, f.sender, `+messageColumns("m")+`
-		FROM (SELECT conv, count(*) AS n, min(id) AS first_id, max(id) AS last_id FROM messages WHERE `+cond+` GROUP BY conv) c
+	rows, err := s.db.Query(`SELECT c.n, c.unread, f.at, f.sender, `+messageColumns("m")+`
+		FROM (SELECT conv, count(*) AS n, min(id) AS first_id, max(id) AS last_id,
+			sum(CASE WHEN recipient = ? AND read_at = 0 THEN 1 ELSE 0 END) AS unread FROM messages WHERE `+cond+` GROUP BY conv) c
 		JOIN messages m ON m.id = c.last_id
 		JOIN messages f ON f.id = c.first_id
 		ORDER BY m.id DESC LIMIT ?`, append(args, maxConversations)...)
@@ -136,7 +138,7 @@ func (s *Store) conversations(org, reader, conv string) ([]Conversation, error) 
 	for rows.Next() {
 		var c Conversation
 		var starter string
-		if c.Last, err = scanMessage(rows, &c.Count, &c.Started, &starter); err != nil {
+		if c.Last, err = scanMessage(rows, &c.Count, &c.Unread, &c.Started, &starter); err != nil {
 			return nil, err
 		}
 		// Each member is named as the latest message names it; whoever sent the first one comes first.

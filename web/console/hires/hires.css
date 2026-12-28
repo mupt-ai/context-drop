@@ -124,7 +124,6 @@
 .hire-payment .hire-check { margin-top: 0; }
 .hire-payment .select { min-width: 0; max-width: 100%; }
 .hire-say-row { display: flex; align-items: flex-end; gap: 8px; }
-.input.hire-say-input { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }
 .hire-say .btn { height: 36px; flex-shrink: 0; }
 
 /* A provider's models to pick from, a row each with what it costs. The chosen one is marked. */

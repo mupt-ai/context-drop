@@ -60,8 +60,9 @@ export function pageSelect(select, { search = false, lead = null } = {}) {
   function fill() {
     const was = rows[active] && rows[active].option;
     const query = search ? foldText(button.value.trim()) : "";
-    // While typing, the option for none ("All machines") is left out: it matches only by its wording.
-    const options = [...select.options].filter((option) => !query || (option.value && foldText(option.textContent).includes(query)));
+    // While typing, the option for none ("All machines") is left out: it matches only by its wording. One that is
+    // hidden is only the hint in the empty field.
+    const options = [...select.options].filter((option) => !option.hidden && (!query || (option.value && foldText(option.textContent).includes(query))));
     rows = options.map((option, i) => {
       const row = el("li", { id: list.id + "-" + option.index, class: "float-option", role: "option", "aria-selected": String(option.selected) },
         lead ? lead(option) : null,

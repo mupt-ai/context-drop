@@ -869,6 +869,12 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
+	for i, g := range out.Groups { // as the session each agent is on, which is how the state names agents
+		if out.Groups[i].Members, err = s.store.sessions(org, g.Members); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
 	s.syncOrgExtensions(org)
 	for _, b := range s.registry().All(org) {
 		if sum, ok := b.Summary(r.Context(), org); ok {

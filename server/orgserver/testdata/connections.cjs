@@ -15,6 +15,7 @@ async function check(browser, width) {
   ];
   const data = {
     me: { user, orgs: [{ id: "demo" }] },
+    links: { links: [{ id: "app", verified: 1 }], channels: [] },
     state: { org: "demo", role: "owner", people: [user], machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }], agents: [], integrations },
     repos: { repo_base_url: "https://example.invalid/", repos: Array.from({ length: 101 }, (_, i) => `studio/project-${i}`) },
   };

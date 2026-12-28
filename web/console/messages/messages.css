@@ -25,6 +25,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .ava-face > svg { width: 15px; height: 15px; }
 .ava-face > .ava-photo { display: flex; width: 100%; height: 100%; border: 0; border-radius: inherit; }
 .ava-face .ava-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ava > .ava-person { width: 100%; height: 100%; }
 .ava-kind {
   position: absolute; right: -5px; bottom: -5px; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px;
   border: 1px solid hsl(var(--border)); border-radius: 50%; background: hsl(var(--background)); color: hsl(var(--muted-foreground));
@@ -43,7 +44,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
    rule under it in line with the logo's; the search sits under it on the org selector's line, as tall. */
 .chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 8px; border-bottom: 1px solid hsl(var(--border)); }
 .chat-all-band > .chat-all { flex: 1; margin: 0; }
-.chat-search { position: relative; display: flex; align-items: center; margin: 12px 12px 8px; }
+.chat-find { display: flex; align-items: center; gap: 4px; margin: 12px 8px 8px 12px; }
+.chat-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
 .chat-search > .icon { position: absolute; left: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
 .chat-search .input { height: 36px; padding: 0 32px 0 30px; font-size: 13px; }
 .chat-search .input::-webkit-search-cancel-button { display: none; }
@@ -77,8 +79,11 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .chat-participant { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
 .chat-participant-name { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
 .chat-conversation-meta { display: grid; justify-items: end; gap: 8px; flex-shrink: 0; padding-top: 2px; }
+/* One of the person's own is one line: who the other member is. */
+.chat-conversation > .chat-participant { flex: 1; }
+.chat-participant + .chat-conversation-meta { grid-auto-flow: column; align-items: center; }
 .chat-conversation.unread .chat-participant-name { font-weight: 550; }
-.unread-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--brand)); }
+.unread-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: hsl(var(--brand)); color: hsl(var(--background)); font-size: 11px; line-height: 18px; font-weight: 550; text-align: center; font-variant-numeric: tabular-nums; }
 .chat-row.hit { align-items: flex-start; }
 .chat-hit-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
 .md mark, .chat-hit-text mark { border-radius: 2px; background: hsl(var(--brand) / 0.28); color: hsl(var(--foreground)); }
@@ -190,8 +195,9 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .msg.flash .bubble { animation: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
 }
 
+.chat-foot { position: relative; }
 .chat-jump {
-  position: absolute; z-index: var(--z-jump); left: 50%; bottom: 16px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
+  position: absolute; z-index: var(--z-jump); left: 50%; bottom: calc(100% + 16px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
   border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--popover)); color: hsl(var(--foreground));
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4); font: 550 13px/1 var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .15s;
 }
@@ -200,6 +206,10 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .chat-jump .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
 .chat-jump.fresh { border-color: hsl(var(--brand) / 0.55); }
 .chat-jump.fresh .icon { color: hsl(var(--brand)); }
+
+#chat-reply { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; max-width: 900px; margin: 0 auto; padding: 0 24px 20px; }
+#chat-reply > .notice { flex: 0 0 100%; }
+#chat-reply > .input { flex: 1; width: auto; min-width: 0; }
 
 /* ———— A message's text ———— */
 .md { font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
@@ -331,6 +341,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat-search .input { font-size: 16px; }
   .chat-search kbd { display: none; }
   .chat-thread { padding: 16px 12px 24px; }
+  #chat-reply { padding: 0 12px 12px; }
   .chat-none { padding: 20px 16px 48px; }
   .msg { padding-right: 44px; }
   .msg.right { padding-left: 44px; }
