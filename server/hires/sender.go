@@ -36,7 +36,7 @@ type senderGrant struct {
 }
 
 func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, choice hireapi.Model) (senderGrant, error) {
-	if !e.SenderPlans || a.ModelFrom != senderPlan || a.CreatorEdits || a.KeySealed != "" || a.Model != (hireapi.Model{}) || user == "" || user == hireapi.CredsOrg {
+	if !e.SenderPlans || a.ModelFrom != senderPlan || a.KeySealed != "" || a.Model != (hireapi.Model{}) || user == "" || user == hireapi.CredsOrg {
 		return senderGrant{}, errors.New(needConsent)
 	}
 	kinds := e.subKinds(ctx)
@@ -75,7 +75,7 @@ func planSignIn(cr *creds, choice hireapi.Model) (time.Time, bool) {
 
 // hasSenderGrant reports whether the sign-in j's sender allowed for it still stands, as st has it.
 func (st orgState) hasSenderGrant(a hire, j job) bool {
-	if a.ModelFrom != senderPlan || a.CreatorEdits || j.Grant == nil || j.Requester == "" || j.Requester == hireapi.CredsOrg {
+	if a.ModelFrom != senderPlan || j.Grant == nil || j.Requester == "" || j.Requester == hireapi.CredsOrg {
 		return false
 	}
 	cr := st.Creds[j.Requester]
@@ -135,7 +135,7 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &pool.Origin{Human: true}}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
 	err = e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
-		if cur.Session != a.Session || cur.thinking() != a.thinking() || !mayMessage(c, *cur) {
+		if cur.Session != a.Session || cur.thinking() != a.thinking() {
 			return errNoAgent
 		}
 		if len(cur.Pending) >= maxPending {
@@ -208,7 +208,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job) error {
 			return err
 		}
 		fresh = c.Unsettled == ""
-		if c.ModelFrom != senderPlan || !current(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
+		if c.ModelFrom != senderPlan || !current(c) || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
 		c.Unsettled, c.UnsettledScope = j.ID, j.Scope

@@ -141,7 +141,7 @@ type machineAccessInput struct {
 }
 
 var (
-	errAccessForbidden = pool.Errorf("forbidden", "only the signed-in machine owner can confirm; only a hire editor can request access")
+	errAccessForbidden = pool.Errorf("forbidden", "only the signed-in machine owner can confirm; only an owner of the org can request access")
 	errAccessGone      = pool.Errorf("not_found", "that hire, joined machine, or request is no longer available")
 	errAccessDecided   = pool.Errorf("gone", "the request already ended; nothing changed")
 	errAccessTarget    = pool.Errorf("bad_request", "choose one exact joined machine with a signed-in owner; a cloud hire cannot infer which computer you mean")
@@ -187,7 +187,7 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 		return
 	}
 	rows := []machineAccessRow{}
-	edits := mayEdit(viewer, c)
+	edits := mayEdit(viewer)
 	for _, t := range targets {
 		owns := viewer.UserID != "" && viewer.UserID == t.Owner
 		if !edits && !owns {
@@ -195,8 +195,7 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 		}
 		p := c.MachineAccess[t.Name]
 		g := p.active(t)
-		given := slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, t.Name) ||
-			c.DelegateCreator && c.Owner != "" && c.Owner == t.Owner && slices.Contains(c.Machines, "mine")
+		given := slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, t.Name)
 		row := machineAccessRow{ID: t.ID, Name: t.Name, OwnerName: t.OwnerName, CanRequest: edits && t.Owner != "", CanManage: owns,
 			CanRevoke: owns || edits, LegacyGiven: given && p.Generation == "", Revoked: p.Generation != "" && g == nil, Grant: g, Pending: []machineAccessView{}}
 		if req := p.Request; visibleRequest(t, p, viewer.UserID, edits) && req.Status == "pending" && time.Now().Before(req.Expires) {
@@ -268,7 +267,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 		return req, pool.Errorf("bad_request", "%v", err)
 	}
 	err = e.updateAccess(ctx, org, cur, t, actor, nil, func(c *hire, m corehost.AccessMember, _ map[string]corehost.AccessMember) error {
-		if !mayEdit(sdk.WebCaller{UserID: actor, Owner: m.Owner}, *c) || (since != "" && since != m.Since) {
+		if !m.Owner || (since != "" && since != m.Since) {
 			return errAccessForbidden
 		}
 		if turn != "" {
@@ -309,7 +308,7 @@ func (e *Ext) guardedAccessHire(w http.ResponseWriter, r *http.Request, viewer s
 
 func (e *Ext) webRequestMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
 	c, ok := e.guardedAccessHire(w, r, viewer)
-	if !ok || !webMine(w, viewer, c) {
+	if !ok || !webOwner(w, viewer) {
 		return
 	}
 	var in machineAccessInput
@@ -350,7 +349,7 @@ func (e *Ext) findAccessRequest(org, id string) (hire, corehost.MachineAccessTar
 
 func (e *Ext) webMachineAccessRequest(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
 	c, t, p, err := e.findAccessRequest(viewer.Org, r.PathValue("id"))
-	if err == nil && !visibleRequest(t, p, viewer.UserID, mayEdit(viewer, c)) {
+	if err == nil && !visibleRequest(t, p, viewer.UserID, mayEdit(viewer)) {
 		err = errAccessGone
 	}
 	if err != nil {
@@ -392,7 +391,7 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 		}
 		if *in.Approve {
 			maker := people[req.Requester]
-			if maker.Since != req.RequesterSince || !mayEdit(sdk.WebCaller{UserID: req.Requester, Owner: maker.Owner}, *cur) {
+			if maker.Since != req.RequesterSince || !maker.Owner {
 				return errAccessDecided
 			}
 			req.Status = "approved"
@@ -421,7 +420,7 @@ func (e *Ext) webRevokeMachineAccess(w http.ResponseWriter, r *http.Request, vie
 	t, err := e.accessTarget(viewer.Org, r.PathValue("machine"), false)
 	if err == nil {
 		err = e.updateAccess(r.Context(), viewer.Org, c, t, viewer.UserID, nil, func(cur *hire, m corehost.AccessMember, _ map[string]corehost.AccessMember) error {
-			if viewer.UserID != t.Owner && !mayEdit(sdk.WebCaller{UserID: viewer.UserID, Owner: m.Owner}, *cur) {
+			if viewer.UserID != t.Owner && !m.Owner {
 				return errAccessForbidden
 			}
 			cur.MachineAccess[t.Name] = machineAccessPolicy{Target: t.ID, Generation: newID()}

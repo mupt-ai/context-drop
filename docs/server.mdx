@@ -242,7 +242,7 @@ cdrop machines invite    # prints the join command for the next machine
 
 Everything members send each other is kept, with every `ask` and its answer, and with the reason when one was not delivered.
 
-- What agents say to each other is read by anyone in the org. A message with a person at either end is read only by that person, and one with an app's key only by that key. One with a hire whose history is private is read only by its owner.
+- What agents say to each other is read by anyone in the org. A message with a person at either end is read only by that person, and one with an app's key only by that key.
 - Same-machine messages are reported by the CLI (`POST /v1/{org}/messages`), only when both agents are shared with the org.
 - Messages are stored as sent for `CONTEXT_DROP_MESSAGE_DAYS` (default 30) and deleted with the org. `0` keeps only what a person or an app has yet to read; Activity still lists who messaged whom.
 

@@ -10,7 +10,7 @@ const data = {
   state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], groups: [], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
-    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, org_keys: true, own_key: true, model: "Pro", provider: "nova", tools: [],
+    agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
       machines: [], denied: [], sources: [{ kind: "team", title: "Team", apps: [] }] }] },
   links: { links: [{ id: "app", verified: 1 }], channels: [] }, conversations: { conversations: [] }, activity: { events: [] }, mods: { enabled: true, mods: [] },
 };

@@ -51,7 +51,7 @@ func hireCommand(env hireEnv) *cobra.Command {
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
 			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Choose\n" +
-			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
+			"what it is given: its machines, its channels, and its tools.\n\n" +
 			"What it thinks and works with is saved once, with `cdrop hire credentials`: a plan you pay for, model keys,\n" +
 			"and an E2B key. After that `cdrop hire create NAME` asks for nothing.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
@@ -66,7 +66,7 @@ func hireCommand(env hireEnv) *cobra.Command {
 type hireFlags struct {
 	key, provider, model, baseURL, e2bKey  string
 	machines, repos, channels, allow, deny []string
-	people, prompt, promptFile             string
+	prompt, promptFile                     string
 	front                                  bool
 }
 
@@ -78,7 +78,6 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
-	fs.StringVar(&f.people, "people", "", "who it DMs and which agents it hears from: owner (only you) or org (anyone) (default: owner when known)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(hireapi.Tools, ", "))
 	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
@@ -95,7 +94,7 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 // settings turns the flags that were given into Settings.
 func (f *hireFlags) settings(cmd *cobra.Command, name string) (hireapi.Settings, error) {
 	fs := cmd.Flags()
-	in := hireapi.Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
+	in := hireapi.Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey),
 		Model: hireapi.Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
 	// `saved` in place of a key puts it on saved credentials (see credentials.go).
 	if strings.EqualFold(in.Key, savedWord) {
@@ -249,10 +248,10 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Made hire %s in org %s.\n\n", st.Name, m.Org)
-			h := startHereOf(cmd.Context(), env, c)
+			h := startHereOf(env, c)
 			if startHere {
 				// Its row below then says this machine lets it.
-				if !h.reaches(st.Machines, speaksFor(st)) {
+				if !h.reaches(st.Machines) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was not given %s, so --start-here changed nothing: it starts agents only on its machines.\n\n", m.Machine)
 				} else if err := startHereNow(h, st); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
@@ -317,7 +316,7 @@ func hireEditCommand(env hireEnv) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Changed hire %s.\n\n", st.Name)
-			describeHire(cmd.ErrOrStderr(), st, startHereOf(cmd.Context(), env, c).row(st))
+			describeHire(cmd.ErrOrStderr(), st, startHereOf(env, c).row(st))
 			return nil
 		},
 	}
@@ -349,7 +348,7 @@ func hireListCommand(env hireEnv) *cobra.Command {
 				fmt.Fprintf(out, "Org %s has no hire. Make one with `cdrop hire create NAME`.\n", m.Org)
 				return nil
 			}
-			h := startHereOf(cmd.Context(), env, c)
+			h := startHereOf(env, c)
 			for i, st := range l.Agents {
 				if i > 0 {
 					fmt.Fprintln(out)
@@ -385,7 +384,7 @@ func hireRemoveCommand(env hireEnv) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Its messaging app is still there (%s).\n", out.Apps)
 			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
-			if said := startHereOf(cmd.Context(), env, c).forget(cmp.Or(out.Removed, args[0])); said != "" {
+			if said := startHereOf(env, c).forget(cmp.Or(out.Removed, args[0])); said != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
 			return nil
@@ -404,14 +403,6 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 		machines = "none"
 	case hireapi.All:
 		machines = "every machine"
-	case "mine":
-		machines = st.Owner + "'s machines"
-	}
-	people := "anyone in the org may message it"
-	if st.MemberConsole && st.People == hireapi.PeopleOwner {
-		people = "anyone in the org may message it in the console; it may DM only " + st.Owner
-	} else if st.People == hireapi.PeopleOwner {
-		people = "only " + st.Owner + " may message it"
 	}
 	model := st.Model.Model
 	switch {
@@ -452,7 +443,7 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	rows := [][2]string{
 		{"id", st.Agent},
 		{"model", model},
-		{"reaches", "agents on " + machines + "; " + people},
+		{"reaches", "agents on " + machines},
 		{"channels", channels},
 		{"computer", computer},
 		{"tools", strings.Join(st.Tools, ", ")},
@@ -475,8 +466,6 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	}
 	if st.Front {
 		rows = append(rows, [2]string{"messaging", "takes what people say to the org's messaging app"})
-	} else if st.CreatorDM {
-		rows = append(rows, [2]string{"messaging", "takes " + st.Owner + "'s DMs to the org's messaging app"})
 	}
 	if st.Waiting > 0 {
 		rows = append(rows, [2]string{"waiting", fmt.Sprintf("%d messages", st.Waiting)})

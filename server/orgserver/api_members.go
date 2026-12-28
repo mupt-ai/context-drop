@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Everyone and everything in an org that can be messaged is a member of it: its people, the agents its machines share,
@@ -69,7 +68,7 @@ var memberCalls = map[string][]struct{ call, need string }{
 	kindPerson: {{"message", canMessage}},
 	kindGroup:  {{"message", canMessage}, {"change", canMessage}, {"remove", canMessage}},
 	kindAgent:  {{"message", canMessage}, {"ask", canMessage}, {"events", canRead}, {"screen", canRead}, {"remove", canStart}},
-	kindHire:   {{"message", canMessage}, {"events", canRead}, {"change", canStart}, {"remove", canStart}},
+	kindHire:   {{"message", canMessage}, {"events", canRead}, {"change", canManage}, {"remove", canManage}},
 }
 
 // apiMembers are an org's members as the API lists them: its people, its groups, then its agents and hires, those who
@@ -89,22 +88,19 @@ func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error
 	}
 	out := []apiMember{}
 	for _, p := range people {
-		out = append(out, apiMember{ID: p.ID, Name: p.Handle, Kind: kindPerson, Title: p.Name, Can: c.calls(kindPerson, true),
+		out = append(out, apiMember{ID: p.ID, Name: p.Handle, Kind: kindPerson, Title: p.Name, Can: c.calls(kindPerson),
 			Person: &apiPeople{Email: p.Email, Role: p.Role, You: p.ID == c.user, Machines: p.Machines}})
 	}
 	for _, g := range groups {
-		out = append(out, apiMember{ID: g.ID, Name: g.Name, Kind: kindGroup, Members: g.Members, Can: c.calls(kindGroup, true)})
+		out = append(out, apiMember{ID: g.ID, Name: g.Name, Kind: kindGroup, Members: g.Members, Can: c.calls(kindGroup)})
 	}
-	owner, me := s.ownerOf(c.org), sdk.WebCaller{Org: c.org, UserID: c.user, Name: c.name, Owner: c.may(canManage)}
+	owner := s.ownerOf(c.org)
 	agents := make([]apiMember, 0, len(shared))
 	for _, a := range shared {
 		m := apiAgentMember(a, ids[a.ID], owner(a))
-		m.Can = c.calls(m.Kind, true)
+		m.Can = c.calls(m.Kind)
 		if m.Status == pool.StatusOffline {
 			m.Can = []string{}
-		} else if k := s.keeper(); m.Kind == kindHire && k != nil {
-			err := k.KeyTo(me, a.ID)
-			m.Can = c.calls(m.Kind, err == nil || pool.AsError(err).Code != "forbidden")
 		}
 		agents = append(agents, m)
 	}
@@ -114,12 +110,11 @@ func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error
 	return append(out, agents...), nil
 }
 
-// calls are what the key does with a member of a kind, without what changes it when its person may not. An owner of
-// the org removes anyone's hire all the same.
-func (c apiCaller) calls(kind string, changes bool) []string {
+// calls are what the key does with a member of a kind.
+func (c apiCaller) calls(kind string) []string {
 	out := []string{}
 	for _, call := range memberCalls[kind] {
-		if c.may(call.need) && (changes || call.call != "change" && (call.call != "remove" || c.may(canManage))) {
+		if c.may(call.need) {
 			out = append(out, call.call)
 		}
 	}
@@ -280,7 +275,7 @@ func (s *Server) handleAPICreate(w http.ResponseWriter, r *http.Request, c apiCa
 			s.apiStart(w, r, c, in)
 		}
 	case kindHire:
-		if allowsKey(w, c, canStart) && s.doAtConsole(w, r, c, "POST", "/api/agents", in) {
+		if allowsKey(w, c, canManage) && s.doAtConsole(w, r, c, "POST", "/api/agents", in) {
 			s.showMember(w, r, c, http.StatusCreated, name, kindHire)
 		}
 	case kindGroup:
@@ -317,11 +312,11 @@ func (s *Server) handleAPIChange(w http.ResponseWriter, r *http.Request, c apiCa
 	var steps []step
 	switch {
 	case m.Kind == kindHire && len(in) > 0:
-		steps = append(steps, step{canStart, "PUT", "/api/agents/" + at, in})
+		steps = append(steps, step{canManage, "PUT", "/api/agents/" + at, in})
 		fallthrough
 	case m.Kind == kindHire && name != "":
 		if name != "" && name != m.Name {
-			steps = append(steps, step{canStart, "POST", "/api/agents/" + at + "/rename", map[string]string{"new_name": name}})
+			steps = append(steps, step{canManage, "POST", "/api/agents/" + at + "/rename", map[string]string{"new_name": name}})
 		}
 	case m.Kind == kindGroup && in["members"] != nil && name == "":
 		steps = append(steps, step{canMessage, "PUT", "/api/groups/" + at, in})
@@ -356,7 +351,7 @@ func (s *Server) handleAPIRemove(w http.ResponseWriter, r *http.Request, c apiCa
 		}
 		return
 	case kindHire:
-		need, at = canStart, "/api/agents/"+url.PathEscape(m.Name)
+		need, at = canManage, "/api/agents/"+url.PathEscape(m.Name)
 	case kindPerson:
 		need, at = canManage, "/api/people/"+m.ID
 	}

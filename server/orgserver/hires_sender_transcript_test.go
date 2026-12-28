@@ -37,7 +37,7 @@ func TestConsoleReadsOnlyOwnConversationInCurrentMembership(t *testing.T) {
 	t.Run("org pays", func(t *testing.T) {
 		ext := newAgents(t, "")
 		l := newLab(t, ext)
-		team := makeHire(t, l.ada, hireapi.Settings{Name: "team", People: hireapi.PeopleOrg, Key: "sk-ant-right"})
+		team := makeHire(t, l.ada, hireapi.Settings{Name: "team", Key: "sk-ant-right"})
 		changeAgentsState(t, l, func(st map[string]any) {
 			st["agents"].(map[string]any)["team"].(map[string]any)["permissions"].(map[string]any)["private_history"] = false
 		})

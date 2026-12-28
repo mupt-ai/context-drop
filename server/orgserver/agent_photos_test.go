@@ -2,7 +2,6 @@ package orgserver
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/color"
 	"io"
@@ -18,7 +17,7 @@ import (
 
 // A hire has a picture of its own, which whoever changes the agent puts up and takes down in
 // the console, and everyone in the org sees beside it.
-func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
+func TestAHiresPictureIsPutUpByAnOwner(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)
 	at := func(b *browser, name string) string { return "?org=lab&at=" + url.QueryEscape(madeAt(t, b, name)) }
 	face := picture(t, "png", 900, 900, color.RGBA{R: 200, G: 80, B: 40, A: 255})
@@ -31,7 +30,6 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 		code int
 	}{
 		{"a member, the org's agent", l.bob, "agents/ops/photo" + at(l.bob, "ops"), face, http.StatusForbidden},
-		{"an owner, a person's own agent", l.ada, "agents/robbie/photo" + at(l.ada, "robbie"), face, http.StatusForbidden},
 		{"a page drawn before the agent was made again", l.ada, "agents/ops/photo?org=lab&at=2001-01-01T00:00:00Z", face, http.StatusConflict},
 		{"no time it was made", l.ada, "agents/ops/photo?org=lab", face, http.StatusConflict},
 		{"an agent there is none of", l.ada, "agents/nobody/photo?org=lab", face, http.StatusNotFound},
@@ -49,8 +47,8 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 	if code, body := l.ada.send("PUT", "agents/ops/photo"+at(l.ada, "ops"), face); code != http.StatusOK {
 		t.Fatalf("Ada putting up ops's picture: %d %s", code, body)
 	}
-	if code, body := l.bob.send("PUT", "agents/robbie/photo"+at(l.bob, "robbie"), picture(t, "jpeg", 300, 200, color.RGBA{B: 200, A: 255})); code != http.StatusOK {
-		t.Fatalf("Bob putting up his own agent's picture: %d %s", code, body)
+	if code, body := l.ada.send("PUT", "agents/robbie/photo"+at(l.ada, "robbie"), picture(t, "jpeg", 300, 200, color.RGBA{B: 200, A: 255})); code != http.StatusOK {
+		t.Fatalf("Ada putting up robbie's picture: %d %s", code, body)
 	}
 	seen := consoleAgents(t, l.bob)
 	if !strings.HasPrefix(seen["ops"].Photo, "/api/photos/agents/ops?org=lab&v=") || !strings.HasPrefix(seen["robbie"].Photo, "/api/photos/agents/robbie?org=lab&v=") {
@@ -77,13 +75,13 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 	l, _, _, _, desk := staffedLab(t)
 	first := madeAt(t, l.bob, "robbie")
-	if code, body := l.bob.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(first), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.ada.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(first), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("Bob's picture: %d %s", code, body)
 	}
 	was := consoleAgents(t, l.bob)["robbie"].Photo
-	requiretest.Equal(t, l.bob.call("DELETE", "agents/robbie?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, l.ada.call("DELETE", "agents/robbie?org=lab", true, nil, nil), http.StatusOK)
 	time.Sleep(2 * time.Millisecond)
-	requiretest.NoError(t, desk.Post(context.Background(), "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil))
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
 	if again := madeAt(t, l.bob, "robbie"); again == first {
 		t.Fatalf("the agent made again was made at %s, as the first one", again)
 	}
@@ -92,10 +90,10 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 		t.Fatalf("the first bob's picture is still served: %d", code)
 	}
 	stale := "agents/robbie/photo?org=lab&at=" + url.QueryEscape(first)
-	if code, body := l.bob.send("PUT", stale, picture(t, "png", 600, 600, color.Black)); code != http.StatusConflict {
+	if code, body := l.ada.send("PUT", stale, picture(t, "png", 600, 600, color.Black)); code != http.StatusConflict {
 		t.Fatalf("a picture for the first bob: %d %s, want it refused", code, body)
 	}
-	if code, body := l.bob.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.bob, "robbie")), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.ada.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.bob, "robbie")), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("the second bob's own picture: %d %s", code, body)
 	}
 	requiretest.Equal(t, l.bob.call("DELETE", stale, true, nil, nil), http.StatusConflict)

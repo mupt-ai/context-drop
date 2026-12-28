@@ -155,7 +155,7 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		next := h.tools[0]
 		next.Tool.Name = "git_new"
 		h.tools = append(h.tools, next)
-		requiretest.NoError(t, e.apply("org", &saved, hireapi.Settings{People: hireapi.PeopleOwner}, false))
+		requiretest.NoError(t, e.apply("org", &saved, hireapi.Settings{}, false))
 		for tool, want := range map[string]bool{"git_list": !fresh, "git_new": !fresh, "git_comment": true, "git_read_pr": false, "call_mod": true, "bash": true} {
 			if e.agentHas(t.Context(), "org", saved, tool) != want || e.agentPermits(t.Context(), "org", saved, tool) != want {
 				t.Errorf("fresh=%t %s: want %t after reload", fresh, tool, want)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -135,12 +134,6 @@ func newFakeSlackServer(t *testing.T, fs *fakeSlack) string {
 	srv := httptest.NewServer(fs)
 	t.Cleanup(srv.Close)
 	return srv.URL
-}
-func poolCode(err error) string {
-	if pe, ok := errors.AsType[*pool.Error](err); ok {
-		return pe.Code
-	}
-	return ""
 }
 func slackTS(n int) string { return fmt.Sprintf("%d.%06d", time.Now().Unix(), n) }
 
@@ -338,7 +331,7 @@ func (o *staffed) setInvited(channels ...string) {
 func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) string {
 	t.Helper()
 	if in.Name == "ops" {
-		in.Front, in.People, in.Machines = new(true), hireapi.PeopleOrg, []string{hireapi.All}
+		in.Front, in.Machines = new(true), []string{hireapi.All}
 	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
@@ -375,14 +368,9 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	fs = &fakeSlack{}
 	ext = &slack.Ext{API: newFakeSlackServer(t, fs)}
 	l = newLab(t, ext, newAgents(t, ""))
-	ctx := t.Context()
 	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
 	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, pool.AcceptOrg)
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), People: hireapi.PeopleOrg, Key: "sk-ant-right"}, nil)
-	})
-	requiretest.Equal(t, decide(l.Ada, ask, true), http.StatusNoContent)
-	requiretest.NoError(t, finished(t, "making ops", done))
-	requiretest.NoError(t, desk.Post(ctx, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil))
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right"})
+	approved(t, l.Ada, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
 	return l, ext, fs, laptop, desk
 }

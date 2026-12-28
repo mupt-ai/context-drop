@@ -13,7 +13,7 @@ export const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") :
 // on one. onChange runs when what is chosen does, and onSignIn around signing in to a plan from here.
 export function modelPicker({ hire, savedKey, onChange, onSignIn }) {
   const choice = modelChoice({
-    provider: hire.provider, noProvider: !hire.provider && "The Server's Model", allowKeys: hire.org_keys, customName: "Custom",
+    provider: hire.provider, noProvider: !hire.provider && "The Server's Model", customName: "Custom",
     onSwitch: switchProvider, onPickKey: changed, onType: onChange,
     onSignIn: (id, loaded) => {
       onSignIn(id, loaded);

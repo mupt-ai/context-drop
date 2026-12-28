@@ -198,32 +198,11 @@ func alone(id string) string {
 	return ""
 }
 
-// readers are who alone may read a message: the people and apps at its ends, or else the people whose hires at its
-// ends keep what they say and hear to themselves. With only one of them it is reader, and reader is empty for a
-// message anyone in the org may read (see readable).
-func (s *Server) readers(org string, m Message) (reader, other string, err error) {
+// readers are who alone may read a message: the people and apps at its ends. With only one of them it is reader, and
+// reader is empty for a message anyone in the org may read (see readable).
+func readers(m Message) (reader, other string) {
 	a, b := alone(m.From.ID), alone(m.To.ID)
-	if a+b == "" {
-		if a, err = s.privateTo(org, m.From.ID); err == nil {
-			b, err = s.privateTo(org, m.To.ID)
-		}
-		if err != nil {
-			return "", "", err
-		}
-	}
-	return cmp.Or(a, b), b, nil
-}
-
-// privateTo is the person who alone reads what an agent says and hears, or "" when anyone in the org may.
-func (s *Server) privateTo(org, agent string) (string, error) {
-	machine, _, ok := pool.SplitID(agent)
-	if !ok || !pool.IsAgentMachine(machine) {
-		return "", nil
-	}
-	if k := s.keeper(); k != nil {
-		return k.PrivateTo(org, machine)
-	}
-	return "", nil
+	return cmp.Or(a, b), b
 }
 
 // keepMessage keeps a message and returns its ID, or "" when it was not kept. One to a person or an app always is,
@@ -232,10 +211,7 @@ func (s *Server) keepMessage(org string, m Message) (string, error) {
 	if alone(m.To.ID) == "" && !(s.keepsMessages() && (alone(m.From.ID) != "" || isAgent(m.From.ID))) {
 		return "", nil
 	}
-	reader, other, err := s.readers(org, m)
-	if err != nil {
-		return "", err
-	}
+	reader, other := readers(m)
 	id, err := insertMessage(s.store.db, org, m, reader, other)
 	if err == nil {
 		s.store.changed.Store(true)

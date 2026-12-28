@@ -13,7 +13,7 @@ import (
 
 // parkedNotice is shown on a hire with a parked message (see parked.go).
 const parkedNotice = "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. " +
-	"An authorized editor can archive the unresolved input without retrying it."
+	"An owner of the org can archive the unresolved input without retrying it."
 
 // status is a hire as it is shown.
 func (e *Ext) status(ctx context.Context, org string, c hire) (hireapi.Status, error) {
@@ -43,10 +43,9 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 		Name:       c.preferred(), Names: c.Names,
 		Agent: c.id(org), ByName: c.Session == "",
 		// Some server runs it, perhaps another one, such as the one set aside for hires.
-		Running:     e.host.Hosted(org, hireapi.Machine(c.Name)),
-		Permissions: c.Permissions, Owner: c.OwnerName,
-		Model: c.Model, OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom),
-		Machines: orEmpty(c.Machines), People: c.People, Channels: orEmpty(c.ChannelNames), Repos: c.Repos,
+		Running: e.host.Hosted(org, hireapi.Machine(c.Name)),
+		Model:   c.Model, OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom),
+		Machines: orEmpty(c.Machines), Channels: orEmpty(c.ChannelNames), Repos: c.Repos,
 		Tools: allowed, Denied: orEmpty(tools.denied(c)), Prompt: c.Prompt, Front: c.Front,
 		Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), Failed: c.Failed, By: c.By, At: c.At,

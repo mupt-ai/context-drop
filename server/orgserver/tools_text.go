@@ -60,7 +60,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller) string {
 			b.WriteByte('\n')
 		}
 		about := []string{}
-		if owner := ownedBy(m, c.requester()); owner != "" {
+		if owner := ownedBy(m, c.Requester); owner != "" {
 			about = append(about, owner)
 		}
 		if m.Online {

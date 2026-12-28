@@ -147,7 +147,7 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 // The hire is told an app is no person, and is given nothing of whoever's key it is: no owner, and nobody to work for.
 func TestAnAppSpeaksForNobody(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)
-	a, k := l.hireApp(l.bob, "robbie", "billing")
+	a, k := l.hireApp(l.ada, "robbie", "billing")
 	c, ok, err := l.server.store.apiKey(k.Key)
 	requiretest.That(t, ok && err == nil && c.user == "" && c.name == "" && c.only == hireOf(t, l.bob, "robbie").Agent, "the key is %+v, %v", c, err)
 	from, err := l.server.keyAuthor(nil, c)
@@ -180,23 +180,16 @@ func TestAKeyToAHireReachesNothingElse(t *testing.T) {
 	}
 }
 
-// Whoever may change a hire makes, sees, and revokes the keys to it, and nobody else does. A hire each sender pays for
+// An owner makes, sees, and revokes the keys to a hire, and nobody else does. A hire each sender pays for
 // has none.
-func TestWhoeverMayChangeAHireMakesItsKeys(t *testing.T) {
+func TestAnOwnerMakesAHiresKeys(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)
 	_, ops := l.hireApp(l.ada, "ops", "billing")
-	_, robbie := l.hireApp(l.bob, "robbie", "billing")
-	for _, tc := range []struct {
-		b    *browser
-		hire string
-		key  Key
-	}{{l.bob, "ops", ops}, {l.ada, "robbie", robbie}} {
-		_, code := tc.b.hireKey("keys?org=lab&", tc.hire, "x")
-		requiretest.Equal(t, code, http.StatusForbidden)
-		requiretest.Equal(t, tc.b.call("GET", "keys?org=lab&hire="+tc.hire, true, nil, nil), http.StatusForbidden)
-		requiretest.Equal(t, tc.b.call("DELETE", "keys/"+tc.key.ID+"?org=lab&hire="+tc.hire, true, nil, nil), http.StatusForbidden)
-	}
-	_, code := l.ada.hireKey("keys?org=lab&", "nobody", "x")
+	_, code := l.bob.hireKey("keys?org=lab&", "ops", "x")
+	requiretest.Equal(t, code, http.StatusForbidden)
+	requiretest.Equal(t, l.bob.call("GET", "keys?org=lab&hire=ops", true, nil, nil), http.StatusForbidden)
+	requiretest.Equal(t, l.bob.call("DELETE", "keys/"+ops.ID+"?org=lab&hire=ops", true, nil, nil), http.StatusForbidden)
+	_, code = l.ada.hireKey("keys?org=lab&", "nobody", "x")
 	requiretest.Equal(t, code, http.StatusNotFound)
 	// A hire's keys are its own, not among whoever made them's, where they are neither listed nor revoked.
 	var page struct{ Keys []Key }
@@ -259,15 +252,20 @@ func keptFor(t *testing.T, o *org, key string) (n int) {
 // person who leaves the org take the keys they made.
 func TestKeysToAHireGoWithItAndWithWhoeverMadeThem(t *testing.T) {
 	l, _, _, _, desk := staffedLab(t)
+	role := func(role string) {
+		requiretest.Equal(t, l.ada.call("POST", "people/"+l.bob.me().User.ID+"/role?org=lab", true, map[string]string{"role": role}, nil), http.StatusNoContent)
+	}
+	role("owner")
 	a, k := l.hireApp(l.bob, "robbie", "billing")
 	a.answers(a.send(appMessage{Text: "hi"}))
-	must(t, desk.Client, "agents/remove", map[string]string{"name": "robbie"}, nil)
+	l.approved(t, desk.Client, "agents/remove", map[string]string{"name": "robbie"})
 	requiretest.Equal(t, keptFor(t, l.org, k.ID), 0)
-	must(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil)
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
 	requiretest.Equal(t, a.call("POST", "/v1/messages", appMessage{Text: "hi"}, nil), http.StatusUnauthorized)
 
 	b, k2 := l.hireApp(l.bob, "robbie", "again")
 	b.answers(b.send(appMessage{Text: "hi"}))
+	role("member")
 	requiretest.Equal(t, l.ada.call("DELETE", "people/"+l.bob.me().User.ID+"?org=lab", true, nil, nil), http.StatusNoContent)
 	requiretest.Equal(t, b.call("GET", "/v1/messages?to=me", nil, nil), http.StatusUnauthorized)
 	requiretest.Equal(t, keptFor(t, l.org, k2.ID), 0)

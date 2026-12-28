@@ -70,14 +70,14 @@ func (e *Ext) handleRename(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 		return
 	}
 	e.rename(w, r, c.Org, c.Machine, cur, in, func(next string) bool {
-		return e.allowChange(w, r, c, cur, "rename", cur.id(c.Org)+" "+cur.preferred()+" "+next)
+		return e.allowChange(w, r, c, "rename", cur.id(c.Org)+" "+cur.preferred()+" "+next)
 	})
 }
 
 func (e *Ext) handleWebRename(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	var in hireapi.RenameRequest
-	if !ok || !webMine(w, c, cur) || !sdk.Decode(w, r, &in) {
+	if !ok || !webOwner(w, c) || !sdk.Decode(w, r, &in) {
 		return
 	}
 	in.Name = r.PathValue("name")

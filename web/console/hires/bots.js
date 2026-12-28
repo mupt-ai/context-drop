@@ -11,7 +11,7 @@ import { card, cardOnce, saveChange } from "./cards.js";
 import { giveBot } from "./picture.js";
 import { hireNamed, hirePath, loadHires, ownsOrg } from "./store.js";
 
-export const messagingTab = (hire) => hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, hire.owner, hire.can_edit, hire.photo, hire.at], () => botCard(hire, source)));
+export const messagingTab = (hire) => hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, hire.can_edit, hire.photo, hire.at], () => botCard(hire, source)));
 
 // botStanding is whether a bot is in. One made before bots could open files (outdated) is approved again in
 // the place, so its hire sees the images people send it.

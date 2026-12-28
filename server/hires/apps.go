@@ -64,7 +64,7 @@ func (e *Ext) handleApp(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	}
 	slices.Sort(does)
 	what := fmt.Sprintf("%s app on=%s remove=%t %s", agent, in.On, in.Remove, strings.Join(does, " "))
-	if (cur.CreatorEdits || changes) && !e.allowChange(w, r, c, cur, "edit", what) {
+	if changes && !e.allowChange(w, r, c, "edit", what) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)

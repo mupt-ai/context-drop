@@ -1,14 +1,13 @@
 // Package hires gives an org hires: agents that are always there, on the server rather than
 // on anyone's computer. An org has none until someone makes one.
 //
-// A hire works for the org or for one person. Whoever makes it chooses what it is given: the
-// machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
-// the Slack channels it posts in and reads, and its tools. Each has a computer of its own (an E2B
-// sandbox), and thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
-// org, `agent-<name>`, listed, read, and messaged like any other. What people say to the org's
-// Slack app goes to one: a DM to the person's own hire when they have one, and anything else to the
-// org's front hire. It reaches the org only through its tools, each checked here against what it was
-// given, and people hear from it only when it calls one that messages them.
+// A hire is the org's: everyone in it messages one, and its owners make them, and choose what each is given: the
+// machines whose agents it reads and messages, the Slack channels it posts in and reads, and its tools.
+// Each has a computer of its own (an E2B sandbox), and thinks on pi-durable, in the agents' worker (see
+// worker.go), as one more agent in the org, `agent-<name>`, listed, read, and messaged like any other.
+// What people say to the org's Slack app goes to its front hire. It acts for whoever sent the message it is
+// on, and reaches the org only through its tools, each checked here against what it was given. People hear
+// from it only when it calls one that messages them.
 //
 // Nothing else in the server knows about hires. They are hosted through the Extension interface, take
 // what people say through sdk.Fronter, are limited through sdk.Limiter, and live in

@@ -20,7 +20,7 @@ func TestSenderPlans(t *testing.T) {
 	s := newFakeSubs()
 	w.subs = s
 	l := newLab(t, ext)
-	in := hireapi.Settings{Name: "team", People: hireapi.PeopleOwner, SenderPlan: true}
+	in := hireapi.Settings{Name: "team", SenderPlan: true}
 	requiretest.Equal(t, l.bob.call("POST", "agents?org=lab", true, in, nil), 403)
 	made := makeHire(t, l.ada, in)
 	requiretest.That(t, made.SenderPlan && !made.Front && made.Provider == "" && made.KeyFrom == "", "fixed payer or app set")

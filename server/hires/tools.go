@@ -145,29 +145,15 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
 }
 
-// toolCaller is a hire as the org's tools know it: the machines it was given, whom it speaks for, and whom it messages.
+// toolCaller is a hire as the org's tools know it: the machines it was given, and whoever sent the message it is on, as the
+// server bound them to the turn. On a message from nobody the server knows, it acts for nobody.
 func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
 	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
-	if ch.People == hireapi.PeopleOwner {
-		tc.People = []string{ch.Owner}
-	}
-	if ch.DelegateCreator {
-		// It speaks for its person: the machines they added take its messages as theirs.
-		tc.UserID, tc.For = ch.Owner, ch.OwnerName
-		tc.Mine = slices.Contains(ch.Machines, "mine")
-	} else {
-		tc.Machine = hireapi.Machine(ch.Name)
-	}
-	if !tc.Mine && !slices.Contains(ch.Machines, hireapi.All) {
+	if !slices.Contains(ch.Machines, hireapi.All) {
 		tc.Machines = append([]string{}, ch.Machines...)
 	}
-	// It works for whoever sent the message it is on, as the server bound them to the turn.
-	// Only an existing delegation can supply a fallback requester.
 	if j := ch.turnJob(); j != nil {
 		tc.Requester, tc.Keyed = j.Requester, j.OrgKey != ""
-	}
-	if tc.Requester == "" && ch.DelegateCreator && !tc.Keyed {
-		tc.Requester = ch.Owner
 	}
 	return tc
 }
@@ -235,9 +221,5 @@ func (e *Ext) AllowsStart(org, id, machine string) bool {
 	if err != nil || !c.has("start_agent") {
 		return false
 	}
-	tc := e.toolCaller(org, c)
-	if tc.Mine {
-		return tc.UserID != "" && e.host.Owns(org, tc.UserID, machine)
-	}
-	return tc.Machines == nil || slices.Contains(tc.Machines, machine)
+	return slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, machine)
 }

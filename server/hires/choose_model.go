@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"contextdrop.dev/context-drop/core/hireapi"
 )
@@ -25,13 +24,6 @@ type candidate struct {
 // saved credentials, or the server's. who is the person asking, whose subscriptions it may be put on, and fresh is
 // set for a hire being made. It tries the model, so a wrong key fails here and not on the first message.
 func (e *Ext) chooseModel(ctx context.Context, org string, in hireapi.Settings, was hire, who string, fresh bool) (thinking, error) {
-	mind, err := e.findModel(ctx, org, in, was, who, fresh)
-	mind.bindPlan(in, was)
-	return mind, err
-}
-
-// findModel is chooseModel, before the choice is tied to the sign-in that pays for it.
-func (e *Ext) findModel(ctx context.Context, org string, in hireapi.Settings, was hire, who string, fresh bool) (thinking, error) {
 	key, model := strings.TrimSpace(in.Key), in.Model
 	named := model != hireapi.Model{}
 	switch {
@@ -57,7 +49,7 @@ func (e *Ext) findModel(ctx context.Context, org string, in hireapi.Settings, wa
 		model.Provider, model.Credential = was.Provider, was.Credential
 	}
 	_, keyed := hireapi.DefaultModels[was.Provider]
-	scope := payerScope(in, was, who, model)
+	scope := payer(who, model.Provider)
 	var got candidate
 	var found bool
 	var err error
@@ -121,19 +113,6 @@ func (e *Ext) findModel(ctx context.Context, org string, in hireapi.Settings, wa
 
 func endpoint(url string) string { return strings.TrimRight(strings.TrimSpace(url), "/") }
 
-// payerScope is whose saved credentials the settings may put a hire on for model.
-func payerScope(in hireapi.Settings, was hire, who string, model hireapi.Model) string {
-	if hireapi.IsSub(model.Provider) && in.SharedPayer != "" && in.SharedPayer != hireapi.CredsOrg {
-		return in.SharedPayer
-	}
-	if hireapi.IsSub(model.Provider) && in.PlanAt.IsZero() && was.Credential != "" && was.Provider == model.Provider &&
-		cmp.Or(model.Credential, was.Credential) == was.Credential && !was.SharedPlanAt.IsZero() && was.ModelFrom == who && who != hireapi.CredsOrg {
-		// An owner-approved edit keeps the same payer and sign-in, and never picks a new one.
-		return who
-	}
-	return was.credentialSource(who, model.Provider)
-}
-
 // savedChoice is model on the credential scope saved for provider, or the most recent there is when provider is
 // empty. found is false when none will do.
 func (e *Ext) savedChoice(org, scope, provider string, model hireapi.Model) (got candidate, found bool, err error) {
@@ -172,7 +151,7 @@ func onSubscription(in hireapi.Settings, was hire, got candidate) (thinking, err
 	if in.PlanAt.IsZero() {
 		// A named account is bound to the sign-in that was confirmed for it before.
 		confirmed = model.Credential == "" || model.Credential == was.Credential && was.Provider == model.Provider && got.from == was.ModelFrom &&
-			!(was.SharedPlanAt.IsZero() && was.PersonalPlanAt.IsZero()) && was.matchesPlan(sub)
+			sub.At.Equal(was.PlanAt)
 	}
 	switch {
 	case !confirmed:
@@ -184,7 +163,7 @@ func onSubscription(in hireapi.Settings, was hire, got candidate) (thinking, err
 	case !slices.Contains(sub.Sub.Models, model.Model):
 		return thinking{}, refuse("that %s subscription does not serve %s; it serves %s", sub.Sub.Name, cmp.Or(model.Model, "a model"), cmp.Or(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
 	}
-	return thinking{model: model, fromWho: got.from}, nil
+	return thinking{model: model, fromWho: got.from, planAt: sub.At}, nil
 }
 
 // tried is a choice whose model answered with its key. A key of the hire's own is sealed, unless sealed is that
@@ -209,20 +188,4 @@ func (e *Ext) tried(ctx context.Context, got candidate, sealed string) (thinking
 		}
 	}
 	return thinking{model: model, sealed: sealed, fromWho: got.from}, nil
-}
-
-// bindPlan ties what a hire thinks with to the sign-in whoever pays for it confirmed, and frees it from one it
-// has left. An edit that confirms nothing keeps the one it had, on the same subscription.
-func (t *thinking) bindPlan(in hireapi.Settings, was hire) {
-	t.sharedPlanAt, t.personalPlanAt = time.Time{}, time.Time{}
-	switch {
-	case !hireapi.IsSub(t.model.Provider):
-	case in.PlanAt.IsZero() && (t.fromWho != was.ModelFrom || t.model.Slot() != was.Slot()):
-	case in.PlanAt.IsZero():
-		t.sharedPlanAt, t.personalPlanAt = was.SharedPlanAt, was.PersonalPlanAt
-	case in.SharedPayer != "":
-		t.sharedPlanAt = in.PlanAt.UTC()
-	case t.model.Credential != "":
-		t.personalPlanAt = in.PlanAt.UTC()
-	}
 }

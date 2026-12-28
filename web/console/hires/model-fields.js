@@ -4,14 +4,13 @@ import { el } from "../../shared/dom.js";
 import { dropdown } from "../components/select.js";
 import { usualModel } from "./catalog.js";
 import { modelChoice, option } from "./model-choice.js";
-import { creds } from "./store.js";
 
 export const labelled = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
 
 // modelFields starts on the provider given, if any; onChange runs when what is chosen does.
 export function modelFields({ provider: start, noProvider, onChange }) {
   const choice = modelChoice({
-    provider: start, noProvider, allowKeys: creds?.can_org, onSwitch: switchProvider, onPickKey: draw, onType: onChange,
+    provider: start, noProvider, onSwitch: switchProvider, onPickKey: draw, onType: onChange,
     onSignIn: (id, loaded) => { if (loaded && choice.planSelect.value === id) switchProvider(); },
   });
   const { modelInput, keyInput } = choice;

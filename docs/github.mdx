@@ -16,7 +16,7 @@ cdrop hire edit reviewer --repos all
 cdrop hire edit reviewer --repos none
 ```
 
-In the console: **Hires → Permissions → GitHub Repositories**. **Picked** selects repositories; **Every Repository** includes ones added later. Only authorized editors can change grants.
+In the console: **Hires → Permissions → GitHub Repositories**. **Picked** selects repositories; **Every Repository** includes ones added later. Only owners can change grants.
 
 - New hires can list items, read issues and PRs (with patches), list runs and watch PRs. Reading files or job logs needs a grant: `cdrop hire edit reviewer --allow github_read_file,github_read_job_log`. Existing hires keep their settings.
 - Turning off a tool doesn't revoke repository access: the [computer](#copies-on-an-e2b-computer) can still get copies, and a hire with `call_mod` can use GitHub mods within attached repositories.

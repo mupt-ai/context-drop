@@ -8,7 +8,7 @@ import (
 
 // A hire keeps a conversation apart for each scope: whoever a message is from, with what the hire was given when it
 // came. A message is worked on only in its own scope, so one person's words never reach the model along with
-// another's, and nothing carries over once the hire's model, permissions or tools change. A scope names a log, the
+// another's, and nothing carries over once the hire's model or what it was given changes. A scope names a log, the
 // repository access and the computer that go with it.
 
 func hashBytes(b []byte) string {
@@ -57,8 +57,7 @@ func (c hire) baseInputScope(j job) string {
 			access[name] = entry
 		}
 	}
-	return hashJSON([]any{"hire-input/1", auth, c.scopePolicy, c.Model, c.ModelFrom, c.KeySealed, c.PersonalPlanAt, c.SharedPlanAt,
-		c.Permissions, c.Owner, c.People, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, c.Machines, access})
+	return hashJSON([]any{"hire-input/2", auth, c.scopePolicy, c.Model, c.ModelFrom, c.KeySealed, c.PlanAt, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, c.Machines, access})
 }
 
 // scopedLog is the log of one scope, or, with none, the one the hire had before there were scopes, which is only read.

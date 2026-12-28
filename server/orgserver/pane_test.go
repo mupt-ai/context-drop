@@ -68,7 +68,7 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 	})
 	requiretest.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "other/cc-00000001", Key: "enter"})), "unsupported")
 
-	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", Machine: "agent-ops", ReplyTo: me, Machines: []string{"box"}, Starts: true, ByName: true}}
+	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", ReplyTo: me, Machines: []string{"box"}, Starts: true, ByName: true}}
 	call := func(c Caller, tool string, args string) (string, error) {
 		return o.server.CallTool(ctx, c, tool, json.RawMessage(args))
 	}

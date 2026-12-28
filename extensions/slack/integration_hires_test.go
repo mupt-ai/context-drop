@@ -91,7 +91,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	agents := newAgents(t, "")
 	o := staffedOrg(t, agents)
 	w, desk, ops := fakeWorkerOf(t, agents), o.people(t), o.ops(t)
-	mine := o.create(t, o.c, hireapi.Settings{Name: "ada", Machines: []string{"laptop"}})
+	mine := o.create(t, o.c, hireapi.Settings{Name: "scout", Machines: []string{"laptop"}})
 	ctx := t.Context()
 
 	// Channel traffic does not grant posting; only an explicit channel grant does.
@@ -128,41 +128,43 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 		t.Fatalf("Bob list_machines: %q (shared=%v)", got, adaScope == bobScope)
 	}
 
-	// Personal hire reaches only granted machines/people and rejects other members' machines.
+	// A hire reaches only the machines it was given, messages anyone, and hears from anyone.
 	o.sendTo(t, mine, "list agents")
 	if got := said(t, o.c, mine, "tool members:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
-		t.Fatalf("Ada hire members: %q", got)
+		t.Fatalf("scout members: %q", got)
 	}
-	o.sendTo(t, mine, "post in @bob: hello")
-	requiretest.Contains(t, said(t, o.c, mine, "tool send:"), "messages only Ada directly")
 	before := len(o.posts())
-	o.sendTo(t, mine, "post in @alex: hello")
-	waitFor(t, "DM to Ada", func() bool { return len(o.posts()) == before+1 })
-	if _, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: "do this for me"}); poolCode(err) != "forbidden" {
-		t.Fatalf("Bob sending to Ada's hire: %v", err)
-	}
+	o.sendTo(t, mine, "post in @bob: hello")
+	waitFor(t, "DM to Bob", func() bool { return len(o.posts()) == before+1 })
+	_, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: "do this for me"})
+	requiretest.NoError(t, err)
 
-	// Upgrade preserves legacy personal creator DM route while others go to the org's hire.
-	var saved map[string]any
-	if err := o.Server.Store().UpdateExtension(ctx, "agents", "acme", &saved, func() error {
-		a := saved["agents"].(map[string]any)["ada"].(map[string]any)
-		delete(a, "permissions")
-		a["personal"] = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// Everyone's DMs to the app go to the front hire, whoever made the others.
 	o.dm(t, "E5", "what am I on today?", "1700000070.000000")
-	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "what am I on today?") {
+	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "what am I on today?") {
 		t.Fatalf("Ada DM went to %s (%q)", got.Agent, got.Text)
 	}
 	o.slackEvent(t, "E6", msgEvent("U0000BOB", "D0000BOB", "who is on call?", "1700000071.000000"))
 	if got := turnOf(t, w, "ts: 1700000071.000000"); pool.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "who is on call?") {
 		t.Fatalf("Bob DM went to %s (%q)", got.Agent, got.Text)
 	}
-	if slices.ContainsFunc(w.Given(), func(got workerTurn) bool {
-		return pool.AgentPrefix+got.Agent == ops && strings.Contains(got.Text, "ts: 1700000070.000000")
-	}) {
-		t.Fatal("Ada's DM reached org hire too")
+}
+
+// With no app of the org's, a hire reads DMs with its own bot: each only for the person it is with.
+func TestAHireReadsADMWithItsBotOnlyForWhoItIsWith(t *testing.T) {
+	o := newStaffed(t, false)
+	o.people(t)
+	ops := o.create(t, o.c, hireapi.Settings{Name: "ops"})
+	app := o.ownBot(t, "ops")
+	for i, tc := range []struct {
+		from string
+		says string
+	}{{"ALX", "ship it"}, {"BOB", "only on a message from the person it is with"}} {
+		for j, target := range []string{"D0000ALX", "@alex"} {
+			ts := slackTS(10*i + j)
+			o.botEvent(t, app, "own-signing", "E"+ts, msgEvent("U0000"+tc.from, "D0000"+tc.from, "read "+target, ts))
+			_, got := o.slackTool(t, ops, ts, "read_slack")
+			requiretest.Contains(t, got, tc.says)
+		}
 	}
 }

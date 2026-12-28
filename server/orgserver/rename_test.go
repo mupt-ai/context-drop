@@ -63,22 +63,16 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 
 func TestRenamePermissionsAndCollisions(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
-	ctx := context.Background()
 	in := map[string]string{"name": "ops", "new_name": "dispatch"}
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error { return c.Post(ctx, "agents/rename", in, nil) })
-	requiretest.Equal(t, decide(l.ada, ask, true), 204)
-	requiretest.NoError(t, finished(t, "rename", done))
-	requiretest.Equal(t, code(laptop.Post(ctx, "agents/rename", map[string]string{"name": "robbie", "new_name": "mine"}, nil)), "forbidden")
+	l.approved(t, laptop.Client, "agents/rename", in)
 	for _, tc := range []struct {
 		b        *browser
 		from, to string
 		want     int
 	}{
-		{l.bob, "dispatch", "other", 403}, {l.ada, "robbie", "other", 403}, {l.bob, "robbie", "ops", 409}, {l.bob, "robbie", "dispatch", 409}, {l.bob, "robbie", "BAD", 400}, {l.bob, "robbie", "helper", 200}, {l.ada, "ops", "stale", 409},
+		{l.bob, "dispatch", "other", 403}, {l.ada, "robbie", "ops", 409}, {l.ada, "robbie", "dispatch", 409}, {l.ada, "robbie", "BAD", 400}, {l.ada, "robbie", "helper", 200}, {l.ada, "ops", "stale", 409},
 	} {
 		requiretest.Equal(t, tc.b.call("POST", "agents/"+tc.from+"/rename?org=lab", true, map[string]string{"new_name": tc.to}, nil), tc.want)
 	}
-	if a := consoleAgents(t, l.bob); !a["helper"].CanEdit || a["dispatch"].CanEdit {
-		t.Fatal("ownership changed")
-	}
+	requiretest.Equal(t, hireOf(t, l.bob, "helper").Name, "helper")
 }

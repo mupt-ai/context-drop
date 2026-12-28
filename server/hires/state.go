@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -18,17 +17,17 @@ import (
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
 type thinking struct {
-	model                        hireapi.Model
-	sealed, fromWho              string
-	sharedPlanAt, personalPlanAt time.Time
+	model           hireapi.Model
+	sealed, fromWho string
+	planAt          time.Time
 }
 
 func (c hire) thinking() thinking {
-	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt, c.PersonalPlanAt}
+	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.PlanAt}
 }
 
 func (c *hire) think(t thinking) {
-	c.Model, c.KeySealed, c.ModelFrom, c.SharedPlanAt, c.PersonalPlanAt = t.model, t.sealed, t.fromWho, t.sharedPlanAt, t.personalPlanAt
+	c.Model, c.KeySealed, c.ModelFrom, c.PlanAt = t.model, t.sealed, t.fromWho, t.planAt
 }
 
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
@@ -61,10 +60,9 @@ type hire struct {
 	// Host is a hash of the credential the server running it now gave its worker: the worker's calls act as this
 	// hire only with that credential, so a worker still finishing a turn for one removed since never
 	// acts as one made again under the name.
-	Host                string `json:"host,omitempty"`
-	hireapi.Permissions `json:"permissions"`
-	Owner               string `json:"owner,omitempty"`
-	OwnerName           string `json:"owner_name,omitempty"`
+	Host string `json:"host,omitempty"`
+	// Was is what is left of its having been one person's alone (see upgrade.go).
+	Was wasPersonal `json:"permissions"`
 	hireapi.Model
 	// KeySealed is a key of its own for the model's provider. Without one it thinks with saved credentials
 	// (ModelFrom), or else the server's model and key.
@@ -72,11 +70,9 @@ type hire struct {
 	// ModelFrom is whose saved credentials it thinks with, in place of a key of its own: a person's
 	// ID, or CredsOrg. Model is then what it asks them for.
 	ModelFrom string `json:"model_from,omitempty"`
-	// SharedPlanAt binds an administrator's explicit offer to pay to one sign-in.
-	// ModelFrom alone never authorizes spending it.
-	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
-	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
-	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
+	// PlanAt is when the person whose subscription it thinks with signed in to it: they put that sign-in on the hire,
+	// and no later one. ModelFrom alone never authorizes spending it.
+	PlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// Unsettled is a sender-paid message, and its scope, that the worker was given and has not confirmed the end of.
 	Unsettled      string `json:"unsettled,omitempty"`
 	UnsettledScope string `json:"unsettled_scope,omitempty"`
@@ -92,7 +88,6 @@ type hire struct {
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
-	People        string                         `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
 	Repos        []string `json:"repos,omitempty"`
@@ -103,7 +98,7 @@ type hire struct {
 	Grants int      `json:"grants,omitempty"`
 	// EnabledWrites also holds explicit grants for opt-in reads. Keep the stored key.
 	EnabledWrites []string `json:"enabled_writes,omitempty"`
-	// Prompt is what whoever made it told it to do and be, added to its system prompt.
+	// Prompt is what the org's owners told it to do and be, added to its system prompt.
 	Prompt string `json:"prompt,omitempty"`
 	// Front is set for the org's hire that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
@@ -113,7 +108,7 @@ type hire struct {
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
 	E2BFrom   string `json:"e2b_from,omitempty"`
-	// Convos are the Slack conversations people it takes messages from reached it in, newest last: it
+	// Convos are the Slack conversations people reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
 	// Failed is why its model could not answer the last message it had, if it could not.
@@ -307,40 +302,6 @@ func (e *Ext) forgetSession(org string, c hire) error {
 	for _, scope := range append(slices.Clone(c.Scopes), "") {
 		if err := e.host.Trim(c.scopedLog(scope), org, math.MaxInt64); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it
-// had then. An empty list of machines stored since is no machines, never all of them.
-func (c *hire) UnmarshalJSON(data []byte) error {
-	type record hire
-	var in struct {
-		*record
-		Personal bool            `json:"personal"`
-		Policy   json.RawMessage `json:"permissions"`
-	}
-	in.record = (*record)(c)
-	if err := json.Unmarshal(data, &in); err != nil {
-		return err
-	}
-	c.renameGrants()
-	if in.Policy != nil {
-		if string(in.Policy) == "null" {
-			return errors.New("missing hire permissions")
-		}
-		return json.Unmarshal(in.Policy, &c.Permissions)
-	}
-	if in.Personal {
-		c.Permissions = hireapi.Permissions{CreatorEdits: true, PrivateHistory: true, DelegateCreator: true, CreatorDM: true}
-		if c.Machines == nil {
-			c.Machines = []string{"mine"}
-		}
-	} else {
-		c.Permissions = hireapi.Permissions{MemberConsole: true, OrgKeys: true}
-		if c.Machines == nil {
-			c.Machines = []string{hireapi.All}
 		}
 	}
 	return nil

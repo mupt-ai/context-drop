@@ -21,9 +21,6 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 	if err := r.mine(in.ID); err != nil {
 		return pool.EventsResult{}, err
 	}
-	if err := r.reads(in.Origin); err != nil {
-		return pool.EventsResult{}, err
-	}
 	deadline := time.Now().Add(time.Duration(in.WaitMS) * time.Millisecond)
 	for {
 		r.mu.Lock()

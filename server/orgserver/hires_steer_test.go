@@ -159,7 +159,7 @@ func TestMessagesThatJoinedATurnAServerStoppedInAreAnsweredOnceByTheNext(t *test
 func TestSteeringRechecksMembership(t *testing.T) {
 	ext, w := steeringAgents(t)
 	l := newLab(t, ext)
-	makeHire(t, l.ada, hireapi.Settings{Name: "team", People: hireapi.PeopleOrg, Key: "sk-ant-right"})
+	makeHire(t, l.ada, hireapi.Settings{Name: "team", Key: "sk-ant-right"})
 	stalledOn(t, w, func() { consoleSend(t, l.bob, "team", "stall once") })
 	rejoined(t, l, "Bob", "2099-01-01T00:00:00Z")
 	changeAgentsState(t, l, func(st map[string]any) {

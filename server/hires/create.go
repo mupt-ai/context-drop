@@ -18,16 +18,11 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 		return
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
-	if (hireapi.IsSub(in.Provider) || canonicalPeople(in.People) == hireapi.PeopleOwner) && user == "" {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in to bind a creator")
-		return
-	}
-	by := maker{admin: true, user: user, name: cmp.Or(person, c.Machine), by: c.Machine}
-	made, err := e.create(w, r, c.Org, in, by, func(draft hire) bool { return e.allowChange(w, r, c, draft, "create", binding("create", in)) })
+	made, err := e.create(w, r, c.Org, in, user, c.Machine, func() bool { return e.allowChange(w, r, c, "create", binding("create", in)) })
 	if !succeeded(w, err) {
 		return
 	}
-	apps := e.addApps(r.Context(), c.Org, by.name, made)
+	apps := e.addApps(r.Context(), c.Org, cmp.Or(person, c.Machine), made)
 	st, err := e.status(r.Context(), c.Org, made)
 	if succeeded(w, err) {
 		st.Apps = apps
@@ -35,15 +30,9 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 	}
 }
 
-// maker is who a hire is made for. admin is set for someone who may give it what is the org's: an owner in the
-// console, or a machine, whose request an owner approves before it does.
-type maker struct {
-	user, name, by string
-	admin          bool
-}
-
-// create makes a hire with in for m, once allowed says whoever asks may, or has answered them.
-func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hireapi.Settings, m maker, allowed func(draft hire) bool) (hire, error) {
+// create makes a hire with in, once allowed says whoever asks may, or has answered them. who is the person asking, whose
+// subscriptions it may be put on, and by what the org is told made it.
+func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hireapi.Settings, who, by string, allowed func() bool) (hire, error) {
 	// A server with no worker runs none: say so before asking for keys it would have no use for.
 	if e.off() {
 		return hire{}, errNoWorker
@@ -60,10 +49,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 	if err := e.nameFree(org, in.Name); err != nil {
 		return hire{}, err
 	}
-	draft := draft(in, m)
-	if hireapi.IsSub(in.Provider) && !draft.CreatorEdits {
-		return hire{}, refuse("a subscription requires payer control")
-	}
+	draft := hire{Name: in.Name, Session: newSession(), By: by, At: time.Now().UTC(), Machines: []string{}, Grants: 1}
 	if err := e.useSavedComputerKey(org, &draft, in, true); err != nil {
 		return hire{}, err
 	}
@@ -73,11 +59,11 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 	if err := e.tryComputerKey(r.Context(), in); err != nil {
 		return hire{}, err
 	}
-	if !allowed(draft) {
+	if !allowed() {
 		return hire{}, errAnswered
 	}
 	allowModelCheck(w)
-	mind, err := e.chooseModel(r.Context(), org, in, draft, m.user, true)
+	mind, err := e.chooseModel(r.Context(), org, in, draft, who, true)
 	if err != nil {
 		return hire{}, err
 	}
@@ -86,7 +72,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 		if st.named(in.Name) != nil {
 			return errTaken
 		}
-		if !in.PlanAt.IsZero() && hireapi.IsSub(draft.Provider) && !planUnchanged(st, draft.ModelFrom, draft.Model, in.PlanAt) {
+		if hireapi.IsSub(draft.Provider) && !planUnchanged(st, mind) {
 			return errCredentialChanged
 		}
 		if draft.Front {
@@ -100,8 +86,8 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 		return hire{}, err
 	}
 	e.forget(org)
-	e.host.Connection(r, org, m.by, "Hire "+in.Name, draft.Provider+" "+draft.Model.Model, true)
-	e.host.Log().Info("hire made", "org", org, "agent", in.Name, "by", m.by)
+	e.host.Connection(r, org, by, "Hire "+in.Name, draft.Provider+" "+draft.Model.Model, true)
+	e.host.Log().Info("hire made", "org", org, "agent", in.Name, "by", by)
 	e.wake()
 	e.waitRunning(r.Context(), org, in.Name, 5*time.Second)
 	return draft, nil
@@ -117,19 +103,6 @@ func (e *Ext) nameFree(org, name string) error {
 		return refusal{http.StatusConflict, "exists", "a person or group in the org is called " + name + "; choose another name"}
 	}
 	return err
-}
-
-// draft is a new hire of m's, before the settings are applied. Whoever pays for it alone controls it: only one
-// that uses what is the org's is an administrator's to change.
-func draft(in hireapi.Settings, m maker) hire {
-	usesOrgs := in.SenderPlan || (in.Front != nil && *in.Front) || in.E2BSaved ||
-		(!hireapi.IsSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
-	c := hire{Name: in.Name, Session: newSession(), Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC(), Machines: []string{}, Grants: 1}
-	c.CreatorEdits = m.user != "" && (!m.admin || !usesOrgs)
-	c.MemberConsole = in.SenderPlan
-	c.PrivateHistory = m.user != "" && !in.SenderPlan
-	c.OrgKeys = m.admin && !c.CreatorEdits
-	return c
 }
 
 // allowModelCheck gives a request the time a model may take to answer.

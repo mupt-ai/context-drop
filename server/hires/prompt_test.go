@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -16,8 +15,5 @@ func TestAHiresPromptIsAddedToItsSystemPrompt(t *testing.T) {
 	if !strings.HasPrefix(org, plain) || !strings.Contains(org, "Be brief.") {
 		t.Fatalf("org prompt not added after the base prompt:\n%s", org)
 	}
-	own := systemPrompt("acme", hire{Name: "sam", Permissions: hireapi.Permissions{CreatorEdits: true}, OwnerName: "Sam", Prompt: "Page me."}, false)
-	requiretest.Contains(t, own, "Sam")
-	requiretest.Contains(t, own, "agent-sam")
 	requiretest.Contains(t, plain, "agent-ops")
 }

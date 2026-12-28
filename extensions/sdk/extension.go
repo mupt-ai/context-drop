@@ -218,15 +218,8 @@ type Addresser interface {
 	Address(org, address string) (id string, ok bool, err *Error)
 }
 
-// Keeper is an extension that keeps agents of its own and knows the person each belongs to, as a hire
-// belongs to the person who made it.
+// Keeper is an extension that keeps agents of its own, which are the org's, as hires are.
 type Keeper interface {
-	// AgentOwners maps the machine of each of the extension's agents in org (agent-ops) to its person's user
-	// ID. An agent that is nobody's is left out.
-	AgentOwners(org string) map[string]string
-	// PrivateTo is the person who alone reads what the agent on machine says and hears, or "" for one
-	// anyone in the org may read.
-	PrivateTo(org, machine string) (userID string, err error)
 	// KeyTo is why c may not make, see, or revoke the API keys programs message an agent with, or nil.
 	KeyTo(c WebCaller, agent string) error
 	// KeyRevoked is told that one of those keys stopped working.
@@ -360,9 +353,7 @@ type Reach struct {
 	// Tool is the hire tool name being checked (e.g. "send_to_slack" or "read_slack").
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
-	// Person is that person's user ID in the org, from the account they linked; empty for someone who
-	// linked none.
-	Channel, User, Person string
+	Channel, User string
 	// Read is set for a read, rather than a post.
 	Read bool
 	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
@@ -403,16 +394,10 @@ type RepoScoper interface {
 type ToolCaller struct {
 	// Name is what the caller is called, such as "ops".
 	Name string
-	// UserID and For are the person it speaks for, or else Machine is the machine it speaks as.
-	UserID, For, Machine string
-	// Sends are the destinations it may send to: "agents", "people", and extensions by name. People, when set, are the
-	// only ones of the org's it messages, by user ID.
-	Sends  []string
-	People []string
-	// Machines, when not nil, are the only machines whose agents it reads and messages; Mine keeps it to
-	// the machines of the person it speaks for.
+	// Sends are the destinations it may send to: "agents", "people", and extensions by name.
+	Sends []string
+	// Machines, when not nil, are the only machines whose agents it reads and messages.
 	Machines []string
-	Mine     bool
 	// ReplyTo is the agent replies to its messages go to.
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
@@ -420,10 +405,10 @@ type ToolCaller struct {
 	// ByName is set for a hire made before each had a session of its own.
 	ByName bool
 	// Requester is the person whose message the hire is working on, as the server bound them to
-	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular.
+	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular, and then it acts for nobody.
 	Requester string
 	// Keyed is set when that message came with an API key: Requester is then who may start agents with it, and
-	// nobody when the key may not, whoever the hire speaks for.
+	// nobody when the key may not.
 	Keyed bool
 }
 
@@ -633,7 +618,6 @@ type Host interface {
 	LinkedPerson(org, address string) string
 	// Person returns the person who added a machine to the org: their user ID and name.
 	Person(org, machine string) (userID, name string)
-	Owns(org, userID, machine string) bool
 	// CallTool runs one of the org's tools for c, and returns what it says.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
 	// ExtensionTools returns the tools declared by registered extensions for org and audience,

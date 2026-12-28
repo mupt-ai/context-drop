@@ -50,7 +50,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Only this person's agents and hires, by their ID. `me` is whoever made the key."
+            "description": "Only this person's agents, by their ID. `me` is whoever made the key."
           },
           {
             "name": "machine",
@@ -114,10 +114,6 @@
                       "name": "ops",
                       "kind": "hire",
                       "status": "idle",
-                      "owner": {
-                        "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
-                        "name": "Ben Hong"
-                      },
                       "can": [
                         "message",
                         "events",
@@ -177,7 +173,7 @@
         "tags": [
           "Members"
         ],
-        "description": "`agent` starts one on a machine whose owner lets you. It opens in a terminal there, where a person can watch and take over. `hire` makes a [hire](/hires); one that uses what is the org's takes an owner's key that can **Manage**. `group` makes a group. Agents and hires need a key that can **Start**, groups one that can **Message**.",
+        "description": "`agent` starts one on a machine whose owner lets you. It opens in a terminal there, where a person can watch and take over. `hire` makes a [hire](/hires). `group` makes a group. An agent needs a key that can **Start**, a hire an owner's key that can **Manage**, and a group one that can **Message**.",
         "requestBody": {
           "required": true,
           "content": {
@@ -487,7 +483,7 @@
         "tags": [
           "Members"
         ],
-        "description": "A hire takes any of the settings it is made with, and a new `name`, with a key that can **Start**, or **Manage** for one that is the org's. A group takes its `members`, and you a `name`, with one that can **Message**. A person takes a `role`, with one that can **Manage**.",
+        "description": "A hire takes any of the settings it is made with, and a new `name`, with a key that can **Manage**. A group takes its `members`, and you a `name`, with one that can **Message**. A person takes a `role`, with one that can **Manage**.",
         "parameters": [
           {
             "name": "id",
@@ -551,10 +547,6 @@
                   "name": "ops",
                   "kind": "hire",
                   "status": "idle",
-                  "owner": {
-                    "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
-                    "name": "Ben Hong"
-                  },
                   "can": [
                     "message",
                     "events",
@@ -604,7 +596,7 @@
         "tags": [
           "Members"
         ],
-        "description": "Stops an agent: closes the terminal the API or `cdrop start` opened for it, and removes the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Removes a hire, deletes a group, or takes a person out of the org. Needs a key that can **Start**, for a group **Message**, and for a person **Manage**.",
+        "description": "Stops an agent: closes the terminal the API or `cdrop start` opened for it, and removes the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Removes a hire, deletes a group, or takes a person out of the org. Needs a key that can **Start**, for a group **Message**, and for a hire or a person **Manage**.",
         "parameters": [
           {
             "name": "id",
@@ -2572,7 +2564,7 @@
                 "$ref": "#/components/schemas/Person"
               }
             ],
-            "description": "Whose agent or hire it is."
+            "description": "Whose agent it is. A hire is the org's, and has none."
           },
           "can": {
             "type": "array",
@@ -2785,14 +2777,6 @@
             "type": "string",
             "description": "Its own key for the model. Without one it uses the org's saved credentials, or the server's.",
             "writeOnly": true
-          },
-          "people": {
-            "type": "string",
-            "description": "Who it hears from and messages.",
-            "enum": [
-              "owner",
-              "org"
-            ]
           },
           "channels": {
             "type": "array",

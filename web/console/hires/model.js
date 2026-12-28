@@ -17,8 +17,8 @@ let resumed = "";
 export function modelTab(hire) {
   if (hire.sender_plan) return [cardOnce(hire, "model", "senders", () => card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own")))];
   // Which plans the viewer must sign in to again is part of what the card shows, as are the keys it offers.
-  const offers = hire.can_edit && [plans().map((p) => [p, savedPlan(p.id)?.at, signedIn(p)]), hire.org_keys && orgKeys().map((item) => item.kind)];
-  return [cardOnce(hire, "model", [hire.agent, hire.creator_edits, hire.provider, hire.model, hire.base_url, hire.credential, hire.own_key, hire.key_from, hire.can_edit, hire.subscription, hire.failed, roster.providers, offers, credsState()], () => {
+  const offers = hire.can_edit && [plans().map((p) => [p, savedPlan(p.id)?.at, signedIn(p)]), orgKeys().map((item) => item.kind)];
+  return [cardOnce(hire, "model", [hire.agent, hire.provider, hire.model, hire.base_url, hire.credential, hire.own_key, hire.key_from, hire.can_edit, hire.subscription, hire.failed, roster.providers, offers, credsState()], () => {
     const facts = summary(hire);
     if (!hire.can_edit) return card("Model", {}, facts);
     if (!creds) return card("Model", {}, facts, credentialsWait());
@@ -55,13 +55,12 @@ function modelEditor(hire) {
     hire: hire, savedKey: hire.key_from && !onSubscription(hire) ? hire.credential || hire.provider : "",
     onChange: () => update(), onSignIn: (id, loaded) => { resumed = loaded ? "" : hire.name; },
   });
-  const payer = none(hire.creator_edits ? "Saving replaces the current payer with your subscription."
-    : "Saving replaces the current payer with your subscription, including requests from other people and integrations.");
+  const payer = none("Saving replaces the current payer with your subscription, including requests from other people and integrations.");
   const error = errorBox("hire-note");
   const save = submitButton("primary sm", "Save");
   const change = button("outline sm", "Change", () => toggle(true), { "data-change-model": "", "aria-expanded": "false" });
   // The org's saved key for the provider it is on, for a hire on another.
-  const key = hire.org_keys && (!hire.key_from || !hire.own_key) && orgKeys().find((item) => item.kind === hire.provider && !explicitSlot(item));
+  const key = (!hire.key_from || !hire.own_key) && orgKeys().find((item) => item.kind === hire.provider && !explicitSlot(item));
   const useSaved = key && button("outline sm", "Use Saved " + keyName(key.kind) + " Key", () => submit(useSaved, { key_saved: true, provider: key.kind, model: hire.model }));
   if (useSaved) picker.keyInput.after(useSaved);
   const editor = el("form", { "aria-label": "Change model", hidden: "", onsubmit: (e) => {

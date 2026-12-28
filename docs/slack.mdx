@@ -41,7 +41,7 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | Mention of the app with no agent waiting | The person is told no agent is waiting |
 | Anything else in a channel | Not pushed, except to a hire that [overhears](#what-hires-overhear) it. Agents pull it with `slack read` or the `slack_read` tool |
 
-- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the person's own hire, else the org's. It answers with `send`.
+- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the org's front hire. It answers with `send`.
 - For agents on a shared machine, pushed messages name the person and include the `cdrop send` command to reply; the app marks delivery. Hires receive the channel, exact message timestamp and thread as tool inputs. Delivery to a hire never posts an automatic reaction or reply. Delivery failures are still reported.
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
@@ -81,7 +81,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 | Without one | Its `--channels` that the org's app is in, only in auto mode |
 
 - Inviting the bot is the opt-in. It also lets the agent post in the channel and read its history; removing the bot takes that back. A channel neither invited nor in `--channels` stays closed.
-- Nothing is overheard without `OPENAI_API_KEY`. A hire with no prompt, no leave to read Slack, or that hears only its person overhears nothing from others.
+- Nothing is overheard without `OPENAI_API_KEY`. A hire with no prompt or no leave to read Slack overhears nothing.
 - Overheard hire messages get no automatic reaction or reply.
 
 ## Writing to People

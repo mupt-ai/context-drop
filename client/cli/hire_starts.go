@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -52,49 +50,21 @@ func namesHire(who, name string) bool {
 type startHere struct {
 	env     hireEnv
 	machine string
-	// owner is the name of the person who added the machine, "" when nobody did; asked for once.
-	owner func() string
 }
 
-func startHereOf(ctx context.Context, env hireEnv, c pool.Client) startHere {
-	return startHere{env: env, machine: c.Machine, owner: sync.OnceValue(func() string {
-		list, err := c.Machines(ctx)
-		if err != nil {
-			return ""
-		}
-		for _, m := range list {
-			if m.Name == c.Machine {
-				return m.AddedBy
-			}
-		}
-		return ""
-	})}
+func startHereOf(env hireEnv, c pool.Client) startHere {
+	return startHere{env: env, machine: c.Machine}
 }
 
 // reaches reports whether an agent given machines reaches this one: its starts are asked only of those.
-// "mine" are the machines of the person it speaks for.
-func (h startHere) reaches(machines []string, person string) bool {
-	switch {
-	case slices.Contains(machines, hireapi.All), slices.Contains(machines, h.machine):
-		return true
-	case slices.Contains(machines, "mine"):
-		return person != "" && h.owner() == person
-	}
-	return false
+func (h startHere) reaches(machines []string) bool {
+	return slices.Contains(machines, hireapi.All) || slices.Contains(machines, h.machine)
 }
 
-// lets reports whether this machine's list lets the agent in: by name, as anyone in the org, or, for a
-// delegated caller, as its owner's, where the machine lets its owner's machines and is that person's.
-func (h startHere) lets(st hireapi.Status, person string) bool {
+// lets reports whether this machine's list lets the agent in: by name, or as anyone in the org.
+func (h startHere) lets(st hireapi.Status) bool {
 	who, _ := h.env.starters()
-	return pool.MayStart(who, "", originOf(st)) || h.letsOwners(person)
-}
-
-// letsOwners reports whether the machine lets its owner's machines start agents and belongs to person,
-// which lets that person's agent in whatever names the list holds.
-func (h startHere) letsOwners(person string) bool {
-	who, _ := h.env.starters()
-	return person != "" && slices.Contains(who, pool.StartMine) && h.owner() == person
+	return pool.MayStart(who, "", originOf(st))
 }
 
 // folders are the folders the agent starts agents in here: the ones named for it, or with none named the
@@ -113,15 +83,7 @@ func (h startHere) asks(in hireapi.Settings) bool {
 	_, installed := h.env.starters()
 
 	// A new agent has no ID yet: only the machine's own words for who may start agents let it in.
-	return installed && !h.lets(hireapi.Status{Name: in.Name}, "") && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, "")
-}
-
-// speaksFor is whom a hire speaks for, where it speaks for anyone.
-func speaksFor(st hireapi.Status) string {
-	if !st.DelegateCreator {
-		return ""
-	}
-	return st.Owner
+	return installed && !h.lets(hireapi.Status{Name: in.Name}) && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines)
 }
 
 // anywhere is the folder that lets an agent start agents in any folder.
@@ -161,10 +123,10 @@ func typedFolders(typed []string) ([]string, error) {
 // row says, for `list`, whether this machine lets the agent start agents on it and where, or "" where
 // that is not a question: it has no such tool, or does not reach this machine.
 func (h startHere) row(st hireapi.Status) string {
-	if _, installed := h.env.starters(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines, speaksFor(st)) {
+	if _, installed := h.env.starters(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines) {
 		return ""
 	}
-	if !h.lets(st, speaksFor(st)) {
+	if !h.lets(st) {
 		return fmt.Sprintf("no agents on %s; let it with `cdrop hire start-here %s`", h.machine, st.Name)
 	}
 	switch named, shared := h.folders(st); {
@@ -214,8 +176,7 @@ func (h startHere) let(st hireapi.Status, dirs []string) (string, error) {
 
 // drop takes every agent called name off this machine's list, by its machine or by the full ID of any made
 // under the name, with their folders, and says what came of it: what else the list says may still let it in.
-// person is whom a delegated caller works for.
-func (h startHere) drop(name, person, retiredID string) (string, error) {
+func (h startHere) drop(name, retiredID string) (string, error) {
 	listed, _ := h.env.starters()
 	changed := false
 	targets := []string{pool.StartMachine(hireapi.Machine(name))}
@@ -247,18 +208,12 @@ func (h startHere) drop(name, person, retiredID string) (string, error) {
 		changed = changed || did
 	}
 	who, _ := h.env.starters()
-	still := ""
+	org := slices.Contains(who, pool.StartOrg)
 	switch {
-	case slices.Contains(who, pool.StartOrg):
-		still = "anyone in the org"
-	case h.letsOwners(person):
-		still = "its owner's machines, and so their own agent,"
-	}
-	switch {
-	case still != "" && changed:
-		return fmt.Sprintf("Took %s off the list, but %s lets %s start agents on it, which still lets %s in, in the folders it shares. Choose who may with `cdrop setup`.", name, h.machine, still, name), nil
-	case still != "":
-		return fmt.Sprintf("%s lets %s start agents on it, which lets %s in, in the folders it shares. Choose who may with `cdrop setup`.", h.machine, still, name), nil
+	case org && changed:
+		return fmt.Sprintf("Took %s off the list, but %s lets anyone in the org start agents on it, which still lets %s in, in the folders it shares. Choose who may with `cdrop setup`.", name, h.machine, name), nil
+	case org:
+		return fmt.Sprintf("%s lets anyone in the org start agents on it, which lets %s in, in the folders it shares. Choose who may with `cdrop setup`.", h.machine, name), nil
 	case changed:
 		return fmt.Sprintf("%s no longer starts or stops agents on %s.", name, h.machine), nil
 	}
@@ -273,7 +228,7 @@ func (h startHere) forget(name string) string {
 	if !installed || !slices.ContainsFunc(who, func(w string) bool { return namesHire(w, name) }) {
 		return ""
 	}
-	if _, err := h.drop(name, "", ""); err != nil {
+	if _, err := h.drop(name, ""); err != nil {
 		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop hire start-here %s --off`.", h.machine, name, err, name)
 	}
 	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
@@ -344,15 +299,13 @@ func startHereCommand(env hireEnv) *cobra.Command {
 			if err := c.Post(cmd.Context(), "agents/list", query, &l); err != nil {
 				return err
 			}
-			h := startHereOf(cmd.Context(), env, c)
+			h := startHereOf(env, c)
 			i := slices.IndexFunc(l.Agents, func(a hireapi.Status) bool { return a.Name == name || slices.Contains(a.Names, name) })
 			if off {
-				who := ""
 				if i >= 0 {
-					who = speaksFor(l.Agents[i])
 					name = originalName(l.Agents[i])
 				}
-				said, err := h.drop(name, who, l.RetiredID)
+				said, err := h.drop(name, l.RetiredID)
 				if err != nil {
 					return err
 				}
@@ -362,7 +315,7 @@ func startHereCommand(env hireEnv) *cobra.Command {
 			switch {
 			case i < 0:
 				return fmt.Errorf("org %s has no hire named %s; `cdrop hire list` shows them", m.Org, name)
-			case !h.reaches(l.Agents[i].Machines, speaksFor(l.Agents[i])):
+			case !h.reaches(l.Agents[i].Machines):
 				return fmt.Errorf("%s was not given %s: give it the machine first with `cdrop hire edit %s --machines …`", name, m.Machine, name)
 			}
 			var dirs []string

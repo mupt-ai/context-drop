@@ -1,5 +1,4 @@
-// A hire's Permissions tab: the machines it may use, and the repositories it may read. Whose messages it
-// takes stays with the CLI (--people), apart from what machines and tools it has.
+// A hire's Permissions tab: the machines it may use, and the repositories it may read.
 
 import { el } from "../../shared/dom.js";
 import { api } from "../api.js";

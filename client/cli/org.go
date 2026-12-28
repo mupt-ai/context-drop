@@ -866,19 +866,11 @@ var orgWaitEvery = 2 * time.Second
 func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from string, timeout time.Duration) error {
 	c := pool.Client{Membership: m}
 	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
-	// An agent this machine may not read, such as someone's personal hire, still takes its
-	// messages by its own rules: the message is sent, and its answer not waited for.
-	var perr *pool.Error
-	unread := errors.As(err, &perr) && perr.Code == "forbidden"
-	if err != nil && !unread {
+	if err != nil {
 		return err
 	}
 	if err := orgSend(cmd, m, pool.SendRequest{To: id, Text: text, From: from}); err != nil {
 		return err
-	}
-	if unread {
-		fmt.Fprintf(cmd.ErrOrStderr(), "%s is not yours to read, so its answer is not shown\n", id)
-		return nil
 	}
 	return orgWaitReply(cmd, c, id, text, before.Cursor, 0, timeout, cmd.OutOrStdout())
 }

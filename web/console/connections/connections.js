@@ -152,7 +152,7 @@ function answersPicker(connection) {
   const setFront = (name, front) => api("PUT", inOrg("agents/" + encodeURIComponent(name)), { front });
   let now = "";
   api("GET", inOrg("agents?catalog=base")).then(({ agents }) => {
-    const shared = agents.filter((a) => !a.creator_edits && !a.sender_plan);
+    const shared = agents.filter((a) => !a.sender_plan);
     now = shared.find((a) => a.front)?.name || "";
     select.replaceChildren(el("option", { value: "" }, "Nobody"), ...shared.map((a) => el("option", { value: a.name }, a.name)));
     select.value = now;

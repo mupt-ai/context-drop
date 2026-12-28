@@ -350,12 +350,12 @@ async function checkTools(page, server) {
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 
-// On a server nobody signs in to, a machine's session makes keys to a hire, but not to one its creator alone changes.
+// On a server nobody signs in to, a machine's session makes keys to a hire.
 async function checkNoSignIn(browser) {
   const keys = [];
   const hire = { can_edit: false, sources: [], tools: [], denied: [] };
   const server = { writes: [], answer(method, file, body) {
-    if (file !== "/keys") return { agents: [{ ...hire, name: "atlas", agent: "agent-atlas/pi-test" }, { ...hire, name: "own", agent: "agent-own/pi-test", creator_edits: true }] };
+    if (file !== "/keys") return { agents: [{ ...hire, name: "atlas", agent: "agent-atlas/pi-test" }] };
     if (method === "POST") keys.push({ id: "key_1", label: body.label, created: 1 });
     return method === "POST" ? { ...keys[0], key: "cdk_secret" } : { keys, url: "https://drop.invalid" };
   } };
@@ -366,9 +366,6 @@ async function checkNoSignIn(browser) {
   await page.getByRole("button", { name: "Make Key" }).click();
   await page.getByText("cdk_secret").waitFor();
   assert.equal(await page.getByText("Sign in as a person").count(), 0);
-  await page.evaluate(() => { location.hash = "#hires/own/api"; });
-  await page.locator('.hire-tabs [aria-current][data-title="Activity"]').waitFor();
-  assert.equal(await page.locator('.hire-tabs [data-title="API"]').count(), 0);
   await page.close();
 }
 

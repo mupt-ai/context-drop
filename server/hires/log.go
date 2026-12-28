@@ -81,8 +81,8 @@ func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, op
 		case !write && h.ModelFrom == senderPlan && a.Turn != "" && a.Turn == h.Unsettled && a.Scope == h.UnsettledScope:
 			return h.scopedLog(a.Scope), nil
 		case a.Scope == "" && a.Turn == "":
-			// The log from before scopes is only read.
-			if write {
+			// The log from before scopes is only read, and not where one person read it alone.
+			if write || h.Was.PrivateHistory {
 				return "", errLogAuthority
 			}
 			return h.logName(), nil

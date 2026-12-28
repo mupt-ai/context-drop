@@ -313,7 +313,7 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 func TestHireStartsWithBoundRequester(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
-	adaCos := o.create(t, o.c, hireapi.Settings{Name: "ada-cos", People: hireapi.PeopleOrg, Machines: []string{hireapi.All}})
+	adaCos := o.create(t, o.c, hireapi.Settings{Name: "ada-cos", Machines: []string{hireapi.All}})
 
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
 	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})

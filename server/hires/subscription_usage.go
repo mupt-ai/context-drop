@@ -55,7 +55,7 @@ func (e *Ext) handleWebSubUsage(w http.ResponseWriter, r *http.Request, c sdk.We
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	plain, err := e.subRenewed(ctx, c.Org, hire{Model: model, ModelFrom: id, SharedPlanAt: k.At}, false)
+	plain, err := e.subRenewed(ctx, c.Org, hire{Model: model, ModelFrom: id, PlanAt: k.At}, false)
 	var out struct {
 		Windows []usageWindow `json:"windows"`
 	}

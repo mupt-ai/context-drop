@@ -118,15 +118,15 @@ func TestABroughtAppKeepsItsNameWhenItsAgentIsRenamed(t *testing.T) {
 	}
 }
 
-// From the console, whoever may change an agent renames it and its bot; a refusal comes back in the answer.
+// From the console, an owner renames an agent and its bot; a refusal comes back in the answer.
 func TestRenamingFromTheConsoleRenamesTheAgentsBot(t *testing.T) {
 	l, _, fs, _, _ := staffedLab(t)
 	slackWithBots(t, l, "ops", "robbie")
 	bot := func(name string) string { return consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].Name }
 
 	var out map[string]string
-	if code := l.Bob.Call("POST", "agents/robbie/rename?org=lab", true, map[string]string{"new_name": "helper"}, &out); code != http.StatusOK || out["apps"] != "" {
-		t.Fatalf("Bob renaming bob: %d %v", code, out)
+	if code := l.Ada.Call("POST", "agents/robbie/rename?org=lab", true, map[string]string{"new_name": "helper"}, &out); code != http.StatusOK || out["apps"] != "" {
+		t.Fatalf("Ada renaming robbie: %d %v", code, out)
 	}
 	if bot("helper") != "helper" || bot("ops") != "ops" {
 		t.Fatalf("bots are %q and %q, want helper and ops", bot("helper"), bot("ops"))
