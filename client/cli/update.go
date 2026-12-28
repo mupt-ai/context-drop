@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -15,7 +18,7 @@ import (
 )
 
 func newUpdateCommand(build BuildInfo) *cobra.Command {
-	var check bool
+	var check, skill bool
 	var release, auto string
 	cmd := &cobra.Command{
 		Use:   "update",
@@ -29,6 +32,9 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 			"and one in a folder this user cannot write to are never updated automatically.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if skill {
+				return refreshSkills()
+			}
 			if cmd.Flags().Changed("auto") {
 				return setAutoUpdate(cmd, auto)
 			}
@@ -38,6 +44,9 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 	cmd.Flags().BoolVar(&check, "check", false, "only report the current and available versions")
 	cmd.Flags().StringVar(&release, "version", "", "install this release instead of the latest, e.g. v0.3.0")
 	cmd.Flags().StringVar(&auto, "auto", "", "on or off: whether the daemon installs new releases by itself")
+	// How an update has the release it just installed refresh the skill, which only that binary carries.
+	cmd.Flags().BoolVar(&skill, "refresh-skill", false, "")
+	_ = cmd.Flags().MarkHidden("refresh-skill")
 	cmd.MarkFlagsMutuallyExclusive("auto", "check")
 	cmd.MarkFlagsMutuallyExclusive("auto", "version")
 	return cmd
@@ -79,7 +88,7 @@ func runUpdate(cmd *cobra.Command, current, release string, check bool) error {
 	}
 	if current == want {
 		fmt.Fprintf(out, "cdrop %s is already installed at %s\n", want, target)
-		return nil
+		return refreshSkills()
 	}
 
 	err = update.Install(cmd.Context(), client, want, target)
@@ -92,6 +101,11 @@ func runUpdate(cmd *cobra.Command, current, release string, check bool) error {
 		return fmt.Errorf("update failed, %s was not changed: %w", target, err)
 	}
 	fmt.Fprintf(out, "updated cdrop %s -> %s at %s\n", current, want, target)
+	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	defer cancel()
+	if msg, err := exec.CommandContext(ctx, target, "update", "--refresh-skill").CombinedOutput(); err != nil {
+		sayWarning(cmd.ErrOrStderr(), "could not refresh the cdrop skill: %v: %s", err, bytes.TrimSpace(msg))
+	}
 	// The background daemon still runs the old binary until it restarts.
 	if had, err := restartService(); err != nil {
 		sayWarning(cmd.ErrOrStderr(), "could not restart the daemon service: %v", err)
