@@ -39,7 +39,7 @@ func (s Shared) authorizeStart(o *pool.Origin, verb string) error {
 	if len(s.AllowStart) == 0 {
 		return pool.Errorf("forbidden", "%s does not let anyone %s agents on it (its owner can choose who may with `cdrop setup`)", s.Machine, verb)
 	}
-	if o == nil || o.Machine == "" && o.Person == "" {
+	if o == nil || o.Machine == "" && o.Owner == "" {
 		return pool.Errorf("forbidden", "only a machine or a person in the org can %s agents on %s", verb, s.Machine)
 	}
 	if !pool.MayStart(s.AllowStart, s.Machine, o) {

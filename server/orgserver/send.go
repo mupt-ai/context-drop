@@ -90,7 +90,11 @@ func (s *Server) personAuthor(r *http.Request, org, userID string) (author, erro
 	}
 	return author{org: org, Member: Member{ID: userID, Name: name, Kind: kindPerson}, from: name, human: true, replyTo: handles[userID],
 		caller: sdk.NewCaller(org, "", "", nil), request: r, via: viaCdrop, origin: func(machine string) *pool.Origin {
-			return &pool.Origin{Person: name, Owner: userID, SameOwner: s.store.Owns(org, userID, machine), Human: true, Requester: userID, MemberSince: since}
+			o := &pool.Origin{Person: name, Owner: userID, SameOwner: s.store.Owns(org, userID, machine), Human: true}
+			if pool.IsAgentMachine(machine) {
+				o.Requester, o.MemberSince = userID, since
+			}
+			return o
 		}}, nil
 }
 
@@ -120,10 +124,11 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		return sent, pool.Errorf("bad_request", "thread is an app's name for a conversation with a hire, sent with a key to that hire: up to 128 letters, digits, and . _ : -")
 	}
 	if m.ReplyTo != "" {
-		if typed != "" {
-			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message: leave out who it is for")
+		if typed+m.Thread != "" {
+			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message, where they sent it: leave out who it is for")
 		}
-		if s.store.db.QueryRow(`SELECT sender, thread FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread) != nil {
+		if s.store.db.QueryRow(`SELECT sender, thread FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread) != nil ||
+			!pool.IsPersonID(typed) && !isAgent(typed) {
 			return sent, pool.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
 		}
 	}
@@ -145,7 +150,7 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 			ids[0] = s.fullID(a.org, ids[0]) // the message is one to the agent, however it was named
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
-		if send, message, perr := s.claimOnce(once, a.org, m.Text); perr != nil {
+		if send, message, perr := s.claimOnce(once, a.org, m.Thread+"\x00"+m.Text); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {

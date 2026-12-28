@@ -41,7 +41,7 @@ func (e *Ext) appReply(ctx context.Context, auth, org string, ch hire, text stri
 			return errNoAgent
 		}
 		e.bindPolicy(st, c)
-		if now := c.turnJob(); now == nil || now.ID != j.ID || now.Tries != j.Tries || c.inputScope(*now) != j.Scope {
+		if now := c.turnJob(); now == nil || now.ID != j.ID || now.Tries != j.Tries || now.Scope != j.Scope || c.inputScope(*now) != j.Scope {
 			return errNoAgent
 		}
 		return held.Answer(c.id(org), c.preferred(), j.OrgKey, *j.App, corehost.Answer{Text: text})
@@ -77,7 +77,7 @@ func (e *Ext) KeyTo(c sdk.WebCaller, agent string) error {
 	case !mayEdit(c, cur) && (c.UserID != "" || cur.CreatorEdits):
 		return pool.Errorf("forbidden", "only whoever may change the hire %s makes or revokes keys to it", cur.preferred())
 	case cur.ModelFrom == senderPlan:
-		return pool.Errorf("bad_request", needConsent)
+		return pool.Errorf("bad_request", "each sender pays for the hire %s, so no app can message it", cur.preferred())
 	}
 	return nil
 }

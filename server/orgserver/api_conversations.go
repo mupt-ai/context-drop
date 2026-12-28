@@ -10,7 +10,7 @@ import (
 )
 
 // apiConversation is two agents that have written to each other: an edge of the graph whose nodes are
-// GET /v1/agents.
+// GET /v1/members.
 type apiConversation = pool.Conversation
 
 func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, c apiCaller) {
@@ -37,8 +37,8 @@ func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, 
 		storeError(w, err)
 		return
 	}
-	if agent := q.Get("agent"); agent != "" {
-		out = slices.DeleteFunc(out, func(v apiConversation) bool { return !slices.Contains(v.Agents[:], agent) })
+	if with := q.Get("with"); with != "" {
+		out = slices.DeleteFunc(out, func(v apiConversation) bool { return !slices.Contains(v.Agents[:], with) })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversations": out})
 }

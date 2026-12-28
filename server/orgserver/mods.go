@@ -242,7 +242,6 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
-	s.allowLongWrite(w)
 	who, depth := mods.Caller{Kind: "machine", Machine: c.machine}, 0
 	switch {
 	case c.mod != nil:
@@ -261,7 +260,23 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if pool.IsAgentMachine(c.machine) {
 		who.OriginHost, who.OriginMachine = c.host, c.machine
 	}
-	out, err := s.Mods.Call(r.Context(), c.org, r.PathValue("name"), in.Input, who, depth)
+	s.callMod(w, r, c.org, in.Input, who, depth)
+}
+
+// handleAPICallMod runs a mod for the person whose key it is.
+func (s *Server) handleAPICallMod(w http.ResponseWriter, r *http.Request, c apiCaller) {
+	var in struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if s.modsOn(w) && decode(w, r, &in) {
+		s.callMod(w, r, c.org, in.Input, mods.Caller{Kind: kindPerson, Person: c.user}, 0)
+	}
+}
+
+// callMod runs the mod a request names in its path, for who, and answers with what it said.
+func (s *Server) callMod(w http.ResponseWriter, r *http.Request, org string, input json.RawMessage, who mods.Caller, depth int) {
+	s.allowLongWrite(w)
+	out, err := s.Mods.Call(r.Context(), org, r.PathValue("name"), input, who, depth)
 	if err != nil {
 		modError(w, err)
 		return

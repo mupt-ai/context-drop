@@ -46,21 +46,27 @@ func (l lab) get(key, path string, out any) (int, http.Header) {
 	return resp.StatusCode, resp.Header
 }
 
-func (l lab) apiAgents(key, query string) []apiAgent {
+// apiAgents are the agents and hires a key lists.
+func (l lab) apiAgents(key, query string) []apiMember {
 	l.t.Helper()
-	var out struct {
-		Agents []apiAgent `json:"agents"`
-	}
-	if code, _ := l.get(key, "/v1/agents"+query, &out); code != http.StatusOK {
-		l.t.Fatalf("list agents%s: %d", query, code)
-	}
-	return out.Agents
+	return slices.DeleteFunc(l.members(key, query), func(m apiMember) bool { return m.Status == "" })
 }
 
-func names(list []apiAgent) string {
+func (l lab) members(key, query string) []apiMember {
+	l.t.Helper()
+	var out struct {
+		Members []apiMember `json:"members"`
+	}
+	if code, _ := l.get(key, "/v1/members"+query, &out); code != http.StatusOK {
+		l.t.Fatalf("list members%s: %d", query, code)
+	}
+	return out.Members
+}
+
+func names(list []apiMember) string {
 	var out []string
 	for _, a := range list {
-		out = append(out, a.Name)
+		out = append(out, a.Title)
 	}
 	return strings.Join(out, ", ")
 }
@@ -97,8 +103,8 @@ func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 		t.Fatalf("agents = %s", got)
 	}
 	a := all[1]
-	if !strings.HasPrefix(a.ID, "agent_") || a.Harness != "claude" || a.Machine != "desk" || a.Folder != "app" || a.Path != "/home/ada/app" ||
-		a.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
+	if !strings.HasPrefix(a.ID, "agent_") || a.Name != "desk/cc-00000001" || a.Agent.Harness != "claude" || a.Agent.Machine != "desk" || a.Agent.Folder != "app" ||
+		a.Agent.Path != "/home/ada/app" || a.Agent.OpenIn != "tmux" || a.Owner == nil || a.Owner.Name != "Ada Lovelace" {
 		t.Errorf("agent = %+v", a)
 	}
 	for query, want := range map[string]string{
@@ -113,7 +119,7 @@ func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 			t.Errorf("agents%s = %s, want %s", query, got, want)
 		}
 	}
-	if code, _ := l.get(key, "/v1/agents?status=busy", nil); code != http.StatusBadRequest {
+	if code, _ := l.get(key, "/v1/members?status=busy", nil); code != http.StatusBadRequest {
 		t.Errorf("a status there is none of: %d", code)
 	}
 
@@ -143,7 +149,7 @@ func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 		var got string
 		waitFor(t, session, func() bool {
 			for _, a := range l.apiAgents(key, "") {
-				if a.Name == session {
+				if a.Title == session {
 					got = a.ID
 				}
 			}
@@ -205,7 +211,7 @@ func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 
 func TestAKeyWorksOnlyWhileItsPersonIsInTheOrg(t *testing.T) {
 	l := newLab(t)
-	status := func(key string) int { code, _ := l.get(key, "/v1/agents", nil); return code }
+	status := func(key string) int { code, _ := l.get(key, "/v1/members", nil); return code }
 	mine, lost := l.makeKey(l.bob, "mine"), l.makeKey(l.bob, "lost")
 	for _, bad := range []string{"", "cdk_", "cdk_nope", mine.ID, l.token} {
 		if code := status(bad); code != http.StatusUnauthorized {
@@ -283,17 +289,17 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 	var id string
 	waitFor(t, "ops in the list", func() bool {
 		for _, a := range l.apiAgents(key, "") {
-			if a.Hire && a.Machine == "agent-ops" {
+			if a.Kind == kindHire && a.Name == "ops" && strings.HasPrefix(a.ID, hirePrefix) {
 				id = a.ID
 			}
 		}
 		return id != ""
 	})
-	if status, out, _ := l.do(key, "POST", "/v1/agents/"+id+"/messages", map[string]string{"text": "status?"}); status != http.StatusAccepted {
+	if status, out, _ := l.do(key, "POST", "/v1/messages", map[string]string{"to": id, "text": "status?"}); status != http.StatusOK {
 		t.Fatalf("message: %d %v", status, out)
 	}
 	waitFor(t, "the question and the answer as events", func() bool {
-		_, out, _ := l.do(key, "GET", "/v1/agents/"+id+"/events", nil)
+		_, out, _ := l.do(key, "GET", "/v1/members/"+id+"/events", nil)
 		events, _ := out["events"].([]any)
 		var asked, answered bool
 		for _, x := range events {
@@ -306,7 +312,7 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 	// A different key from the same owner does not inherit this conversation.
 	for _, can := range []string{canRead, canMessage, canStart} {
 		other := l.makeKeyTo(l.ada, "another "+can, can).Key
-		status, out, code := l.do(other, "GET", "/v1/agents/"+id+"/events", nil)
+		status, out, code := l.do(other, "GET", "/v1/members/"+id+"/events", nil)
 		if raw, _ := json.Marshal(out); status != http.StatusOK || strings.Contains(string(raw), "status?") {
 			t.Fatalf("%s key read another key's scoped input: %d %s %s", can, status, code, raw)
 		}
@@ -317,10 +323,6 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 		if m.ID == "agent-ops" {
 			t.Error("a hire is listed as a computer")
 		}
-	}
-	allKey := l.makeKeyTo(l.ada, "all", canStart).Key
-	if status, _, code := l.do(allKey, "DELETE", "/v1/agents/"+id, nil); status != http.StatusConflict || code != "hire" {
-		t.Errorf("stopping a hire: %d %s", status, code)
 	}
 }
 

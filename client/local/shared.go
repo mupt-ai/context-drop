@@ -186,16 +186,10 @@ func admits(accept, machine string, o *pool.Origin) error {
 	case "", pool.AcceptOrg:
 		return nil
 	case pool.AcceptMine:
-		if o != nil && o.Machine != "" && (o.Machine == machine || o.SameOwner) {
+		if o != nil && (o.SameOwner || o.Machine != "" && o.Machine == machine) {
 			return nil
 		}
-		if o != nil && o.Person != "" {
-			if o.SameOwner {
-				return nil
-			}
-			return pool.Errorf("forbidden", "%s only accepts messages from the person who added it", machine)
-		}
-		return pool.Errorf("forbidden", "%s only accepts messages from its owner's machines", machine)
+		return pool.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
 	}
 	return pool.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
 }

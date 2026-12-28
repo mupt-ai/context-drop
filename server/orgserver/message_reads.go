@@ -154,9 +154,10 @@ func (s *Store) conversations(org, reader, conv string) ([]Conversation, error) 
 }
 
 // messageWindow says which messages of a conversation to return: the newest, or those on one side of a
-// message, or those around it.
+// message, or those around it, at most limit of them. thread keeps to one of an app's own conversations.
 type messageWindow struct {
-	before, after, around string
+	before, after, around, thread string
+	limit                         int
 }
 
 // Messages returns a page of a conversation, oldest first, and whether there are older and newer
@@ -169,6 +170,10 @@ func (s *Store) Messages(org, reader, conv string, win messageWindow) (msgs []Me
 		if conv != "" {
 			q += ` AND conv = ?`
 			args = append(args, conv)
+		}
+		if win.thread != "" {
+			q += ` AND thread = ?`
+			args = append(args, win.thread)
 		}
 		if cond != "" {
 			q += ` AND ` + cond
@@ -199,19 +204,19 @@ func (s *Store) Messages(org, reader, conv string, win messageWindow) (msgs []Me
 	switch {
 	case win.around != "":
 		var first, rest []Message
-		if first, older, err = page(`id < ?`, "DESC", messagePage/2, win.around); err != nil {
+		if first, older, err = page(`id < ?`, "DESC", win.limit/2, win.around); err != nil {
 			return nil, false, false, err
 		}
-		if rest, newer, err = page(`id >= ?`, "ASC", messagePage/2, win.around); err != nil {
+		if rest, newer, err = page(`id >= ?`, "ASC", win.limit/2, win.around); err != nil {
 			return nil, false, false, err
 		}
 		msgs = append(first, rest...)
 	case win.after != "":
-		msgs, newer, err = page(`id > ?`, "ASC", messagePage, win.after)
+		msgs, newer, err = page(`id > ?`, "ASC", win.limit, win.after)
 	case win.before != "":
-		msgs, older, err = page(`id < ?`, "DESC", messagePage, win.before)
+		msgs, older, err = page(`id < ?`, "DESC", win.limit, win.before)
 	default:
-		msgs, older, err = page("", "DESC", messagePage, "")
+		msgs, older, err = page("", "DESC", win.limit, "")
 	}
 	if msgs == nil {
 		msgs = []Message{}

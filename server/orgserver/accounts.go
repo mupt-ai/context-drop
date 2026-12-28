@@ -295,7 +295,7 @@ func disown(tx *db.Tx, org, userID string) error {
 	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 		return err
 	}
-	if err := revokeKeys(tx, org, `user_id = ?`, userID); err != nil {
+	if _, err := revokeKeys(tx, `org = ? AND user_id = ?`, org, userID); err != nil {
 		return err
 	}
 	for _, q := range []string{`DELETE FROM links WHERE org = ? AND user_id = ?`,

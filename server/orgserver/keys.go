@@ -2,7 +2,7 @@ package orgserver
 
 import (
 	"cmp"
-	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -138,28 +138,48 @@ func (s *Store) Keys(ring keyring) ([]Key, error) {
 
 // RevokeKey ends one of a ring's keys, which stops working at once.
 func (s *Store) RevokeKey(ring keyring, id string) error {
-	cond, args := ring.holds()
-	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		return revokeKeys(tx, ring.org, cond+` AND id = ?`, append(args, id)...)
+	return s.inOrg(ring.org, func(tx *db.Tx) error {
+		cond, args := ring.holds()
+		n, err := revokeKeys(tx, cond+` AND id = ?`, append(args, id)...)
+		if err == nil && n == 0 {
+			return fmt.Errorf("key %w", ErrNotFound)
+		}
+		return err
 	})
 }
 
-// revokeKeys ends the org's keys that cond picks, and deletes the messages apps sent and got with them, which nobody
-// else reads.
-func revokeKeys(tx *db.Tx, org, cond string, args ...any) error {
-	picked := `(SELECT id FROM keys WHERE org = ? AND ` + cond + `)`
-	args = append([]any{org}, args...)
-	apps := append([]any{org}, args...)
-	for _, q := range []string{
-		`DELETE FROM message_receipts WHERE message IN (SELECT id FROM messages WHERE org = ? AND reader IN ` + picked + `)`,
-		`DELETE FROM messages WHERE org = ? AND reader IN ` + picked,
-	} {
-		if _, err := tx.Exec(q, apps...); err != nil {
-			return err
+// revokeKeys ends the keys that cond picks, and returns how many. What apps were told with theirs, which nobody else
+// reads, goes with them. The keys go first: an answer being kept meanwhile has its key locked (held.Answer), so it is
+// deleted too, or finds no key.
+func revokeKeys(tx *db.Tx, cond string, args ...any) (n int, err error) {
+	rows, err := tx.Query(`DELETE FROM keys WHERE `+cond+` RETURNING org, id, only_hire`, args...)
+	if err != nil {
+		return 0, err
+	}
+	var apps [][2]string
+	for rows.Next() {
+		var org, id, only string
+		if err := rows.Scan(&org, &id, &only); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if n++; only != "" {
+			apps = append(apps, [2]string{org, id})
 		}
 	}
-	_, err := tx.Exec(`DELETE FROM keys WHERE org = ? AND `+cond, args...)
-	return err
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, app := range apps {
+		for _, q := range []string{`DELETE FROM message_receipts WHERE message IN (SELECT id FROM messages WHERE org = ? AND ? IN (sender, recipient))`,
+			`DELETE FROM messages WHERE org = ? AND ? IN (sender, recipient)`} {
+			if _, err := tx.Exec(q, app[0], app[1]); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return n, nil
 }
 
 // apiCaller is whose key made an API call, for which org, and what the key can do.
@@ -269,11 +289,12 @@ func (s *Server) webKeys(w http.ResponseWriter, r *http.Request, c webCaller) (r
 		ring.userID, by = c.user.ID, c.user.Name
 	}
 	name := r.URL.Query().Get("hire")
+	if c.user == nil && (name == "" || s.accounts()) {
+		writeError(w, http.StatusForbidden, "forbidden", "this needs a person signed in, not a machine's session")
+		return ring, "", false
+	}
 	if name == "" {
-		if c.user == nil {
-			writeError(w, http.StatusForbidden, "forbidden", "this needs a person signed in, not a machine's session")
-		}
-		return ring, by, c.user != nil
+		return ring, by, true
 	}
 	hire, perr := s.hireNamed(org, name)
 	if perr == nil && hire == "" {

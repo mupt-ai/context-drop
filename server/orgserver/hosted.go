@@ -257,7 +257,10 @@ func (h host) KeySince(org, userID, keyID string) (string, error) {
 }
 
 func (h host) ForgetKeys(org, agent string) error {
-	return h.s.store.db.InTx(context.Background(), func(tx *db.Tx) error { return revokeKeys(tx, org, `only_hire = ?`, agent) })
+	return h.s.store.inOrg(org, func(tx *db.Tx) error {
+		_, err := revokeKeys(tx, `org = ? AND only_hire = ?`, org, agent)
+		return err
+	})
 }
 
 func (h host) CallTool(ctx context.Context, org string, c sdk.ToolCaller, name string, args json.RawMessage) (string, error) {

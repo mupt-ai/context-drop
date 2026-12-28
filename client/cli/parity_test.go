@@ -23,20 +23,25 @@ import (
 // the flags it takes to. A call added to the API fails here until it has one.
 func TestEveryAPICallHasACommand(t *testing.T) {
 	commands := map[string][]string{
-		"GET /v1/agents":                 {"list", "--status", "--owner", "--machine", "--cwd"},
-		"POST /v1/agents":                {"start", "--machine", "--cwd", "--prompt", "--name", "--in", "--worktree-branch", "--worktree-base"},
-		"DELETE /v1/agents/{id}":         {"stop", "--force", "--remove-worktree"},
-		"POST /v1/agents/{id}/messages":  {"send", "--idempotency-key"},
-		"GET /v1/agents/{id}/events":     {"read", "--full", "--follow", "--messages"},
-		"POST /v1/agents/{id}/ask":       {"ask"},
-		"GET /v1/agents/{id}/screen":     {"read", "--screen", "--messages"},
-		"GET /v1/conversations":          {"list", "--conversations", "--since"},
+		"GET /v1/members":                {"list", "--status", "--owner", "--machine", "--cwd"},
+		"GET /v1/members/{id}":           {"list"},
+		"POST /v1/members":               {"start", "--machine", "--cwd", "--prompt", "--name", "--in", "--worktree-branch", "--worktree-base"},
+		"PATCH /v1/members/{id}":         {"hire edit", "--prompt"},
+		"DELETE /v1/members/{id}":        {"stop", "--force", "--remove-worktree"},
+		"GET /v1/members/{id}/events":    {"read", "--full", "--follow", "--messages"},
+		"GET /v1/members/{id}/screen":    {"read", "--screen", "--messages"},
+		"POST /v1/members/{id}/ask":      {"ask"},
+		"GET /v1/messages":               nil, // a person's inbox, which takes their own key: the console shows it
+		"POST /v1/messages":              {"send", "--idempotency-key"},
+		"POST /v1/messages/{id}/reply":   {"send"},
+		"GET /v1/messages/graph":         {"list", "--conversations", "--since"},
 		"GET /v1/approvals":              {"approvals"},
 		"POST /v1/approvals/{id}/answer": {"approvals allow", "approvals deny"},
 		"GET /v1/machines":               {"machines"},
-		"GET /v1/people":                 {"people"},
-		"POST /v1/messages":              {"send", "--idempotency-key"},
-		"GET /v1/messages":               nil, // a person's inbox, which takes their own key: the console shows it
+		"POST /v1/invites":               {"machines invite"},
+		"POST /v1/mods/{name}/call":      {"mods"},
+		// How a person is notified is theirs to change, in the console.
+		"GET /v1/members/{id}/links": nil, "POST /v1/members/{id}/links": nil, "DELETE /v1/members/{id}/links/{link}": nil, "POST /v1/members/{id}/links/{link}/test": nil,
 	}
 	data, err := os.ReadFile("../../docs/openapi.json")
 	if err != nil {

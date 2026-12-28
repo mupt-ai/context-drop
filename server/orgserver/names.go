@@ -355,7 +355,7 @@ func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 // isAgent reports whether id is an agent's: its org ID, the API's, or a hire's address.
 func isAgent(id string) bool {
 	_, _, ok := pool.SplitID(id)
-	return ok || pool.IsAgentAddress(id) || strings.HasPrefix(id, agentPrefix)
+	return ok || pool.IsAgentAddress(id) || isLasting(id)
 }
 
 func (s *Server) registerNames(mux *http.ServeMux) {

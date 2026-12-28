@@ -23,11 +23,13 @@ CREATE TABLE IF NOT EXISTS api_agents (
 	process TEXT NOT NULL,
 	seen BIGINT NOT NULL,
 	UNIQUE (org, machine, session)
-)`
+);
+DELETE FROM api_agents WHERE machine LIKE 'agent-%' AND id NOT LIKE 'hire%'`
 
 const (
-	// agentPrefix starts every ID given out.
+	// agentPrefix starts every ID given out to an agent on a machine, and hirePrefix to a hire.
 	agentPrefix = "agent_"
+	hirePrefix  = "hire_"
 	// apiAgentKept is how long an agent that is gone keeps its ID, for when its session is resumed.
 	apiAgentKept = 90 * 24 * time.Hour
 	// apiAgentSeenEvery is how often an ID in use is noted as such.
@@ -113,10 +115,15 @@ func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[str
 	return list, ids, err
 }
 
+// isLasting reports whether id is one given out here.
+func isLasting(id string) bool {
+	return strings.HasPrefix(id, agentPrefix) || strings.HasPrefix(id, hirePrefix)
+}
+
 // sessions turns the IDs given out here among ids into the ones the agents' machines give them now, or gave them
 // last. Any other is left as it is.
 func (s *Store) sessions(org string, ids []string) ([]string, error) {
-	if !slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, agentPrefix) }) {
+	if !slices.ContainsFunc(ids, isLasting) {
 		return ids, nil
 	}
 	if _, _, err := s.APIAgents(org); err != nil { // which notes the session each agent is on now
@@ -170,7 +177,11 @@ func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[s
 			}
 		}
 		if r == nil {
-			r = &apiAgentRow{id: agentPrefix + newID()[:12], machine: machine}
+			prefix := agentPrefix
+			if pool.IsAgentMachine(machine) {
+				prefix = hirePrefix
+			}
+			r = &apiAgentRow{id: prefix + newID()[:12], machine: machine}
 			rows = append(rows, r)
 		}
 		if a.Process != "" && r.process != a.Process {

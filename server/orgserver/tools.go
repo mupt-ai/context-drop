@@ -549,7 +549,7 @@ func (s *Server) resolveAgent(org, id string) (full, machine, session string, er
 	if err != nil {
 		return "", "", "", err
 	}
-	if id = at[0]; strings.HasPrefix(id, agentPrefix) {
+	if id = at[0]; isLasting(id) {
 		return "", "", "", pool.Errorf("not_found", "no agent has the ID %s", id)
 	}
 	if _, _, err := splitAgent(id); err != nil {

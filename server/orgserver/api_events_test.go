@@ -60,7 +60,7 @@ type watching struct {
 func (l lab) watch(key, id, after string) *watching {
 	l.t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", l.srv.URL+"/v1/agents/"+id+"/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", l.srv.URL+"/v1/members/"+id+"/events", nil)
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "text/event-stream")
 	if after != "" {
@@ -192,7 +192,7 @@ func TestReadingAnAgentsEventsAPageAtATime(t *testing.T) {
 	desk := l.work(l.ada, "desk", pool.AcceptOrg)
 	desk.say("cc-00000001", "one", "two", "three")
 	key := l.makeKey(l.ada, "board").Key
-	path := "/v1/agents/" + l.idOn(key, "desk") + "/events"
+	path := "/v1/members/" + l.idOn(key, "desk") + "/events"
 	page := func(query string) (texts string, first string, more bool) {
 		t.Helper()
 		var out struct {

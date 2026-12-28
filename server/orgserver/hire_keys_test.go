@@ -53,10 +53,9 @@ func (a app) call(method, path string, in, out any, header ...string) int {
 }
 
 type appMessage struct {
-	To      string `json:"to,omitempty"`
-	Text    string `json:"text"`
-	Thread  string `json:"thread,omitempty"`
-	ReplyTo string `json:"reply_to,omitempty"`
+	To     string `json:"to,omitempty"`
+	Text   string `json:"text"`
+	Thread string `json:"thread,omitempty"`
 }
 
 // send sends the hire a message, and returns its ID.
@@ -95,7 +94,6 @@ func said1(t *testing.T, got []Message, text string) {
 // conversation, whatever the server keeps. Sent again under its Idempotency-Key, a message is the same one.
 func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
-	l.server.MessagesKept = 0
 	a, _ := l.hireApp(l.ada, "ops", "billing")
 	b, _ := l.hireApp(l.ada, "ops", "support")
 
@@ -104,12 +102,17 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 	said1(t, got, "you said: what shipped?")
 	requiretest.That(t, got[0].Thread == "cust-42" && got[1].Thread == "cust-42" && !got[0].Human, "the answer is not in the app's conversation: %+v", got)
 	requiretest.Equal(t, len(a.inbox("&after="+got[1].ID)), 0)
+	var both struct{ Messages []Message }
+	requiretest.Equal(t, a.call("GET", "/v1/messages?thread=cust-42", nil, &both), http.StatusOK)
+	requiretest.That(t, len(both.Messages) == 3 && both.Messages[0].ID == first && strings.HasPrefix(both.Messages[1].From.ID, hirePrefix), "the conversation: %+v", both.Messages)
 
 	// It names the hire however it likes, or not at all, and answers an answer in the same conversation.
 	for _, to := range []string{"", "agent-ops", "OPS", hireOf(t, l.ada, "ops").Agent} {
 		said1(t, a.answers(a.send(appMessage{To: to, Text: "hi"})), "you said: hi")
 	}
-	again := a.answers(a.send(appMessage{ReplyTo: got[0].ID, Text: "thanks"}))
+	var answer pool.SendResponse
+	requiretest.Equal(t, a.call("POST", "/v1/messages/"+got[0].ID+"/reply", appMessage{Text: "thanks"}, &answer), http.StatusOK)
+	again := a.answers(answer.Results[0].Message)
 	requiretest.Equal(t, again[0].Thread, "cust-42")
 
 	var sent [2]pool.SendResponse
@@ -124,6 +127,7 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 	requiretest.Equal(t, len(b.inbox("")), 0)
 	said1(t, b.answers(b.send(appMessage{Text: "hello from b", Thread: "cust-42"})), "you said: hello from b")
 	var seen json.RawMessage
+	requiretest.Equal(t, l.ada.call("GET", "messages/"+first+"?org=lab", true, nil, nil), http.StatusNotFound)
 	for _, path := range []string{"messages", "messages/search?q=shipped", "conversations"} {
 		sep := map[bool]string{true: "&", false: "?"}[strings.Contains(path, "?")]
 		requiretest.Equal(t, l.ada.call("GET", path+sep+"org=lab", true, nil, &seen), http.StatusOK)
@@ -168,7 +172,7 @@ func TestAKeyToAHireReachesNothingElse(t *testing.T) {
 	}
 	mine := app{t, l.srv.URL, l.makeKeyTo(l.ada, "mine", canMessage).Key}
 	requiretest.Equal(t, mine.call("POST", "/v1/messages", appMessage{To: "ops", Text: "hi", Thread: "t"}, nil), http.StatusBadRequest)
-	for _, path := range []string{"/v1/machines", "/v1/agents", "/v1/people", "/v1/conversations", "/v1/approvals"} {
+	for _, path := range []string{"/v1/machines", "/v1/members", "/v1/members/ops/events", "/v1/messages/graph", "/v1/approvals", "/v1/hires", "/v1/org"} {
 		requiretest.Equal(t, a.call("GET", path, nil, nil), http.StatusForbidden)
 	}
 	for _, more := range []map[string]any{{"label": "x", "can": canStart}, {"label": "x", "can": canManage}, {"label": "x", "can": canRead}, {"label": "x", "approve": true}} {
@@ -230,11 +234,16 @@ func TestRevokingAKeyStopsItsMessageInProgress(t *testing.T) {
 	k, _ := b.hireKey("keys?", "ops", "terminal")
 	a := app{t, o.srv.URL, k.Key}
 	stalledOn(t, w, func() { a.send(appMessage{Text: "stall once"}) })
+	turn := w.Given()[0]
+	tool := app{t, o.srv.URL, turn.Token}
+	call := map[string]any{"tool": "list_agents", "turn": turn.ID, "scope": turn.Scope}
+	requiretest.Equal(t, tool.call("POST", "/v1/acme/agents/tool", call, nil), http.StatusOK)
 	requiretest.Equal(t, b.call("DELETE", "keys/"+k.ID+"?hire=ops", true, nil, nil), http.StatusNoContent)
+	requiretest.Equal(t, tool.call("POST", "/v1/acme/agents/tool", call, nil), http.StatusForbidden)
 	tell(t, o.c, agent, "are you free?")
 	waitFor(t, "the hire to answer the next message", func() bool { return handledOnce(o.c, agent, "are you free?") })
 	requiretest.Equal(t, a.call("GET", "/v1/messages?to=me", nil, nil), http.StatusUnauthorized)
-	requiretest.That(t, !slices.ContainsFunc(scopedEntries(t, o.org, "acme", agent), func(e scopedEntry) bool { return strings.Contains(e.Text, "handled: stall once") }), "the revoked key's message ran on")
+	requiretest.That(t, !slices.ContainsFunc(scopedEntries(t, o.org, "acme", agent), func(e scopedEntry) bool { return e.Scope == turn.Scope && e.Role != "user" }), "the revoked key's message ran on")
 	requiretest.Equal(t, keptFor(t, o.org, k.ID), 0)
 }
 
@@ -267,11 +276,17 @@ func TestKeysToAHireGoWithItAndWithWhoeverMadeThem(t *testing.T) {
 // A hire that gives up on an app's message says so, once.
 func TestAnAppHearsThatAHireGaveUp(t *testing.T) {
 	o := staffedOrg(t)
+	o.server.MessagesKept = 0 // what an app has yet to read is kept all the same
 	o.ops(t)
 	k, _ := o.console(o.c).hireKey("keys?", "ops", "billing")
 	a := app{t, o.srv.URL, k.Key}
 	got := a.answers(a.send(appMessage{Text: "break"}))
 	requiretest.That(t, len(got) == 1 && got[0].Error != nil && got[0].Error.Message == "400: the model refused", "the closing message %+v", got)
+	requiretest.NoError(t, o.server.store.sweepMessages(0))
+	requiretest.Equal(t, len(a.inbox("")), 1)
+	requiretest.Equal(t, len(a.inbox("&after="+got[0].ID)), 0)
+	requiretest.NoError(t, o.server.store.sweepMessages(0))
+	requiretest.Equal(t, keptFor(t, o.org, k.ID), 1) // the key itself
 }
 
 // An app's message is taken by whichever server it reaches, and answered by whichever runs the hire.

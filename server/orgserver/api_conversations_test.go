@@ -20,7 +20,7 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	waitFor(t, "both agents", func() bool { return len(l.apiAgents(key, "")) == 2 })
 	ids := map[string]string{}
 	for _, a := range l.apiAgents(key, "") {
-		ids[a.Name] = a.ID
+		ids[a.Title] = a.ID
 	}
 
 	// One each way is one pair; a message that does not arrive is none.
@@ -38,7 +38,7 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	}
 	read := func(query string) []apiConversation {
 		t.Helper()
-		if code, _ := l.get(key, "/v1/conversations"+query, &out); code != http.StatusOK {
+		if code, _ := l.get(key, "/v1/messages/graph"+query, &out); code != http.StatusOK {
 			t.Fatalf("conversations%s: %d", query, code)
 		}
 		return out.Conversations
@@ -48,15 +48,15 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	if len(got) != 1 || got[0].Agents != want || got[0].Messages != 3 {
 		t.Fatalf("conversations = %+v, want one of %v", got, want)
 	}
-	if n := len(read("?agent=" + ids["lead"])); n != 1 {
+	if n := len(read("?with=" + ids["lead"])); n != 1 {
 		t.Errorf("the lead's: %d", n)
 	}
-	for _, query := range []string{"?agent=agent_nobody", "?since=2999-01-01T00:00:00Z"} {
+	for _, query := range []string{"?with=agent_nobody", "?since=2999-01-01T00:00:00Z"} {
 		if n := len(read(query)); n != 0 {
 			t.Errorf("conversations%s: %d", query, n)
 		}
 	}
-	if code, _ := l.get(key, "/v1/conversations?since=yesterday", nil); code != http.StatusBadRequest {
+	if code, _ := l.get(key, "/v1/messages/graph?since=yesterday", nil); code != http.StatusBadRequest {
 		t.Errorf("a since that is no time: %d", code)
 	}
 }

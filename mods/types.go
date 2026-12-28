@@ -99,10 +99,11 @@ type Caller struct {
 	OriginHost    string   `json:"-"`
 	OriginMachine string   `json:"-"`
 	BlockedCaps   []string `json:"-"`
-	Kind          string   `json:"kind"` // "machine", "agent", or "mod"
+	Kind          string   `json:"kind"` // "machine", "agent", "mod", or "person"
 	Machine       string   `json:"machine,omitempty"`
 	Agent         string   `json:"agent,omitempty"`
 	Mod           string   `json:"mod,omitempty"`
+	Person        string   `json:"person,omitempty"` // their ID, for a call with their API key
 }
 
 // Grant is what a running mod's token allows.

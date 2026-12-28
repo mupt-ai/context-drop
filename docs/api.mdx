@@ -1,23 +1,13 @@
 ---
 title: "Introduction"
-description: "One HTTP API for every agent your org runs."
+description: "Everyone in your org, over HTTP."
 ---
 
 ```bash
-curl https://cdrop.dev/v1/agents -H "Authorization: Bearer $CDROP_KEY"
+curl https://cdrop.dev/v1/members -H "Authorization: Bearer $CDROP_KEY"
 ```
 
-Every agent goes through the same calls: the ones on your machines and your [hires](/hires).
-
-## Graph Your Agents
-
-`GET /v1/agents` gives the nodes, and `GET /v1/conversations` the edges between them.
-
-```bash
-curl "https://cdrop.dev/v1/conversations?since=2026-12-24T00:00:00Z" -H "Authorization: Bearer $CDROP_KEY"
-```
-
-The [CLI](/cli) does everything here too: [`list`](/cli#cdrop-list), [`start`](/cli#cdrop-start), [`stop`](/cli#cdrop-stop), [`send`](/cli#cdrop-send), [`read`](/cli#cdrop-read), [`ask`](/cli#cdrop-ask), [`approvals`](/cli#cdrop-approvals), [`machines`](/cli#cdrop-machines) and [`people`](/cli#cdrop-people).
+People, agents, [hires](/hires) and groups are all [members](/concepts#members): you list them, message them and change them with the same calls. Any call takes a member's ID or its name.
 
 ## Base URL
 
@@ -25,16 +15,62 @@ The [CLI](/cli) does everything here too: [`list`](/cli#cdrop-list), [`start`](/
 
 ## Authentication
 
-Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send it as `Authorization: Bearer cdk_…`.
+Make a key in the [console](https://app.cdrop.dev) under **API Keys** and send it as `Authorization: Bearer cdk_…`. Each level includes the ones above it.
 
 | A Key Can | It Lets You |
 | --- | --- |
-| See | List agents, machines and people, read and watch agents and their screens, and see which agents message each other. |
-| Message | Also send messages and ask agents questions. |
-| Start | Also start and stop agents. |
+| Read | List members and machines, read your messages, and read and watch agents and their screens. |
+| Message | Also send messages, ask agents questions, and make groups. |
+| Start | Also start and stop agents, and make and change your own hires. |
+| Manage | Also change the org, as its owners do. Only an owner makes one, and it works only while they are one. |
 | Approve | Answer permission prompts. Separate: none of the above includes it. |
 
-A key never gets around a machine owner's [sharing choices](/guides/machines-and-sharing). Treat a key that can message like a password to those machines: an agent acts on a message with its own permissions.
+A key acts as you: what it sends is [your own words](/concepts#who-counts-as-a-person). It never gets around a machine owner's [sharing choices](/guides/machines-and-sharing). Treat a key that can message like a password to those machines: an agent acts on a message with its own permissions.
+
+An app that should reach one hire and nothing else gets a [key to that hire](/agent-api).
+
+## The Rest of the Console
+
+These are the calls the console itself makes, with your key. Their bodies are what the console sends.
+
+| Path | Methods | Needs | What It Is |
+| --- | --- | --- | --- |
+| `/v1/messages/{id}` | `GET` | Read | One message whole |
+| `/v1/messages/search` | `GET` | Read | Search what you may read: `?q=` |
+| `/v1/messages/batches/{id}` | `GET` | Read | Who a group message went to |
+| `/v1/hires` | `GET` | Read | Every hire with its settings, and the tools and models there are |
+| `/v1/hires/{name}/machines` | `GET` | Read | The machines a hire reaches |
+| `/v1/hires/{name}/machine-access` | `GET` `POST` | Read, Start | What it may do on them; ask for more |
+| `/v1/hires/{name}/machine-access/{machine}` | `DELETE` | Start | Take a machine away |
+| `/v1/hires/{name}/parked` | `GET` `POST` | Read, Start | Messages nobody can say the end of; archive one |
+| `/v1/hires/{name}/photo` | `PUT` `DELETE` | Start | Its picture |
+| `/v1/hires/{name}/photo/{kind}/{app}` | `POST` | Start | Give its picture to one of its apps |
+| `/v1/hires/{name}/apps/{kind}/{app}` | `DELETE` | Start | Delete one of its apps |
+| `/v1/credentials` | `GET` `PUT` | Read, Start | What hires think and work with: subscriptions, model keys, E2B keys |
+| `/v1/credentials/{whose}/{kind}` | `PATCH` `DELETE` | Start | Rename or remove one |
+| `/v1/credentials/subscriptions/{kind}` | `POST` | Start | Start signing in to a subscription |
+| `/v1/credentials/subscriptions/{kind}/finish` | `POST` | Start | Finish it |
+| `/v1/credentials/mine/{kind}/usage` | `GET` | Read | How much of yours is used |
+| `/v1/machines/{name}` | `DELETE` | Start | Take a machine out of the org |
+| `/v1/machines/{name}/photo` | `PUT` `POST` `DELETE` | Start | Its picture |
+| `/v1/mods` | `GET` | Read | The mods, with their source |
+| `/v1/mods/{name}` | `GET` `PUT` `DELETE` | Read, Manage | One mod: read, deploy or remove it |
+| `/v1/connections` | `POST` | Manage | Add an MCP server |
+| `/v1/connections/{name}` | `DELETE` | Manage | Disconnect it |
+| `/v1/connections/{name}/setup` | `POST` | Manage | Set up the org's own app there |
+| `/v1/connections/{name}/refresh` | `POST` | Manage | Read an MCP server's tools again |
+| `/v1/connections/{name}/machines` | `PUT` | Manage | Whether machines may use its tools |
+| `/v1/connections/{name}/apps/{app}/icon` | `PUT` | Manage | An app's icon |
+| `/v1/org` | `GET` | Read | Everything the console shows of your org |
+| `/v1/org/activity` | `GET` | Read | The activity log |
+| `/v1/org/name` | `PUT` | Manage | The org's name |
+| `/v1/org/style` | `PUT` | Manage | How agents write to people |
+| `/v1/org/drop-policy` | `PUT` | Manage | Who opens uploaded files |
+| `/v1/org/photo` | `PUT` `DELETE` | Manage | The org's picture |
+| `/v1/invites/{id}` | `DELETE` | Manage | Revoke an invite |
+| `/v1/me/photo` | `PUT` `DELETE` | Message | Your picture |
+
+A few things only you do, signed in to the console: make keys, change how you are notified, change who reaches agents from Slack, confirm what a machine asks for, and delete the org.
 
 ## Limits
 
@@ -50,8 +86,8 @@ A key never gets around a machine owner's [sharing choices](/guides/machines-and
 | --- | --- | --- |
 | `400` | `bad_request` | Fix the request. The message says what is wrong. |
 | `401` | `bad_key` | The key is missing, wrong or revoked. |
-| `403` | `not_allowed` | The key cannot do this, or the machine's owner does not let you. |
-| `404` | `not_found` | No such agent or machine, or you cannot see it. |
+| `403` | `not_allowed`, `forbidden` | The key cannot do this, or the machine's owner does not let you. |
+| `404` | `not_found` | Nothing you can see has that ID or name. |
 | `409` | `busy`, `uncommitted` | Stop with `?force=true`, or leave it. |
 | `409` | `not_asking` | The prompt was already answered. List approvals again. |
 | `409` | `conflict`, `unconfirmed` | See [sending safely](/guides/message-agents#send-safely). |

@@ -14,7 +14,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 )
 
-// GET /v1/agents/{id}/events is what an agent has said and done: a page of it as JSON, or as a stream that
+// GET /v1/members/{id}/events is what an agent has said and done: a page of it as JSON, or as a stream that
 // goes on with each new event. Nothing is kept here: the machine that runs the agent reads its transcript, and
 // a stream asks it again and again, each time waiting there for something new.
 
@@ -110,7 +110,7 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request, c apiCa
 	}
 	out, perr := s.machineEvents(r.Context(), c.org, a.Machine, in)
 	if perr != nil {
-		apiFail(w, a.Machine, perr)
+		apiFail(w, perr)
 		return
 	}
 	events := make([]apiAgentEvent, len(out.Events))
@@ -143,7 +143,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCalle
 	if fresh {
 		at, perr := s.machineEvents(r.Context(), c.org, a.Machine, pool.LocalEvents{ID: in.ID, Limit: 1, Origin: in.Origin})
 		if perr != nil {
-			apiFail(w, a.Machine, perr)
+			apiFail(w, perr)
 			return
 		}
 		in.After, in.FromStart = at.Next, at.Next == 0

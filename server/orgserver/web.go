@@ -170,6 +170,8 @@ type webCaller struct {
 	token        string
 	user         *User
 	org, machine string // a machine's session
+	// key is set for a call of the API's passed on by atConsole, for the person whose key it is.
+	key *apiCaller
 }
 
 // Who a dashboard API call must come from.
@@ -182,6 +184,10 @@ const (
 // webAPI admits dashboard API calls: they must carry webHeader, and a live session cookie for who.
 func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webCaller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if key, ok := r.Context().Value(keyedContext{}).(apiCaller); ok {
+			h(w, r, webCaller{user: &User{ID: key.user, Name: key.name}, key: &key})
+			return
+		}
 		if !s.onConsole(r) {
 			http.NotFound(w, r)
 			return
@@ -233,13 +239,21 @@ func (s *Server) webSessionOf(w http.ResponseWriter, r *http.Request) (c webCall
 }
 
 // webOrg is the org a call is about, and the caller's role in it. A person names one of their orgs
-// with ?org=; a machine's session is for its own org, and has no role.
+// with ?org=; a machine's session is for its own org, and has no role. A key is for its own org too, and an owner's
+// counts as a member's unless it manages the org.
 func (s *Server) webOrg(w http.ResponseWriter, r *http.Request, c webCaller) (org, role string, ok bool) {
 	if c.user == nil {
 		return c.org, "", true
 	}
 	org = r.URL.Query().Get("org")
-	if role = s.store.Role(org, c.user.ID); role == "" {
+	if c.key != nil {
+		org = c.key.org
+	}
+	role = s.store.Role(org, c.user.ID)
+	if c.key != nil && role == roleOwner && !c.key.may(canManage) {
+		role = roleMember
+	}
+	if role == "" {
 		writeError(w, http.StatusForbidden, "forbidden", "you are not in org "+org)
 		return "", "", false
 	}
@@ -518,7 +532,7 @@ func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCalle
 	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h, "store_limit": mods.StoreLimit})
 }
 
-// handleWebEditMod replaces a mod's source with what an owner wrote: the owner's say is the approval.
+// handleWebEditMod adds a mod, or replaces its source, with what an owner wrote: the owner's say is the approval.
 func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "changes its mods")
 	if !ok {
@@ -544,11 +558,7 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	if meta.Name != name {
-		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name+". Deploy it from the CLI to add a mod")
-		return
-	}
-	if _, _, err := s.Mods.Get(r.Context(), org, name); err != nil {
-		modError(w, err)
+		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name)
 		return
 	}
 	res, err := s.Mods.Put(r.Context(), org, c.user.Name, in.Source, meta)

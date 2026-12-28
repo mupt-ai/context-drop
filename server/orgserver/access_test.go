@@ -247,7 +247,7 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 		t.Fatalf("Ada's laptop to her devbox: %v", err)
 	}
 	for name, from := range map[string]daemon{"bobbox": bobbox, "ci": ci} {
-		if err := send(from.Client, "devbox"); code(err) != "forbidden" || err.Error() != "devbox only accepts messages from its owner's machines" {
+		if err := send(from.Client, "devbox"); code(err) != "forbidden" || err.Error() != "devbox only accepts messages from the person who added it and their machines" {
 			t.Fatalf("%s to Ada's devbox: %v", name, err)
 		}
 	}

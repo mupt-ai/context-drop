@@ -233,7 +233,7 @@ func (s *Server) agentMessages(org, query string, limit int, reads func(machine 
 			slices.Reverse(msgs)
 		}
 	} else {
-		msgs, _, _, err = s.store.Messages(org, "", "", messageWindow{})
+		msgs, _, _, err = s.store.Messages(org, "", "", messageWindow{limit: messagePage})
 	}
 	if err != nil {
 		return "", fmt.Errorf("could not read the messages")

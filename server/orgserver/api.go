@@ -1,10 +1,11 @@
 package orgserver
 
 import (
-	"cmp"
+	"context"
 	"fmt"
 	"net/http"
-	"path"
+	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,28 +14,133 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 )
 
-// The API (docs/api.mdx) lets a person's own programs see the org's machines and agents, with a key they
-// made in the console (keys.go). A key sees what its person sees there: the agents each machine shares.
-// What a key may do beyond looking is in api_act.go. A hire is an agent like any other here.
+// The API (docs/api.mdx) lets a person's own programs do what they do in the console and with cdrop, with a key they
+// made in the console (keys.go). A key sees what its person sees there, and does what it was made to. What it does with
+// the org's members is in api_members.go and api_act.go, and with messages in api_messages.go. The rest are the
+// console's own routes, reached with a key (consoleRoutes).
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/machines", s.apiAuthed(canRead, s.handleAPIMachines))
-	mux.HandleFunc("GET /v1/agents", s.apiAuthed(canRead, s.handleAPIAgents))
-	mux.HandleFunc("GET /v1/conversations", s.apiAuthed(canRead, s.handleAPIConversations))
-	mux.HandleFunc("GET /v1/people", s.apiAuthed(canRead, s.handleAPIPeople))
-	mux.HandleFunc("GET /v1/agents/{id}/screen", s.apiAuthed(canRead, s.handleAPIScreen))
-	mux.HandleFunc("POST /v1/agents/{id}/ask", s.apiAuthed(canMessage, s.handleAPIAsk))
-	mux.HandleFunc("POST /v1/agents", s.apiAuthed(canStart, s.handleAPIStart))
-	mux.HandleFunc("GET /v1/agents/{id}/events", s.apiAuthed(canRead, s.handleAPIEvents))
-	mux.HandleFunc("DELETE /v1/agents/{id}", s.apiAuthed(canStart, s.handleAPIStop))
-	mux.HandleFunc("POST /v1/agents/{id}/messages", s.apiAuthed(canMessage, s.handleAPIMessage))
-	mux.HandleFunc("GET /v1/approvals", s.apiApproves(s.handleAPIApprovals))
-	mux.HandleFunc("POST /v1/approvals/{id}/answer", s.apiApproves(s.handleAPIDecide))
-	mux.HandleFunc("GET /v1/messages", s.keyAuthed(canRead, s.handleAPIMessages))
-	mux.HandleFunc("POST /v1/messages", s.keyAuthed(canMessage, s.handleAPISend))
 	mux.HandleFunc("GET /api/keys", s.webAPI(signedIn, s.handleWebKeys))
 	mux.HandleFunc("POST /api/keys", s.webAPI(signedIn, s.handleWebMakeKey))
 	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(signedIn, s.handleWebRevokeKey))
+
+	// The API has a mux of its own, since a machine's /v1/{org}/... would claim some of the same paths: a call that
+	// carries a key comes here from there too (authed).
+	s.mux, s.api = mux, http.NewServeMux()
+	mux.Handle("/v1/", s.api)
+	for pattern, h := range map[string]http.HandlerFunc{
+		"GET /v1/members":                         s.apiAuthed(canRead, s.handleAPIMembers),
+		"POST /v1/members":                        s.apiAuthed(canMessage, s.handleAPICreate),
+		"GET /v1/members/{id}":                    s.apiAuthed(canRead, s.handleAPIMember),
+		"PATCH /v1/members/{id}":                  s.apiAuthed(canMessage, s.handleAPIChange),
+		"DELETE /v1/members/{id}":                 s.apiAuthed(canMessage, s.handleAPIRemove),
+		"POST /v1/members/{id}/ask":               s.apiAuthed(canMessage, s.handleAPIAsk),
+		"GET /v1/members/{id}/events":             s.apiAuthed(canRead, s.handleAPIEvents),
+		"GET /v1/members/{id}/screen":             s.apiAuthed(canRead, s.handleAPIScreen),
+		"GET /v1/members/{id}/links":              s.apiAuthed(canRead, s.handleAPILinks),
+		"POST /v1/members/{id}/links":             s.apiAuthed(canRead, s.handleAPILinks),
+		"DELETE /v1/members/{id}/links/{link}":    s.apiAuthed(canRead, s.handleAPILinks),
+		"POST /v1/members/{id}/links/{link}/test": s.apiAuthed(canRead, s.handleAPILinks),
+		"GET /v1/messages":                        s.keyAuthed(canRead, s.handleAPIMessages),
+		"POST /v1/messages":                       s.keyAuthed(canMessage, s.handleAPISend),
+		"POST /v1/messages/{id}/reply":            s.keyAuthed(canMessage, s.handleAPISend),
+		"GET /v1/messages/graph":                  s.apiAuthed(canRead, s.handleAPIConversations),
+		"POST /v1/invites":                        s.apiAuthed(canManage, s.handleAPIInvite),
+		"GET /v1/approvals":                       s.apiApproves(s.handleAPIApprovals),
+		"POST /v1/approvals/{id}/answer":          s.apiApproves(s.handleAPIDecide),
+		"GET /v1/machines":                        s.apiAuthed(canRead, s.handleAPIMachines),
+		"POST /v1/mods/{name}/call":               s.apiAuthed(canStart, s.handleAPICallMod),
+		"/v1/": func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusNotFound, "not_found", "the API has no such call; docs.cdrop.dev/api lists them")
+		},
+	} {
+		s.api.HandleFunc(pattern, h)
+	}
+	for _, route := range consoleRoutes {
+		s.api.HandleFunc(route.api, s.apiAuthed(route.need, func(w http.ResponseWriter, r *http.Request, c apiCaller) {
+			method, path, _ := strings.Cut(route.console, " ")
+			s.atConsole(w, r, c, method, pathParam.ReplaceAllStringFunc(path, func(p string) string {
+				return url.PathEscape(r.PathValue(strings.Trim(p, "{}")))
+			}))
+		}))
+	}
+}
+
+// consoleRoutes are the calls of the API that are ones of the console's: the same handler answers, for the person
+// whose key it is, who counts as an owner of the org only with a key that manages it.
+//
+// Nothing here makes keys, changes how someone is notified, or changes who reaches agents from Slack: a person signed
+// in does those themselves (see TestEveryActionHasAnAPICall for these and the other exceptions).
+var consoleRoutes = []struct{ need, api, console string }{
+	{canRead, "GET /v1/messages/{id}", "GET /api/messages/{id}"},
+	{canRead, "GET /v1/messages/search", "GET /api/messages/search"},
+	{canRead, "GET /v1/messages/batches/{id}", "GET /api/messages/batches/{id}"},
+
+	{canRead, "GET /v1/hires", "GET /api/agents"},
+	{canRead, "GET /v1/hires/{name}/machines", "GET /api/agents/{name}/machines"},
+	{canRead, "GET /v1/hires/{name}/machine-access", "GET /api/agents/{name}/machine-access"},
+	{canStart, "POST /v1/hires/{name}/machine-access", "POST /api/agents/{name}/machine-access"},
+	{canStart, "DELETE /v1/hires/{name}/machine-access/{machine}", "DELETE /api/agents/{name}/machine-access/{machine}"},
+	{canRead, "GET /v1/hires/{name}/parked", "GET /api/agents/{name}/parked"},
+	{canStart, "POST /v1/hires/{name}/parked", "POST /api/agents/{name}/parked"},
+	{canStart, "PUT /v1/hires/{name}/photo", "PUT /api/agents/{name}/photo"},
+	{canStart, "DELETE /v1/hires/{name}/photo", "DELETE /api/agents/{name}/photo"},
+	{canStart, "POST /v1/hires/{name}/photo/{kind}/{app}", "POST /api/agents/{name}/photo/{kind}/{app}"},
+	{canStart, "DELETE /v1/hires/{name}/apps/{kind}/{app}", "DELETE /api/agents/{name}/apps/{kind}/{app}"},
+
+	{canRead, "GET /v1/credentials", "GET /api/agent-credentials"},
+	{canStart, "PUT /v1/credentials", "PUT /api/agent-credentials"},
+	{canStart, "PATCH /v1/credentials/{whose}/{kind}", "PATCH /api/agent-credentials/{whose}/{kind}"},
+	{canStart, "DELETE /v1/credentials/{whose}/{kind}", "DELETE /api/agent-credentials/{whose}/{kind}"},
+	{canStart, "POST /v1/credentials/subscriptions/{kind}", "POST /api/agent-credentials/subscriptions/{kind}"},
+	{canStart, "POST /v1/credentials/subscriptions/{kind}/finish", "POST /api/agent-credentials/subscriptions/{kind}/finish"},
+	{canRead, "GET /v1/credentials/mine/{kind}/usage", "POST /api/agent-credentials/mine/{kind}/usage"},
+
+	{canStart, "DELETE /v1/machines/{name}", "DELETE /api/machines/{name}"},
+	{canStart, "PUT /v1/machines/{name}/photo", "PUT /api/machines/{name}/photo"},
+	{canStart, "POST /v1/machines/{name}/photo", "POST /api/machines/{name}/photo"},
+	{canStart, "DELETE /v1/machines/{name}/photo", "DELETE /api/machines/{name}/photo"},
+
+	{canRead, "GET /v1/mods", "GET /api/mods"},
+	{canRead, "GET /v1/mods/{name}", "GET /api/mods/{name}"},
+	{canManage, "PUT /v1/mods/{name}", "PUT /api/mods/{name}"},
+	{canManage, "DELETE /v1/mods/{name}", "DELETE /api/mods/{name}"},
+
+	{canManage, "POST /v1/connections", "POST /api/connections"},
+	{canManage, "DELETE /v1/connections/{name}", "DELETE /api/connections/{name}"},
+	{canManage, "POST /v1/connections/{name}/setup", "POST /api/connections/{name}/setup"},
+	{canManage, "POST /v1/connections/{name}/refresh", "POST /api/connections/{name}/refresh"},
+	{canManage, "PUT /v1/connections/{name}/machines", "PUT /api/connections/{name}/machines"},
+	{canManage, "PUT /v1/connections/{name}/apps/{app}/icon", "PUT /api/connections/{name}/apps/{app}/icon"},
+
+	{canRead, "GET /v1/org", "GET /api/state"},
+	{canRead, "GET /v1/org/activity", "GET /api/activity"},
+	{canManage, "PUT /v1/org/name", "PUT /api/org/name"},
+	{canManage, "PUT /v1/org/style", "PUT /api/org/style"},
+	{canManage, "PUT /v1/org/drop-policy", "PUT /api/org/drop-policy"},
+	{canManage, "PUT /v1/org/photo", "PUT /api/org/photo"},
+	{canManage, "DELETE /v1/org/photo", "DELETE /api/org/photo"},
+	{canManage, "DELETE /v1/invites/{id}", "DELETE /api/invites/{id}"},
+	{canMessage, "PUT /v1/me/photo", "PUT /api/me/photo"},
+	{canMessage, "DELETE /v1/me/photo", "DELETE /api/me/photo"},
+}
+
+var pathParam = regexp.MustCompile(`\{\w+\}`)
+
+// keyedContext holds the apiCaller of a call the API passes on to one of the console's routes (see webAPI).
+type keyedContext struct{}
+
+// atConsole answers a call with one of the console's routes, for the person whose key it is.
+func (s *Server) atConsole(w http.ResponseWriter, r *http.Request, c apiCaller, method, path string) {
+	to := r.Clone(context.WithValue(r.Context(), keyedContext{}, c))
+	to.Method, to.URL = method, &url.URL{RawQuery: r.URL.RawQuery}
+	var err error
+	if to.URL.Path, err = url.PathUnescape(path); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "that is no name")
+		return
+	}
+	to.URL.RawPath = path
+	s.mux.ServeHTTP(w, to)
 }
 
 // apiAuthed admits a call that carries a person's API key, made to do at least need.
@@ -68,12 +174,18 @@ func (s *Server) keyAuthed(need string, h func(http.ResponseWriter, *http.Reques
 			writeError(w, http.StatusTooManyRequests, "slow_down", "this key made more than "+strconv.Itoa(apiRate)+" calls in a minute; wait for Retry-After seconds")
 			return
 		}
-		if !c.may(need) {
-			writeError(w, http.StatusForbidden, "not_allowed", "this key can only "+c.can+"; make one that can "+need+" on the API Keys page of the console")
-			return
+		if allowsKey(w, c, need) {
+			h(w, r, c)
 		}
-		h(w, r, c)
 	}
+}
+
+// allowsKey reports whether a key can do need; when it cannot, it has answered.
+func allowsKey(w http.ResponseWriter, c apiCaller, need string) bool {
+	if !c.may(need) {
+		writeError(w, http.StatusForbidden, "not_allowed", "this key can only "+c.can+"; make one that can "+need+" on the API Keys page of the console")
+	}
+	return c.may(need)
 }
 
 // apiPerson is someone in the org, as the API names them.
@@ -91,25 +203,6 @@ type apiMachine struct {
 	Agents int `json:"agents"`
 	// SeenAt is when it last reported; left out if it never has.
 	SeenAt string `json:"seen_at,omitzero"`
-}
-
-// apiAgent is an agent as the API tells of it, whichever harness it is.
-type apiAgent struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Harness string     `json:"harness"`
-	Status  string     `json:"status"` // blocked, working, idle, unknown, or offline
-	Machine string     `json:"machine"`
-	Owner   *apiPerson `json:"owner"`
-	// Folder is the name of the folder it works in, and Path where that is.
-	Folder string `json:"folder"`
-	Path   string `json:"path"`
-	// OpenIn is where a person sees it: a multiplexer, an app, or a terminal. What is not known is left out.
-	OpenIn    string `json:"open_in,omitzero"`
-	StartedAt string `json:"started_at,omitzero"`
-	ActiveAt  string `json:"active_at,omitzero"`
-	// Hire is set for one the server runs itself, on no machine of anyone's.
-	Hire bool `json:"hire,omitzero"`
 }
 
 // apiStatuses are an agent's statuses, in the order a list has them: who needs someone, then who is busy.
@@ -151,102 +244,6 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 	writeJSON(w, http.StatusOK, map[string]any{"machines": out})
 }
 
-func (s *Server) handleAPIAgents(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	q := r.URL.Query()
-	var statuses []string
-	if v := q.Get("status"); v != "" {
-		for _, st := range strings.Split(v, ",") {
-			if !slices.Contains(apiStatuses, st) {
-				writeError(w, http.StatusBadRequest, "bad_request", "status is one or more of "+strings.Join(apiStatuses, ", ")+", separated by commas")
-				return
-			}
-			statuses = append(statuses, st)
-		}
-	}
-	owner := q.Get("owner")
-	if owner == "me" {
-		owner = c.user
-	}
-	list, err := s.apiAgents(c.org)
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	list = slices.DeleteFunc(list, func(a apiAgent) bool {
-		return statuses != nil && !slices.Contains(statuses, a.Status) ||
-			owner != "" && (a.Owner == nil || a.Owner.ID != owner) ||
-			q.Get("machine") != "" && a.Machine != q.Get("machine") ||
-			q.Get("folder") != "" && a.Folder != q.Get("folder")
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"agents": list})
-}
-
-// apiAgents is an org's agents as the API lists them.
-func (s *Server) apiAgents(org string) ([]apiAgent, error) {
-	shared, ids, err := s.store.APIAgents(org)
-	if err != nil {
-		return nil, err
-	}
-	owner := s.ownerOf(org)
-	out := make([]apiAgent, 0, len(shared))
-	for _, a := range shared {
-		out = append(out, s.apiAgentOf(a, ids[a.ID], owner))
-	}
-	slices.SortStableFunc(out, func(a, b apiAgent) int {
-		return slices.Index(apiStatuses, a.Status) - slices.Index(apiStatuses, b.Status)
-	})
-	return out, nil
-}
-
-// apiAgentOf is one agent as the API tells of it, under its API ID.
-func (s *Server) apiAgentOf(a pool.Agent, id string, owner func(pool.Agent) *pool.Owner) apiAgent {
-	out := apiAgent{ID: id, Name: a.Name, Harness: a.Kind, Status: apiStatus(a.Status), Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location),
-		StartedAt: a.StartedAt, ActiveAt: a.LastActive, Hire: pool.IsAgentMachine(a.Machine)}
-	if a.Cwd != "" {
-		out.Folder = path.Base(a.Cwd)
-	}
-	if o := owner(a); o != nil {
-		out.Owner = &apiPerson{ID: o.ID, Name: o.Name}
-	}
-	return out
-}
-
-func openIn(l *pool.Location) string {
-	switch {
-	case l == nil:
-		return ""
-	case l.Terminal:
-		return "terminal"
-	}
-	return cmp.Or(l.Mux, l.App)
-}
-
-// apiMember is someone in the org, as the list of them tells it.
-type apiMember struct {
-	apiPerson
-	Email string `json:"email,omitzero"`
-	Role  string `json:"role,omitzero"`
-	// Handle is the name others type for them.
-	Handle string `json:"handle"`
-	// You is set for the person the key belongs to.
-	You      bool     `json:"you,omitzero"`
-	Machines []string `json:"machines"`
-}
-
-func (s *Server) handleAPIPeople(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	people, err := s.people(c.org, "")
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	out := make([]apiMember, 0, len(people))
-	for _, p := range people {
-		out = append(out, apiMember{apiPerson: apiPerson{ID: p.ID, Name: p.Name}, Email: p.Email, Role: p.Role, Handle: p.Handle,
-			You: p.ID == c.user, Machines: append([]string{}, p.Machines...)})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"people": out})
-}
-
 // handleAPIScreen is the last lines of the terminal an agent runs in, which shows what never reaches its
 // transcript.
 func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCaller) {
@@ -272,8 +269,8 @@ func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCa
 	case perr != nil && perr.Code == "no_pane":
 		writeError(w, http.StatusConflict, "no_pane", perr.Message)
 	case perr != nil:
-		apiFail(w, a.Machine, perr)
+		apiFail(w, perr)
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "screen": out.Screen})
+		writeJSON(w, http.StatusOK, map[string]string{"screen": out.Screen})
 	}
 }

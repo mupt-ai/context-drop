@@ -67,38 +67,34 @@ func (s *Store) claimSend(id, org, text string) (mine bool, was sentOnce, err er
 // apiStarting is the status of an agent that was just started and has not reported one yet.
 const apiStarting = "starting"
 
-// apiFail answers a call a machine refused or could not take.
-func apiFail(w http.ResponseWriter, machine string, perr *pool.Error) {
+// apiFail answers a call a machine refused or could not take, with the API's word for why.
+func apiFail(w http.ResponseWriter, perr *pool.Error) {
 	switch perr.Code {
 	case "forbidden":
 		writeError(w, http.StatusForbidden, "not_allowed", perr.Message)
 	case "offline":
-		writeError(w, http.StatusServiceUnavailable, "machine_offline", machine+" is asleep or disconnected")
-	case pool.CodeNotAsking:
-		writeError(w, http.StatusConflict, pool.CodeNotAsking, perr.Message)
-	case "busy":
-		writeError(w, http.StatusConflict, "busy", "the agent is in the middle of something; add ?force=true to stop it anyway")
-	case pool.CodeUncommitted:
-		writeError(w, http.StatusConflict, "uncommitted", "the agent has work it has not committed; add ?force=true to stop it and throw that work away")
+		writeError(w, http.StatusServiceUnavailable, "machine_offline", perr.Message)
+	case "busy", pool.CodeNotAsking, pool.CodeUncommitted:
+		writeError(w, http.StatusConflict, perr.Code, perr.Message)
 	default:
 		fail(w, perr)
 	}
 }
 
-// apiTarget finds the agent an API call names by its ID, and the person making it.
+// apiTarget is the agent an API call names in its path, by ID or name, and its session; when there is none, it has
+// answered.
 func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) (a pool.Agent, session string, ok bool) {
-	list, ids, err := s.store.APIAgents(c.org)
+	list, _, err := s.store.APIAgents(c.org)
 	if err != nil {
 		storeError(w, err)
 		return a, "", false
 	}
-	for _, a := range list {
-		if ids[a.ID] == r.PathValue("id") {
-			_, session, _ := pool.SplitID(a.ID)
-			return a, session, true
+	if full, _, session, err := s.resolveAgent(c.org, r.PathValue("id")); err == nil {
+		if i := slices.IndexFunc(list, func(a pool.Agent) bool { return a.ID == full }); i >= 0 {
+			return list[i], session, true
 		}
 	}
-	writeError(w, http.StatusNotFound, "not_found", "no agent you can see has this ID")
+	writeError(w, http.StatusNotFound, "not_found", "no agent or hire you can see has this ID or name")
 	return a, "", false
 }
 
@@ -122,7 +118,7 @@ func (s *Server) keyAuthor(r *http.Request, c apiCaller) (author, error) {
 	a, err := s.personAuthor(r, c.org, c.user)
 	a.origin = func(machine string) *pool.Origin {
 		o := s.apiOrigin(c, machine)
-		if c.may(canStart) {
+		if pool.IsAgentMachine(machine) && c.may(canStart) {
 			o.Requester = c.user
 		}
 		return o
@@ -136,46 +132,6 @@ func (c apiCaller) once(r *http.Request) string {
 		return c.key + "\x00" + k
 	}
 	return ""
-}
-
-func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	var in struct {
-		Text string `json:"text"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if strings.TrimSpace(in.Text) == "" || len(in.Text) > maxAPIText || !utf8.ValidString(in.Text) {
-		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("text is the message, at most %d KB", maxAPIText>>10))
-		return
-	}
-	a, _, ok := s.apiTarget(w, r, c)
-	if !ok {
-		return
-	}
-	id := r.PathValue("id")
-	from, err := s.keyAuthor(r, c)
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	sent, perr := s.sendTo(r.Context(), from, id, Message{Text: in.Text}, c.once(r))
-	switch {
-	case perr != nil:
-		apiFail(w, a.Machine, perr)
-		return
-	case sent.Duplicate:
-		writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
-		return
-	}
-	out := map[string]any{"agent": id, "status": "delivered"}
-	if res := sent.Results[0]; res.DeliveryMethod != "" {
-		out["delivery_method"] = res.DeliveryMethod
-		if res.FallbackReason != "" {
-			out["fallback_reason"] = res.FallbackReason
-		}
-	}
-	writeJSON(w, http.StatusAccepted, out)
 }
 
 // knownDelivery is how a message was delivered as the API documents it, never anything else a daemon says, and why
@@ -273,10 +229,10 @@ func (s *Server) handleAPIAsk(w http.ResponseWriter, r *http.Request, c apiCalle
 		pool.LocalAsk{ID: session, Question: in.Question, From: c.name, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "ask", perr)
 	if perr != nil {
-		apiFail(w, a.Machine, perr)
+		apiFail(w, perr)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "answer": answer})
+	writeJSON(w, http.StatusOK, map[string]string{"answer": answer})
 }
 
 // apiStart is what an API call to start an agent says.
@@ -328,9 +284,12 @@ func (in apiStart) request() (pool.StartRequest, string) {
 	return req, ""
 }
 
-func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCaller) {
+// apiStart starts an agent, by the fields of apiStart sent.
+func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, fields map[string]any) {
 	var in apiStart
-	if !decode(w, r, &in) {
+	raw, _ := json.Marshal(fields)
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
 	req, wrong := in.request()
@@ -346,14 +305,14 @@ func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCal
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWaitFor(0) + time.Minute))
-	raw, perr := s.startOn(r.Context(), c.org, "", "", c.user, s.apiOrigin(c, in.Machine), req, nil)
+	out, perr := s.startOn(r.Context(), c.org, "", "", c.user, s.apiOrigin(c, in.Machine), req, nil)
 	s.recordAPI(r, c, in.Machine, "start", perr)
 	if perr != nil {
-		apiFail(w, in.Machine, perr)
+		apiFail(w, perr)
 		return
 	}
 	var res pool.StartResult
-	if err := json.Unmarshal(raw, &res); err != nil {
+	if err := json.Unmarshal(out, &res); err != nil {
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return
 	}
@@ -375,34 +334,33 @@ func (s *Server) handleAPIStart(w http.ResponseWriter, r *http.Request, c apiCal
 
 // apiStarted is an agent that was just started: as the org lists it, once its machine has reported it, or
 // else as it was asked for.
-func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResult, req pool.StartRequest) (apiAgent, error) {
+func (s *Server) apiStarted(ctx context.Context, c apiCaller, res pool.StartResult, req pool.StartRequest) (apiMember, error) {
 	as := pool.Agent{ID: res.ID, Machine: req.Machine, Kind: req.Kind, Role: pool.RoleMain, Name: req.Name, Cwd: cmp.Or(res.Worktree, req.Dir)}
 	if res.Mux != "" {
 		as.Location = &pool.Location{Mux: res.Mux}
 	}
-	deadline := time.Now().Add(apiAppear)
-	for {
+	for deadline := time.Now().Add(apiAppear); ; time.Sleep(100 * time.Millisecond) {
 		reported, err := s.store.Agents(c.org)
 		if err != nil {
-			return apiAgent{}, err
+			return apiMember{}, err
 		}
-		if !slices.ContainsFunc(reported, func(a pool.Agent) bool { return a.ID == res.ID }) && time.Now().Before(deadline) && ctx.Err() == nil {
-			time.Sleep(100 * time.Millisecond)
+		here := slices.ContainsFunc(reported, func(a pool.Agent) bool { return a.ID == res.ID })
+		if !here && time.Now().Before(deadline) && ctx.Err() == nil {
 			continue
 		}
-		list, ids, err := s.store.APIAgents(c.org, as)
+		list, err := s.apiMembers(c, as)
 		if err != nil {
-			return apiAgent{}, err
+			return apiMember{}, err
 		}
-		at := slices.IndexFunc(list, func(a pool.Agent) bool { return a.ID == res.ID })
+		at := slices.IndexFunc(list, func(m apiMember) bool { return m.Name == res.ID })
 		if at < 0 {
-			return apiAgent{}, fmt.Errorf("%s says it started %q, which is no agent's ID", req.Machine, res.ID)
+			return apiMember{}, fmt.Errorf("%s says it started %q, which is no agent's ID", req.Machine, res.ID)
 		}
-		out := s.apiAgentOf(list[at], ids[res.ID], s.ownerOf(c.org))
-		if list[at].Status == "" {
+		out := list[at]
+		if !here {
 			out.Status = apiStarting
 		}
-		out.Name = req.Name // what its program calls it at first says less
+		out.Title = req.Name // what its program calls it at first says less
 		return out, nil
 	}
 }
@@ -412,10 +370,6 @@ func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCall
 	if !ok {
 		return
 	}
-	if pool.IsAgentMachine(a.Machine) {
-		writeError(w, http.StatusConflict, "hire", "a hire is not stopped through the API; remove it in the console, under Hires")
-		return
-	}
 	force := r.URL.Query().Get("force") == "true"
 	wait := pool.StopWaitFor(nil)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
@@ -423,7 +377,13 @@ func (s *Server) handleAPIStop(w http.ResponseWriter, r *http.Request, c apiCall
 		pool.LocalStop{ID: session, RemoveWorktree: true, Force: force, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "stop", perr)
 	if perr != nil {
-		apiFail(w, a.Machine, perr)
+		switch perr.Code {
+		case "busy":
+			perr = pool.Errorf(perr.Code, "the agent is in the middle of something; add ?force=true to stop it anyway")
+		case pool.CodeUncommitted:
+			perr = pool.Errorf(perr.Code, "the agent has work it has not committed; add ?force=true to stop it and throw that work away")
+		}
+		apiFail(w, perr)
 		return
 	}
 	var res pool.StopResult

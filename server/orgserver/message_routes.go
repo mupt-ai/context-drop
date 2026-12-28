@@ -141,7 +141,7 @@ func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c web
 	}
 	q := r.URL.Query()
 	conv := q.Get("conv")
-	msgs, older, newer, err := s.store.Messages(org, c.reader(), conv, messageWindow{before: q.Get("before"), after: q.Get("after"), around: q.Get("around")})
+	msgs, older, newer, err := s.store.Messages(org, c.reader(), conv, messageWindow{before: q.Get("before"), after: q.Get("after"), around: q.Get("around"), limit: messagePage})
 	if err != nil {
 		storeError(w, err)
 		return

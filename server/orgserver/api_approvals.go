@@ -132,7 +132,7 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 	_, perr := s.call(r.Context(), c.org, a.Machine, pool.CallDecide,
 		pool.LocalDecide{ID: session, Asking: asking, Allow: allow, Reason: strings.TrimSpace(in.Reason), Origin: s.apiOrigin(c, a.Machine)})
 	if perr != nil {
-		apiFail(w, a.Machine, perr)
+		apiFail(w, perr)
 		return
 	}
 	status := "denied"

@@ -102,7 +102,7 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 	graph := func(key string) (out struct {
 		Conversations []apiConversation `json:"conversations"`
 	}) {
-		l.get(key, "/v1/conversations", &out)
+		l.get(key, "/v1/messages/graph", &out)
 		return out
 	}
 	mine, others := graph(l.makeKey(l.bob, "graph").Key), graph(l.makeKey(l.ada, "graph").Key)
@@ -180,7 +180,7 @@ func TestAPersonReadsAndAnswersWithTheirKey(t *testing.T) {
 	}
 
 	two := read("").Messages[0].ID
-	if status, _, _ := l.do(key, "POST", "/v1/messages", map[string]string{"reply_to": two, "text": "ship it"}); status != http.StatusOK {
+	if status, _, _ := l.do(key, "POST", "/v1/messages/"+two+"/reply", map[string]string{"text": "ship it"}); status != http.StatusOK {
 		t.Fatalf("answer: %d", status)
 	}
 	got := desk.sent[len(desk.sent)-1]
@@ -188,7 +188,7 @@ func TestAPersonReadsAndAnswersWithTheirKey(t *testing.T) {
 		t.Errorf("the agent got %+v, from %+v", got, got.Origin)
 	}
 	// Nobody answers a message that was not sent to them.
-	if status, _, _ := l.do(l.makeKeyTo(l.bob, "app", canMessage).Key, "POST", "/v1/messages", map[string]string{"reply_to": two, "text": "no"}); status != http.StatusNotFound {
+	if status, _, _ := l.do(l.makeKeyTo(l.bob, "app", canMessage).Key, "POST", "/v1/messages/"+two+"/reply", map[string]string{"text": "no"}); status != http.StatusNotFound {
 		t.Errorf("Bob answers Ada's message: %d", status)
 	}
 }

@@ -123,10 +123,13 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	desk := l.work(l.ada, "desk", pool.AcceptOrg)
 	mine := l.work(l.ada, "adas-own", pool.AcceptMine)
 	key := l.makeKeyTo(l.ada, "phone", canMessage).Key
-	path := "/v1/agents/" + l.idOn(key, "desk") + "/messages"
+	to := l.idOn(key, "desk")
+	say := func(text string, header ...string) (int, map[string]any, string) {
+		return l.do(key, "POST", "/v1/messages", map[string]string{"to": to, "text": text}, header...)
+	}
 
-	status, out, _ := l.do(key, "POST", path, map[string]string{"text": "Also check mobile"})
-	if status != http.StatusAccepted || out["status"] != "delivered" || len(out) != 2 {
+	status, out, _ := say("Also check mobile")
+	if sent, _ := out["results"].([]any); status != http.StatusOK || len(sent) != 1 || sent[0].(map[string]any)["id"] != to || sent[0].(map[string]any)["delivered"] != true {
 		t.Fatalf("send: %d, %v", status, out)
 	}
 	if got := desk.sent[0]; got.Text != "Also check mobile" || got.From != "Ada Lovelace" || got.ReplyTo != "ada" || !got.AsPerson || !got.Origin.Human {
@@ -135,7 +138,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 
 	// Sent again after a dropped answer, it is delivered once; one that was refused can be tried again.
 	for range 2 {
-		if status, _, _ := l.do(key, "POST", path, map[string]string{"text": "Once"}, "Idempotency-Key", "a"); status >= 300 {
+		if status, _, _ := say("Once", "Idempotency-Key", "a"); status >= 300 {
 			t.Fatalf("send with a key: %d", status)
 		}
 	}
@@ -143,39 +146,39 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 		t.Errorf("delivered %d messages, want 2", len(desk.sent))
 	}
 	desk.run()
-	l.do(key, "POST", path, map[string]string{"text": "Gone"}, "Idempotency-Key", "b")
+	say("Gone", "Idempotency-Key", "b")
 	desk.run(named("Fix the tests", "idle", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
 	waitFor(t, "a refused message to go through", func() bool {
-		status, _, _ := l.do(key, "POST", path, map[string]string{"text": "Gone"}, "Idempotency-Key", "b")
-		return status == http.StatusAccepted
+		status, _, _ := say("Gone", "Idempotency-Key", "b")
+		return status == http.StatusOK
 	})
 
-	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Something else"}, "Idempotency-Key", "a"); status != http.StatusConflict || code != "conflict" {
+	if status, _, code := say("Something else", "Idempotency-Key", "a"); status != http.StatusConflict || code != "conflict" {
 		t.Errorf("another message under a used key: %d %s", status, code)
 	}
 
 	// A try whose answer never came is not said to have arrived.
 	slow := hash(strings.Join([]string{"lab", l.keyID(key), "c", "desk/cc-00000001"}, "\x00"))
-	if mine, _, err := l.server.store.claimSend(slow, "lab", "Slow"); !mine || err != nil {
+	if mine, _, err := l.server.store.claimSend(slow, "lab", "\x00Slow"); !mine || err != nil {
 		t.Fatal(mine, err)
 	}
-	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Slow"}, "Idempotency-Key", "c"); status != http.StatusConflict || code != "unconfirmed" {
+	if status, _, code := say("Slow", "Idempotency-Key", "c"); status != http.StatusConflict || code != "unconfirmed" {
 		t.Errorf("again while the first is on its way: %d %s", status, code)
 	}
 
 	// Each machine says whose messages it takes, and its own person's are.
-	own := "/v1/agents/" + l.idOn(key, "adas-own") + "/messages"
-	if status, _, _ := l.do(key, "POST", own, map[string]string{"text": "hi"}); status != http.StatusAccepted || len(mine.sent) != 1 {
+	hi := map[string]string{"to": l.idOn(key, "adas-own"), "text": "hi"}
+	if status, _, _ := l.do(key, "POST", "/v1/messages", hi); status != http.StatusOK || len(mine.sent) != 1 {
 		t.Errorf("Ada to her own machine: %d", status)
 	}
 	bobs := l.makeKeyTo(l.bob, "phone", canMessage).Key
-	if status, _, code := l.do(bobs, "POST", own, map[string]string{"text": "hi"}); status != http.StatusForbidden || code != "not_allowed" {
+	if status, _, code := l.do(bobs, "POST", "/v1/messages", hi); status != http.StatusForbidden || code != "not_allowed" {
 		t.Errorf("Bob to a machine that takes only Ada's: %d %s", status, code)
 	}
-	if status, _, _ := l.do(key, "POST", "/v1/agents/agent_nope/messages", map[string]string{"text": "hi"}); status != http.StatusNotFound {
+	if status, _, _ := l.do(key, "POST", "/v1/messages", map[string]string{"to": "agent_nope", "text": "hi"}); status != http.StatusNotFound {
 		t.Errorf("to nobody: %d", status)
 	}
-	if status, _, _ := l.do(key, "POST", path, map[string]string{"text": " "}); status != http.StatusBadRequest {
+	if status, _, _ := say(" "); status != http.StatusBadRequest {
 		t.Errorf("an empty message: %d", status)
 	}
 }
@@ -274,28 +277,22 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	owner := l.makeKeyTo(l.ada, "owner", canMessage).Key
 	guest := l.makeKeyTo(l.bob, "guest", canMessage).Key
 	id := l.idOn(owner, machine)
-	path := "/v1/agents/" + id + "/messages"
 	send := func(key, text string, headers ...string) (int, map[string]any) {
 		t.Helper()
-		status, out, _ := l.do(key, "POST", path, map[string]string{"text": text}, headers...)
+		status, out, _ := l.do(key, "POST", "/v1/messages", map[string]string{"to": id, "text": text}, headers...)
 		return status, out
 	}
 	expect := func(name string, status int, out map[string]any, code int, method, reason string) {
 		t.Helper()
-		fields := 2
-		if method != "" {
-			fields++
+		results, _ := out["results"].([]any)
+		if status != code || code < 300 && len(results) != 1 {
+			t.Fatalf("%s: HTTP %d, %v; want %d", name, status, out, code)
 		}
-		if reason != "" {
-			fields++
-		}
-		if code == http.StatusOK {
-			fields++
-		}
-		gotMethod, _ := out["delivery_method"].(string)
-		gotReason, _ := out["fallback_reason"].(string)
-		if status != code || out["agent"] != id || out["status"] != "delivered" || gotMethod != method || gotReason != reason || len(out) != fields || (code == http.StatusOK && out["duplicate"] != true) {
-			t.Fatalf("%s: HTTP %d, %v; want %d %q %q", name, status, out, code, method, reason)
+		got := results[0].(map[string]any)
+		gotMethod, _ := got["delivery_method"].(string)
+		gotReason, _ := got["fallback_reason"].(string)
+		if got["id"] != id || got["delivered"] != true || gotMethod != method || gotReason != reason {
+			t.Fatalf("%s: %v; want %q %q", name, out, method, reason)
 		}
 		receipt, _ := json.Marshal(out)
 		t.Logf("%s | HTTP %d | %s", name, status, receipt)
@@ -313,24 +310,24 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	}
 	const guestLine = "[context-drop] From a person in your org: Bob. Reply with: cdrop send bob \"...\"\n\n"
 	status, out := send(owner, "owner prompt")
-	expect("Empty input", status, out, http.StatusAccepted, "claude_terminal", "")
+	expect("Empty input", status, out, http.StatusOK, "claude_terminal", "")
 	if enters.Load() != 1 || pasted.Load() != "owner prompt" {
 		t.Fatal("the terminal did not submit the owner's prompt")
 	}
 
 	input.Store("❯ synthetic draft must stay out of the receipt")
 	status, out = send(owner, "fallback prompt", "Idempotency-Key", "demo")
-	expect("Input unavailable", status, out, http.StatusAccepted, "claude_peer_socket", "claude_input_unavailable")
+	expect("Input unavailable", status, out, http.StatusOK, "claude_peer_socket", "claude_input_unavailable")
 	expectPeer("fallback prompt")
 	status, out = send(owner, "fallback prompt", "Idempotency-Key", "demo")
 	expect("Idempotent retry", status, out, http.StatusOK, "", "")
 
 	input.Store("❯ ")
 	status, out = send(owner, "/synthetic-command")
-	expect("Command-like text", status, out, http.StatusAccepted, "claude_peer_socket", "claude_text_not_typable")
+	expect("Command-like text", status, out, http.StatusOK, "claude_peer_socket", "claude_text_not_typable")
 	expectPeer("/synthetic-command")
 	status, out = send(guest, "guest prompt")
-	expect("Teammate's key", status, out, http.StatusAccepted, "claude_peer_socket", "")
+	expect("Teammate's key", status, out, http.StatusOK, "claude_peer_socket", "")
 	expectPeer(guestLine + "guest prompt")
 	if enters.Load() != 1 {
 		t.Fatal("a fallback or teammate's message was submitted into the terminal")
@@ -338,12 +335,12 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 
 	failSubmit.Store(true)
 	status, out = send(owner, "failed terminal submit")
-	if status < 400 || out["delivery_method"] != nil || out["fallback_reason"] != nil || enters.Load() != 2 {
+	if status < 400 || out["results"] != nil || enters.Load() != 2 {
 		t.Fatalf("failed terminal submit: HTTP %d, %v", status, out)
 	}
 	// A submit failure is not retried by socket, since the text may already be in the pane.
 	status, out = send(guest, "final peer prompt")
-	expect("Peer after failed submit", status, out, http.StatusAccepted, "claude_peer_socket", "")
+	expect("Peer after failed submit", status, out, http.StatusOK, "claude_peer_socket", "")
 	expectPeer(guestLine + "final peer prompt")
 
 	write("busy.tmp", fmt.Sprintf(`{"pid":42,"sessionId":"synthetic","cwd":"/fixture","status":"busy","messagingSocketPath":%q}`, sock))
@@ -351,7 +348,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, out = send(owner, "busy recipient prompt")
-	expect("Agent not idle", status, out, http.StatusAccepted, "claude_peer_socket", "claude_not_idle")
+	expect("Agent not idle", status, out, http.StatusOK, "claude_peer_socket", "claude_not_idle")
 	expectPeer("busy recipient prompt")
 }
 
@@ -381,14 +378,14 @@ func TestAKeyDoesOnlyWhatItWasMadeFor(t *testing.T) {
 	desk := l.work(l.ada, "desk", pool.AcceptOrg, pool.StartOrg)
 	read, message := l.makeKeyTo(l.ada, "read", canRead).Key, l.makeKeyTo(l.ada, "message", canMessage).Key
 	id := l.idOn(read, "desk")
-	start := map[string]string{"prompt": "go", "machine": "desk", "harness": "claude", "path": "/app"}
+	start := map[string]string{"kind": "agent", "prompt": "go", "machine": "desk", "harness": "claude", "path": "/app"}
 	for _, try := range []struct {
 		key, method, path string
 		body              any
 	}{
-		{read, "POST", "/v1/agents/" + id + "/messages", map[string]string{"text": "hi"}},
-		{read, "POST", "/v1/agents", start}, {message, "POST", "/v1/agents", start},
-		{message, "DELETE", "/v1/agents/" + id, nil},
+		{read, "POST", "/v1/messages", map[string]string{"to": id, "text": "hi"}},
+		{read, "POST", "/v1/members", start}, {message, "POST", "/v1/members", start},
+		{message, "DELETE", "/v1/members/" + id, nil},
 	} {
 		if status, _, code := l.do(try.key, try.method, try.path, try.body); status != http.StatusForbidden || code != "not_allowed" {
 			t.Errorf("%s %s: %d %s", try.method, try.path, status, code)
@@ -405,16 +402,16 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	desk.result = pool.StartResult{ID: "desk/cc-00000002"}
 	key := l.makeKeyTo(l.ada, "ci", canStart).Key
 	start := func(key string, more ...string) (int, map[string]any, string) {
-		in := map[string]string{"prompt": "Fix the flaky checkout test\nIt fails on CI.", "machine": "desk", "harness": "claude", "path": "/app"}
+		in := map[string]string{"kind": "agent", "prompt": "Fix the flaky checkout test\nIt fails on CI.", "machine": "desk", "harness": "claude", "path": "/app"}
 		for i := 0; i+1 < len(more); i += 2 {
 			in[more[i]] = more[i+1]
 		}
-		return l.do(key, "POST", "/v1/agents", in)
+		return l.do(key, "POST", "/v1/members", in)
 	}
 	l.idOn(key, "desk")
 
 	status, out, _ := start(key, "branch", "fix-checkout", "base", "origin/main")
-	if status != http.StatusCreated || out["name"] != "Fix the flaky checkout test" || out["machine"] != "desk" {
+	if status != http.StatusCreated || out["title"] != "Fix the flaky checkout test" || out["agent"].(map[string]any)["machine"] != "desk" {
 		t.Fatalf("start: %d, %v", status, out)
 	}
 	got := desk.started[0]
@@ -423,7 +420,7 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	}
 	// It is the person's agent whose key started it, under the ID the start gave.
 	id, _ := out["id"].(string)
-	if mine := l.apiAgents(key, "?owner=me"); !slices.ContainsFunc(mine, func(a apiAgent) bool { return a.ID == id }) {
+	if mine := l.apiAgents(key, "?owner=me"); !slices.ContainsFunc(mine, func(a apiMember) bool { return a.ID == id }) {
 		t.Errorf("the agent started is not among %+v", mine)
 	}
 
@@ -432,7 +429,7 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	if status, _, code := start(bobs); status != http.StatusForbidden || code != "not_allowed" {
 		t.Errorf("Bob starting on Ada's machine: %d %s", status, code)
 	}
-	if status, _, _ := l.do(bobs, "DELETE", "/v1/agents/"+id, nil); status != http.StatusForbidden {
+	if status, _, _ := l.do(bobs, "DELETE", "/v1/members/"+id, nil); status != http.StatusForbidden {
 		t.Errorf("Bob stopping Ada's agent: %d", status)
 	}
 	for _, bad := range [][]string{{"prompt", ""}, {"harness", "emacs"}, {"path", "app"}, {"open_in", "desktop"}, {"base", "main"}} {
@@ -454,17 +451,17 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 	desk.mu.Lock()
 	desk.refuses = pool.Errorf(pool.CodeUncommitted, "worktree has uncommitted changes")
 	desk.mu.Unlock()
-	if status, _, code := l.do(key, "DELETE", "/v1/agents/"+id, nil); status != http.StatusConflict || code != "uncommitted" {
+	if status, _, code := l.do(key, "DELETE", "/v1/members/"+id, nil); status != http.StatusConflict || code != "uncommitted" {
 		t.Errorf("stop with work left: %d %s", status, code)
 	}
-	if status, out, _ := l.do(key, "DELETE", "/v1/agents/"+id+"?force=true", nil); status != http.StatusOK || out["status"] != "ended" || out["id"] != id {
+	if status, out, _ := l.do(key, "DELETE", "/v1/members/"+id+"?force=true", nil); status != http.StatusOK || out["status"] != "ended" || out["id"] != id {
 		t.Errorf("stop: %d %v", status, out)
 	}
 	desk.mu.Lock()
 	desk.kept = "it wrote a file as it ended"
 	desk.mu.Unlock()
 	waitFor(t, "the stopped agent to go", func() bool { return len(l.apiAgents(key, "")) == 1 })
-	if _, out, _ := l.do(key, "DELETE", "/v1/agents/"+l.idOn(key, "desk")+"?force=true", nil); out["status"] != "ended" || !strings.Contains(out["warning"].(string), "it wrote a file") {
+	if _, out, _ := l.do(key, "DELETE", "/v1/members/"+l.idOn(key, "desk")+"?force=true", nil); out["status"] != "ended" || !strings.Contains(out["warning"].(string), "it wrote a file") {
 		t.Errorf("stop that left the copy: %v", out)
 	}
 	if last := desk.stopped[len(desk.stopped)-1]; last.ID != "cc-00000001" || !last.RemoveWorktree {

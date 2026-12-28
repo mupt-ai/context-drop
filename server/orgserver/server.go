@@ -48,6 +48,8 @@ type Server struct {
 	ExtensionsOff bool
 	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
 	Registry *sdk.MemoryRegistry
+	// mux is every route of the server's, and api the API's (registerAPI).
+	mux, api *http.ServeMux
 	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
 	ExtSecret string
 	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
@@ -437,6 +439,10 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 	return func(w http.ResponseWriter, r *http.Request) {
 		r = untracked(r)
 		tok := bearer(r)
+		if strings.HasPrefix(tok, apiKeyPrefix) {
+			s.api.ServeHTTP(w, r) // a person's key or an app's: the path is the API's, not an org's
+			return
+		}
 		// A machine the server hosts is the server's own, so its credential is asked nothing more.
 		if k, ok := s.hostedCaller(tok); ok && k.org == r.PathValue("org") {
 			h(w, r, caller{org: k.org, machine: k.name, host: hash(tok)})
