@@ -217,7 +217,7 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 			"--key). The server tries the model first, and keeps the key sealed.",
 		Example: "  cdrop hire create ops\n" +
 			"  cdrop hire create sam --machines laptop\n" +
-			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
+			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny send_to_agents\n" +
 			"  cdrop hire create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
 			"  cdrop hire create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),
@@ -294,7 +294,7 @@ func hireEditCommand(env hireEnv) *cobra.Command {
 		Example: "  cdrop hire edit ops --channels all\n" +
 			"  cdrop hire edit ops --prompt-file ops.md\n" +
 			"  cdrop hire edit ops --prompt ''\n" +
-			"  cdrop hire edit ops --deny bash --allow message_agent\n" +
+			"  cdrop hire edit ops --deny bash --allow send_to_agents\n" +
 			"  cdrop hire edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

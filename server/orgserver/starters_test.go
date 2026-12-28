@@ -128,7 +128,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	laptop.agents = append(laptop.agents, inPane("cx-0000000c", "%3", time.Now()), inPane("cc-0000000d", "%4", time.Now()))
 	laptop.mu.Unlock()
 	waitFor(t, "the new agents to show", func() bool { return len(o.server.agents(org)) == 3 })
-	text, err := o.server.CallTool(context.Background(), Caller{Org: org}, "list_agents",
+	text, err := o.server.CallTool(context.Background(), Caller{Org: org}, "members",
 		json.RawMessage(`{"started_by":"devbox/cc-00000009"}`))
 	if err != nil || !strings.Contains(text, "laptop/cx-0000000c") || !strings.Contains(text, "started by devbox/cc-00000009") {
 		t.Fatalf("listing did not claim the pending start: %s (%v)", text, err)
@@ -213,7 +213,7 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 	list := func(caller Caller, filter, cwd string, want map[string]string) string {
 		t.Helper()
 		args, _ := json.Marshal(map[string]string{"started_by": filter, "cwd": cwd})
-		text, err := o.server.CallTool(t.Context(), caller, "list_agents", args)
+		text, err := o.server.CallTool(t.Context(), caller, "members", args)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -110,7 +110,7 @@ func newAccounts(t *testing.T, exts ...sdk.Extension) (*org, *logintest.Provider
 	return &org{Org: o}, p
 }
 func newAgents(t *testing.T, _ string) *hires.Ext {
-	return orgtest.NewAgents(t, "message_slack", "read_slack")
+	return orgtest.NewAgents(t, "read_slack")
 }
 func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person) (*browser, orgserver.User) {
 	return orgtest.SignInAs(t, o.Org, p, who)

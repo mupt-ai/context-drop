@@ -271,7 +271,7 @@ func overheardText(w writer, as string, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s), in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
 		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
 		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\nslack app: %s\n\n%s", w.known(), w.ID, ev.Channel, ev.Channel, ev.TS, ev.TS, as, content(ev))
+		"to: %s\nchannel: %s\nthread: %s\nts: %s\nslack app: %s\n\n%s", w.known(), w.ID, ev.Channel, ref(ev.Channel, ev.TS), ev.Channel, ev.TS, ev.TS, as, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

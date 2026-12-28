@@ -357,7 +357,7 @@ type Limiter interface {
 type Reach struct {
 	// Kind is the extension's name.
 	Kind string
-	// Tool is the hire tool name being checked (e.g. "message_slack" or "read_slack").
+	// Tool is the hire tool name being checked (e.g. "send_to_slack" or "read_slack").
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	// Person is that person's user ID in the org, from the account they linked; empty for someone who
@@ -398,15 +398,17 @@ type RepoScoper interface {
 	AgentRepoScope(org, machine, host, directTool string) ([]string, error)
 }
 
-// ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
-// agent_messages) from inside the server, and how much it may do with them.
+// ToolCaller is who calls the org's tools (members, read_agent, ask_agent, send, agent_messages) from inside the
+// server, and how much it may do with them.
 type ToolCaller struct {
 	// Name is what the caller is called, such as "ops".
 	Name string
 	// UserID and For are the person it speaks for, or else Machine is the machine it speaks as.
 	UserID, For, Machine string
-	// Access is one of read:mine, read, send:mine, send.
-	Access string
+	// Sends are the destinations it may send to: "agents", "people", and extensions by name. People, when set, are the
+	// only ones of the org's it messages, by user ID.
+	Sends  []string
+	People []string
 	// Machines, when not nil, are the only machines whose agents it reads and messages; Mine keeps it to
 	// the machines of the person it speaks for.
 	Machines []string

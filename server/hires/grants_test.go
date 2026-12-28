@@ -1,0 +1,77 @@
+package hires
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
+)
+
+// A hire stored when it had a tool for each place it sent to reaches the same places and no others: its grants are
+// renamed as it is read, once, and an extension from elsewhere that still has a tool of an old name keeps it denied.
+func TestStoredGrantsKeepTheirReach(t *testing.T) {
+	posts := []sdk.RegisteredTool{
+		{Extension: "slack", Connected: true, Tool: sdk.ToolSpec{Name: "send_to_slack"}},
+		{Extension: "linear", Connected: true, Tool: sdk.ToolSpec{Name: "send_to_linear"}},
+		{Extension: "fax", Connected: true, Tool: sdk.ToolSpec{Name: "message_fax"}},
+	}
+	for name, tc := range map[string]struct {
+		stored string
+		sends  string
+		others []string // of members, reply, and message_fax, what it has
+	}{
+		"nothing denied":         {`{}`, "agents people slack linear", []string{"members", "reply", "message_fax"}},
+		"agents denied":          {`{"denied": ["message_agent"]}`, "people slack linear", []string{"members", "reply", "message_fax"}},
+		"slack denied":           {`{"denied": ["message_slack"]}`, "agents linear", []string{"members", "reply", "message_fax"}},
+		"made with a catalog":    {`{"denied": ["app:", "app:message_slack", "app:message_linear", "message_linear"]}`, "agents people slack", []string{"members", "reply"}},
+		"no place left":          {`{"denied": ["app:", "app:message_slack", "app:message_linear", "message_linear", "message_slack"]}`, "agents", []string{"members", "reply"}},
+		"given one later":        {`{"denied": ["app:", "app:message_slack"], "enabled_writes": ["message_linear"]}`, "agents people slack linear", []string{"members", "reply"}},
+		"lists, apps, and faxes": {`{"denied": ["list_people", "message_app", "message_fax"]}`, "agents slack linear", nil},
+		"already renamed":        {`{"grants": 1, "denied": ["send_to_people"]}`, "agents slack linear", []string{"members", "reply", "message_fax"}},
+	} {
+		var c hire
+		requiretest.NoError(t, json.Unmarshal([]byte(tc.stored), &c))
+		for range 2 { // stored again, it reads the same
+			tools := agentToolsWithSources(c, posts, func() []sdk.AgentSource { return nil })
+			var sends, others []string
+			for _, tool := range tools {
+				if to, ok := strings.CutPrefix(tool, hireapi.SendsTo); ok {
+					sends = append(sends, to)
+				} else if slices.Contains([]string{"members", "reply", "message_fax"}, tool) {
+					others = append(others, tool)
+				}
+			}
+			if strings.Join(sends, " ") != tc.sends || !slices.Equal(others, tc.others) {
+				t.Errorf("%s: it sends to %v and has %v, want %s and %v", name, sends, others, tc.sends, tc.others)
+			}
+			raw, _ := json.Marshal(c)
+			c = hire{}
+			requiretest.NoError(t, json.Unmarshal(raw, &c))
+		}
+	}
+}
+
+// A hire that speaks for its person starts agents as them, but not for a message that came with an API key that may
+// not: whoever owns the machine is asked then.
+func TestAKeyedMessageIsNotItsPersonsRequest(t *testing.T) {
+	c := hire{Name: "ops", Owner: "u_ada", Permissions: hireapi.Permissions{DelegateCreator: true}, Turn: "m"}
+	for _, tc := range []struct {
+		j    job
+		want string
+	}{
+		{job{ID: "m"}, "u_ada"},
+		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada"}, ""},
+		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada", Requester: "u_ada"}, "u_ada"},
+		{job{ID: "m", OrgKey: "key_2", App: &pool.App{Message: "1"}}, ""},
+	} {
+		c.Pending = []job{tc.j}
+		if got := (&Ext{}).toolCaller("acme", c); got.Requester != tc.want || got.Keyed != (tc.j.OrgKey != "") {
+			t.Errorf("%+v: requester %q, keyed %t", tc.j, got.Requester, got.Keyed)
+		}
+	}
+}

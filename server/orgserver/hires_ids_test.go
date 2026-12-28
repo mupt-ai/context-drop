@@ -20,7 +20,7 @@ func TestAHireGoesByItsName(t *testing.T) {
 	_, desk := o.people(t)
 	ops, name := o.ops(t), hireapi.Machine("ops")
 	tell(t, o.c, name, "list agents")
-	got := said(t, o.c, name, "tool list_agents:")
+	got := said(t, o.c, name, "tool members:")
 	requiretest.That(t, strings.Contains(got, name+" · pi") && !strings.Contains(got, ops), "it listed %q, want itself as %s", got, name)
 	if res, err := o.c.Read(ctx, name, pool.ReadOptions{}); err != nil || res.Agent.ID != ops {
 		t.Fatalf("reading %s: %+v %v, want %s", name, res.Agent, err, ops)
@@ -106,7 +106,7 @@ func TestAWorkerActsOnlyAsTheHireItRunsFor(t *testing.T) {
 	stalledOn(t, worker, func() { tell(t, o.c, ops, "stall once") })
 	turn := worker.Given()[0]
 	as := asHire(o.org, turn)
-	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}, "turn": turn.ID, "scope": turn.Scope}
+	tool := map[string]any{"tool": "members", "args": map[string]any{}, "turn": turn.ID, "scope": turn.Scope}
 	must(t, as, "agents/tool", tool, nil)
 	// The hire's credential is no joined machine's: it takes no daemon's connection, and invites nobody.
 	for method, path := range map[string]string{"GET": "connect", "POST": "invite"} {

@@ -171,16 +171,16 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		if _, got := o.slackTool(t, ops, ask("E4", "read C0000DEP", 4), "read_slack"); !strings.Contains(got, "ship it") || !slices.Equal(o.slack.auths("conversations.history"), []string{"Bearer xoxb-own"}) {
 			t.Fatalf("invited read: %q", got)
 		}
-		if _, got := o.slackTool(t, ops, ask("E5", "post in C0000OTH: hello", 5), "message_slack"); !strings.Contains(got, "was not given channel C0000OTH") {
+		if _, got := o.slackTool(t, ops, ask("E5", "post in C0000OTH: hello", 5), "send"); !strings.Contains(got, "was not given channel C0000OTH") {
 			t.Fatalf("uninvited post: %q", got)
 		}
 		if _, got := o.slackTool(t, ops, ask("E6", "read C0000OTH", 6), "read_slack"); !strings.Contains(got, "was not given channel C0000OTH") || len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
 			t.Fatalf("uninvited read: %q", got)
 		}
-		o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil)
-		o.slackJournalEntry(t, ops, ask("E7", "still failing?", 7), "message_slack denied", func(e slackJournalEntry) bool {
-			return e.Role == "tool" && e.Name == "message_slack" && strings.Contains(e.Result, "was not given message_slack") ||
-				e.Role == "assistant" && e.Text == "tool message_slack: no such tool"
+		o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_slack", "send_to_agents", "send_to_people"}}, nil)
+		o.slackJournalEntry(t, ops, ask("E7", "still failing?", 7), "send denied", func(e slackJournalEntry) bool {
+			return e.Role == "tool" && e.Name == "send" && strings.Contains(e.Result, "were not given send") ||
+				e.Role == "assistant" && e.Text == "tool send: no such tool"
 		})
 		requiretest.Equal(t, len(o.posts()), 3)
 	})

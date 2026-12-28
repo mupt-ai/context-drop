@@ -12,9 +12,9 @@ import (
 var fakeWorkers sync.Map // by URL
 
 // NewAgents creates a hires.Ext backed by a fake worker, which FakeWorkerOf returns.
-func NewAgents(t *testing.T, postTool, readTool string) *hires.Ext {
+func NewAgents(t *testing.T, readTool string) *hires.Ext {
 	t.Helper()
-	w := workertest.NewFakeWorker(t, postTool, readTool)
+	w := workertest.NewFakeWorker(t, readTool)
 	fakeWorkers.Store(w.URL, w)
 	return &hires.Ext{
 		Every:       20 * time.Millisecond,

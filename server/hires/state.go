@@ -98,8 +98,9 @@ type hire struct {
 	Repos        []string `json:"repos,omitempty"`
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
-	// Denied are the tools taken away from it.
+	// Denied are the tools taken away from it. Grants is set once its grants are in today's names (see renameGrants).
 	Denied []string `json:"denied,omitempty"`
+	Grants int      `json:"grants,omitempty"`
 	// EnabledWrites also holds explicit grants for opt-in reads. Keep the stored key.
 	EnabledWrites []string `json:"enabled_writes,omitempty"`
 	// Prompt is what whoever made it told it to do and be, added to its system prompt.
@@ -124,9 +125,6 @@ type hire struct {
 	// while it is.
 	Turn string `json:"turn,omitempty"`
 }
-
-// maxPeerText is the longest message one hire sends another, in bytes.
-const maxPeerText = 16 << 10
 
 // maxConvos is how many conversations a hire remembers being reached in.
 const maxConvos = 200
@@ -327,6 +325,7 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
+	c.renameGrants()
 	if in.Policy != nil {
 		if string(in.Policy) == "null" {
 			return errors.New("missing hire permissions")

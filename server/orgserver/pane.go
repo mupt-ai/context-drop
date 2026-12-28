@@ -11,7 +11,7 @@ import (
 func paneAgent(id string) (machine, session string, err error) {
 	machine, session, ok := pool.SplitID(id)
 	if !ok || pool.IsAgentMachine(machine) {
-		return "", "", pool.Errorf("bad_request", "name a coding agent by its full machine/session ID from list_agents")
+		return "", "", pool.Errorf("bad_request", "name a coding agent by its full machine/session ID from members")
 	}
 	return machine, session, nil
 }

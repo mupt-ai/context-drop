@@ -124,25 +124,6 @@ func (e *Ext) Name() string { return Name }
 // Capabilities implements sdk.Capable.
 func (e *Ext) Capabilities() []string { return []string{Name} }
 
-// HandleMethod implements sdk.MethodHandler.
-func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
-	if method != "message_linear" {
-		return false
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
-		return true
-	}
-	said, err := e.CallTool(r.Context(), c, method, raw)
-	if err != nil {
-		sdk.Fail(w, asPoolError(err))
-		return true
-	}
-	sdk.WriteJSON(w, http.StatusOK, said)
-	return true
-}
-
 // Owns reports whether a target is a Linear issue.
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, Prefix) }
 

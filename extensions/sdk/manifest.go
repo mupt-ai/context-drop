@@ -196,6 +196,9 @@ type SendWording struct {
 
 // ToolSpec declares an MCP and/or hire tool provided by an extension.
 type ToolSpec struct {
+	// Name is what the model calls it by. One for hires called send_to_ and the extension's name is no tool of its own but
+	// leave to send there: the hire's send tool, whose description ends with this one's, then takes the extension's
+	// send targets.
 	Name        string          `json:"name"`
 	Label       string          `json:"label,omitempty"`
 	Description string          `json:"description"`

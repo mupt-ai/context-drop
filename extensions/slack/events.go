@@ -560,8 +560,8 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 }
 
 // frontText is a person's message as the org's front agent gets it. The front agent answers with its
-// own tools rather than a command, so it is given what those take: the channel, and the thread an
-// answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM. note,
+// own tools rather than a command, so it is given what those take: where an answer
+// goes, and the channel and thread to read. A message in a channel is answered in a thread under it, and a DM in the DM. note,
 // when set, says the message is addressed to someone else, and as is the app it came through, as react_slack takes it.
 func frontText(w writer, opened, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
@@ -575,7 +575,7 @@ func frontText(w writer, opened, note, as string, ev event) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Slack message from %s (user %s), in %s.\nchannel: %s\n", w.known(), w.ID, where, ev.Channel)
+	fmt.Fprintf(&b, "Slack message from %s (user %s), in %s.\nto: %s\nchannel: %s\n", w.known(), w.ID, where, ref(ev.Channel, thread), ev.Channel)
 	if thread != "" {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}

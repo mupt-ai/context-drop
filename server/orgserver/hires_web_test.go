@@ -80,7 +80,7 @@ func TestConsoleHireCRUDAndOwnership(t *testing.T) {
 	// Tool edits target a specific hire instance via ?agent= and reject stale IDs.
 	opsID := adaView["ops"].Agent
 	runCalls(t,
-		callCase{l.ada, "PUT", "agents/ops?agent=agent-ops/pi-old", map[string][]string{"deny": {"list_agents"}}, 409},
+		callCase{l.ada, "PUT", "agents/ops?agent=agent-ops/pi-old", map[string][]string{"deny": {"members"}}, 409},
 		callCase{l.ada, "PUT", "agents/ops?agent=" + opsID, map[string][]string{"deny": {"ask_agent", "stop_agent"}}, 200},
 	)
 	var edited consoleAgent
@@ -199,7 +199,7 @@ func TestConsoleMessagingAndMachineIsolation(t *testing.T) {
 	labCall(t, l.bob, "POST", "agents/ops/messages", map[string]string{"text": "hello from Bob"}, nil, 202)
 	waitFor(t, "shared reply", func() bool { return fixtureHandledOnce(t, l.org, "lab", a.Agent, "hello from Bob") })
 	for _, msg := range []struct{ text, tool string }{
-		{"tell desk/cc-00000002: hello", "message_agent"},
+		{"tell desk/cc-00000002: hello", "send"},
 		{"start claude on desk as Fix Build: fix it", "start_agent"},
 	} {
 		labCall(t, l.bob, "POST", "agents/ops/messages", map[string]string{"text": msg.text, "requester": "Ada"}, nil, 202)

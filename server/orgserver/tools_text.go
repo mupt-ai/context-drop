@@ -46,7 +46,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller) string {
 		}
 	}
 	if len(active) > 0 {
-		// Like list_agents, use only the agents reported by the machines (already filtered
+		// Like members, use only the agents reported by the machines (already filtered
 		// by sharing on the daemon), and only on machines this caller can read.
 		for _, a := range s.agents(c.Org) {
 			if _, ok := active[a.Machine]; ok && a.Role == pool.RoleMain && a.Status != pool.StatusOffline {

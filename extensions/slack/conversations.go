@@ -166,7 +166,7 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 
 // reachOf is a conversation as an extension that limits where machines reach is told of it.
 func (e *Ext) reachOf(org string, conv conversation, read bool) sdk.Reach {
-	tool := "message_slack"
+	tool := "send_to_slack"
 	if read {
 		tool = "read_slack"
 	}

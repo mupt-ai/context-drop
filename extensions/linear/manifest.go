@@ -3,7 +3,6 @@ package linear
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -93,13 +92,10 @@ func (e *Ext) Manifest() sdk.Manifest {
 func linearToolSpecs() []sdk.ToolSpec {
 	return []sdk.ToolSpec{
 		{
-			Name:        "message_linear",
+			Name:        "send_to_linear",
 			Label:       "Comment",
-			Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["issue","text"],"properties":{"issue":{"type":"string","description":"The issue, like ENG-123"},"text":{"type":"string","description":"The comment"}}}`),
+			Description: "On Linear: linear:ENG-123 comments on that issue. Later comments on it come back to you.",
 			Audience:    []sdk.ToolAudience{sdk.AudienceHires},
-			Method:      "message_linear",
-			Sends:       true,
 		},
 	}
 }
@@ -133,34 +129,6 @@ func linearCommandSpecs() []sdk.CommandSpec {
 			Short: "Show the org's Linear workspace",
 		},
 	}
-}
-
-// CallTool implements sdk.ToolHandler.
-func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, toolName string, args json.RawMessage) (string, error) {
-	if !c.May(Name) {
-		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
-	}
-	if toolName != "message_linear" {
-		return "", pool.Errorf("not_found", "linear has no tool %q", toolName)
-	}
-	var in struct {
-		Issue string `json:"issue"`
-		Text  string `json:"text"`
-	}
-	if err := json.Unmarshal(args, &in); err != nil {
-		return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
-	}
-	issue := strings.TrimPrefix(strings.TrimSpace(in.Issue), Prefix)
-	if issue == "" {
-		return "", pool.Errorf("bad_request", "give an issue like ENG-123")
-	}
-	agent := cmp.Or(c.ReplyTo, c.Machine)
-	from := cmp.Or(e.host.AgentName(c.Org, agent), agent, c.Mod)
-	res, perr := e.Send(ctx, c, Prefix+issue, in.Text, from, agent)
-	if perr != nil {
-		return "", perr
-	}
-	return "sent to " + res.ID, nil
 }
 
 // HandleCommand implements sdk.CommandHandler for `cdrop linear install|uninstall|status`.
@@ -259,8 +227,6 @@ var (
 	_ sdk.Extension      = (*Ext)(nil)
 	_ sdk.Manifested     = (*Ext)(nil)
 	_ sdk.Capable        = (*Ext)(nil)
-	_ sdk.MethodHandler  = (*Ext)(nil)
-	_ sdk.ToolHandler    = (*Ext)(nil)
 	_ sdk.CommandHandler = (*Ext)(nil)
 	_ sdk.Publisher      = (*Ext)(nil)
 	_ sdk.Summarizer     = (*Ext)(nil)

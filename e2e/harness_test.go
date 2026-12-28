@@ -329,7 +329,7 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		fLinear = newFakeLinearAPI()
 		t.Cleanup(fLinear.Close)
 	}
-	fWorker := workertest.NewFakeWorker(t, "message_slack", "read_slack")
+	fWorker := workertest.NewFakeWorker(t, "read_slack")
 
 	corePort := freePort(t)
 	modsPort := freePort(t)

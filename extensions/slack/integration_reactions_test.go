@@ -100,7 +100,7 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 	}
 	turn := turnOf(t, w, "fixture")
 	call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
-	for _, tool := range []string{"react_slack", "message_slack", "read_slack"} {
+	for _, tool := range []string{"react_slack", "send_to_slack", "read_slack"} {
 		err := call.Post(ctx, "agents/tool", map[string]string{"tool": tool, "turn": turn.ID, "scope": turn.Scope}, nil)
 		requiretest.That(t, err != nil && strings.Contains(err.Error(), "not given "+tool), "tool %s with Slack disabled: %v", tool, err)
 	}

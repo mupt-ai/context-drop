@@ -97,7 +97,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	// Channel traffic does not grant posting; only an explicit channel grant does.
 	o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000030.000000"))
 	o.sendTo(t, ops, "post in C0000DEP: the deploy is out")
-	if got := said(t, o.c, ops, "tool message_slack:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given channel C0000DEP") || len(o.posts()) != 0 {
+	if got := said(t, o.c, ops, "tool send:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given channel C0000DEP") || len(o.posts()) != 0 {
 		t.Fatalf("ungranted channel post: %q posts=%v", got, o.posts())
 	}
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
@@ -107,13 +107,13 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 		t.Fatalf("posted %v", got)
 	}
 
-	// Denying message_agent prevents messaging machine agents while still answering Slack.
-	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"message_agent"}}, nil)
+	// Denying send_to_agents prevents messaging machine agents while still answering Slack.
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_agents"}}, nil)
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.dm(t, "E2", "still there?", "1700000060.000000")
-	waitFor(t, "DM answer without message_agent", func() bool { return len(o.posts()) == 2 })
+	waitFor(t, "DM answer without send_to_agents", func() bool { return len(o.posts()) == 2 })
 	requiretest.Equal(t, o.laptop.SentCount(), 0)
 
 	// Linked Slack accounts attribute turns to their machine owner in separate private journals.
@@ -130,11 +130,11 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 
 	// Personal hire reaches only granted machines/people and rejects other members' machines.
 	o.sendTo(t, mine, "list agents")
-	if got := said(t, o.c, mine, "tool list_agents:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
-		t.Fatalf("Ada hire list_agents: %q", got)
+	if got := said(t, o.c, mine, "tool members:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
+		t.Fatalf("Ada hire members: %q", got)
 	}
 	o.sendTo(t, mine, "post in @bob: hello")
-	requiretest.Contains(t, said(t, o.c, mine, "tool message_slack:"), "messages only Ada directly")
+	requiretest.Contains(t, said(t, o.c, mine, "tool send:"), "messages only Ada directly")
 	before := len(o.posts())
 	o.sendTo(t, mine, "post in @alex: hello")
 	waitFor(t, "DM to Ada", func() bool { return len(o.posts()) == before+1 })

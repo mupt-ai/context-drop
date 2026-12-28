@@ -48,7 +48,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	}
 	said(t, o.c, id, "still here")
 	tell(t, o.c, id, "tell agent-triage: loop")
-	requiretest.Contains(t, said(t, o.c, id, "tool message_agent:"), "that is you")
+	requiretest.Contains(t, said(t, o.c, id, "tool send:"), "that is you")
 	requiretest.NoError(t, rename("dispatch", "ops"))
 	requiretest.NoError(t, o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil))
 	requiretest.NoError(t, o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil))

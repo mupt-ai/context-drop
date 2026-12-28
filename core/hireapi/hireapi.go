@@ -146,10 +146,19 @@ type List struct {
 // address it by: agent-<name>. Its full ID, the machine and its session, is that one agent's alone.
 func Machine(name string) string { return pool.AgentPrefix + name }
 
-// Tools are the core tools a hire can do, by the names its model calls them.
-// Extension tools are added dynamically from the org server's extension registry.
-var Tools = []string{"list_agents", "list_people", "list_machines", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", "request_machine_access", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
+// Tools are the core tools a hire can be given. Its model has them by these names, but for the ones that start with
+// SendsTo: it has one tool, send, for all the destinations it was given. Extension tools are added dynamically from
+// the org server's extension registry, and so are the destinations an extension reaches (send_to_slack).
+var Tools = []string{"members", "list_machines", "read_agent", SendsTo + SendAgents, SendsTo + SendPeople, "reply", "ask_agent",
+	"start_agent", "stop_agent", "request_machine_access", "peek_pane", "send_keys", "list_sessions", "agent_messages", "list_mods", "call_mod", "bash", "read", "write", "edit"}
+
+// SendsTo starts the name of each grant to send somewhere: to the org's agents, its people, or the places one of its
+// extensions reaches, by the extension's name.
+const (
+	SendsTo    = "send_to_"
+	SendAgents = "agents"
+	SendPeople = "people"
+)
 
 // AppRequest is `hire app`: give a hire an app of its own where people message it, or take its apps away.
 type AppRequest struct {

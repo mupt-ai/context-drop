@@ -65,7 +65,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
 		return
 	}
-	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
+	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) && (in.Tool != sendTool || len(e.sendsTo(r.Context(), c.Org, ch)) == 0) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
@@ -88,11 +88,9 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 // server as the hire.
 func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (string, error) {
 	var a struct {
-		ID       string          `json:"id"`
-		Text     string          `json:"text"`
-		Question string          `json:"question"`
-		Name     string          `json:"name"`
-		Input    json.RawMessage `json:"input"`
+		Text  string          `json:"text"`
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
 	}
 	// Core tools decode into a; extension tools pass raw in.Args straight through the registry.
 	_ = json.Unmarshal(in.Args, &a)
@@ -103,7 +101,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	switch in.Tool {
 	case requestMachineAccess:
 		return e.toolMachineAccess(ctx, org, ch, in)
-	case "list_agents", "list_people", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
+	case "members", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
 		caller := e.toolCaller(org, ch)
 		switch in.Tool {
 		case "start_agent", "stop_agent", "send_keys":
@@ -114,16 +112,10 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 			caller.Starts = ch.has("start_agent")
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
-	case "message_agent":
-		id := strings.TrimSpace(a.ID)
-		if machine, _, ok := pool.SplitID(id); pool.IsAgentAddress(id) || ok && pool.IsAgentMachine(machine) {
-			return e.messagePeer(ctx, org, ch, id, a.Text)
-		}
-		args, _ := json.Marshal(map[string]any{"id": id, "text": a.Text, "wait_seconds": 0})
-		if _, err := e.host.CallTool(ctx, org, e.toolCaller(org, ch), "send_to_agent", args); err != nil {
-			return "", err
-		}
-		return delivered(id), nil
+	case sendTool:
+		caller := e.toolCaller(org, ch)
+		caller.Sends = e.sendsTo(ctx, org, ch)
+		return e.host.CallTool(ctx, org, caller, sendTool, in.Args)
 	case appTool:
 		return e.appReply(ctx, auth, org, ch, a.Text)
 	case "list_mods":
@@ -153,38 +145,11 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
 }
 
-// messagePeer sends another of the org's hires a message, which it takes or refuses by its
-// own rules (runner.admits). The sender learns nothing of a recipient that does not take its messages,
-// not even that it is there. A recipient that hears only its person takes none, answers included.
-func (e *Ext) messagePeer(ctx context.Context, org string, ch hire, id, text string) (string, error) {
-	if id == ch.id(org) || id == hireapi.Machine(ch.Name) {
-		return "", errors.New("that is you")
-	}
-	if len(text) > maxPeerText {
-		return "", fmt.Errorf("the message is %d bytes, and one to a hire may be %d at most", len(text), maxPeerText)
-	}
-	args, _ := json.Marshal(map[string]any{"id": id, "text": text})
-	if _, err := e.host.CallTool(ctx, org, e.toolCaller(org, ch), "send_to_agent", args); err != nil {
-		var perr *pool.Error
-		if errors.As(err, &perr) && (perr.Code == "forbidden" || perr.Code == "not_found" || perr.Code == "offline") {
-			return "", fmt.Errorf("%s did not take the message: no hire with that ID takes messages from you, or it is not running right now", id)
-		}
-		return "", err
-	}
-	return delivered(id), nil
-}
-
-func delivered(id string) string {
-	return "Delivered to " + id + ". What it sends back comes to you as a message."
-}
-
-// toolCaller is a hire as the org's tools know it: the machines it was given, whom it speaks for, and
-// whether it messages agents.
+// toolCaller is a hire as the org's tools know it: the machines it was given, whom it speaks for, and whom it messages.
 func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
-	send := ch.has("message_agent")
-	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
-	if send {
-		tc.Access = "send"
+	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
+	if ch.People == hireapi.PeopleOwner {
+		tc.People = []string{ch.Owner}
 	}
 	if ch.DelegateCreator {
 		// It speaks for its person: the machines they added take its messages as theirs.

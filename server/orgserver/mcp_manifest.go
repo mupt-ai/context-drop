@@ -42,7 +42,7 @@ type mcpFlag struct {
 }
 
 // mcpNamePrefixes are the first words of the core tools' names, which a connection may not have: one
-// named "list" with a tool "agents" would be taken for list_agents.
+// named "read" with a tool "agent" would be taken for read_agent.
 var mcpNamePrefixes = []string{"list", "read", "message", "ask", "start", "stop", "peek", "send", "agent", "call"}
 
 // mcpName is a connection's name when none was given: its host's, without what every host has.

@@ -14,6 +14,63 @@ import (
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
 var sandboxTools = []string{"bash", "read", "write", "edit"}
 
+// renameGrants puts the grants of a hire stored before everyone was a member in today's names, once. It had a tool for
+// each place it sent to (message_agent, message_slack) and one to answer apps, where leave to send there is now a grant.
+// It wrote to people only where an extension reaches them, so one denied every such place is denied the org's people.
+func (c *hire) renameGrants() {
+	if c.Grants > 0 {
+		return
+	}
+	c.Grants = 1
+	today := func(names []string) (out []string) {
+		for _, name := range names {
+			tool, kept := strings.CutPrefix(name, appCatalog)
+			place, sent := strings.CutPrefix(tool, "message_")
+			switch {
+			case tool == "message_agent":
+				tool = hireapi.SendsTo + hireapi.SendAgents
+			case tool == "message_app":
+				tool = appTool
+			case tool == "list_agents", tool == "list_people":
+				tool = "members"
+			case sent:
+				tool = hireapi.SendsTo + place
+				out = append(out, name) // an extension from elsewhere may still have a tool by this name
+			}
+			if kept {
+				tool = appCatalog + tool
+			}
+			out = append(out, tool)
+		}
+		return out
+	}
+	c.Denied, c.EnabledWrites = today(c.Denied), today(c.EnabledWrites)
+	place := func(name string) bool {
+		return strings.HasPrefix(name, hireapi.SendsTo) && name != hireapi.SendsTo+hireapi.SendAgents
+	}
+	left := slices.ContainsFunc(c.Denied, func(name string) bool {
+		name, kept := strings.CutPrefix(name, appCatalog)
+		return kept && place(name) && !slices.Contains(c.Denied, name)
+	})
+	if slices.ContainsFunc(c.Denied, place) && !left {
+		c.Denied = append(c.Denied, hireapi.SendsTo+hireapi.SendPeople)
+	}
+}
+
+// sendTool is how a hire sends anywhere it was given leave to (hireapi.SendsTo).
+const sendTool = "send"
+
+// sendsTo are the destinations a hire may send to now: agents, people, and extensions by name.
+func (e *Ext) sendsTo(ctx context.Context, org string, c hire) []string {
+	var out []string
+	for _, t := range e.agentTools(ctx, org, c) {
+		if to, ok := strings.CutPrefix(t, hireapi.SendsTo); ok {
+			out = append(out, to)
+		}
+	}
+	return out
+}
+
 // A registry lookup also asks each extension for its connection status. Use one
 // snapshot for a response, never shared across requests or authorization checks.
 type toolCatalog []sdk.RegisteredTool

@@ -36,7 +36,7 @@ type fakeWorker struct {
 }
 
 func newFakeWorker(t *testing.T) *fakeWorker {
-	w := &fakeWorker{FakeWorker: workertest.NewFakeWorker(t, "message_ext", "read_ext")}
+	w := &fakeWorker{FakeWorker: workertest.NewFakeWorker(t, "read_ext")}
 	w.Subscriptions = func(action, provider, state string, credentials json.RawMessage) (int, any) {
 		return w.subs.serve(action, provider, state, credentials)
 	}
@@ -488,7 +488,7 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 		return settled == len(online)
 	})
 	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Machines: []string{"mini", "legacy", "gone", "no-start", "unknown", "empty", "refused"},
-		Deny: []string{"list_agents"}})
+		Deny: []string{"members"}})
 	tell(t, o.c, ops, "call list_machines {}")
 	want := `tool list_machines: empty: online, lets you start agents, 0 active agents
   No start folders.

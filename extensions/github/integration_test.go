@@ -196,7 +196,7 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 }
 
 func TestNewHireGitHubGrants(t *testing.T) {
-	p := orgtest.NewAgents(t, "", "")
+	p := orgtest.NewAgents(t, "")
 	o := orgtest.NewOrg(t, p, &github.Ext{})
 	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
 	var st hireapi.Status

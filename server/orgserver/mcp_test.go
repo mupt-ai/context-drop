@@ -28,7 +28,7 @@ type mcpLab struct {
 
 func newMCPLab(t *testing.T) mcpLab {
 	t.Helper()
-	ext := orgtest.NewAgents(t, "", "")
+	ext := orgtest.NewAgents(t, "")
 	l := orgtest.NewLab(t, ext)
 	l.Server.MCP = mcpremote.NewClient(true)
 	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-12-20T10:00:00Z")}}

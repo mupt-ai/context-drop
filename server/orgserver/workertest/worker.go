@@ -25,7 +25,6 @@ const WorkerSecret = "worker-secret"
 type FakeWorker struct {
 	*httptest.Server
 
-	PostTool string
 	ReadTool string
 
 	Stall                bool
@@ -108,8 +107,8 @@ type computer struct {
 const MeteredSeconds = 7
 
 var (
-	channelRE = regexp.MustCompile(`(?m)^channel: (\S+)$`)
-	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
+	channelRE = regexp.MustCompile(`(?m)^to: (\S+)$`)
+	channelID = regexp.MustCompile(`^[CDG][A-Z0-9]{7,}$`)
 	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
 	readRE    = regexp.MustCompile(`^read (\S+)$`)
@@ -132,8 +131,8 @@ type Entry struct {
 	Images []WorkerImage `json:"images,omitempty"`
 }
 
-func NewFakeWorker(t *testing.T, post, read string) *FakeWorker {
-	f := &FakeWorker{PostTool: post, ReadTool: read}
+func NewFakeWorker(t *testing.T, read string) *FakeWorker {
+	f := &FakeWorker{ReadTool: read}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.ServeHTTP))
 	t.Cleanup(f.Close)
 	return f
@@ -479,11 +478,11 @@ func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools 
 	name, args := "", map[string]any{}
 	switch m := postInRE.FindStringSubmatch(said); {
 	case strings.HasPrefix(said, "app: "):
-		name, args = "message_app", map[string]any{"text": strings.TrimPrefix(said, "app: ")}
+		name, args = "reply", map[string]any{"text": strings.TrimPrefix(said, "app: ")}
 	case strings.HasPrefix(said, "run: "):
 		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
-		name, args = f.PostTool, map[string]any{"to": m[1], "text": m[2]}
+		name, args = "send", map[string]any{"to": channelID.ReplaceAllString(m[1], "slack:$0"), "text": m[2]}
 	case readRE.MatchString(said):
 		name, args = f.ReadTool, map[string]any{"channel": readRE.FindStringSubmatch(said)[1]}
 	case startRE.MatchString(said):
@@ -505,20 +504,17 @@ func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools 
 	case listRE.MatchString(said):
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
-		name = "list_agents"
+		name = "members"
 	case tellRE.MatchString(said):
 		m := tellRE.FindStringSubmatch(said)
-		name, args = "message_agent", map[string]any{"id": m[1], "text": m[2]}
+		name, args = "send", map[string]any{"to": m[1], "text": m[2]}
 	case channelRE.MatchString(text):
-		name, args = f.PostTool, map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
-		if m := threadRE.FindStringSubmatch(text); m != nil {
-			args["thread"] = m[1]
-		}
+		name, args = "send", map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
 	case fromAgent.MatchString(text) && !strings.HasPrefix(said, "you said: "):
 
-		name, args = "message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(text)[1], "text": "you said: " + said}
+		name, args = "send", map[string]any{"to": fromAgent.FindStringSubmatch(text)[1], "text": "you said: " + said}
 	case fromApp.MatchString(text):
-		name, args = "message_app", map[string]any{"text": "you said: " + said}
+		name, args = "reply", map[string]any{"text": "you said: " + said}
 	default:
 		return done(Entry{Role: "assistant", Text: "handled: " + said})
 	}

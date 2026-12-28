@@ -349,7 +349,7 @@ func TestSteerHandoffAndParkedScope(t *testing.T) {
 	}
 	p.scopePolicy = "p1"
 	requiretest.Equal(t, len(p.runnable()), 0)
-	p.Denied = []string{"message_agent"}
+	p.Denied = []string{"send_to_agents"}
 	requiretest.NoError(t, p.archiveParked(first.ID))
 	p.Denied = nil
 	gen2 := p.inputScope(job{ID: "next", Sender: "alpha"})

@@ -177,7 +177,7 @@ func (e *Ext) MayReach(org, machine string, r sdk.Reach) error {
 		if r.Read {
 			tool = "read_" + r.Kind
 		} else {
-			tool = "message_" + r.Kind
+			tool = hireapi.SendsTo + r.Kind
 		}
 	}
 	switch {

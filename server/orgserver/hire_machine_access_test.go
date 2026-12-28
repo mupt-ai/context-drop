@@ -148,7 +148,7 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if status, _ := f.decide(f.bob, match[1], true); status != 410 {
 		t.Fatal(status)
 	}
-	requiretest.Contains(t, f.chat(f.bob, `call list_agents {"machine":"fixture-desk"}`, "list_agents", 1), "fixture-desk/cc-00000001")
+	requiretest.Contains(t, f.chat(f.bob, `call members {"machine":"fixture-desk"}`, "members", 1), "fixture-desk/cc-00000001")
 	if got := f.chat(f.bob, start, "start_agent", 2); !strings.Contains(got, "Started fixture-desk/cc-0000000a") || !strings.Contains(got, "Ask the machine owner to stop") || strings.Contains(got, "stop_agent") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
@@ -159,7 +159,7 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.bob, start, "start_agent", 4); !strings.Contains(got, "does not have approved start access") || f.machine.starts() != 1 {
 		t.Fatal(got)
 	}
-	if got := f.chat(f.bob, `call list_agents {"machine":"fixture-desk"}`, "list_agents", 2); strings.Contains(got, "fixture-desk/cc-00000001") {
+	if got := f.chat(f.bob, `call members {"machine":"fixture-desk"}`, "members", 2); strings.Contains(got, "fixture-desk/cc-00000001") {
 		t.Fatal(got)
 	}
 	if row := f.machineRow(f.bob); !row.Revoked || len(row.Pending) != 0 {

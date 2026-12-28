@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -18,9 +20,6 @@ import (
 // The org's tools are what a hire does in an org: list its agents, read one, ask about one, message one,
 // start or stop one, and read what agents said to each other. A message hands an agent its next prompt, so
 // the machine that runs the agent still decides whether to take it (pool.AcceptMine).
-
-// accessSend is the Access of a caller that may message agents; any other only reads.
-const accessSend = "send"
 
 // Caller is the hire that calls the org's tools.
 type Caller struct {
@@ -143,7 +142,7 @@ func (s *Server) mayControl(c Caller, machine string, given func(string) bool) e
 	case !c.Starts:
 		return fmt.Errorf("%s cannot start or stop agents", c.Name)
 	case !pool.ValidMachineName(machine):
-		return fmt.Errorf("%q is not a machine name; list_agents shows the machines' names", machine)
+		return fmt.Errorf("%q is not a machine name; members shows the machines' names", machine)
 	case !given(machine):
 		return fmt.Errorf("%s was not given machine %s; request access in Hire Settings", c.Name, machine)
 	case s.hirePolicy(c, machine).ID != "":
@@ -194,8 +193,8 @@ const (
 // whose text is meant for the hire.
 func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.RawMessage) (string, error) {
 	switch name {
-	case "list_agents":
-		return s.toolListAgents(c, args)
+	case "members":
+		return s.toolMembers(c, args)
 	case "list_machines":
 		return s.listMachines(ctx, c), nil
 	case "list_sessions":
@@ -204,8 +203,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		return s.toolReadAgent(ctx, c, args)
 	case "ask_agent":
 		return s.toolAskAgent(ctx, c, args)
-	case "send_to_agent":
-		return s.toolSendToAgent(ctx, c, args)
+	case "send":
+		return s.toolSend(ctx, c, args)
 	case "agent_messages":
 		return s.toolAgentMessages(c, args)
 	case "peek_pane":
@@ -232,7 +231,8 @@ func (s *Server) readable(c Caller, id string) (full, machine, session string, e
 	return s.resolveAgent(c.Org, id)
 }
 
-func (s *Server) toolListAgents(c Caller, args json.RawMessage) (string, error) {
+// toolMembers lists who is in the org: its people and groups, and the agents on the machines the hire was given.
+func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 	var in struct {
 		pool.Selector
 		StartedBy string `json:"started_by"`
@@ -241,6 +241,28 @@ func (s *Server) toolListAgents(c Caller, args json.RawMessage) (string, error) 
 		return "", err
 	}
 	in.ID, in.All = "", false
+	others, err := s.peopleAndGroups(c.Org, c.requester())
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, m := range others {
+		if in.StartedBy != "" || !in.Matches(m.Agent) {
+			continue
+		}
+		line := m.ID + " · " + m.Kind
+		if m.Kind == pool.KindPerson { // who is in a group may be an agent the hire was not given
+			line += " · " + m.Name + " · " + m.Owner.Email
+		}
+		if m.You {
+			line += " · who you are working for now"
+		}
+		lines = append(lines, line)
+	}
+	people := strings.Join(lines, "\n")
+	if in.Kind == pool.KindPerson || in.Kind == pool.KindGroup {
+		return cmp.Or(people, "There is no "+in.Kind+" in "+c.Org+"."), nil
+	}
 	if in.StartedBy == "me" {
 		in.StartedBy = c.ReplyTo
 	}
@@ -249,7 +271,11 @@ func (s *Server) toolListAgents(c Caller, args json.RawMessage) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return listAgents(c.Org, snapshot, in.Selector, given, f, s.ownerOf(c.Org)), nil
+	agents := listAgents(c.Org, snapshot, in.Selector, given, f, s.ownerOf(c.Org))
+	if people == "" {
+		return agents, nil
+	}
+	return people + "\n\n" + agents, nil
 }
 
 func (s *Server) toolListSessions(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
@@ -326,44 +352,98 @@ func (s *Server) toolAskAgent(ctx context.Context, c Caller, args json.RawMessag
 	return out.Answer, nil
 }
 
-// toolSendToAgent hands an agent a message as its next prompt. What it answers comes to the hire as a
-// message of its own.
-func (s *Server) toolSendToAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+// maxPeerText is the longest message one hire sends another, in bytes.
+const maxPeerText = 16 << 10
+
+// maySendTo says why a hire may not send a message of size bytes to a member or place, or nil. The machines it was given
+// are people's, so it messages another hire whichever those are.
+func (s *Server) maySendTo(c Caller, id string, size int) error {
+	to, what := "", id
+	switch {
+	case pool.IsPersonID(id):
+		to, what = hireapi.SendPeople, "people"
+	case isAgent(id):
+		to, what = hireapi.SendAgents, "agents"
+	default:
+		if ext, ok := s.registry().Owns(c.Org, id); ok {
+			to = ext.Manifest().Name
+		}
+	}
+	machine, _, _ := splitAgent(id)
+	hire := pool.IsAgentMachine(machine)
+	switch {
+	case !slices.Contains(c.Sends, to):
+		return fmt.Errorf("%s was not given leave to message %s", c.Name, what)
+	case id == c.ReplyTo || hire && machine == c.hire():
+		return fmt.Errorf("that is you")
+	case hire && size > maxPeerText:
+		return fmt.Errorf("the message is %d bytes, and one to a hire may be %d at most", size, maxPeerText)
+	case to == hireapi.SendAgents && !hire && !s.given(c)(machine):
+		return fmt.Errorf("%s was not given machine %s", c.Name, machine)
+	case to == hireapi.SendPeople && c.People != nil && !slices.Contains(c.People, id):
+		return fmt.Errorf("%s messages only the person it works for", c.Name)
+	}
+	return nil
+}
+
+// toolSend sends a hire's message to whoever to names, as anyone's is sent, where the hire was given leave to send. It
+// learns nothing of a hire that does not take its messages, not even that it is there.
+func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
-		ID   string `json:"id"`
+		To   string `json:"to"`
 		Text string `json:"text"`
 	}
 	_ = json.Unmarshal(args, &in)
-	if c.Access != accessSend {
-		return "", fmt.Errorf("%s is read-only here: it cannot message agents", c.Name)
+	if perr := checkText(in.Text); perr != nil {
+		return "", perr
 	}
-	if strings.TrimSpace(in.Text) == "" {
-		return "", fmt.Errorf("the message is empty")
-	}
-	// The machines a hire was given are people's, so it messages another hire whichever those are. The
-	// other decides whether it takes the message (hires.runner.admits), and nothing here lets it be read.
-	machine, _, err := splitAgent(in.ID)
-	if err != nil {
-		return "", err
-	}
-	if !pool.IsAgentMachine(machine) && !s.given(c)(machine) {
-		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
-	}
-	id, machine, _, err := s.resolveAgent(c.Org, in.ID)
-	switch {
-	case err != nil:
-		return "", err
-	case machine == c.hire():
-		return "", fmt.Errorf("that is you")
+	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
+	ids, perr := s.resolve(c.Org, c.requester(), in.To)
+	if perr != nil && perr.Code == "not_found" {
+		return "", untaken
+	} else if perr != nil {
+		return "", perr
 	}
 	from := s.members(c.Org)(c.ReplyTo)
 	from.Name = c.from()
-	res := s.sendEach(ctx, author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, via: viaTools,
-		origin: func(machine string) *pool.Origin { return s.originOf(c, machine) }}, []string{id}, Message{Text: in.Text})[0]
-	if res.Error != nil {
-		return "", res.Error
+	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
+	caller.ReplyTo = c.ReplyTo
+	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
+		origin: func(machine string) *pool.Origin { return s.originOf(c, machine) }}
+	var said, refused []string
+	may := ids[:0:0]
+	for _, id := range ids {
+		if err := s.maySendTo(c, id, len(in.Text)); err != nil {
+			refused = append(refused, err.Error())
+		} else {
+			may = append(may, id)
+		}
 	}
-	return "Delivered to " + id + ".", nil
+	for _, r := range s.sendEach(ctx, a, may, Message{Text: in.Text}) {
+		machine, _, _ := pool.SplitID(r.ID)
+		if pool.IsAgentAddress(r.ID) {
+			machine = r.ID
+		}
+		if pool.IsPersonID(r.ID) {
+			r.ID = s.store.nameOf(r.ID)
+		}
+		switch {
+		case r.Error != nil && pool.IsAgentMachine(machine) && slices.Contains([]string{"forbidden", "not_found", "offline"}, r.Error.Code):
+			refused = append(refused, untaken.Error())
+		case r.Error != nil:
+			refused = append(refused, r.Error.Error())
+		case r.Reason != "":
+			said = append(said, "Saved for "+r.ID+": "+r.Reason+".")
+		case r.TS != "" && strings.HasSuffix(r.ID, "/"+r.TS):
+			said = append(said, "Posted at the top of "+strings.TrimSuffix(r.ID, "/"+r.TS)+". A thread under it is "+r.ID+".")
+		default:
+			said = append(said, "Delivered to "+r.ID+". What it sends back comes to you as a message.")
+		}
+	}
+	if len(said) == 0 {
+		return "", errors.New(cmp.Or(strings.Join(refused, "\n"), "nobody is in "+in.To))
+	}
+	return strings.Join(append(said, refused...), "\n"), nil
 }
 
 func (s *Server) toolAgentMessages(c Caller, args json.RawMessage) (string, error) {
@@ -510,7 +590,7 @@ func splitAgent(id string) (machine, session string, err error) {
 	}
 	machine, session, ok := pool.SplitID(id)
 	if !ok {
-		return "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; list_agents gives them", id)
+		return "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
 	}
 	return machine, session, nil
 }
@@ -539,7 +619,7 @@ func (s *Server) resolveAgent(org, id string) (full, machine, session string, er
 	}
 	machine, session, ok := pool.SplitID(full)
 	if !ok {
-		return "", "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; list_agents gives them", id)
+		return "", "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
 	}
 	return full, machine, session, nil
 }
@@ -569,7 +649,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 		stop = " Ask the machine owner to stop it when done; scoped launch access cannot close terminals."
 	}
 	if out.ID == "" {
-		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), cmp.Or(out.Status, "starting"))
+		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). members will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), cmp.Or(out.Status, "starting"))
 		if out.Status == pool.LaunchNotRegistered || out.Status == pool.LaunchWaitingForSetup {
 			if !out.Sent {
 				text += " Prompt delivery was not confirmed."
@@ -587,7 +667,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 	if out.Sent {
 		text += " It has the prompt, and what it sends back comes to you as a message."
 	} else {
-		text += " The prompt was not delivered: send it with message_agent."
+		text += " The prompt was not delivered: send it with send."
 	}
 	return text + stop, nil
 }

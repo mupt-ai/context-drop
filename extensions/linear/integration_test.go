@@ -150,10 +150,10 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 }
 
 func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
-	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, "", ""))
+	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, ""))
 	ctx := context.Background()
 	var st hireapi.Status
-	if err := c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"message_linear"}}, &st); err != nil {
+	if err := c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"send_to_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
@@ -163,7 +163,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	if _, err := c.Send(ctx, pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call message_linear {"issue":"ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call send {"to":"linear:ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "the hire's comment", func() bool {

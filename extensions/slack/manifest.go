@@ -73,18 +73,14 @@ func ExtensionManifest() sdk.Manifest {
 			},
 			{
 				HireDefault: true,
-				Name:        "message_slack",
+				Name:        "send_to_slack",
 				Label:       "Post",
-				Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
-					"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
-					"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
-					"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
-					"people messaged you in, and DMs with the people you may message.",
-				InputSchema: json.RawMessage(`{"type":"object","required":["to","text"],"properties":{"to":{"type":"string","description":"A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person"},"text":{"type":"string","description":"The message, in Slack's mrkdwn"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"}}}`),
-				Audience:    []sdk.ToolAudience{sdk.AudienceHires},
-				Method:      "message_slack",
-				Safe:        false,
-				Sends:       true,
+				Description: "On Slack: slack:CHANNEL_ID posts in a channel or a DM, slack:CHANNEL_ID/TS in a thread, #channel by name, and " +
+					"@USER_ID or @name DMs someone, as the org's app. A Slack message says what answers it, after to. This is the only way " +
+					"anyone on Slack hears from you. Write in Slack's mrkdwn. Replies in a thread you posted in, and DMs to the app, come " +
+					"back to you. You may post only where you were let: the channels you were given or your own bot was invited to, " +
+					"conversations people messaged you in, and DMs with the people you may message.",
+				Audience: []sdk.ToolAudience{sdk.AudienceHires},
 			},
 			{
 				HireDefault: true,

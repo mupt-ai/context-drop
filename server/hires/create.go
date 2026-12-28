@@ -124,7 +124,7 @@ func (e *Ext) nameFree(org, name string) error {
 func draft(in hireapi.Settings, m maker) hire {
 	usesOrgs := in.SenderPlan || (in.Front != nil && *in.Front) || in.E2BSaved ||
 		(!hireapi.IsSub(in.Provider) && (in.KeySaved || strings.TrimSpace(in.Key) == ""))
-	c := hire{Name: in.Name, Session: newSession(), Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC(), Machines: []string{}}
+	c := hire{Name: in.Name, Session: newSession(), Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC(), Machines: []string{}, Grants: 1}
 	c.CreatorEdits = m.user != "" && (!m.admin || !usesOrgs)
 	c.MemberConsole = in.SenderPlan
 	c.PrivateHistory = m.user != "" && !in.SenderPlan

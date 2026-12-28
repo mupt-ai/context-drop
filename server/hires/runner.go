@@ -531,7 +531,7 @@ func heading(in pool.LocalSend, now time.Time) string {
 	case in.Origin != nil && in.Origin.Human:
 		return fmt.Sprintf("[%s] From a person in the org: %s.", at, from)
 	case strings.TrimSpace(in.ReplyTo) != "":
-		return fmt.Sprintf("[%s] From agent %s. message_agent with id %s reaches it, if this calls for an answer.", at, in.ReplyTo, in.ReplyTo)
+		return fmt.Sprintf("[%s] From agent %s. send with to %s reaches it, if this calls for an answer.", at, in.ReplyTo, in.ReplyTo)
 	case from != "":
 		return fmt.Sprintf("[%s] Not from a person in the org: %s.", at, from)
 	}

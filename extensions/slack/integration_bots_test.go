@@ -186,7 +186,7 @@ func TestHireBotTerminalLifecycleAndReplyRouting(t *testing.T) {
 	if got := answer("hi"); got["channel"] != "D0000ALX" || got["thread_ts"] != nil || o.slack.auths("chat.postMessage")[0] != "Bearer xoxb-own" {
 		t.Fatalf("top-level DM: %v", got)
 	}
-	if _, got := o.slackTool(t, ops, "1700000070.000000", "message_slack"); !strings.Contains(got, "sent to channel D0000ALX, at the top of the DM") {
+	if _, got := o.slackTool(t, ops, "1700000070.000000", "send"); !strings.Contains(got, "Posted at the top of slack:D0000ALX.") {
 		t.Fatalf("tool result = %q", got)
 	}
 	o.botEvent(t, appID, "own-signing", "E2", threadEvent("U0000ALX", "D0000ALX", "1700000070.000000", "in a thread", "1700000071.000000"))

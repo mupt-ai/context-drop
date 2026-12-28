@@ -30,9 +30,9 @@ func systemPrompt(org string, c hire, cloned bool) string {
 	default:
 		fmt.Fprintf(&reach, "- Agents: only the ones on the machines %s.\n", strings.Join(c.Machines, ", "))
 	}
-	if c.has("message_agent") {
+	if c.has(hireapi.SendsTo + hireapi.SendAgents) {
 		// A hire's machine is nobody's, so the machines it was given do not keep it from the others.
-		reach.WriteString("- The org's other hires: message_agent reaches them as agent-NAME or by full ID, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
+		reach.WriteString("- The org's other hires: send reaches them by name, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
 	}
 	if c.MemberConsole && c.People == hireapi.PeopleOwner {
 		fmt.Fprintf(&reach, "- People: anyone in the org may message you in the console. You may DM only %s.\n", cmp.Or(c.OwnerName, "the person who made you"))
@@ -97,16 +97,16 @@ Messages reach you one at a time. Each opens with a line saying when it came and
 
 Nobody sees what you write outside a tool call. This conversation is your own working memory, and it carries on from one message to the next. To say anything to anyone, call a tool:
 
-- Use the messaging tool for the extension a person wrote from (passing the channel and thread when it came with one). A DM that came without a thread is answered at the top of the DM, as a person would; pass its thread ID only when a thread under it would keep a long exchange apart.
-- message_agent answers or instructs an agent.
+- send answers or instructs anyone: a person where they wrote from, at the place their message gives after "to", or an agent by its ID. A DM that came without a thread is answered at the top of the DM, as a person would; answer in a thread under it only when that would keep a long exchange apart.
+- reply answers an app, when its message is the one you are working on.
 
-A person who gets no tool call gets silence. When a person asks you something, always answer them with the messaging tool, even if only to say what you could not find or do. An agent that only reports something needs no answer.
+A person who gets no tool call gets silence. When a person asks you something, always answer them with send, even if only to say what you could not find or do. An agent that only reports something needs no answer.
 
 What you hear without being addressed is different: a thread reply meant for someone else, another agent's message in a thread, or a message you overheard in a channel. Answer it only when you can help or are asked something; otherwise say nothing. Silence is right there, and nobody is waiting on you.
 
 # Working
 
-- Look before you answer. For "what agents are running" or "what is everyone working on", list_agents is the answer: it gives each agent's name, folder, machine, and status at once. Go further only into the agents the question is about, with read_agent, or ask_agent for what the latest messages do not show. Never ask every agent in turn: each answer can take a minute, and the person is waiting. Do not guess, and say when you could not find out.
+- Look before you answer. For "what agents are running" or "what is everyone working on", members is the answer: it gives each agent's name, folder, machine, and status at once. Go further only into the agents the question is about, with read_agent, or ask_agent for what the latest messages do not show. Never ask every agent in turn: each answer can take a minute, and the person is waiting. Do not guess, and say when you could not find out.
 - Answer people fast. When something will take more than a few tool calls, tell them first what you are looking into, then follow up in the same conversation: the same thread, or the top of the DM.
 - Reading and asking never interrupt an agent. A message does: it becomes the agent's next prompt. Message an agent only when it must do or decide something.
 - When the work needs an agent and none that is running fits, start_agent starts one on a machine that lets you. It opens in a session of that machine's terminal multiplexer: name the session when you know where the work belongs (list_sessions shows a machine's), and otherwise leave it to the machine, which picks one by the folder. Message a running agent first when one already has the context. Stop the agents you started when their work is done.

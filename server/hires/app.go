@@ -12,22 +12,22 @@ import (
 )
 
 // An app messages a hire with an API key made for that hire alone, and reads the hire's answers as the messages to
-// its key. The hire works on an app's message with the tools it was given, and only while it does, message_app
+// its key. The hire works on an app's message with the tools it was given, and only while it does, reply
 // answers that app in that conversation: where an answer goes is on the hire's record, and nothing the model writes
 // names it. A key that is revoked refuses the hire's tools at once and stops its turn (see runTurn).
 
 // appTool answers the app whose message a hire is working on.
-const appTool = "message_app"
+const appTool = "reply"
 
 // errNotApp refuses to answer an app when the message being worked on is not from one.
-var errNotApp = errors.New("message_app answers only the app whose message you are working on, and this message is not from an app")
+var errNotApp = errors.New("reply answers only the app whose message you are working on, and this message is not from an app")
 
-// turnTools are the tools a hire has for one message: all it was given, and message_app only for an app's.
+// turnTools are the tools a hire has for one message: all it was given, and reply only for an app's.
 func (e *Ext) turnTools(ctx context.Context, org string, c hire, j job) []string {
 	return slices.DeleteFunc(e.agentTools(ctx, org, c), func(t string) bool { return t == appTool && j.App == nil })
 }
 
-// appReply is message_app. The answer is kept only while the hire is still on the message j, for the server auth
+// appReply is reply. The answer is kept only while the hire is still on the message j, for the server auth
 // names, and its key still works.
 func (e *Ext) appReply(ctx context.Context, auth, org string, ch hire, text string) (string, error) {
 	j := ch.turnJob()

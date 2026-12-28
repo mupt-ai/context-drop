@@ -138,10 +138,10 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 	raw, _ := json.Marshal(res.Entries)
 	requiretest.That(t, !strings.Contains(string(raw), "shipped"), "the hire's transcript shows the app's conversation: %s", raw)
 
-	// Outside an app's message, message_app answers nobody.
+	// Outside an app's message, reply answers nobody.
 	ops := hireOf(t, l.ada, "ops").Agent
 	tell(t, laptop.Client, ops, "force app: to whoever")
-	said(t, laptop.Client, ops, "refused: "+"message_app answers only the app")
+	said(t, laptop.Client, ops, "refused: reply answers only the app")
 }
 
 // The hire is told an app is no person, and is given nothing of whoever's key it is: no owner, and nobody to work for.
@@ -236,7 +236,7 @@ func TestRevokingAKeyStopsItsMessageInProgress(t *testing.T) {
 	stalledOn(t, w, func() { a.send(appMessage{Text: "stall once"}) })
 	turn := w.Given()[0]
 	tool := app{t, o.srv.URL, turn.Token}
-	call := map[string]any{"tool": "list_agents", "turn": turn.ID, "scope": turn.Scope}
+	call := map[string]any{"tool": "members", "turn": turn.ID, "scope": turn.Scope}
 	requiretest.Equal(t, tool.call("POST", "/v1/acme/agents/tool", call, nil), http.StatusOK)
 	requiretest.Equal(t, b.call("DELETE", "keys/"+k.ID+"?hire=ops", true, nil, nil), http.StatusNoContent)
 	requiretest.Equal(t, tool.call("POST", "/v1/acme/agents/tool", call, nil), http.StatusForbidden)
