@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/mcpremote"
 )
 
@@ -121,7 +122,9 @@ func (s *Server) pushKey() (vapidKey, error) {
 func (s *Store) pushKey() (vapidKey, error) {
 	var sealed string
 	read := func() error { return s.db.QueryRow(`SELECT sealed FROM push_key WHERE id = 1`).Scan(&sealed) }
-	if read() != nil {
+	if err := read(); err != nil && !db.NoRows(err) {
+		return vapidKey{}, err
+	} else if err != nil {
 		made, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return vapidKey{}, err
@@ -234,7 +237,7 @@ func (s *Server) push(ctx context.Context, l Link, n notice) error {
 	if err != nil {
 		return err
 	}
-	key, err := s.store.pushKey()
+	key, err := s.pushKey()
 	if err != nil {
 		return err
 	}
@@ -247,6 +250,7 @@ func (s *Server) push(ctx context.Context, l Link, n notice) error {
 		return err
 	}
 	req.Header.Set("Authorization", signed)
+	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("TTL", fmt.Sprint(int(pushTTL.Seconds())))
 	req.Header.Set("Urgency", "high")

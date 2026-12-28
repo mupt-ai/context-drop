@@ -76,8 +76,7 @@ type StartRequest struct {
 	Name   string `json:"name,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 	// Trust accepts a folder-trust prompt, which nobody on that machine is there to answer.
-	Trust bool   `json:"trust,omitempty"`
-	From  string `json:"from,omitempty"`
+	Trust bool `json:"trust,omitempty"`
 	// Agent is the starting agent's session on the calling machine, if an agent starts it.
 	Agent string `json:"agent,omitempty"`
 	StartOptions
@@ -114,7 +113,6 @@ type LocalStart struct {
 	Name    string `json:"name,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
 	Trust   bool   `json:"trust,omitempty"`
-	From    string `json:"from,omitempty"`
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`

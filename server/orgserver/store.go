@@ -622,6 +622,10 @@ func (s *Store) Leave(org, machine string) error {
 				return err
 			}
 		}
+		// They hold the text of messages to its agents, which a machine joined later under its name is not to be asked about.
+		if _, err := tx.Exec(`DELETE FROM message_receipts WHERE org = ? AND agent LIKE ?`, org, machine+"/%"); err != nil {
+			return err
+		}
 		return revokeInvitesBy(tx, org, machine)
 	})
 	if err == nil {

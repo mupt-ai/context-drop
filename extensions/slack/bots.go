@@ -139,6 +139,14 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if !sdk.Decode(w, r, &in) {
 		return
 	}
+	what, err := e.botAccess(r.Context(), c, &in)
+	if err != nil {
+		sdk.Fail(w, botError(err))
+		return
+	}
+	if what != "" && !e.host.Approved(w, r, c, Name+".access", what) {
+		return
+	}
 	var views []BotView
 	if in.Op != "list" {
 		v, err := e.runBots(r.Context(), c, in)
@@ -165,6 +173,21 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		}
 	}
 	sdk.WriteJSON(w, http.StatusOK, out)
+}
+
+// botAccess is what a request would change of who reaches agents on Slack, for an owner to approve, or "" when
+// nothing: a bot given an agent, or brought back, lets people reach that agent. It resolves the agent in names.
+func (e *Ext) botAccess(ctx context.Context, c sdk.Caller, in *BotsRequest) (what string, err error) {
+	if in.Agent, err = e.agentID(ctx, c, in.Agent); err != nil {
+		return "", err
+	}
+	switch {
+	case in.Op == "restart" && in.Agent == "":
+		return "people reach the agent of the archived bot " + in.Name + " again", nil
+	case in.Op == "restart", in.Op == "create" && in.Agent != "":
+		return "people reach " + in.Agent + " through the bot " + in.Name, nil
+	}
+	return "", nil
 }
 
 // runBots does one operation on the org's bots. create and install return the bot.

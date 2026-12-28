@@ -104,19 +104,19 @@ func (s *Store) linkedBy(org, userID, channel string) bool {
 	return err == nil && n > 0
 }
 
-// addLink adds a link nobody has verified yet to a person's, in place of one of theirs to the same address.
+// addLink adds a link nobody has verified yet to a person's, in place of another such one to the same address.
 func (s *Store) addLink(org, userID, channel, address, label string) (Link, error) {
 	l := Link{ID: "link_" + newID(), Channel: channel, Label: clip(strings.Join(strings.Fields(label), " "), 80), Created: time.Now().UnixMilli(), org: org, address: address}
 	return l, s.inOrg(org, func(tx *db.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM links WHERE org = ? AND user_id = ? AND channel = ? AND address = ? AND verified = 0`, org, userID, channel, address); err != nil {
+			return err
+		}
 		var links int
 		if err := tx.QueryRow(`SELECT count(*) FROM links WHERE org = ? AND user_id = ?`, org, userID).Scan(&links); err != nil {
 			return err
 		}
 		if links >= maxLinks {
 			return &refusedError{"you have the most ways to be notified there can be; remove one first"}
-		}
-		if _, err := tx.Exec(`DELETE FROM links WHERE org = ? AND user_id = ? AND channel = ? AND address = ? AND address <> ''`, org, userID, channel, address); err != nil {
-			return err
 		}
 		_, err := tx.Exec(`INSERT INTO links (id, org, user_id, channel, address, label, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			l.ID, org, userID, channel, address, l.Label, l.Created)
@@ -209,7 +209,10 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 		s.log.Warn("links", "org", a.org, "err", err)
 	}
 	links = slices.DeleteFunc(links, func(l Link) bool { return l.Verified == 0 })
-	res.Reason = m.To.Name + " has not set up notifications"
+	res.Reason = m.To.Name + " could not be notified"
+	if len(links) == 0 && err == nil {
+		res.Reason = m.To.Name + " has not set up notifications"
+	}
 	n := notice{From: s.shownAs(a), Text: m.Text, ID: id, agent: a.agent()}
 	for _, l := range links {
 		// A mod reaches people only through the extensions it was given.
@@ -218,7 +221,6 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 		}
 		if err := s.notify(ctx, l, a.caller, n); err != nil {
 			s.log.Info("not notified", "org", a.org, "channel", l.Channel, "err", err)
-			res.Reason = m.To.Name + " could not be notified"
 			continue
 		}
 		res.Delivered, res.Via, res.Reason = true, l.Channel, ""
@@ -289,14 +291,16 @@ func (s *Server) handleWebLinks(w http.ResponseWriter, r *http.Request, c webCal
 		browser.Key = key.public()
 	}
 	channels := []webChannel{browser}
-	for _, b := range s.registry().Global() {
-		if b.Manifest().HasFeature(sdk.FeatureItemConnect) {
-			ch := webChannel{Name: b.Manifest().Name, Title: b.Manifest().DisplayTitle(), SignIn: true}
-			if sum, ok := b.Summary(r.Context(), org); !ok || !sum.Connected {
-				ch.Off = ch.Title + " is not connected to " + org
-			}
-			channels = append(channels, ch)
+	for _, e := range s.Extensions {
+		b, on := s.registry().Get("", e.Name())
+		if _, ok := e.(sdk.ItemConnecter); !ok || !on {
+			continue
 		}
+		ch := webChannel{Name: e.Name(), Title: b.Manifest().DisplayTitle(), SignIn: true}
+		if sum, ok := b.Summary(r.Context(), org); !ok || !sum.Connected {
+			ch.Off = ch.Title + " is not connected to " + org
+		}
+		channels = append(channels, ch)
 	}
 	channels = append(channels, webChannel{Name: channelApp, Title: "Your Own App"})
 	writeJSON(w, http.StatusOK, map[string]any{"links": links, "channels": channels})

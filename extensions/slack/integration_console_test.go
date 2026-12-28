@@ -284,9 +284,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
 	}
 
-	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-robbie"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-robbie"})
 	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
 		t.Fatalf("a bot given to another agent: %d %s, want it refused", code, body)
 	}
@@ -363,9 +361,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	}
 	ctx := context.Background()
 	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "robbie"} {
-		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent}, nil); err != nil {
-			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
-		}
+		approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent})
 	}
 	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("removing bob's bot from ops's page: %d, want it refused", code)
@@ -384,9 +380,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployer := botsRes.Bots[slices.IndexFunc(botsRes.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Agent: "agent-ops"}, nil); err != nil {
-		t.Fatalf("making ops a bot named %s: %v", deployer, err)
-	}
+	approved(t, l.Ada, laptop.Client, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Agent: "agent-ops"})
 	if code := l.Ada.Call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("removing the bot named %s: %d", deployer, code)
 	}
@@ -421,15 +415,7 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
 		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
 	}
-	approval, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": []string{"mode"}, "args": []string{slack.ModeAuto}}, nil)
-	})
-	if code := decide(l.Ada, approval, true); code != http.StatusNoContent {
-		t.Fatalf("approve auto mode: %d", code)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	approved(t, l.Ada, laptop.Client, "extensions/slack/command", map[string]any{"command": []string{"mode"}, "args": []string{slack.ModeAuto}})
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}

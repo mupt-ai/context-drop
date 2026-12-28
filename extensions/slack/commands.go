@@ -447,7 +447,7 @@ func (e *Ext) cmdBotsCreate(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 			Fields: fields,
 		})
 	}
-	v, err := e.runBots(ctx, req.Caller, in)
+	v, err := e.runApproved(ctx, req.Caller, in)
 	if err != nil {
 		return sdk.CommandResponse{}, botError(err)
 	}
@@ -470,6 +470,20 @@ func (e *Ext) cmdBotsCreate(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 	})...), nil
 }
 
+// runApproved is runBots once an owner approves what it changes of who reaches agents.
+func (e *Ext) runApproved(ctx context.Context, c sdk.Caller, in BotsRequest) (BotView, error) {
+	what, err := e.botAccess(ctx, c, &in)
+	if err != nil {
+		return BotView{}, err
+	}
+	if what != "" {
+		if err := sdk.CheckApproval(ctx, e.host, c, Name+".access", what); err != nil {
+			return BotView{}, err
+		}
+	}
+	return e.runBots(ctx, c, in)
+}
+
 // cmdBot does one operation on the bot the command names first, and says it did.
 func (e *Ext) cmdBot(ctx context.Context, req sdk.CommandRequest, in BotsRequest, did string) (sdk.CommandResponse, error) {
 	switch {
@@ -481,7 +495,7 @@ func (e *Ext) cmdBot(ctx context.Context, req sdk.CommandRequest, in BotsRequest
 		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots %s NAME", in.Op)
 	}
 	in.Name = req.Args[0]
-	v, err := e.runBots(ctx, req.Caller, in)
+	v, err := e.runApproved(ctx, req.Caller, in)
 	if err != nil {
 		return sdk.CommandResponse{}, botError(err)
 	}

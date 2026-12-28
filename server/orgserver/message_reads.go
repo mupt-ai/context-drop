@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/server/db"
 )
 
 // How messages are read: the ones each reader may, a conversation or a search at a time.
@@ -56,7 +57,7 @@ func cutTo(n int) []any { return []any{n, n, n, n} }
 // any: what anyone in the org may read, and what is theirs alone. reader is a person's ID, or "" for
 // anyone and anything else, such as a machine, an agent, or a hire. See Server.readers.
 func readable(org, reader string) (cond string, args []any) {
-	return `org = ? AND (reader = '' OR ? IN (reader, other_reader))`, []any{org, reader}
+	return `org = ? AND (reader = '' OR (? <> '' AND ? IN (reader, other_reader)))`, []any{org, reader, reader}
 }
 
 type scanner interface{ Scan(dest ...any) error }
@@ -87,13 +88,13 @@ const askShown = pool.AskWait + time.Minute
 // reader's copy of the org's messages would: a message was kept or swept, a question was answered, or
 // one stopped waiting for an answer, or a message was taken in or stopped being watched.
 func (s *Store) LatestMessage(org, reader string) (latest string, total int, seen string, err error) {
-	var answered, waiting, read, unread int64
+	var answered, waiting, read, watched int64
 	cond, args := readable(org, reader)
 	err = s.db.QueryRow(`SELECT COALESCE(max(id), ''), count(*), COALESCE(max(answer_at), 0),
 		COALESCE(sum(CASE WHEN kind = ? AND answer_at = 0 AND error_code = '' AND at > ? THEN 1 ELSE 0 END), 0),
 		COALESCE(max(read_at), 0), COALESCE(sum(CASE WHEN receipt = ? THEN 1 ELSE 0 END), 0)
-		FROM messages WHERE `+cond, append([]any{kindAsk, time.Now().Add(-askShown).UnixMilli(), receiptWaiting}, args...)...).Scan(&latest, &total, &answered, &waiting, &read, &unread)
-	return latest, total, fmt.Sprintf("%s.%d.%d.%d.%d.%d", latest, total, answered, waiting, read, unread), err
+		FROM messages WHERE `+cond, append([]any{kindAsk, time.Now().Add(-askShown).UnixMilli(), receiptWaiting}, args...)...).Scan(&latest, &total, &answered, &waiting, &read, &watched)
+	return latest, total, fmt.Sprintf("%s.%d.%d.%d.%d.%d", latest, total, answered, waiting, read, watched), err
 }
 
 // Conversations returns the conversations a reader may read, the one with the newest message first. The console
@@ -219,10 +220,10 @@ func (s *Store) Message(org, reader, id string) (Message, error) {
 	cond, args := readable(org, reader)
 	m, err := scanMessage(s.db.QueryRow(`SELECT `+messageColumns("")+` FROM messages WHERE `+cond+` AND id = ?`,
 		append(append(cutTo(1<<30), args...), id)...))
-	if err != nil {
+	if db.NoRows(err) {
 		return m, fmt.Errorf("message %w", ErrNotFound)
 	}
-	return m, nil
+	return m, err
 }
 
 // Batch returns the messages of one group send: who it went to, and whether each got it.
@@ -317,9 +318,9 @@ func (s *Store) Unread(org, userID string) (n int, err error) {
 	return n, err
 }
 
-// MarkRead says that a person has read the messages to them up to one, by its ID: in one conversation, or with
-// an empty conv in all of them.
-func (s *Store) MarkRead(org, userID, conv, upTo string) error {
-	return s.exec(`UPDATE messages SET read_at = ?, receipt = ? WHERE org = ? AND recipient = ? AND read_at = 0 AND id <= ? AND ? IN ('', conv)`,
-		time.Now().UnixMilli(), receiptRead, org, userID, upTo, conv)
+// MarkRead says that a person has read the messages to them from one to another, by their IDs: in one
+// conversation, or with an empty conv in all of them. An empty first is the oldest.
+func (s *Store) MarkRead(org, userID, conv, first, last string) error {
+	return s.exec(`UPDATE messages SET read_at = ?, receipt = ? WHERE org = ? AND recipient = ? AND read_at = 0 AND id >= ? AND id <= ? AND ? IN ('', conv)`,
+		time.Now().UnixMilli(), receiptRead, org, userID, first, last, conv)
 }

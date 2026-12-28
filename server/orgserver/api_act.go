@@ -241,19 +241,15 @@ func (s *Server) handleAPIAsk(w http.ResponseWriter, r *http.Request, c apiCalle
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
-	raw, perr := s.callFor(r.Context(), pool.AskWait, c.org, a.Machine, "ask",
+	describe := s.members(c.org)
+	answer, perr := s.ask(r.Context(), c.org, a.Machine, Message{From: describe(c.user), To: describe(a.ID), Text: in.Question, Human: true},
 		pool.LocalAsk{ID: session, Question: in.Question, From: c.name, Origin: s.apiOrigin(c, a.Machine)})
 	s.recordAPI(r, c, a.ID, "ask", perr)
 	if perr != nil {
 		apiFail(w, a.Machine, perr)
 		return
 	}
-	var res pool.AskResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "answer": res.Answer})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": r.PathValue("id"), "answer": answer})
 }
 
 // apiStart is what an API call to start an agent says.

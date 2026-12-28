@@ -140,11 +140,13 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	// No machine sent it, so only a machine that accepts the whole org takes it. Who it is from, when the
 	// extension knows, goes to a hire, to bind to the turn the message starts.
 	origin := &pool.Origin{Human: human}
-	if pool.IsAgentMachine(machine) {
-		origin.Requester, origin.MemberSince = who, since
-		if who != "" && since == "" {
-			_, origin.MemberSince, _, _ = h.Member(org, who)
+	if who != "" && pool.IsAgentMachine(machine) {
+		if since == "" {
+			if _, since, _, err = h.Member(org, who); err != nil {
+				return pool.Errorf("unavailable", "the server could not check who this is from; try again")
+			}
 		}
+		origin.Requester, origin.MemberSince = who, since
 	}
 	res := h.s.handOver(ctx, org, machine, pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", res.Error)
@@ -185,17 +187,16 @@ func (h host) Ask(ctx context.Context, org, agent, question, from string) (strin
 	if err != nil {
 		return "", pool.AsError(err)
 	}
-	// As with Deliver, a person asked: only a machine that accepts the whole org answers.
-	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{Human: h.s.store.linkedBy(org, sdk.RequesterOf(ctx), h.ext)}})
+	// As with Deliver, no machine asked: only a machine that accepts the whole org answers.
+	who := sdk.RequesterOf(ctx)
+	human := who != "" && h.s.store.linkedBy(org, who, h.ext)
+	m := Message{To: h.s.members(org)(agent), Text: cmp.Or(sdk.WordsOf(ctx), question), Human: human}
+	if human {
+		m.From = h.s.members(org)(who)
+	}
+	answer, perr := h.s.ask(ctx, org, machine, m, pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{Human: human}})
 	h.s.recordMessage(nil, org, from, agent, "ask", perr)
-	if perr != nil {
-		return "", perr
-	}
-	var res pool.AskResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		return "", pool.Errorf("internal", "%v", err)
-	}
-	return res.Answer, nil
+	return answer, perr
 }
 
 func (h host) AgentName(org, agent string) string { return h.s.agentName(org, agent) }

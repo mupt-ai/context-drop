@@ -177,7 +177,7 @@ func (m Machine) sendFirst(ctx context.Context, s agents.Session, in pool.LocalS
 	if out.Prior, err = priorSent(before.Entries, in.Prompt, err); err != nil {
 		return pool.Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
 	}
-	got, _, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
+	got, _, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{ReplyTo: in.ReplyTo})
 	if err != nil {
 		return pool.Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)
 	}
@@ -196,7 +196,7 @@ func (m Machine) sendFirst(ctx context.Context, s agents.Session, in pool.LocalS
 // startInApp starts an agent in an app that sends the prompt itself, and shares it.
 func (m Machine) startInApp(ctx context.Context, in pool.LocalStart, opts agents.LaunchOptions) (pool.StartResult, error) {
 	// An agent that asked for it is named, so the new one knows the message is not its user's.
-	if line := agents.SenderLine(agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo}); line != "" {
+	if line := agents.SenderLine(agents.SendOptions{ReplyTo: in.ReplyTo}); line != "" {
 		opts.Prompt = line + "\n\n" + opts.Prompt
 	}
 	newEnv, providers := m.sources()

@@ -1,7 +1,7 @@
 package orgserver
 
 import (
-	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -43,6 +43,8 @@ var (
 	nameShape  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
 	notInNames = regexp.MustCompile(`[^a-z0-9]+`)
 )
+
+var errGroupSize = fmt.Errorf("%w: a group has 1 to %d members", errBadRequest, maxGroup)
 
 // Group is a name for several members: people by their IDs, and agents by the IDs the API gives them, which
 // stay theirs as they go from one session to the next.
@@ -141,8 +143,10 @@ func (s *Server) handles(org string, people []Person) (map[string]string, error)
 			if n > 1 {
 				name = fmt.Sprintf("%s-%d", base, n)
 			}
-			if s.mayBeNamed(org, name) != nil {
+			if err := s.mayBeNamed(org, name); errors.Is(err, errBadRequest) {
 				continue
+			} else if err != nil {
+				return nil, err
 			}
 			res, err := s.store.db.Exec(`INSERT INTO names VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, org, name, p.ID)
 			if err != nil {
@@ -184,7 +188,7 @@ func newHandle(email string) string {
 	before, _, _ := strings.Cut(strings.ToLower(email), "@")
 	name := strings.Trim(notInNames.ReplaceAllString(before, "-"), "-")
 	name = strings.TrimRight(name[:min(len(name), handleLength)], "-")
-	if name == "" || pool.IsAgentMachine(name) {
+	if name == "" || pool.IsAgentMachine(name+"-") { // agent-2 is no name for a person either
 		return "person"
 	}
 	return name
@@ -192,8 +196,8 @@ func newHandle(email string) string {
 
 // Groups lists an org's groups by name, each with its members.
 func (s *Store) Groups(org string) ([]Group, error) {
-	rows, err := s.db.Query(`SELECT n.member, n.name, g.member FROM names n JOIN group_members g ON g.org = n.org AND g.group_id = n.member
-		WHERE n.org = ? ORDER BY n.name, g.member`, org)
+	rows, err := s.db.Query(`SELECT n.member, n.name, COALESCE(g.member, '') FROM names n LEFT JOIN group_members g ON g.org = n.org AND g.group_id = n.member
+		WHERE n.org = ? AND n.member LIKE 'group%' ORDER BY n.name, g.member`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +209,11 @@ func (s *Store) Groups(org string) ([]Group, error) {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != id {
-			out = append(out, Group{ID: id, Name: name})
+			out = append(out, Group{ID: id, Name: name, Members: []string{}})
 		}
-		out[len(out)-1].Members = append(out[len(out)-1].Members, member)
+		if member != "" { // else everyone in it has left
+			out[len(out)-1].Members = append(out[len(out)-1].Members, member)
+		}
 	}
 	return out, rows.Err()
 }
@@ -218,6 +224,9 @@ func (s *Store) Groups(org string) ([]Group, error) {
 func (s *Server) SetGroup(org, me, name string, members []string) (Group, error) {
 	if err := s.mayBeNamed(org, name); err != nil {
 		return Group{}, err
+	}
+	if len(members) > maxGroup {
+		return Group{}, errGroupSize
 	}
 	_, lasting, err := s.store.APIAgents(org)
 	if err != nil {
@@ -246,9 +255,9 @@ func (s *Server) SetGroup(org, me, name string, members []string) (Group, error)
 		}
 	}
 	if len(g.Members) == 0 || len(g.Members) > maxGroup {
-		return Group{}, fmt.Errorf("%w: a group has 1 to %d members", errBadRequest, maxGroup)
+		return Group{}, errGroupSize
 	}
-	return g, s.store.inOrg(org, func(tx *db.Tx) error {
+	err = s.store.inOrg(org, func(tx *db.Tx) error {
 		var was string
 		err := tx.QueryRow(`SELECT member FROM names WHERE org = ? AND name = ?`, org, name).Scan(&was)
 		switch {
@@ -273,6 +282,7 @@ func (s *Server) SetGroup(org, me, name string, members []string) (Group, error)
 		}
 		return nil
 	})
+	return g, err
 }
 
 // DeleteGroup deletes the group called name.
@@ -296,16 +306,13 @@ func (s *Store) DeleteGroup(org, name string) error {
 // returned as it is. An agent may be gone all the same: resolveAgent says so.
 func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 	typed = strings.TrimSpace(typed)
-	id := typed
-	switch {
-	case typed == "me":
+	id, name := typed, strings.ToLower(typed)
+	if name == "me" {
 		id = me
-	default:
-		member, err := s.named(org, strings.ToLower(typed))
-		if err != nil {
-			return nil, pool.AsError(err)
-		}
-		id = cmp.Or(member, typed)
+	} else if member, err := s.named(org, name); err != nil {
+		return nil, pool.AsError(err)
+	} else if member != "" {
+		id = member
 	}
 	switch {
 	case pool.IsPersonID(id) && s.store.Role(org, id) != "":
@@ -325,14 +332,14 @@ func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 	case isAgent(id):
 		return []string{id}, nil
 	}
-	if hire, perr := s.hireNamed(org, strings.ToLower(id)); hire != "" || perr != nil {
+	if hire, perr := s.hireNamed(org, name); hire != "" || perr != nil {
 		return []string{hire}, perr
 	}
 	s.syncOrgExtensions(org)
 	if _, ok := s.registry().Owns(org, id); ok {
 		return []string{id}, nil
 	}
-	if typed == "me" {
+	if name == "me" {
 		return nil, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
 	}
 	return nil, pool.Errorf("not_found", "nobody and nothing in %s is called %q; `cdrop list` shows who is", org, typed)

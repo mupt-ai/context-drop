@@ -133,6 +133,17 @@ func consoleAgents(t *testing.T, b *browser) map[string]consoleAgent {
 func asking(t *testing.T, c pool.Client, run func(pool.Client) error) (pool.Approval, <-chan error) {
 	return orgtest.Asking(t, c, run)
 }
+// approved makes a machine's call that changes who reaches agents, which waits until an owner approves it.
+func approved(t *testing.T, owner *browser, c pool.Client, path string, req any) {
+	t.Helper()
+	approval, done := asking(t, c, func(c pool.Client) error { return c.Post(context.Background(), path, req, nil) })
+	if code := decide(owner, approval, true); code != http.StatusNoContent {
+		t.Fatalf("approve %+v: %d", req, code)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("%+v once approved: %v", req, err)
+	}
+}
 func decide(b *browser, a pool.Approval, approve bool) int { return orgtest.Decide(b, a, approve) }
 func finished(t *testing.T, what string, done <-chan error) error {
 	return orgtest.Finished(t, what, done)

@@ -207,10 +207,32 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 	if _, perr := mod("chat"); perr == nil || perr.Code != "forbidden" {
 		t.Errorf("a mod without send: %v", perr)
 	}
+	if _, perr := l.server.sendTo(ctx, l.server.author(nil, caller{org: "lab", mod: &mods.Grant{Org: "lab", Mod: "pager", Can: map[string]bool{"send": true}}}, "", ""), " chat:ops ", Message{Text: "page"}, ""); perr == nil || perr.Code != "forbidden" {
+		t.Errorf("a mod that was not given TeamChat, to a place there: %v", perr)
+	}
 	if sent, perr := mod("send"); perr != nil || sent.Results[0].Delivered || strings.Contains(chat.last(), "page") {
 		t.Errorf("a mod that was not given TeamChat: %+v, %v", sent, perr)
 	}
 	if sent, perr := mod("send", "chat"); perr != nil || sent.Results[0].Via != "chat" {
 		t.Errorf("a mod that was: %+v, %v", sent, perr)
+	}
+}
+
+// Each level of a key includes those before it. Only an owner makes one that manages the org, and it does so only
+// while they are one.
+func TestAKeyManagesOnlyWhileItsPersonOwnsTheOrg(t *testing.T) {
+	l := newLab(t)
+	if code := l.bob.call("POST", "keys?org=lab", true, map[string]string{"label": "ci", "can": canManage}, nil); code != http.StatusForbidden {
+		t.Errorf("a member makes a key that manages the org: %d", code)
+	}
+	key := l.makeKeyTo(l.ada, "ci", canManage).Key
+	for role, manages := range map[string]bool{roleOwner: true, roleMember: false} {
+		if _, err := l.server.store.db.Exec(`UPDATE org_members SET role = ? WHERE user_id = ?`, role, l.ada.me().User.ID); err != nil {
+			t.Fatal(err)
+		}
+		c, ok, err := l.server.store.apiKey(key)
+		if !ok || err != nil || c.may(canManage) != manages || !c.may(canStart) || !c.may(canRead) {
+			t.Errorf("as a %s: %+v, %t, %v", role, c, ok, err)
+		}
 	}
 }

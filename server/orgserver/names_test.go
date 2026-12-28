@@ -46,7 +46,7 @@ func TestAHandleIsMadeFromAnEmailAndNobodyElses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i, email := range []string{"ada@elsewhere.com", "Me@example.com", "ops@example.com", "agent-smith@example.com", "J.R._O'Neil+x@example.com"} {
+	for i, email := range []string{"ada@elsewhere.com", "Me@example.com", "ops@example.com", "agent@example.com", "J.R._O'Neil+x@example.com"} {
 		join(logintest.Person{ID: fmt.Sprint(2000 + i), Email: email, Name: email, Verified: true})
 	}
 	got := map[string]string{}
@@ -55,7 +55,7 @@ func TestAHandleIsMadeFromAnEmailAndNobodyElses(t *testing.T) {
 		got[p.Email] = st.Handles[p.ID]
 	}
 	for email, want := range map[string]string{"ada@example.com": "ada", "bob@example.com": "bob", "ada@elsewhere.com": "ada-2", "me@example.com": "me-2",
-		"ops@example.com": "ops-2", "agent-smith@example.com": "person", "j.r._o'neil+x@example.com": "j-r-o-neil-x"} {
+		"ops@example.com": "ops-2", "agent@example.com": "person", "j.r._o'neil+x@example.com": "j-r-o-neil-x"} {
 		if got[email] != want {
 			t.Errorf("%s goes by %q, want %q", email, got[email], want)
 		}

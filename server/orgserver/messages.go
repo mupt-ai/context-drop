@@ -185,25 +185,25 @@ func clip(s string, n int) string {
 func (s *Server) keepsMessages() bool { return s.MessagesKept > 0 }
 
 // readers are who alone may read a message: the people at its ends, or else the people whose hires at its
-// ends keep what they say and hear to themselves. With only one of them it is both, and both are empty for a
-// message anyone in the org may read, which is what readableBy goes by.
+// ends keep what they say and hear to themselves. With only one of them it is reader, and reader is empty for a
+// message anyone in the org may read (see readable).
 func (s *Server) readers(org string, m Message) (reader, other string, err error) {
 	var a, b string
-	if m.From.Kind == kindPerson {
+	if pool.IsPersonID(m.From.ID) {
 		a = m.From.ID
 	}
-	if m.To.Kind == kindPerson {
+	if pool.IsPersonID(m.To.ID) {
 		b = m.To.ID
 	}
 	if a+b == "" {
-		if a, err = s.privateTo(org, m.From.ID); err != nil {
-			return "", "", err
+		if a, err = s.privateTo(org, m.From.ID); err == nil {
+			b, err = s.privateTo(org, m.To.ID)
 		}
-		if b, err = s.privateTo(org, m.To.ID); err != nil {
+		if err != nil {
 			return "", "", err
 		}
 	}
-	return cmp.Or(a, b), cmp.Or(b, a), nil
+	return cmp.Or(a, b), b, nil
 }
 
 // privateTo is the person who alone reads what an agent says and hears, or "" when anyone in the org may.
@@ -225,8 +225,7 @@ func (s *Server) privateTo(org, agent string) (string, error) {
 // keepMessage keeps a message and returns its ID, or "" when it was not kept. One to a person always is, for
 // them to read; one to an agent, when a person or an agent sent it and the server keeps messages.
 func (s *Server) keepMessage(org string, m Message) (string, error) {
-	_, _, fromAgent := pool.SplitID(m.From.ID)
-	if m.To.Kind != kindPerson && (!s.keepsMessages() || m.From.Kind != kindPerson && !fromAgent) {
+	if !pool.IsPersonID(m.To.ID) && !(s.keepsMessages() && (pool.IsPersonID(m.From.ID) || isAgent(m.From.ID))) {
 		return "", nil
 	}
 	reader, other, err := s.readers(org, m)

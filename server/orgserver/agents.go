@@ -172,29 +172,33 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	in.ID = id
-	if c.mod != nil {
-		in.Agent = ""
-	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
 	a := s.author(r, c, in.From, in.Agent)
-	// An agent's question shows in the console while it is being answered, then with its answer.
-	kept, err := s.keepMessage(c.org, Message{Kind: kindAsk, From: a.Member, To: s.members(c.org)(in.ID), Text: in.Question})
-	if err != nil {
-		s.log.Warn("keeping a question", "org", c.org, "err", err)
-	}
-	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
-	s.recordMessage(r, c.org, a.logged(), in.ID, "ask", perr)
+	answer, perr := s.ask(r.Context(), c.org, machine, Message{From: a.Member, To: s.members(c.org)(id), Text: in.Question},
+		pool.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
+	s.recordMessage(r, c.org, a.logged(), id, "ask", perr)
 	if perr != nil {
-		s.answerMessage(c.org, kept, "", perr)
 		fail(w, perr)
 		return
 	}
+	writeJSON(w, http.StatusOK, pool.AskResult{ID: id, Answer: answer})
+}
+
+// ask has a copy of an agent answer a question. m is the question as it is kept, which shows in the console while
+// it is being answered, then with its answer.
+func (s *Server) ask(ctx context.Context, org, machine string, m Message, in pool.LocalAsk) (answer string, perr *pool.Error) {
+	m.Kind = kindAsk
+	kept, err := s.keepMessage(org, m)
+	if err != nil {
+		s.log.Warn("keeping a question", "org", org, "err", err)
+	}
+	raw, perr := s.callFor(ctx, pool.AskWait, org, machine, "ask", in)
 	var res pool.AskResult
-	_ = json.Unmarshal(out, &res)
-	s.answerMessage(c.org, kept, res.Answer, nil)
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(out)
+	if perr == nil && json.Unmarshal(raw, &res) != nil {
+		perr = pool.Errorf("bad_reply", "the machine's answer could not be read")
+	}
+	s.answerMessage(org, kept, res.Answer, perr)
+	return res.Answer, perr
 }
 
 // handleStart starts an agent on another machine. Only machines may: the target decides whether it lets
@@ -222,7 +226,6 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	wait := pool.StartWaitFor(in.AppearWithin())
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
-	in.From = sender(in.From, c.machine)
 	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", s.originOn(c, in.Machine), in, nil)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {
@@ -234,8 +237,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 // startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
-// asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
-// the prompt arrives under; scope is the owner's standing approval the start runs under, if one does. It
+// asks, and returns the machine's answer. origin is who the machine is told asks; scope is the owner's standing approval the start runs under, if one does. It
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
@@ -263,7 +265,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 	began := time.Now()
 	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: in.From, ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
+		ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
 	})
 	s.explainUnowned(org, in.Machine, perr)
 	if perr != nil {

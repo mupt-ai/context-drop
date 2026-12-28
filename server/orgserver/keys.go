@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -76,7 +77,7 @@ func (s *Store) CreateKey(org, userID, label, can string, approve bool) (Key, er
 			return err
 		}
 		if can == canManage && role != roleOwner {
-			return &refusedError{"only an owner of " + org + " makes a key that manages it"}
+			return pool.Errorf("forbidden", "only an owner of %s makes a key that manages it", org)
 		}
 		var n int
 		if err := tx.QueryRow(`SELECT count(*) FROM keys WHERE org = ? AND user_id = ?`, org, userID).Scan(&n); err != nil {
@@ -112,8 +113,7 @@ func (s *Store) Keys(org, userID string) ([]Key, error) {
 
 // RevokeKey ends one of a person's keys, which stops working at once.
 func (s *Store) RevokeKey(org, userID, id string) error {
-	_, err := s.db.Exec(`DELETE FROM keys WHERE org = ? AND user_id = ? AND id = ?`, org, userID, id)
-	return err
+	return s.exec(`DELETE FROM keys WHERE org = ? AND user_id = ? AND id = ?`, org, userID, id)
 }
 
 // apiCaller is whose key made an API call, for which org, and what the key can do. name is the person's.
@@ -231,5 +231,6 @@ func (s *Server) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c we
 		storeError(w, err)
 		return
 	}
+	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "their API key", Detail: "revoked"})
 	w.WriteHeader(http.StatusNoContent)
 }

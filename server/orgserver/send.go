@@ -115,6 +115,7 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 		typed = cmp.Or(typed, sender)
 	}
+	typed = strings.TrimSpace(typed) // as resolve reads it, so a mod is held to what it names
 	if perr := s.maySend(a, typed); perr != nil {
 		return sent, perr
 	}
@@ -123,27 +124,32 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		return sent, perr
 	}
 	if once != "" {
-		// The message is one to the agent, however it was named.
-		if full, _, _, err := s.resolveAgent(a.org, ids[0]); err == nil && len(ids) == 1 {
-			ids[0] = full
+		if len(ids) == 1 {
+			// The message is one to the agent, however it was named.
+			if full, _, _, err := s.resolveAgent(a.org, ids[0]); err == nil {
+				ids[0] = full
+			}
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
 		if send, perr := s.claimOnce(once, a.org, m.Text); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
-				sent.Results = append(sent.Results, pool.SendResult{ID: id, Delivered: true})
+				sent.Results = append(sent.Results, pool.SendResult{ID: id, Delivered: !pool.IsPersonID(id)})
 			}
 			sent.Duplicate = true
 			return sent, nil
 		}
 	}
 	sent.Results = s.sendEach(ctx, a, ids, m)
-	reached := slices.ContainsFunc(sent.Results, func(r pool.SendResult) bool { return r.Error == nil })
 	if len(sent.Results) == 0 {
-		perr = pool.Errorf("bad_request", "nobody but you is in %s", typed)
-	} else if !reached {
-		perr = sent.Results[0].Error
+		perr = pool.Errorf("not_found", "nobody is in %s", typed)
+	}
+	// It may be sent again only when it is known to have reached nobody: not when one of them never answered.
+	for _, r := range sent.Results {
+		if perr = r.Error; perr == nil || perr.Code == "timeout" {
+			break
+		}
 	}
 	s.settleOnce(once, perr)
 	if len(sent.Results) > 1 {
@@ -157,7 +163,8 @@ func (s *Server) personOf(a author) string {
 	if a.Kind == kindPerson {
 		return a.ID
 	}
-	return s.store.Owner(a.org, a.caller.Machine)
+	who, _ := s.starterOf(a.org, a.caller.Machine, a.replyTo)
+	return who
 }
 
 // maySend refuses a mod that lacks the capability a recipient takes, by the word that names it: send for the
@@ -179,6 +186,8 @@ func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message
 	m.Kind, m.From, m.Human = kindSend, a.Member, a.human
 	if len(ids) > 1 {
 		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == a.ID })
+	}
+	if len(ids) > 1 {
 		m.Batch, m.BatchSize = newID(), len(ids)
 	}
 	results := make([]pool.SendResult, len(ids))
@@ -212,6 +221,9 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 	var res pool.SendResult
 	switch {
 	case pool.IsPersonID(id):
+		if s.store.Role(a.org, id) == "" {
+			return pool.SendResult{ID: id, Error: pool.Errorf("not_found", "they are no longer in %s", a.org)}
+		}
 		m.To = describe(id)
 		res = s.sendToPerson(ctx, a, m)
 	case isAgent(id):

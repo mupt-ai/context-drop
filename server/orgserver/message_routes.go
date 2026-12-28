@@ -3,7 +3,6 @@ package orgserver
 import (
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -13,7 +12,7 @@ import (
 // How messages come in from machines and go out to the console's Messages page.
 
 func (s *Server) registerMessages(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
+	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.joinedOrMod(s.handleRecordMessages)))
 	mux.HandleFunc("GET /api/conversations", s.webAPI(signedIn, s.handleWebConversations))
 	mux.HandleFunc("GET /api/messages", s.webAPI(signedIn, s.handleWebMessages))
 	mux.HandleFunc("POST /api/messages", s.webAPI(person, s.handleWebSend))
@@ -51,8 +50,12 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 		writeError(w, http.StatusBadRequest, "bad_request", "kind is send or ask")
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" || len(in.To) == 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "a report names a message and who it went to")
+	if perr := checkText(in.Text); perr != nil {
+		fail(w, perr)
+		return
+	}
+	if len(in.To) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "a report names who a message went to")
 		return
 	}
 	describe := s.members(c.org)
@@ -144,7 +147,7 @@ func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c web
 		return
 	}
 	if conv != "" && c.user != nil && len(msgs) > 0 {
-		if err := s.store.MarkRead(org, c.user.ID, conv, msgs[len(msgs)-1].ID); err != nil {
+		if err := s.store.MarkRead(org, c.user.ID, conv, msgs[0].ID, msgs[len(msgs)-1].ID); err != nil {
 			storeError(w, err)
 			return
 		}

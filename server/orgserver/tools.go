@@ -476,7 +476,7 @@ func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMess
 	// hire never writes a command line, only which of the multiplexer's sessions gets the new window, a
 	// launcher by name, and words for it and the agent, which the machine holds to its owner's say
 	// (local.Shared.Start).
-	req := pool.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
+	req := pool.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true,
 		StartOptions: pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}}
 	// On a machine someone else owns, its owner approves the start first.
 	restore, err := s.startApproval(c, req, p.ID)

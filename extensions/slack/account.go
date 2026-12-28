@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 
@@ -34,24 +35,27 @@ func (e *Ext) ConnectItem(_ context.Context, c sdk.WebCaller, item, state string
 
 // FinishItem implements sdk.ItemConnecter: the account is one in the org's own workspace.
 func (e *Ext) FinishItem(r *http.Request, c sdk.WebCaller, _, _, code string) (refused string) {
+	failed := func(err error) string {
+		e.host.Log().Warn("slack account not linked", "org", c.Org, "user", c.UserID, "err", err)
+		return sdk.ItemFailed
+	}
 	inst, _, err := e.workspace(c.Org)
 	if err != nil {
-		return sdk.ItemExpired
+		return failed(err)
 	}
 	app, err := e.appFor(c.Org)
 	if err != nil {
-		return sdk.ItemExpired
+		return failed(err)
 	}
 	who, err := ExchangeUser(r.Context(), e.API, app.ClientID, app.ClientSecret, code, e.redirect())
-	if err == nil && who.TeamID != inst.TeamID {
+	if err != nil {
+		return failed(err)
+	}
+	if who.TeamID != inst.TeamID {
 		return "workspace"
 	}
-	if err == nil {
-		err = e.host.LinkAccount(r, c.Org, c.UserID, "@"+who.ID, who.Name)
-	}
-	if err != nil {
-		e.host.Log().Warn("slack account not linked", "org", c.Org, "user", c.UserID, "err", err)
-		return sdk.ItemFailed
+	if err := e.host.LinkAccount(r, c.Org, c.UserID, "@"+who.ID, who.Name); err != nil {
+		return failed(err)
 	}
 	return ""
 }
@@ -71,15 +75,16 @@ func (e *Ext) writer(org, user string) writer {
 
 // known says who wrote, for an agent. Whether the org knows them comes before the name they chose on Slack.
 func (w writer) known() string {
+	name := oneLineName(w.Name)
 	if w.Person != "" {
-		return "a person in your org, " + w.Name
+		return "a person in your org, " + name
 	}
-	return "someone on Slack your org does not know, " + w.Name
+	return "someone on Slack your org does not know, " + name
 }
 
 // asWriter says in ctx who wrote a Slack message and what, for what is delivered of it. It also says which message
 // it is, so one message handed to several agents, or heard by several apps, is one message.
 func asWriter(ctx context.Context, w writer, ev event) context.Context {
 	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
-	return sdk.WithRequester(sdk.WithWords(ctx, content(ev)), w.Person)
+	return sdk.WithRequester(sdk.WithWords(ctx, cmp.Or(ev.Text, content(ev))), w.Person)
 }

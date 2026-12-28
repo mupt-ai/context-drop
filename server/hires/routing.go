@@ -99,13 +99,14 @@ func (e *Ext) AgentOwners(org string) map[string]string {
 	return out
 }
 
-// PrivateTo implements sdk.Keeper: a hire whose history is private is read by its owner alone.
+// PrivateTo implements sdk.Keeper: a hire whose history is private is read by its owner alone. It fails for one
+// that is gone, since nobody can say whose it was.
 func (e *Ext) PrivateTo(org, machine string) (string, error) {
 	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
-	if errors.Is(err, errNoAgent) || err == nil && !c.PrivateHistory {
-		return "", nil
+	if err != nil || !c.PrivateHistory {
+		return "", err
 	}
-	return c.Owner, err
+	return c.Owner, nil
 }
 
 // Reached implements sdk.Fronter: a hire may answer where it was asked, whatever channels it was

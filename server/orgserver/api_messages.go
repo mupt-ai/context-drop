@@ -27,7 +27,7 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 		limit = n
 	}
 	if after := q.Get("after"); after != "" {
-		if err := s.store.MarkRead(c.org, c.user, "", after); err != nil {
+		if err := s.store.MarkRead(c.org, c.user, "", "", after); err != nil {
 			storeError(w, err)
 			return
 		}

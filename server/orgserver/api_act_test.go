@@ -418,7 +418,7 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 		t.Fatalf("start: %d, %v", status, out)
 	}
 	got := desk.started[0]
-	if got.Worktree == nil || got.Worktree.Branch != "fix-checkout" || got.Worktree.Base != "origin/main" || got.Prompt != "Fix the flaky checkout test\nIt fails on CI." || got.From != "" || !got.Trust {
+	if got.Worktree == nil || got.Worktree.Branch != "fix-checkout" || got.Worktree.Base != "origin/main" || got.Prompt != "Fix the flaky checkout test\nIt fails on CI." || !got.Trust {
 		t.Errorf("the machine was asked for %+v", got)
 	}
 	// It is the person's agent whose key started it, under the ID the start gave.
