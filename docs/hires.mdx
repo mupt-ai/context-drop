@@ -28,7 +28,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 - A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire belongs to the org. Its owners make, change and remove hires, in the console or by approving the request of a machine that runs `cdrop hire`. Everyone in the org, and every agent, may message any hire.
 - A hire acts as itself, for whoever sent the message it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, it acts for nobody. Messaging access never grants machine access.
-- You read your own conversation with a hire, not other people's.
+- You read your own conversation with a hire, not other people's. It reads a Slack DM only for the person the DM is with.
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny send_to_agents
@@ -47,7 +47,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 The server, not the model, enforces these on every tool call.
 
-**Upgrading:** a hire that was one person's becomes the org's. It keeps its model, that person's subscription, tools and prompt, and their machines by name. Everyone starts a fresh conversation and computer with it, and nobody can read what it said before. To start agents on that person's machine, or message agents on one that accepts only theirs, it needs access like any hire. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
+**Upgrading:** a hire that was one person's becomes the org's. It keeps its model, that person's subscription, tools and prompt, and their machines by name. Everyone starts a fresh conversation and computer with it, and nobody can read what it said before. It needs [start access](#starting-agents) on that person's machine like any hire, and a machine set to `--accept mine` takes no messages from it. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
 
 ## Saved Credentials
 

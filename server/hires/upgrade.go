@@ -15,8 +15,8 @@ import (
 
 // wasPersonal is what is kept of that, under the key it was stored with.
 type wasPersonal struct {
-	// PrivateHistory is set for a hire whose conversations only its person read. Its log from before scopes, which
-	// everyone who reads the hire would be shown, stays unread.
+	// PrivateHistory is set for a hire whose conversations only the person who made it read, whoever messaged it. Its
+	// log from before scopes, which everyone who reads the hire would be shown, stays unread.
 	PrivateHistory bool `json:"private_history"`
 	// Upgrade is set until the hire is upgraded, and Owner is whose it was.
 	Upgrade bool   `json:"creator_edits,omitempty"`
@@ -48,14 +48,26 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// upgrade makes c, stored as a person's own, the org's: "mine" becomes the machines that person has now, by name, and
-// their subscription the sign-in it is on now.
+// upgrade makes a hire stored as a person's own the org's, with what that person has now. A machine they join as it
+// runs is left out, as any they join later is.
+func (e *Ext) upgrade(org, name string) (func(*hire), error) {
+	st, err := e.all(org)
+	if err != nil || st.Agents[name] == nil || !st.Agents[name].Was.Upgrade {
+		return func(*hire) {}, err
+	}
+	machines, err := e.host.MachineAccessTargets(org)
+	return func(c *hire) { c.upgrade(st, machines) }, err
+}
+
+// upgrade turns "mine" into machines by name, and binds the hire to the sign-in its person's subscription is on. Where
+// that person messaged it is forgotten, and an owner chooses afresh whether it answers for the org's app.
 func (c *hire) upgrade(st orgState, machines []corehost.MachineAccessTarget) {
 	if !c.Was.Upgrade {
 		return
 	}
 	owner := c.Was.Owner
 	c.Was = wasPersonal{PrivateHistory: c.Was.PrivateHistory}
+	c.Front, c.Convos = false, nil
 	if slices.Equal(c.Machines, []string{"mine"}) {
 		c.Machines = []string{}
 		for _, m := range machines {

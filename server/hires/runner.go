@@ -142,12 +142,11 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 		case <-ctx.Done():
 		}
 	}()
-	st, err := r.e.all(r.org)
-	machines, merr := r.e.host.MachineAccessTargets(r.org)
-	if err = errors.Join(err, merr); err == nil {
+	upgrade, err := r.e.upgrade(r.org, r.name)
+	if err == nil {
 		// Its worker acts as this hire with this hosting's credential, and no earlier one.
 		err = r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.Held) error {
-			c.upgrade(st, machines)
+			upgrade(c)
 			c.Host = hostOf(h.Credential)
 			return nil
 		})
@@ -398,11 +397,6 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.mine(in.ID); err != nil {
 		return pool.SendResult{}, err
 	}
-	if c, err := r.get(); err != nil {
-		return pool.SendResult{}, err
-	} else if c.ModelFrom == senderPlan {
-		return pool.SendResult{}, pool.Errorf("forbidden", needConsent)
-	}
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
@@ -417,6 +411,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	err := r.e.updateInbox(context.Background(), r.org, r.name, func(c *hire) error {
 		if c.session(r.org) != r.session {
 			return errNoAgent
+		}
+		if c.ModelFrom == senderPlan {
+			return pool.Errorf("forbidden", needConsent)
 		}
 		if len(c.Pending) >= maxPending {
 			return errQueueFull

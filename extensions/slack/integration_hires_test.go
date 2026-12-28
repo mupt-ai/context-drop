@@ -150,8 +150,8 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	}
 }
 
-// With no app of the org's, a hire reads DMs with its own bot: each only for the person it is with.
-func TestAHireReadsADMWithItsBotOnlyForWhoItIsWith(t *testing.T) {
+// A hire that everyone messages reads a DM, here one with its own bot, only for the person it is with.
+func TestAHireReadsADMOnlyForWhoItIsWith(t *testing.T) {
 	o := newStaffed(t, false)
 	o.people(t)
 	ops := o.create(t, o.c, hireapi.Settings{Name: "ops"})

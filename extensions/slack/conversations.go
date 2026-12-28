@@ -498,8 +498,8 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	if err != nil {
 		return ReadResult{}, err
 	}
-	if bot != nil && conv.dm && cl.Token == bot.Token && !e.dmWith(ctx, cl, org, conv.channel, c.Requester) {
-		return ReadResult{}, pool.Errorf("forbidden", "a DM with a hire's own bot is read only on a message from the person it is with")
+	if conv.dm && pool.IsAgentMachine(c.Machine) && !e.dmWith(ctx, cl, org, conv.channel, c.Requester) {
+		return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 	}
 	reach := reachOf(conv, true)
 	reach.Member = member

@@ -25,7 +25,7 @@ func TestAHireThatWasAPersonsIsUpgradedOnce(t *testing.T) {
 		planAt   time.Time
 		private  bool
 	}{
-		"its person's machines":    {`{` + personal + `,"machines":["mine"],` + model + `}`, []string{"laptop"}, signedIn, true},
+		"its person's machines":    {`{` + personal + `,"machines":["mine"],"front":true,"convos":["D1"],` + model + `}`, []string{"laptop"}, signedIn, true},
 		"machines by name":         {`{` + personal + `,"machines":["desk"],` + model + `}`, []string{"desk"}, signedIn, true},
 		"a named sign-in":          {`{` + personal + `,"machines":[],` + model + `,"personal_plan_at":"2026-11-01T00:00:00Z"}`, []string{}, signedIn.AddDate(0, -1, 0), true},
 		"nobody's":                 {`{"permissions":{"creator_edits":true,"private_history":false},"machines":["mine"]}`, []string{}, time.Time{}, false},
@@ -46,7 +46,7 @@ func TestAHireThatWasAPersonsIsUpgradedOnce(t *testing.T) {
 			c.upgrade(st, machines)
 			reload()
 			c.upgrade(orgState{}, nil)
-			requiretest.That(t, slices.Equal(c.Machines, tc.machines) && c.PlanAt.Equal(tc.planAt) && c.Was == wasPersonal{PrivateHistory: tc.private}, "upgraded: %+v", c)
+			requiretest.That(t, slices.Equal(c.Machines, tc.machines) && c.PlanAt.Equal(tc.planAt) && c.Was == wasPersonal{PrivateHistory: tc.private} && !c.Front && c.Convos == nil, "upgraded: %+v", c)
 			requiretest.Equal(t, c.authorizedSource(), !tc.planAt.IsZero())
 		})
 	}
