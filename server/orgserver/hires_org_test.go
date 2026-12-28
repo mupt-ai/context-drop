@@ -14,20 +14,10 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-const tellerMod = `import { mod, z } from "@contextdrop/mod"
-export default mod({
-  name: "teller",
-  description: "Tells an agent something",
-  input: z.object({ to: z.string(), text: z.string() }),
-  can: ["send"],
-  async run({ to, text }, cd) { return cd.send(to, text) },
-})`
-
 // A mod speaks for nobody, so a hire working on its message has no person's permissions, not even those of whoever made
 // the hire: Ada's machine asks her first.
 func TestAHireOnAModsMessageActsForNobody(t *testing.T) {
 	o := staffedOrg(t)
-	o.runMods()
 	o.people(t)
 	ops := o.ops(t)
 	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
@@ -38,10 +28,8 @@ func TestAHireOnAModsMessageActsForNobody(t *testing.T) {
 		list, err := o.server.store.Machines("acme")
 		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "mini" && m.Online })
 	})
-	_, err = deploy(t, o.c, tellerMod)
-	requiretest.NoError(t, err)
-	_, err = call(o.c, "teller", map[string]string{"to": hireapi.Machine("ops"), "text": "start claude on mini as Fix Build: fix the build"})
-	requiretest.NoError(t, err)
+	sent := o.server.ModSendForTest("acme", []string{"send"}, `{"to":"agent-ops","text":"start claude on mini as Fix Build: fix the build"}`)
+	requiretest.That(t, sent.Code == http.StatusOK, "the mod's message: %d %s", sent.Code, sent.Body)
 	requiretest.Contains(t, toolSaid(t, o, ops, "start_agent", 1), "mini is Ada's machine and nobody Context Drop knows asked for it, so Ada approves this start first")
 	requiretest.Equal(t, mini.starts(), 0)
 }
