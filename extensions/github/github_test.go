@@ -147,15 +147,15 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if callback(state) != 200 || host.record.ID != 42 {
 		t.Fatal("verified installation missing")
 	}
-	grant, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
+	grant, err := e.Setup(t.Context(), "acme", "agent-id", []string{"octo/one"})
 	if err != nil || len(grant) != 1 {
 		t.Fatal(grant, err)
 	}
-	if grant[0].Name != "octo/one" || grant[0].URL != "https://github.com/octo/one.git" || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
+	if grant[0].Env["REPO"] != "octo/one" || grant[0].Env["URL"] != "https://github.com/octo/one.git" || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
 		t.Fatal(minted, grant[0])
 	}
-	again, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
-	if err != nil || again[0].Token != grant[0].Token || len(minted) != 2 {
+	again, err := e.Setup(t.Context(), "acme", "agent-id", []string{"octo/one"})
+	if err != nil || again[0].Env["TOKEN"] != grant[0].Env["TOKEN"] || len(minted) != 2 {
 		t.Fatal("clone token not reused", err)
 	}
 	for key, entry := range e.tokens {
@@ -164,20 +164,20 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 			e.tokens[key] = entry
 		}
 	}
-	renewed, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
-	if err != nil || len(renewed) != 1 || renewed[0].Token == grant[0].Token {
+	renewed, err := e.Setup(t.Context(), "acme", "agent-id", []string{"octo/one"})
+	if err != nil || len(renewed) != 1 || renewed[0].Env["TOKEN"] == grant[0].Env["TOKEN"] {
 		t.Fatal("expired clone token reused", err)
 	}
 	e.ForgetAgent("acme", "agent-id")
-	if _, err = e.Clone(t.Context(), "acme", "agent-id", []string{"octo/two"}); err != nil || len(minted) != 4 {
+	if _, err = e.Setup(t.Context(), "acme", "agent-id", []string{"octo/two"}); err != nil || len(minted) != 4 {
 		t.Fatal("changed grant", err)
 	}
 	serverToken, err := e.mint(t.Context(), "acme", host.record, "", []string{"octo/one"}, "squash_merge_pr")
 	if err != nil || len(minted) != 5 || !reflect.DeepEqual(minted[4], object{"permissions": object{"contents": "write", "pull_requests": "read", "checks": "read", "statuses": "read"}, "repositories": []any{"one"}}) {
 		t.Fatal("write credential scope", err, minted)
 	}
-	clone, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
-	if err != nil || len(clone) != 1 || clone[0].Token == serverToken || !reflect.DeepEqual(minted[len(minted)-1]["permissions"], object{"contents": "read"}) {
+	clone, err := e.Setup(t.Context(), "acme", "agent-id", []string{"octo/one"})
+	if err != nil || len(clone) != 1 || clone[0].Env["TOKEN"] == serverToken || !reflect.DeepEqual(minted[len(minted)-1]["permissions"], object{"contents": "read"}) {
 		t.Fatal("clone credential reused write authority", err)
 	}
 }
@@ -206,7 +206,7 @@ func TestPATScopeAndIssues(t *testing.T) {
 	if strings.Contains(host.record.PAT, "github_pat") || host.record.ID != 0 {
 		t.Fatal("PAT storage")
 	}
-	if g, err := e.Clone(t.Context(), "acme", "agent", []string{"*"}); err != nil || g != nil {
+	if g, err := e.Setup(t.Context(), "acme", "agent", []string{"*"}); err != nil || g != nil {
 		t.Fatal("PAT handed to worker")
 	}
 	in := Input{Repo: "octo/one", Kind: "issues", Limit: 1}
