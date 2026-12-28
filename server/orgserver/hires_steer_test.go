@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -96,6 +97,29 @@ func TestAMessageThatComesMidTurnIsAnsweredOnce(t *testing.T) {
 			return handledOnce(c, agent, "stall once") && handledOnce(c, agent, "also check the build") && waiting(c) == 0
 		})
 		requiretest.Equal(t, len(w.Given()), turns)
+	}
+}
+
+func TestDMBurstJoinsRunningTurnInOrder(t *testing.T) {
+	ext, w := steeringAgents(t)
+	o := staffedOrg(t, ext)
+	o.people(t)
+	agent := o.ops(t)
+	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
+	var messages []string
+	for i := 1; i <= 20; i++ {
+		text := fmt.Sprintf("follow-up %d", i)
+		messages = append(messages, text)
+		o.personDM(t, "u_ada", text)
+	}
+	for _, text := range messages {
+		tookSteer(t, w, text)
+	}
+	close(w.Resume)
+	waitFor(t, "the burst to settle", func() bool { return waiting(o.c) == 0 })
+	requiretest.Equal(t, len(w.Given()), 1)
+	for _, text := range messages {
+		requiretest.That(t, fixtureHandledOnce(t, o.org, "acme", agent, text), "expected exactly one answer to %q", text)
 	}
 }
 

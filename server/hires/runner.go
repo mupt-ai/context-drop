@@ -20,7 +20,7 @@ import (
 var errQueueFull = errors.New("queue full")
 
 // runner is one hire on this server. It hosts the hire's machine while no other server
-// does, takes the messages sent to its agent, and gives them to the hire one at a time (see inbox.go). It is the
+// does and delivers messages to the hire, including those that join a running turn (see inbox.go). It is the
 // pool.Local of that machine: the org lists, reads, and messages the hire through it.
 type runner struct {
 	e    *Ext
